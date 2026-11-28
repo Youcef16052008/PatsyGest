@@ -17,12 +17,19 @@ import {
 } from "@/lib/pos-cart";
 import { defaultPastryVisual, PRODUCT_PHOTOS_KEY_PREFIX, sanitizeProductPhotosSnapshot } from "@/lib/pastry-visuals";
 import { sanitizePhotoSource } from "@/lib/recipe-photo";
+import {
+  ALGERIAN_BILLS_DA,
+  classifyPastryCategory,
+  computeCashChange,
+  PASTRY_CATEGORIES,
+  type PastryCategoryId,
+} from "@/lib/dz-simplify";
 import { correspond, dinars, quantite, siteCaisse, type CatalogProduct, type SiteStock, type WorkspaceSite } from "@/lib/workspace-data";
 import { EmptyState } from "./workspace-ui";
 import { Icon } from "./workspace-icons";
-import { useLocale } from "./locale-provider";
+import { Tr, useLocale } from "./locale-provider";
 import NetworkStatusPill from "./network-status-pill";
-import SaleCreditFields from "./sale-credit-fields";
+import SaleCreditFields, { type RegularCreditCustomer } from "./sale-credit-fields";
 
 const PAGE_SIZE = 12;
 
@@ -36,6 +43,7 @@ export default function SaleComposer({
   demo = false,
   scopeKey = "demo",
   status,
+  creditCustomers = [],
 }: {
   articles: CatalogProduct[];
   sites: WorkspaceSite[];
@@ -45,6 +53,7 @@ export default function SaleComposer({
   demo?: boolean;
   scopeKey?: string;
   status?: ReactNode;
+  creditCustomers?: readonly RegularCreditCustomer[];
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const id = useId();
@@ -77,6 +86,8 @@ export default function SaleComposer({
   const [creditType, setCreditType] = useState<"particulier" | "cafe_entreprise">("particulier");
   const [chosenSite, chooseSite] = useState(() => siteCaisse(sites));
   const [search, setSearch] = useState("");
+  const [activeCategory, setActiveCategory] = useState<"all" | PastryCategoryId>("all");
+  const [cashReceivedDraft, setCashReceivedDraft] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [cartError, setCartError] = useState<string | null>(null);
   const ticket = useRef<HTMLElement>(null);
@@ -102,8 +113,28 @@ export default function SaleComposer({
     [cart, site, stock, expiredStock],
   );
 
-  const rows = articles.filter((p) => correspond(`${p.label} ${p.code ?? ""}`, search));
+  const presentCategories = useMemo(() => {
+    const counts = new Map<PastryCategoryId, number>();
+    for (const a of articles) {
+      const cat = classifyPastryCategory(a.label);
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return PASTRY_CATEGORIES.filter((c) => (counts.get(c.id) ?? 0) > 0);
+  }, [articles]);
+
+  const rows = articles.filter((p) => {
+    if (activeCategory !== "all" && classifyPastryCategory(p.label) !== activeCategory) return false;
+    return correspond(`${p.label} ${p.code ?? ""}`, search);
+  });
   const canSell = Boolean(site && totals.valide) && !busy && (!isCredit || creditNom.trim().length > 0);
+  const receivedNum = cashReceivedDraft.trim() === "" ? Number.NaN : Number(cashReceivedDraft);
+  const cashChange = useMemo(
+    () =>
+      !isCredit && modePaiement === "especes" && totals.totalTTC !== null && Number.isFinite(receivedNum)
+        ? computeCashChange(totals.totalTTC, receivedNum)
+        : null,
+    [isCredit, modePaiement, totals.totalTTC, receivedNum],
+  );
 
   const serializedLines = useMemo(
     () =>
@@ -169,6 +200,7 @@ export default function SaleComposer({
     setCart([]);
     setQtyDrafts({});
     setCartError(null);
+    setCashReceivedDraft("");
     setIsCredit(false);
     setCreditNom("");
     setCreditTelephone("");
@@ -223,6 +255,39 @@ export default function SaleComposer({
             )
           )}
         </div>
+        {presentCategories.length > 1 && (
+          <div className="mb-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Familles de produits">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === "all"}
+              className="pg-pay-chip"
+              data-active={activeCategory === "all" || undefined}
+              onClick={() => {
+                setActiveCategory("all");
+                setLimit(PAGE_SIZE);
+              }}
+            >
+              <Tr fr="Tous" ar="الكل" /> ({articles.length})
+            </button>
+            {presentCategories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={activeCategory === cat.id}
+                className="pg-pay-chip"
+                data-active={activeCategory === cat.id || undefined}
+                onClick={() => {
+                  setActiveCategory(cat.id);
+                  setLimit(PAGE_SIZE);
+                }}
+              >
+                {locale === "ar" ? cat.labelAr : cat.labelFr}
+              </button>
+            ))}
+          </div>
+        )}
         {!!articles.length && (
           <div className="pg-pos-subbar">
             <p className="pg-list-count" role="status">
@@ -487,7 +552,67 @@ export default function SaleComposer({
                   onChangeNom={setCreditNom}
                   onChangeTelephone={setCreditTelephone}
                   onChangeType={setCreditType}
+                  regularCustomers={creditCustomers}
                 />
+              )}
+              {!isCredit && modePaiement === "especes" && totals.totalTTC !== null && totals.totalTTC > 0 && (
+                <div className="mt-2 space-y-2 rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">
+                      <Tr fr="Billet reçu (DA)" ar="المبلغ المستلم (دج)" />
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ALGERIAN_BILLS_DA.map((bill) => (
+                        <button
+                          key={bill}
+                          type="button"
+                          className="rounded-lg border px-2.5 py-1 text-xs font-bold hover:bg-white/70"
+                          onClick={() => setCashReceivedDraft(String(bill))}
+                        >
+                          {bill.toLocaleString("fr-FR")} DA
+                        </button>
+                      ))}
+                      {cashReceivedDraft && (
+                        <button
+                          type="button"
+                          className="rounded-lg border px-2 py-1 text-xs pg-muted"
+                          onClick={() => setCashReceivedDraft("")}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      type="number"
+                      min={0}
+                      step="1"
+                      inputMode="numeric"
+                      aria-label={locale === "ar" ? "المبلغ المستلم (دج)" : "Montant reçu en DA"}
+                      placeholder={locale === "ar" ? "مبلغ آخر..." : "Autre montant…"}
+                      value={cashReceivedDraft}
+                      onChange={(e) => setCashReceivedDraft(e.target.value)}
+                      className="pg-input max-w-44"
+                    />
+                    {cashChange && cashChange.status === "change" && (
+                      <strong className="text-sm text-emerald-700">
+                        {locale === "ar" ? "الباقي للزبون :" : "Monnaie à rendre :"}{" "}
+                        {dinars(cashChange.changeDa, false)}
+                      </strong>
+                    )}
+                    {cashChange && cashChange.status === "short" && (
+                      <strong className="text-sm text-amber-700">
+                        <Tr fr="Manque encore :" ar="ينقص :" /> {dinars(cashChange.missingDa, false)}
+                      </strong>
+                    )}
+                    {cashChange && cashChange.status === "exact" && (
+                      <strong className="text-sm text-emerald-700">
+                        <Tr fr="Compte juste ✓" ar="الحساب مضبوط ✓" />
+                      </strong>
+                    )}
+                  </div>
+                </div>
               )}
             </fieldset>
 

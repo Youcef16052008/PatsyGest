@@ -182,6 +182,11 @@ export default function DemoCaisse({
         expiredStock={stockPerimeParSite(lots, today)}
         onSubmit={submit}
         demo
+        creditCustomers={starterDemoCredits(today).map((c) => ({
+          nom: c.nomDebiteur,
+          telephone: c.telephone,
+          type: c.typeCompte,
+        }))}
       />
       {feedback && <Notice kind={feedback.kind}>{feedback.message}</Notice>}
       {ticket && <SaleTicket data={ticket} />}

@@ -10,9 +10,9 @@ export function readLocale(cookieValue: string | undefined | null): Locale {
 }
 
 export const NAV_LABELS_AR: Record<string, string> = {
-  "/tableau-de-bord": "لوحة التحكم",
+  "/tableau-de-bord": "الرئيسية",
   "/caisse": "الصندوق",
-  "/cake-design": "الطلبيات والحلويات",
+  "/cake-design": "الطلبيات",
   "/recettes": "الوصفات والتكاليف",
   "/stocks": "المخزون والمشتريات",
   "/parametres": "الإعدادات",
@@ -21,7 +21,7 @@ export const NAV_LABELS_AR: Record<string, string> = {
   "/planning": "تخطيط الغد",
   "/simulation": "محاكاة الأسعار",
   "/transferts": "التحويلات",
-  "/cloture": "الإغلاق اليومي",
+  "/cloture": "إغلاق صندوق المساء",
   "/qualite": "الجودة والنظافة",
   "/tracabilite": "التتبع",
 };
@@ -46,6 +46,7 @@ export const UI_DICT = {
     posSimPay: "Simuler la vente",
     posTotal: "Total à payer",
     posCreditToggle: "À crédit (Carnet)",
+    posChangeDue: "Monnaie à rendre",
     dashOwnerKicker: "TABLEAU DE BORD PATRON",
     dashLaboKicker: "LABORATOIRE",
     kpiSales: "Ventes du jour",
@@ -109,7 +110,8 @@ export const UI_DICT = {
     posPay: "قبض المبلغ",
     posSimPay: "تسجيل بيع تجريبي",
     posTotal: "المجموع للدفع",
-    posCreditToggle: "بالدين (الدفتر)",
+    posCreditToggle: "بالكريدي (الدفتر)",
+    posChangeDue: "الباقي للزبون",
     dashOwnerKicker: "لوحة تحكم صاحب المحل",
     dashLaboKicker: "المخبز / المختبر",
     kpiSales: "مبيعات اليوم",
@@ -557,6 +559,15 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Photo trop volumineuse.": "الصورة كبيرة جداً.",
   "Format de photo non pris en charge.": "صيغة الصورة غير مدعومة.",
   "Lecture hors ligne sur le serveur.": "قراءة دون اتصال على الخادم.",
+  "Acompte": "العربون",
+  "Crédit": "الكريدي",
+  "Compte du jour": "حساب اليوم",
+  "Monnaie à rendre": "الباقي للزبون",
+  "Achat rapide": "مصروف سريع",
+  "Achat rapide / Dépense": "مصروف سريع / مشتريات",
+  "Fermer la caisse du soir": "إغلاق صندوق المساء",
+  "Statistiques & outils avancés": "الإحصائيات والأدوات المتقدمة",
+  "Ajouter un produit (prix direct en DA)": "إضافة منتج (السعر المباشر دج)",
 };
 
 /** Dictionnaire complet : couverture générée hors ligne + noyau validé prioritaire. */

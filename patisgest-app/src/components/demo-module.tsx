@@ -27,6 +27,7 @@ import {
   type OwnerPriceAlert,
 } from '@/lib/owner-price-guard';
 import { DEMO_SITES, demoLots, demoOrders } from '@/lib/demo-workspace';
+import { computeUnitPriceFromTotal, generateQuickLotNumber, generateSimpleArticleCode } from '@/lib/dz-simplify';
 import { jourLocal, stockArticle, indexLots } from '@/lib/workspace-data';
 import { Disclosure, Notice, PageIntro } from './workspace-ui';
 
@@ -38,6 +39,7 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
   const { data, save: persist } = useDemoWorkspace();
   const tx = useTranslator();
   const [message, setMessage] = useState('');
+  const [quickPriceMode, setQuickPriceMode] = useState<'total' | 'unit'>('total');
   function save(next: State) {
     if (persist(next)) return true;
     setMessage('Enregistrement local impossible.');
@@ -62,14 +64,15 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
   function addArticle(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f=new FormData(e.currentTarget);
-    const code=String(f.get('code')).trim();
     const nom=String(f.get('nom')).trim();
+    const rawCode=String(f.get('code') ?? '').trim();
+    const code=rawCode || generateSimpleArticleCode(nom, db.articles.map(a=>a.code));
     if (!code||!nom||db.articles.some(a=>a.code.toLowerCase()===code.toLowerCase())) {setMessage('Code et nom requis ; le code doit être unique.'); return;}
     const prixTtc=Number(f.get('prix') ?? 0);
     const tva=isOwner ? Number(f.get('tva')??0) : 0;
     if (!Number.isFinite(prixTtc)||prixTtc<0||!Number.isFinite(tva)||tva<0||tva>100) {setMessage('Valeurs invalides.');return;}
     const prixHt = isOwner ? (tva>0?Math.round((prixTtc/(1+tva/100))*100)/100:prixTtc) : 0;
-    const a:Article={id:crypto.randomUUID(),code,nom,niveau:String(f.get('niveau'))==='produit'?'produit':'matiere',unite:String(f.get('unite')).trim()||'pcs',seuil:Number(f.get('seuil')),prix:prixHt,tva};
+    const a:Article={id:crypto.randomUUID(),code,nom,niveau:String(f.get('niveau') ?? 'produit')==='matiere'?'matiere':'produit',unite:String(f.get('unite') ?? 'pcs').trim()||'pcs',seuil:Number(f.get('seuil') ?? 0),prix:prixHt,tva};
     if (!Number.isFinite(a.seuil)||a.seuil<0) {setMessage('Valeurs invalides.');return;}
     if (save({...db,articles:[...db.articles,a]})) {
       if (isLabo && prixTtc > 0) {
@@ -101,7 +104,19 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
       e.currentTarget.reset();
     }
   }
-  function addLot(e:FormEvent<HTMLFormElement>) {e.preventDefault(); const f=new FormData(e.currentTarget); try {const next=receive(db,{articleId:String(f.get('article')),numero:String(f.get('numero')).trim(),site:String(f.get('site')),qte:Number(f.get('qte')),pu:isOwner?Number(f.get('pu')):0,dlc:String(f.get('dlc'))});if (save(next)) {e.currentTarget.reset();setMessage('Lot réceptionné localement.');}} catch(err){setMessage(err instanceof Error?err.message:'Erreur');}}
+  function addLot(e:FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f=new FormData(e.currentTarget);
+    try {
+      const qte=Number(f.get('qte'));
+      const rawPu=Number(f.get('pu') ?? 0);
+      const pu=isOwner ? (quickPriceMode === 'total' ? computeUnitPriceFromTotal(rawPu, qte) : rawPu) : 0;
+      const numero=String(f.get('numero') ?? '').trim() || generateQuickLotNumber();
+      const site=String(f.get('site') ?? 'Boutique');
+      const next=receive(db,{articleId:String(f.get('article')),numero,site,qte,pu,dlc:String(f.get('dlc') ?? '')});
+      if (save(next)) {e.currentTarget.reset();setMessage('Achat / lot enregistré localement.');}
+    } catch(err){setMessage(err instanceof Error?err.message:'Erreur');}
+  }
   const title={stocks:isSeller?'Stocks boutique & Réassort':'Stocks & Achats',achats:'Achats & fournisseurs',recettes:isOwner?'Recettes & Coûts':'Recettes & grammages',caisse:'Caisse rapide',production:'Production',transferts:'Transferts',cloture:isSeller?'Comptage de caisse':'Clôture & pertes',qualite:'HACCP & qualité','cake-design':'Commandes & Gâteaux',tracabilite:'Traçabilité des lots',planning:'Planning de production',simulation:'Simulation de prix'}[module];
   const descriptions: Partial<Record<Module, string>> = {
     stocks: isSeller
@@ -178,35 +193,61 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
             }}
           />
         </Disclosure>
-        <Disclosure title="Achat rapide / Réception de marchandise" description="Ajouter du stock reçu d’un fournisseur." icon="store">
+        <Disclosure title="Achat rapide / Dépense" description="3 champs essentiels : article, quantité et prix en DA." icon="store">
           <form onSubmit={addLot} className="grid gap-3 sm:grid-cols-3">
             <label className="pg-field">Article<select name="article" className="pg-input">{db.articles.map(a=><option value={a.id} key={a.id}>{a.nom} ({a.unite})</option>)}</select></label>
-            <label className="pg-field">N° Lot / Facture<input name="numero" placeholder="Ex : LOT-01" required className="pg-input"/></label>
-            <label className="pg-field">Destination<select name="site" className="pg-input"><option>Labo</option><option>Boutique</option></select></label>
             <label className="pg-field">Quantité reçue<input name="qte" type="number" min="0.0001" step="any" placeholder="Quantité" required className="pg-input"/></label>
-            {isOwner && <label className="pg-field">Prix d’achat unitaire (DA)<input name="pu" type="number" min="0" step="any" placeholder="DA" required className="pg-input"/></label>}
-            <label className="pg-field">Date péremption (optionnel)<input name="dlc" type="date" className="pg-input"/></label>
-            <div><button className="pg-button">Enregistrer l’entrée</button></div>
+            {isOwner && (
+              <div className="pg-field">
+                <div className="flex items-center justify-between gap-2">
+                  <span>Prix (DA)</span>
+                  <select
+                    aria-label="Mode de saisie du prix"
+                    value={quickPriceMode}
+                    onChange={(e) => setQuickPriceMode(e.target.value === 'unit' ? 'unit' : 'total')}
+                    className="rounded border px-1.5 py-0.5 text-[11px]"
+                  >
+                    <option value="total">Prix total payé (DA)</option>
+                    <option value="unit">Prix unitaire (DA)</option>
+                  </select>
+                </div>
+                <input name="pu" type="number" min="0" step="any" placeholder={quickPriceMode === 'total' ? 'Ex : 4500 DA' : 'Ex : 180 DA'} required className="pg-input"/>
+              </div>
+            )}
+            <details className="sm:col-span-3 rounded-lg border p-3">
+              <summary className="cursor-pointer text-xs font-semibold">Options avancées (n° de lot auto, destination, péremption)</summary>
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <label className="pg-field">N° Lot / Facture (auto si vide)<input name="numero" placeholder="ACH-..." className="pg-input"/></label>
+                <label className="pg-field">Destination<select name="site" defaultValue="Boutique" className="pg-input"><option>Boutique</option><option>Labo</option></select></label>
+                <label className="pg-field">Date péremption (optionnel)<input name="dlc" type="date" className="pg-input"/></label>
+              </div>
+            </details>
+            <div className="sm:col-span-3"><button className="pg-button">Enregistrer l’achat</button></div>
           </form>
         </Disclosure>
-        <Disclosure title="Nouvel article" description={isLabo ? "Créer un produit fini ou un ingrédient (prix soumis au propriétaire)." : "Créer un produit fini ou un ingrédient."} icon="plus">
-        <form onSubmit={addArticle} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Disclosure title="Ajouter un produit (prix direct en DA)" description={isLabo ? "Nom et prix suggéré (transmis au propriétaire)." : "2 champs essentiels : nom et prix de vente en DA (IFU 0 % par défaut)."} icon="plus">
+        <form onSubmit={addArticle} className="grid gap-3 sm:grid-cols-2">
           <label className="pg-field">Nom de l’article<input name="nom" required maxLength={120} placeholder="Mille-feuille" className="pg-input"/></label>
-          <label className="pg-field">Code article<input name="code" required maxLength={40} placeholder="PF-005" className="pg-input"/></label>
-          <label className="pg-field">Type<select name="niveau" className="pg-input"><option value="produit">Produit fini</option><option value="matiere">Ingrédient</option></select></label>
-          <label className="pg-field">Unité<input name="unite" defaultValue="pcs" required maxLength={20} className="pg-input"/></label>
-          <label className="pg-field">Seuil d’alerte<input name="seuil" type="number" min="0" step="any" defaultValue="0" className="pg-input"/></label>
-          <label className="pg-field">{isLabo ? "Prix suggéré pour validation patron (DA, optionnel)" : "Prix de vente en boutique (DA)"}<input name="prix" type="number" min="0" step="0.01" defaultValue="0" className="pg-input"/></label>
-          {isOwner && (
-            <label className="pg-field">Régime TVA (Algérie · LF 2026)
-              <select name="tva" defaultValue="0" className="pg-input">
-                <option value="0">0 % — Exonéré / IFU</option>
-                <option value="9">9 % — Taux réduit (farine, pain, lait)</option>
-                <option value="19">19 % — Taux normal (pâtisserie, cake)</option>
-              </select>
-            </label>
-          )}
-          <div><button className="pg-button">Ajouter l’article</button></div>
+          <label className="pg-field">{isLabo ? "Prix suggéré pour validation patron (DA, optionnel)" : "Prix de vente en DA"}<input name="prix" type="number" min="0" step="0.01" defaultValue="0" className="pg-input"/></label>
+          <details className="sm:col-span-2 rounded-lg border p-3">
+            <summary className="cursor-pointer text-xs font-semibold">Réglages avancés (code auto, type, unité, TVA 9 % / 19 %, seuil)</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="pg-field">Code article (auto si vide)<input name="code" maxLength={40} placeholder="Auto" className="pg-input"/></label>
+              <label className="pg-field">Type<select name="niveau" defaultValue="produit" className="pg-input"><option value="produit">Produit fini</option><option value="matiere">Ingrédient</option></select></label>
+              <label className="pg-field">Unité<input name="unite" defaultValue="pcs" required maxLength={20} className="pg-input"/></label>
+              <label className="pg-field">Seuil d’alerte<input name="seuil" type="number" min="0" step="any" defaultValue="0" className="pg-input"/></label>
+              {isOwner && (
+                <label className="pg-field">Régime TVA (Algérie · LF 2026)
+                  <select name="tva" defaultValue="0" className="pg-input">
+                    <option value="0">0 % — Exonéré / IFU (par défaut)</option>
+                    <option value="9">9 % — Taux réduit (farine, pain, lait)</option>
+                    <option value="19">19 % — Taux normal (pâtisserie, cake)</option>
+                  </select>
+                </label>
+              )}
+            </div>
+          </details>
+          <div className="sm:col-span-2"><button className="pg-button">Ajouter le produit</button></div>
         </form>
       </Disclosure>
       <Disclosure title="Photos des produits (Caisse tactile)" description="Prenez ou choisissez une photo réelle pour chaque gâteau en boutique." icon="cake">
