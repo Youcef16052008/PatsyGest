@@ -568,6 +568,10 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Fermer la caisse du soir": "إغلاق صندوق المساء",
   "Statistiques & outils avancés": "الإحصائيات والأدوات المتقدمة",
   "Ajouter un produit (prix direct en DA)": "إضافة منتج (السعر المباشر دج)",
+  "Les alertes SMS et WhatsApp ne sont pas garanties. Elles nécessitent un fournisseur configuré, une surveillance active et des numéros valides. Vérifiez leur fonctionnement avant de les proposer.":
+    "تنبيهات الرسائل القصيرة وواتساب غير مضمونة. تتطلب مزوداً مهيأً ومراقبة نشطة وأرقاماً صالحة. تحقق من عملها قبل تقديمها.",
+  "Numéro enregistré. La réception d’alertes dépend de la configuration et n’est pas garantie.":
+    "تم تسجيل الرقم. يعتمد استقبال التنبيهات على التهيئة وليس مضموناً.",
 };
 
 /** Dictionnaire complet : couverture générée hors ligne + noyau validé prioritaire. */
