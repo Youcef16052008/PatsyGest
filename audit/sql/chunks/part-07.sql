@@ -1,358 +1,3 @@
-   injected:=regexp_replace(def, E'\\mbegin\\M', format('begin perform public.patisgest_exiger_modules(string_to_array(%L, %L));', x.modules,'|'), 'i');
-   if injected=def then raise exception 'Garde impossible sur RPC %',x.nom; end if;
-   execute injected;
- end loop;
-end $$;
-
--- La restauration contourne RLS et peut réécrire tous les modules. Elle ne
--- doit pas permettre de contourner un module désactivé pour le propriétaire.
-alter function public.restaurer_sauvegarde(jsonb) rename to patisgest_restaurer_sauvegarde_interne;
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public,anon,authenticated;
-create function public.restaurer_sauvegarde(p_dump jsonb) returns jsonb
-language plpgsql security definer set search_path='' as $$
-declare m text;
-begin
- foreach m in array array['stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation'] loop
-  perform public.patisgest_exiger_modules(array[m]);
- end loop;
- return public.patisgest_restaurer_sauvegarde_interne(p_dump);
-end $$;
-revoke all on function public.restaurer_sauvegarde(jsonb) from public,anon;
-grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated,service_role;
-
--- Tables à usage exclusif et écritures directes : les policies restrictives
--- s'ajoutent aux politiques de tenant/rôle, jamais ne les remplacent.
-do $$ declare x record;
-begin
- for x in select * from (values
- ('releve_temperatures','qualite','all'),('nettoyages','qualite','all'),('non_conformites','qualite','all'),
- ('transferts','transferts','all'),('taches_planning','planning','all'),('demandes_reassort','planning|transferts','all'),
- ('recette_familles','recettes|production|cake-design|planning','select'),('recette_versions','recettes|production|cake-design','select'),
- ('ordres_fabrication','production|planning|cake-design','select'),('cakes','cake-design','select'),
- ('bons_commande','achats','select'),('historique_prix','achats|simulation','select'),
- ('parametres_couts','simulation','insert'),('parametres_couts','simulation','update'),
- ('ventes','caisse|cloture|planning','select'),('z_imports','caisse|cloture','select'),('clotures','cloture|planning','select'),
- ('articles','stocks','insert'),('articles','stocks','update'),('lots','stocks','insert'),('lots','stocks','update'),('mouvements','stocks','insert'),('fournisseurs','achats','insert'),
- ('conversions','recettes','insert'),('conversions','recettes','update'),('conversions','recettes','delete')
- ) as t(table_name,modules,cmd) loop
-  execute format('drop policy if exists %I on public.%I','module_guard_'||x.cmd,x.table_name);
-  if x.cmd='insert' then
-    execute format('create policy %I on public.%I as restrictive for insert to authenticated with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
-  elsif x.cmd='update' then
-    execute format('create policy %I on public.%I as restrictive for update to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m))) with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|',x.modules,'|');
-  elsif x.cmd='delete' then
-    execute format('create policy %I on public.%I as restrictive for delete to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
-  else
-    execute format('create policy %I on public.%I as restrictive for %s to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.cmd,x.modules,'|');
-  end if;
- end loop;
-end $$;
-
--- ===== 24-index-exploitation.sql =====
--- =====================================================================
--- Migration 24 — Index d'exploitation multi-tenant.
---
--- Pourquoi maintenant : le pilote ne compte qu'un établissement et
--- 8 ventes, donc tout est instantané même sans index. Le modèle visé
--- (50 comptes · 100 boutiques · dizaines de tickets par jour) met
--- toutes les boutiques dans les MÊMES tables, séparées par client_id.
--- Relevé du 2026-11-19 sur la base pilote (evepzygucfxarpdnflzv) :
---   ventes (8 lignes)      → 2 index : pkey + (client_id, ticket)
---   mouvements (7)         → 1 index : pkey
---   lots (13)              → 1 index : pkey
---   clotures / OF / etc.   → 1 index : pkey
--- Chaque écran filtre client_id puis trie par date : sans index
--- composite, PostgreSQL balaie la table entière à chaque affichage,
--- pour toutes les boutiques à la fois.
---
--- Portée volontairement limitée : uniquement les prédicats réellement
--- écrits dans src/ (relevés fichier par fichier) et dans les RPC
--- FEFO des migrations 06 à 11. Aucun index « au cas où ».
---
--- Coût : quelques Mo pour 1,8 M tickets/an. Aucun verrou long sur des
--- tables de cette taille. Sur une base déjà volumineuse, remplacer
--- chaque `create index` par `create index concurrently` (hors
--- transaction) pour ne pas bloquer la caisse.
---
--- Idempotent : `if not exists`, rejouable sans effet.
--- =====================================================================
-
--- ------------------------------------------------------------- ventes
--- lireVentesJours : eq(client_id) + date_vente entre … order by id
--- Clôture / reconstitution : order by date_vente desc limit 500
-create index if not exists ventes_client_date_idx
-  on public.ventes (client_id, date_vente);
-
--- lireHistoriqueCaisse : order by created_at desc, id desc limit 40
-create index if not exists ventes_client_created_idx
-  on public.ventes (client_id, created_at desc, id desc);
-
--- --------------------------------------------------------- mouvements
--- Journal immuable : lecture d'un lot, d'un article ou d'une période.
-create index if not exists mouvements_client_date_idx
-  on public.mouvements (client_id, date_mvt desc);
-
-create index if not exists mouvements_client_lot_idx
-  on public.mouvements (client_id, lot_id);
-
--- ---------------------------------------------------------------- lots
--- Cœur du FEFO (migrations 06, 07, 08, 10, 11) : le prédicat est
---   client_id = … and article_id = … and site_id = …
---   and not bloque and qte_rest > 0
--- suivi de `order by congele, dlc nulls last, date_reception, id`.
--- Index partiel : il ne contient que les lots consommables, donc il
--- reste petit même après des années d'historique épuisé.
-create index if not exists lots_fefo_idx
-  on public.lots (client_id, article_id, site_id, congele, dlc, date_reception, id)
-  where qte_rest > 0 and not bloque;
-
--- Traçabilité / rappel de lot : recherche par numéro.
-create index if not exists lots_client_numero_idx
-  on public.lots (client_id, numero);
-
--- ---------------------------------------------------------- production
--- lireProduction : eq(client_id) + order by date_prevue
-create index if not exists ordres_client_date_idx
-  on public.ordres_fabrication (client_id, date_prevue);
-
--- --------------------------------------------------------- clôtures
-create index if not exists clotures_client_date_idx
-  on public.clotures (client_id, date_cloture desc);
-
--- ----------------------------------------------------- qualité (HACCP)
-create index if not exists temperatures_client_date_idx
-  on public.releve_temperatures (client_id, date_releve desc);
-
-create index if not exists nettoyages_client_date_idx
-  on public.nettoyages (client_id, date_nettoyage desc);
-
-create index if not exists non_conformites_client_date_idx
-  on public.non_conformites (client_id, date_nc desc);
-
--- ----------------------------------------------------------- planning
-create index if not exists taches_client_date_idx
-  on public.taches_planning (client_id, date_tache);
-
--- ------------------------------------------------ achats / prix / Z
-create index if not exists historique_prix_client_date_idx
-  on public.historique_prix (client_id, article_id, date_prix desc);
-
-create index if not exists z_imports_client_date_idx
-  on public.z_imports (client_id, date_z desc);
-
--- ------------------------------------------------- cakes et transferts
-create index if not exists cakes_client_event_idx
-  on public.cakes (client_id, date_event);
-
-create index if not exists transferts_client_date_idx
-  on public.transferts (client_id, date_transfert desc);
-
--- ------------------------------------------------ listes de référence
--- Les sélecteurs trient les articles et les sites par nom (lireArticles,
--- lireSites, écrans Stocks/Caisse/Clôture).
-create index if not exists articles_client_nom_idx
-  on public.articles (client_id, nom);
-
-create index if not exists sites_client_nom_idx
-  on public.sites (client_id, nom);
-
--- -------------------------------------------- confirmation de lecture
--- À exécuter après application pour vérifier que les 14 index existent :
---
---   select tablename, indexname from pg_indexes
---    where schemaname = 'public' and indexname like '%_idx'
---    order by tablename, indexname;
-
--- ===== 25-domaines-boutiques.sql =====
--- =====================================================================
--- Migration 25 — Domaines des boutiques en ligne (prérequis vitrine)
---
--- Objectif produit : chaque pâtisserie a un sous-domaine gratuit
--- (`elyasmine.patisgest.dz`), et l'offre Pro peut recevoir son propre
--- domaine (`patisserie-elyasmine.com`) via un CNAME → Cloudflare for SaaS.
---
--- ⚠️ Trois corrections par rapport au plan « évident » qu'on lit souvent :
---
---  1. `subdomain NOT NULL` casserait tout : la base pilote contient déjà
---     2 sites sans sous-domaine. La colonne est donc NULLABLE, et la
---     contrainte finale n'exige un sous-domaine QUE pour les sites dont
---     la vitrine est publiée (`publication <> 'aucune'`).
---
---  2. Un sous-domaine n'existe pas en double dans le monde : un client
---     pouvait prendre « el-yasmine » avant qu'un autre ne le veuille.
---     Le format est donc verrouillé (minuscules, chiffres, tirets) pour
---     qu'il soit aussi un nom DNS valide, et la réservation se fait via
---     une RPC (migration suivante) et non par un UPDATE direct.
---
---  3. Pas de `UNIQUE` global sur `custom_domain` sans normalisation : la
---     casse et le « www. » créeraient deux entrées pour le même site.
---     On normalise en minuscules et on interdit le préfixe www. : le
---     visiteur arrive sur le domaine nu, il n'y a rien à distinguer.
---
--- Rien n'est publié par cette migration : elle prépare le schéma. Le
--- routage par hôte est un chantier distinct (voir NOTE-COUT-MINIMAL.md).
--- Idempotent : rejouable.
--- =====================================================================
-
--- ------------------------------------------------------- sous-domaine
-alter table public.sites
-  add column if not exists subdomain text,
-  add column if not exists custom_domain text,
-  -- 'aucune' = pas de vitrine ; 'brouillon' = réservée, pas visible ;
-  -- 'publiee' = la vitrine répond. Le défaut protège les sites existants :
-  -- deux boutiques ne deviennent pas publiques par accident.
-  add column if not exists publication text not null default 'aucune',
-  add column if not exists vitrine_publiee_le timestamptz;
-
--- Contraintes de forme, nommées pour être modifiables plus tard.
-do $$
-begin
-  if not exists (select 1 from pg_constraint where conname = 'sites_subdomain_forme') then
-    alter table public.sites add constraint sites_subdomain_forme
-      check (subdomain is null or subdomain ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
-  end if;
-
-  if not exists (select 1 from pg_constraint where conname = 'sites_custom_domain_forme') then
-    alter table public.sites add constraint sites_custom_domain_forme
-      check (
-        custom_domain is null
-        or (
-          custom_domain = lower(custom_domain)
-          and custom_domain ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
-          and custom_domain not like 'www.%'
-        )
-      );
-  end if;
-
-  if not exists (select 1 from pg_constraint where conname = 'sites_publication_valeurs') then
-    alter table public.sites add constraint sites_publication_valeurs
-      check (publication in ('aucune', 'brouillon', 'publiee'));
-  end if;
-
-  -- Une vitrine publiée DOIT avoir une adresse : sinon elle serait
-  -- inaccessible tout en apparaissant comme publiée dans l'interface.
-  if not exists (select 1 from pg_constraint where conname = 'sites_publiee_a_une_adresse') then
-    alter table public.sites add constraint sites_publiee_a_une_adresse
-      check (publication <> 'publiee' or subdomain is not null or custom_domain is not null);
-  end if;
-end $$;
-
--- --------------------------------------------------------- unicité
--- Un sous-domaine est unique dans TOUT le service, pas par client :
--- il devient un nom DNS. Index partiels : les NULL restent autorisés.
-create unique index if not exists sites_subdomain_unique
-  on public.sites (lower(subdomain)) where subdomain is not null;
-
-create unique index if not exists sites_custom_domain_unique
-  on public.sites (lower(custom_domain)) where custom_domain is not null;
-
--- Résolution `host → site` : c'est la requête faite à CHAQUE visite
--- d'une vitrine. Sans cet index, chaque page vue balaie tous les sites.
-create index if not exists sites_publication_idx
-  on public.sites (publication) where publication = 'publiee';
-
--- ------------------------------------------------- mots réservés
--- Un client ne doit pas pouvoir prendre « app », « api », « www »… :
--- ces noms portent l'application elle-même.
-create table if not exists public.sous_domaines_reserves (
-  nom text primary key,
-  raison text
-);
-
-insert into public.sous_domaines_reserves (nom, raison) values
-  ('www', 'site principal'),
-  ('app', 'application de gestion'),
-  ('api', 'API'),
-  ('admin', 'administration'),
-  ('mail', 'e-mail'),
-  ('smtp', 'e-mail'),
-  ('ftp', 'transfert de fichiers'),
-  ('cdn', 'assets'),
-  ('static', 'assets'),
-  ('assets', 'assets'),
-  ('status', 'page de statut'),
-  ('support', 'support'),
-  ('aide', 'support'),
-  ('blog', 'contenu'),
-  ('demo', 'démonstration'),
-  ('test', 'test'),
-  ('staging', 'recette'),
-  ('dev', 'développement'),
-  ('patisgest', 'marque')
-on conflict (nom) do nothing;
-
--- Lecture publique nécessaire ? Non : cette table ne contient aucune
--- donnée personnelle, mais elle est lue par la fonction de réservation
--- (SECURITY DEFINER) et non par le client. RLS activée sans policy =
--- invisible pour `anon` et `authenticated`, ce qui est le but.
-alter table public.sous_domaines_reserves enable row level security;
-
--- ------------------------------------------------------ cohérence
--- Le site doit appartenir au même client que le sous-domaine réservé :
--- impossible de réserver pour un autre établissement.
-create or replace function public.patisgest_reserver_sous_domaine(
-  p_site_id uuid,
-  p_sous_domaine text
-)
-returns void
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_client uuid;
-  v_nom text := lower(trim(coalesce(p_sous_domaine, '')));
-begin
-  if auth.uid() is null then
-    raise exception 'Non authentifié.';
-  end if;
-  if public.patisgest_mon_role() not in ('proprietaire') then
-    raise exception 'Réservé au propriétaire.';
-  end if;
-
-  select s.client_id into v_client
-    from public.sites s
-   where s.id = p_site_id
-     and s.client_id = public.patisgest_mon_client();
-  if v_client is null then
-    raise exception 'Site introuvable dans cet établissement.';
-  end if;
-
-  if v_nom !~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' then
-    raise exception 'Sous-domaine invalide : minuscules, chiffres et tirets uniquement.';
-  end if;
-  if length(v_nom) < 3 then
-    raise exception 'Sous-domaine trop court (3 caractères minimum).';
-  end if;
-  if exists (select 1 from public.sous_domaines_reserves r where r.nom = v_nom) then
-    raise exception 'Ce sous-domaine est réservé.';
-  end if;
-  if exists (
-    select 1 from public.sites s
-     where lower(s.subdomain) = v_nom and s.id <> p_site_id
-  ) then
-    raise exception 'Ce sous-domaine est déjà pris.';
-  end if;
-
-  update public.sites
-     set subdomain = v_nom
-   where id = p_site_id;
-end;
-$$;
-
-revoke all on function public.patisgest_reserver_sous_domaine(uuid, text) from public;
-grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to authenticated;
-
--- ------------------------------------------------ vérification
--- Doit renvoyer 4 colonnes et 5 contraintes (les 3 existantes + 3 ajoutées,
--- moins celles déjà présentes) :
---
---   select column_name from information_schema.columns
---    where table_name = 'sites'
---      and column_name in ('subdomain','custom_domain','publication','vitrine_publiee_le');
---
---   select conname from pg_constraint
---    where conrelid = 'public.sites'::regclass and conname like 'sites_%';
 --
 -- Les 2 sites existants restent à publication = 'aucune' : aucune vitrine
 -- n'est ouverte par cette migration.
@@ -843,3 +488,502 @@ begin
   -- le personnel chiffre ensuite. Aucun prix n'est inventé ici.
   if p_decision = 'accepter' then
     v_statut := 'devis';
+  else
+    v_statut := 'annule';
+  end if;
+
+  update public.cakes k
+     set statut = v_statut,
+         statut_note = case
+           when p_decision = 'accepter' then 'Demande de vitrine acceptée — à chiffrer.'
+           else 'Demande de vitrine refusée.'
+         end
+   where k.id = p_id;
+
+  return jsonb_build_object('id', p_id, 'statut', v_statut);
+end;
+$$;
+
+revoke all on function public.patisgest_traiter_demande(uuid, text) from public, anon;
+grant execute on function public.patisgest_traiter_demande(uuid, text) to authenticated;
+
+-- ------------------------------------------------ vérification
+--   -- anon ne peut exécuter qu'une fonction
+--   select p.proname
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public'
+--      and has_function_privilege('anon', p.oid, 'execute');   -- 1 ligne
+
+-- ===== 28-fermeture-anon.sql =====
+-- =====================================================================
+-- Migration 28 — Fermeture des droits `anon` sur les tables internes
+--
+-- Constat mesuré sur la base pilote (2026-11-19) :
+--
+--   select grantee, privilege_type
+--     from information_schema.role_table_grants
+--    where table_schema = 'public' and table_name = 'cakes' and grantee = 'anon';
+--   → INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+--
+-- Autrement dit : `anon` (la clé publique, embarquée dans le navigateur)
+-- possédait les droits DML complets sur `cakes`, `articles`, `sites`,
+-- `recette_familles`, `recette_versions`… Aujourd'hui rien ne fuit, parce
+-- que la RLS est active partout et qu'aucune policy ne vise `anon` ou
+-- `public` : mesuré, `anon` lit 0 ligne. Mais c'est une protection par un
+-- seul verrou. Une policy ajoutée par distraction (`to public`, `to anon`,
+-- ou un oubli de `to authenticated`) ouvrirait immédiatement la table.
+--
+-- La vitrine est le premier écran qui rend la clé `anon` réellement utile
+-- et donc réellement attractive : on ajoute le second verrou AVANT.
+--
+-- Portée : `anon` perd tout droit sur les tables internes. Il conserve :
+--   * `select` sur `public.vitrine_catalogue` (la vue publique, 26) ;
+--   * `execute` sur `public.patisgest_demander_commande` (27).
+-- `authenticated` et `service_role` ne changent pas.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- On boucle sur les tables du schéma public pour ne pas dépendre d'une
+-- liste écrite à la main qui se périmerait à la prochaine table créée.
+-- Les vues sont incluses séparément : `anon` doit les perdre aussi, sauf
+-- `vitrine_catalogue` regrantée explicitement en fin de migration.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.relname, c.relkind
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public'
+       and c.relkind in ('r', 'p', 'v', 'm')
+       and c.relname <> 'vitrine_catalogue'
+  loop
+    execute format('revoke all on public.%I from anon', r.relname);
+  end loop;
+end $$;
+
+-- Les séquences aussi (reconstruites par défaut après un `pg_restore`).
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.relname
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relkind = 'S'
+  loop
+    execute format('revoke all on sequence public.%I from anon', r.relname);
+  end loop;
+end $$;
+
+-- Les fonctions : `anon` ne garde que la RPC de dépôt de commande et les
+-- fonctions d'aide non sensibles déjà accordées à `authenticated`.
+-- On révoque tout, puis on regrante le strict nécessaire pour que l'état
+-- soit identique après n'importe quel `pg_restore`.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig, p.proname
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.proname <> 'patisgest_demander_commande'
+  loop
+    execute format('revoke all on function %s from anon', r.sig);
+  end loop;
+end $$;
+
+-- La vue publique reste lisible par un visiteur non connecté.
+grant select on public.vitrine_catalogue to anon;
+
+-- ------------------------------------------------ vérification
+--   -- 0 table interne lisible par anon
+--   begin; set local role anon;
+--     select count(*) from public.clients;          -- 0
+--     select count(*) from public.cakes;            -- 0
+--     select count(*) from public.vitrine_catalogue;-- N (dès qu'une vitrine est publiée)
+--   rollback;
+--
+--   -- exactement une fonction exécutable par anon
+--   select p.proname
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute');
+
+-- ===== 29-fermeture-public-fonctions.sql =====
+-- =====================================================================
+-- Migration 29 — Fermeture des fonctions via PUBLIC
+--
+-- Constat mesuré APRÈS la migration 28 (2026-11-19) :
+--
+--   select p.proname from pg_proc p …
+--    where has_function_privilege('anon', p.oid, 'execute');
+--   → patisgest_cle_nom, patisgest_maj_cle_nom,
+--     patisgest_mon_client, patisgest_mon_role, patisgest_demander_commande
+--
+-- La migration 28 révoquait sur `anon`, mais PostgreSQL accorde EXECUTE à
+-- **PUBLIC** par défaut sur toute fonction créée, et `anon` hérite de
+-- PUBLIC. Révoquer sur `anon` seul ne retire donc rien : il faut révoquer
+-- sur PUBLIC. C'est le même piège que celui corrigé en migration 17 pour
+-- `rls_auto_enable()`.
+--
+-- Après cette migration, une seule fonction reste joignable par `anon` :
+-- `patisgest_demander_commande`, la RPC publique de la vitrine (migration
+-- 27), qui ne prend aucun `client_id` et ne fixe aucun prix.
+--
+-- Les trois fonctions d'aide doivent rester exécutables par
+-- `authenticated` : les policies RLS les appellent (`patisgest_mon_client`,
+-- `patisgest_mon_role`) et le trigger `cle_nom` appelle la troisième.
+-- Elles ne sont PAS SECURITY DEFINER : les exécuter ne donne aucun accès.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+do $$
+declare
+  r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.proname <> 'patisgest_demander_commande'
+  loop
+    execute format('revoke all on function %s from public', r.sig);
+  end loop;
+end $$;
+
+-- Redonner explicitement l'exécution au personnel connecté : les policies
+-- et le trigger en dépendent, un `revoke from public` les couperait aussi.
+revoke all on function public.patisgest_cle_nom(text) from public, anon;
+grant execute on function public.patisgest_cle_nom(text) to authenticated, service_role;
+
+revoke all on function public.patisgest_maj_cle_nom() from public, anon;
+grant execute on function public.patisgest_maj_cle_nom() to authenticated, service_role;
+
+revoke all on function public.patisgest_mon_client() from public, anon;
+grant execute on function public.patisgest_mon_client() to authenticated, service_role;
+
+revoke all on function public.patisgest_mon_role() from public, anon;
+grant execute on function public.patisgest_mon_role() to authenticated, service_role;
+
+-- ------------------------------------------------ vérification
+--   -- exactement 1 fonction exécutable par anon
+--   select count(*) as nb,
+--          coalesce(string_agg(p.proname, ', '), 'aucune') as liste
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public'
+--      and has_function_privilege('anon', p.oid, 'execute');   -- 1 / patisgest_demander_commande
+--
+--   -- le personnel connecté garde ses RPC
+--   select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public'
+--      and has_function_privilege('authenticated', p.oid, 'execute');  -- 41
+
+-- ===== 30-edition-vitrine-rpc.sql =====
+-- =====================================================================
+-- Migration 30 — Écriture de la vitrine par RPC (pas par `update` direct)
+--
+-- Constat mesuré sur la base pilote (2026-11-19) :
+--
+--   select relname, count(*) from pg_policy … where polcmd in ('w','a','d','*')
+--   → recette_familles : 0 policy d'écriture
+--   → cakes            : 0 policy d'écriture
+--
+-- C'est volontaire (tout passe par des RPC SECURITY DEFINER), mais cela a
+-- une conséquence : un `supabase.from('recette_familles').update(...)`
+-- renvoie **0 ligne sans erreur** — la RLS ne lève pas d'exception, elle
+-- filtre. Le code aurait affiché « enregistré » sans rien avoir écrit.
+-- Toute l'écriture de la vitrine passe donc par les RPC ci-dessous.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- `creer_famille` exige déjà l'unicité du code par établissement côté
+-- application ; on la garantit aussi par index. La table pilote n'a
+-- aucune contrainte d'unicité sur (client_id, code).
+create unique index if not exists recette_familles_client_code_unique
+  on public.recette_familles (client_id, code);
+
+-- ---------------------------------------- fiche vitrine (photo, nom, ordre)
+create or replace function public.patisgest_enregistrer_fiche_vitrine(
+  p_famille_id uuid,
+  p_visible boolean,
+  p_nom_vitrine text,
+  p_description text,
+  p_photo text,
+  p_ordre integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+
+  -- Fiche et photos : propriétaire et laboratoire. Le vendeur traite les
+  -- commandes, il n'écrit pas le catalogue.
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Rôle non autorisé : la vitrine se modifie au labo ou à la direction.';
+  end if;
+
+  if not exists (
+    select 1 from public.recette_familles f
+     where f.id = p_famille_id and f.client_id = v_client
+  ) then
+    raise exception 'Recette introuvable dans cet établissement.';
+  end if;
+
+  if p_nom_vitrine is not null and length(p_nom_vitrine) > 80 then
+    raise exception 'Nom de vitrine trop long (80 max).';
+  end if;
+  if p_description is not null and length(p_description) > 400 then
+    raise exception 'Description trop longue (400 max).';
+  end if;
+  if p_photo is not null and length(p_photo) > 500 then
+    raise exception 'Chemin de photo trop long (500 max).';
+  end if;
+  if p_ordre is null or p_ordre < 0 or p_ordre > 9999 then
+    raise exception 'Ordre d''affichage invalide (0 à 9999).';
+  end if;
+
+  update public.recette_familles f
+     set visible_vitrine = coalesce(p_visible, false),
+         nom_vitrine = nullif(trim(coalesce(p_nom_vitrine, '')), ''),
+         description_vitrine = nullif(trim(coalesce(p_description, '')), ''),
+         -- `p_photo` à null conserve la photo existante : une mise à jour
+         -- de l'ordre d'affichage n'efface pas la photo par accident.
+         photo_vitrine = coalesce(nullif(trim(p_photo), ''), f.photo_vitrine),
+         ordre_vitrine = p_ordre
+   where f.id = p_famille_id;
+
+  return jsonb_build_object('id', p_famille_id, 'visible', coalesce(p_visible, false));
+end;
+$$;
+
+revoke all on function public.patisgest_enregistrer_fiche_vitrine(uuid, boolean, text, text, text, integer)
+  from public, anon;
+grant execute on function public.patisgest_enregistrer_fiche_vitrine(uuid, boolean, text, text, text, integer)
+  to authenticated;
+
+-- ---------------------------------------------- retirer / supprimer
+-- « Seul le propriétaire peut ajouter ou supprimer des recettes. »
+-- Retirer de la vitrine = dépublier (réversible, labo autorisé).
+-- SUPPRIMER la recette = propriétaire seul.
+create or replace function public.patisgest_supprimer_recette(
+  p_famille_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_nom text;
+  v_versions int;
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then
+    raise exception 'Seul le propriétaire peut supprimer une recette.';
+  end if;
+
+  select f.nom into v_nom from public.recette_familles f
+   where f.id = p_famille_id and f.client_id = v_client;
+  if v_nom is null then
+    raise exception 'Recette introuvable dans cet établissement.';
+  end if;
+
+  -- Une recette qui porte des versions est le support de la traçabilité
+  -- des lots (RG-15, rappel). On la dépublie, on ne la supprime pas.
+  select count(*) into v_versions from public.recette_versions v
+   where v.famille_id = p_famille_id;
+  if v_versions > 0 then
+    raise exception 'Cette recette a des versions : dépubliez-la de la vitrine au lieu de la supprimer.';
+  end if;
+
+  delete from public.recette_familles f where f.id = p_famille_id;
+  return jsonb_build_object('id', p_famille_id, 'supprimee', true, 'nom', v_nom);
+end;
+$$;
+
+revoke all on function public.patisgest_supprimer_recette(uuid) from public, anon;
+grant execute on function public.patisgest_supprimer_recette(uuid) to authenticated;
+
+-- ------------------------------------------------ vérification
+--   -- aucune écriture directe possible : 0 policy d'écriture
+--   select c.relname,
+--          (select count(*) from pg_policy p
+--            where p.polrelid = c.oid and p.polcmd in ('w','a','d','*'))
+--     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+--    where n.nspname = 'public' and c.relname in ('recette_familles', 'cakes');
+
+-- ===== 31-publication-vitrine.sql =====
+-- =====================================================================
+-- Migration 31 — Publication d'une vitrine (propriétaire seul)
+--
+-- Pourquoi une RPC alors que `sites` a déjà des policies d'écriture :
+-- `sites_update_staff` autorise propriétaire **et labo**. Or publier une
+-- vitrine engage l'établissement (nom, prix, adresse publique) : la règle
+-- métier dit « propriétaire ». Un `update` direct depuis l'interface
+-- laisserait donc le laboratoire publier, ce qui n'est pas voulu.
+--
+-- Cette fonction fait aussi les contrôles que la RPC de réservation ne
+-- peut pas faire seule :
+--   • publier sans adresse est impossible (contrainte `sites_publiee_a_une_adresse`) ;
+--   • publier une vitrine sans AUCUNE recette visible donnerait une page
+--     vide au visiteur — on refuse avec un message actionnable.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+create or replace function public.patisgest_publier_vitrine(
+  p_site_id uuid,
+  p_publication text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site record;
+  v_visibles int;
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+
+  -- Publier engage l'établissement : propriétaire seul.
+  if v_role <> 'proprietaire' then
+    raise exception 'Seul le propriétaire peut publier ou dépublier une vitrine.';
+  end if;
+
+  if p_publication not in ('aucune', 'brouillon', 'publiee') then
+    raise exception 'État de publication invalide.';
+  end if;
+
+  select s.* into v_site from public.sites s
+   where s.id = p_site_id and s.client_id = v_client
+   for update;
+  if not found then
+    raise exception 'Site introuvable dans cet établissement.';
+  end if;
+
+  if p_publication = 'publiee' then
+    if coalesce(trim(v_site.subdomain), '') = '' and coalesce(trim(v_site.custom_domain), '') = '' then
+      raise exception 'Réservez d''abord une adresse (sous-domaine) pour cette boutique.';
+    end if;
+
+    select count(*) into v_visibles
+      from public.recette_familles f
+     where f.client_id = v_client and f.visible_vitrine;
+    if v_visibles = 0 then
+      raise exception 'Publiez au moins une recette sur la vitrine avant de la mettre en ligne.';
+    end if;
+  end if;
+
+  update public.sites s
+     set publication = p_publication,
+         vitrine_publiee_le = case
+           when p_publication = 'publiee' then coalesce(s.vitrine_publiee_le, now())
+           else s.vitrine_publiee_le
+         end
+   where s.id = p_site_id;
+
+  return jsonb_build_object(
+    'site_id', p_site_id,
+    'publication', p_publication,
+    'recettes_visibles', v_visibles);
+end;
+$$;
+
+revoke all on function public.patisgest_publier_vitrine(uuid, text) from public, anon;
+grant execute on function public.patisgest_publier_vitrine(uuid, text) to authenticated;
+
+-- ------------------------------------------------ vérification
+--   -- le laboratoire doit être refusé
+--   begin;
+--     set local request.jwt.claims = '{"sub":"…302","role":"authenticated"}';
+--     set local role authenticated;
+--     select public.patisgest_publier_vitrine('<site>', 'publiee');  -- erreur attendue
+--   rollback;
+
+-- ===== 32-garde-prix-vitrine-rattrapage.sql =====
+-- =====================================================================
+-- 32 — Rattrapage Phase 1 de la revue : F-01 et F-18.
+--
+-- Pourquoi une migration et pas une édition de 21 / 27 : ces fichiers sont
+-- déjà appliqués au pilote et leur empreinte est figée (repetition.json,
+-- fixtures pilote). On corrige donc le corps INSTALLÉ, avec des gardes
+-- strictes : si le corps n'est pas exactement celui attendu, la migration
+-- s'arrête au lieu de deviner.
+--
+-- F-01 : une vente ne peut pas décrémenter le stock à un prix nul. Le
+--        contrôle est dans vendre_panier (vendre_article en est un wrapper).
+-- F-18 : patisgest_demander_commande lit v_site.subdomain ; la sélection
+--        initiale ne charge que s.nom => « record "v_site" has no field
+--        "subdomain" » pour tout visiteur. On sélectionne subdomain.
+--
+-- Compatible avec le brouillon 127 : si subdomain est déjà sélectionné,
+-- 127 ne fait rien.
+-- =====================================================================
+
+do $migration$
+declare
+  definition text;
+  corrigee text;
+  n integer;
+begin
+  -- ---- F-01 : vendre_panier refuse un prix de vente nul ----------------
+  select pg_get_functiondef(p.oid) into definition
+    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public'
+     and p.oid = to_regprocedure('public.vendre_panier(uuid,jsonb,text,text)');
+  if definition is null then
+    raise exception 'RPC vendre_panier absente : appliquer 21 avant 32.';
+  end if;
+
+  n := (length(definition) - length(replace(definition,
+         'if v_art.pv_ht is null or v_art.pv_ht < 0 or',
+         ''))) / length('if v_art.pv_ht is null or v_art.pv_ht < 0 or');
+  if n = 0 then
+    if position('if v_art.pv_ht is null or v_art.pv_ht <= 0 or' in definition) > 0 then
+      null; -- déjà corrigée
+    else
+      raise exception 'Corps de vendre_panier inattendu : réconciliation manuelle requise.';
+    end if;
+  elsif n = 1 then
+    corrigee := replace(definition,
+      'if v_art.pv_ht is null or v_art.pv_ht < 0 or',
+      'if v_art.pv_ht is null or v_art.pv_ht <= 0 or');
+    execute corrigee;
+  else
+    raise exception 'Garde de prix ambiguë dans vendre_panier : audit manuel requis.';
+  end if;
+
+  -- ---- F-18 : patisgest_demander_commande lit subdomain -----------------
+  if to_regprocedure('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)') is not null then

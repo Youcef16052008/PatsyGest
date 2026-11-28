@@ -144,11 +144,22 @@ self.addEventListener("fetch", (event) => {
   // JSON, RSC, server actions ou réponses API.
   if (!url.pathname.startsWith("/_next/static/") && !url.pathname.startsWith("/appearance/") && !url.pathname.startsWith("/icons/")) return;
   event.respondWith((async () => {
-    const cache = await caches.open(CACHE_ASSETS);
-    const cached = await cache.match(request);
-    if (cached) return cached;
+    let cache;
+    try {
+      cache = await caches.open(CACHE_ASSETS);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+    } catch {
+      /* cache indisponible (quota plein, mode privé) : on sert depuis le réseau */
+    }
     const response = await fetch(request);
-    if (contenuAssetValide(url.pathname, response)) await cache.put(request, response.clone());
+    if (cache && contenuAssetValide(url.pathname, response)) {
+      try {
+        await cache.put(request, response.clone());
+      } catch {
+        /* quota plein : la réponse réseau reste servie intacte */
+      }
+    }
     return response;
   })());
 });

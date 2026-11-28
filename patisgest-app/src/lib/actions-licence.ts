@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getSessionContext } from "./auth";
@@ -12,6 +13,7 @@ import {
   isMasterConfigured,
   verifyMasterCredentials,
 } from "./master-auth";
+import { createRateLimiter, extractClientIpFromHeaders } from "./rate-limit";
 import { createAdminClient } from "./supabase/admin";
 import { createClient } from "./supabase/server";
 import { clampTrialDays, TRIAL_DURATION_DEFAULT_DAYS } from "./trial-crypto";
@@ -25,15 +27,160 @@ export type LicenceActionState = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Limiteurs mémoire bornés (première barrière anti-abus par instance).
+const signupLimiter = createRateLimiter({ maxAttempts: 3, windowMs: 60 * 60_000 });
+const masterLoginLimiter = createRateLimiter({ maxAttempts: 5, windowMs: 15 * 60_000 });
+
+async function getRequestIp(): Promise<string> {
+  try {
+    return extractClientIpFromHeaders(await headers());
+  } catch {
+    return "unknown";
+  }
+}
+
+type AdminSupabase = NonNullable<ReturnType<typeof createAdminClient>>;
+
+async function provisionTenantWithRollback(
+  admin: AdminSupabase,
+  params: {
+    userId: string;
+    nomEtab: string;
+    nomProp: string;
+    email: string;
+    telephone: string;
+    dureeEssai: number;
+    comptesGratuits: boolean;
+  },
+): Promise<{ ok: true; essaiFin: Date } | { ok: false; erreur: string }> {
+  const { userId, nomEtab, nomProp, email, telephone, dureeEssai, comptesGratuits } = params;
+  const now = new Date();
+  const essaiFin = new Date(now.getTime() + dureeEssai * 86_400_000);
+
+  const rollbackAuthAndClient = async (clientId?: string) => {
+    if (clientId) {
+      try {
+        await admin.from("clients").delete().eq("id", clientId);
+      } catch {
+        /* nettoyage best-effort */
+      }
+    }
+    try {
+      await admin.auth.admin.deleteUser(userId);
+    } catch {
+      /* nettoyage best-effort */
+    }
+  };
+
+  // Chemin atomique (migration 58) : une seule transaction SQL pour clients + sites + utilisateurs + equipe_sites.
+  const rpcRes = await admin.rpc("provisionner_espace_patisserie_admin", {
+    p_auth_user_id: userId,
+    p_nom_etab: nomEtab,
+    p_nom_prop: nomProp,
+    p_email: email,
+    p_telephone: telephone || null,
+    p_duree_essai: dureeEssai,
+    p_mode_gratuit: comptesGratuits,
+  });
+
+  if (!rpcRes.error) {
+    return { ok: true, essaiFin };
+  }
+
+  // Repli transitoire si la migration 58 n'est pas encore appliquée : écritures vérifiées + rollback complet.
+  if (rpcRes.error.code !== "PGRST202" && rpcRes.error.code !== "42883") {
+    await rollbackAuthAndClient();
+    return { ok: false, erreur: messageUtilisateur(rpcRes.error, "Création de l’établissement refusée") };
+  }
+
+  let createdClientId: string | undefined;
+  try {
+    const { data: clientRow, error: clientErr } = await admin
+      .from("clients")
+      .insert({
+        nom: nomEtab,
+        telephone: telephone || null,
+        offre: "solo",
+        statut_abonnement: comptesGratuits ? "paye" : "essai",
+        essai_duree_jours: dureeEssai,
+        essai_debut_at: now.toISOString(),
+        essai_fin_at: essaiFin.toISOString(),
+        ...(comptesGratuits ? { paye_at: now.toISOString(), paye_par_master: "mode-gratuit" } : {}),
+      })
+      .select("id")
+      .single();
+    if (clientErr || !clientRow) {
+      await rollbackAuthAndClient();
+      return { ok: false, erreur: messageUtilisateur(clientErr, "Création de l’établissement refusée") };
+    }
+    createdClientId = String((clientRow as { id: string }).id);
+
+    const { data: sites, error: sitesErr } = await admin
+      .from("sites")
+      .insert([
+        { client_id: createdClientId, nom: "Laboratoire", type: "laboratoire" },
+        { client_id: createdClientId, nom: "Boutique", type: "boutique" },
+      ])
+      .select("id");
+    if (sitesErr || !Array.isArray(sites) || sites.length === 0) {
+      await rollbackAuthAndClient(createdClientId);
+      return { ok: false, erreur: messageUtilisateur(sitesErr, "Création des sites refusée") };
+    }
+
+    const { data: utilRow, error: utilErr } = await admin
+      .from("utilisateurs")
+      .insert({
+        auth_user_id: userId,
+        client_id: createdClientId,
+        email,
+        nom: nomProp,
+        role: "proprietaire",
+        telephone: telephone || null,
+        last_seen_at: now.toISOString(),
+      })
+      .select("id")
+      .single();
+    if (utilErr || !utilRow) {
+      await rollbackAuthAndClient(createdClientId);
+      return { ok: false, erreur: messageUtilisateur(utilErr, "Association du propriétaire refusée") };
+    }
+    const utilId = String((utilRow as { id: string }).id);
+
+    const { error: equipeErr } = await admin
+      .from("equipe_sites")
+      .insert(sites.map((s) => ({ utilisateur_id: utilId, site_id: (s as { id: string }).id })));
+    if (equipeErr) {
+      await rollbackAuthAndClient(createdClientId);
+      return { ok: false, erreur: messageUtilisateur(equipeErr, "Affectation des sites refusée") };
+    }
+
+    return { ok: true, essaiFin };
+  } catch {
+    await rollbackAuthAndClient(createdClientId);
+    return { ok: false, erreur: "Erreur lors de la création du compte." };
+  }
+}
+
 export async function creerComptePatisserie(
   _prev: LicenceActionState,
   formData: FormData,
 ): Promise<LicenceActionState> {
+  if (process.env.PATISGEST_SIGNUP_DISABLED === "1") {
+    return {
+      erreur: "La création libre de compte est désactivée sur cette instance. Contactez l’administrateur.",
+    };
+  }
+
   const nomEtab = String(formData.get("nomEtablissement") ?? "").trim();
   const nomProp = String(formData.get("nomProprietaire") ?? "").trim();
   const telephone = String(formData.get("telephone") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("motdepasse") ?? "");
+  // Champ piège anti-bot facultatif (toujours vide pour un utilisateur humain).
+  const honeypot = String(formData.get("website") ?? "").trim();
+  if (honeypot) {
+    return { erreur: "Requête refusée." };
+  }
 
   if (nomEtab.length < 2 || nomEtab.length > 100) {
     return { erreur: "Nom de la pâtisserie requis (2 à 100 caractères)." };
@@ -48,9 +195,21 @@ export async function creerComptePatisserie(
     return { erreur: "Mot de passe de 8 caractères minimum requis." };
   }
 
-  // Si l'admin client est disponible, on provisionne directement avec essai 90 jours.
+  const ip = await getRequestIp();
+  const limitDecision = signupLimiter.consume(`signup:${ip}`);
+  if (!limitDecision.allowed) {
+    const minutes = Math.max(1, Math.ceil(limitDecision.retryAfterMs / 60_000));
+    return {
+      erreur: `Trop de créations de comptes depuis cette connexion. Réessayez dans ${minutes} min.`,
+    };
+  }
+
+  const requireEmailConfirm = process.env.PATISGEST_REQUIRE_EMAIL_CONFIRM === "1";
+
+  // Si l'admin client est disponible et que la confirmation e-mail n'est pas forcée,
+  // provisionnement atomique avec rollback compensatoire garanti.
   const admin = createAdminClient();
-  if (admin) {
+  if (admin && !requireEmailConfirm) {
     try {
       const createdAuth = await admin.auth.admin.createUser({
         email,
@@ -67,58 +226,19 @@ export async function creerComptePatisserie(
         };
       }
       const userId = createdAuth.data.user.id;
-      // Mode « tout gratuit » : le compte naît « payé » (aucune échéance, donc
-      // aucun verrouillage). Sinon, essai daté classique.
-      const comptesGratuits = modeGratuit();
-      const essaiDebut = new Date();
-      const essaiFin = new Date(essaiDebut.getTime() + TRIAL_DURATION_DEFAULT_DAYS * 86_400_000).toISOString();
-      const { data: clientRow, error: clientErr } = await admin
-        .from("clients")
-        .insert({
-          nom: nomEtab,
-          telephone: telephone || null,
-          offre: "solo",
-          statut_abonnement: comptesGratuits ? "paye" : "essai",
-          essai_duree_jours: TRIAL_DURATION_DEFAULT_DAYS,
-          essai_debut_at: essaiDebut.toISOString(),
-          essai_fin_at: essaiFin,
-          ...(comptesGratuits ? { paye_at: essaiDebut.toISOString(), paye_par_master: "mode-gratuit" } : {}),
-        })
-        .select("id")
-        .single();
-      if (clientErr || !clientRow) {
-        return { erreur: messageUtilisateur(clientErr, "Création de l’établissement refusée") };
+      const provisioned = await provisionTenantWithRollback(admin, {
+        userId,
+        nomEtab,
+        nomProp,
+        email,
+        telephone,
+        dureeEssai: TRIAL_DURATION_DEFAULT_DAYS,
+        comptesGratuits: modeGratuit(),
+      });
+      if (!provisioned.ok) {
+        return { erreur: provisioned.erreur };
       }
-      const clientId = String((clientRow as { id: string }).id);
-      const { data: sites } = await admin
-        .from("sites")
-        .insert([
-          { client_id: clientId, nom: "Laboratoire", type: "laboratoire" },
-          { client_id: clientId, nom: "Boutique", type: "boutique" },
-        ])
-        .select("id");
-      const { data: utilRow, error: utilErr } = await admin
-        .from("utilisateurs")
-        .insert({
-          auth_user_id: userId,
-          client_id: clientId,
-          email,
-          nom: nomProp,
-          role: "proprietaire",
-          telephone: telephone || null,
-          last_seen_at: new Date().toISOString(),
-        })
-        .select("id")
-        .single();
-      if (utilErr || !utilRow) {
-        return { erreur: messageUtilisateur(utilErr, "Association du propriétaire refusée") };
-      }
-      const utilId = String((utilRow as { id: string }).id);
-      if (Array.isArray(sites) && sites.length > 0) {
-        await admin
-          .from("equipe_sites")
-          .insert(sites.map((s) => ({ utilisateur_id: utilId, site_id: (s as { id: string }).id })));
-      }
+
       const supabase = await createClient();
       await supabase.auth.signInWithPassword({ email, password });
       redirect("/tableau-de-bord");
@@ -128,7 +248,7 @@ export async function creerComptePatisserie(
     }
   }
 
-  // Repli standard via signUp + RPC creer_espace_patisserie (si confirmation auto activée).
+  // Repli standard via signUp + confirmation e-mail + RPC creer_espace_patisserie.
   try {
     const supabase = await createClient();
     const { data, error } = await supabase.auth.signUp({
@@ -203,11 +323,23 @@ export async function masterLogin(
         "Espace Master non configuré (définissez PATISGEST_MASTER_EMAIL et PATISGEST_MASTER_KEY).",
     };
   }
+  const ip = await getRequestIp();
+  const limitKey = `master:${ip}`;
+  const check = masterLoginLimiter.check(limitKey);
+  if (!check.allowed) {
+    const minutes = Math.max(1, Math.ceil(check.retryAfterMs / 60_000));
+    return {
+      erreur: `Trop de tentatives Master échouées. Réessayez dans ${minutes} min.`,
+    };
+  }
+
   const email = String(formData.get("email") ?? "").trim();
   const key = String(formData.get("masterKey") ?? "");
   if (!verifyMasterCredentials(email, key)) {
+    masterLoginLimiter.consume(limitKey);
     return { erreur: "Identifiants Master invalides." };
   }
+  masterLoginLimiter.reset(limitKey);
   await createMasterSessionCookie(email);
   revalidatePath("/master");
   return { ok: true, succes: "Session Master ouverte." };
@@ -252,62 +384,26 @@ export async function masterCreerCompteClient(
     if (authRes.error || !authRes.data.user) {
       return { erreur: messageUtilisateur(authRes.error, "Création utilisateur Auth refusée") };
     }
-    const now = new Date();
-    const essaiFin = new Date(now.getTime() + duree * 86_400_000);
-    // Même règle que l'inscription libre : tant que l'abonnement n'est pas
-    // ouvert, le compte est actif sans échéance.
     const comptesGratuits = modeGratuit();
-    const { data: clientRow, error: clientErr } = await admin
-      .from("clients")
-      .insert({
-        nom: nomEtab,
-        telephone: telephone || null,
-        offre: "solo",
-        statut_abonnement: comptesGratuits ? "paye" : "essai",
-        essai_duree_jours: duree,
-        essai_debut_at: now.toISOString(),
-        essai_fin_at: essaiFin.toISOString(),
-        ...(comptesGratuits ? { paye_at: now.toISOString(), paye_par_master: "mode-gratuit" } : {}),
-      })
-      .select("id")
-      .single();
-    if (clientErr || !clientRow) {
-      return { erreur: messageUtilisateur(clientErr, "Création client refusée") };
+    const provisioned = await provisionTenantWithRollback(admin, {
+      userId: authRes.data.user.id,
+      nomEtab,
+      nomProp,
+      email,
+      telephone,
+      dureeEssai: duree,
+      comptesGratuits,
+    });
+    if (!provisioned.ok) {
+      return { erreur: provisioned.erreur };
     }
-    const clientId = String((clientRow as { id: string }).id);
-    const { data: sites } = await admin
-      .from("sites")
-      .insert([
-        { client_id: clientId, nom: "Laboratoire", type: "laboratoire" },
-        { client_id: clientId, nom: "Boutique", type: "boutique" },
-      ])
-      .select("id");
 
-    const { data: utilRow, error: utilErr } = await admin
-      .from("utilisateurs")
-      .insert({
-        auth_user_id: authRes.data.user.id,
-        client_id: clientId,
-        email,
-        nom: nomProp,
-        role: "proprietaire",
-        telephone: telephone || null,
-      })
-      .select("id")
-      .single();
-    if (utilErr || !utilRow) {
-      return { erreur: messageUtilisateur(utilErr, "Création utilisateur DB refusée") };
-    }
-    const utilId = String((utilRow as { id: string }).id);
-    if (Array.isArray(sites) && sites.length > 0) {
-      await admin
-        .from("equipe_sites")
-        .insert(sites.map((s) => ({ utilisateur_id: utilId, site_id: (s as { id: string }).id })));
-    }
     revalidatePath("/master");
     return {
       ok: true,
-      succes: `Compte « ${nomEtab} » créé avec ${duree} jours d’essai (jusqu’au ${essaiFin.toLocaleDateString("fr-FR")}).`,
+      succes: comptesGratuits
+        ? `Compte « ${nomEtab} » créé et activé en mode gratuit (sans échéance).`
+        : `Compte « ${nomEtab} » créé avec ${duree} jours d’essai (jusqu’au ${provisioned.essaiFin.toLocaleDateString("fr-FR")}).`,
     };
   } catch {
     return { erreur: "Erreur serveur lors de la création." };
@@ -328,26 +424,43 @@ export async function masterModifierDureeEssai(
   const admin = createAdminClient();
   if (!admin) return { erreur: "SUPABASE_SERVICE_ROLE_KEY manquant." };
 
-  const { data: current, error: readErr } = await admin
-    .from("clients")
-    .select("essai_debut_at, license_version")
-    .eq("id", clientId)
-    .single();
-  if (readErr || !current) return { erreur: "Client introuvable." };
+  const rpcRes = await admin.rpc("master_maj_licence_admin", {
+    p_client_id: clientId,
+    p_action: "duree_essai",
+    p_duree_essai: duree,
+  });
+  if (rpcRes.error) {
+    if (rpcRes.error.code !== "PGRST202" && rpcRes.error.code !== "42883") {
+      return { erreur: messageUtilisateur(rpcRes.error, "Mise à jour de la durée impossible") };
+    }
+    // Repli optimiste si migration 58 non encore appliquée.
+    const { data: current, error: readErr } = await admin
+      .from("clients")
+      .select("essai_debut_at, license_version")
+      .eq("id", clientId)
+      .single();
+    if (readErr || !current) return { erreur: "Client introuvable." };
 
-  const row = current as { essai_debut_at: string; license_version: number };
-  const debutMs = Date.parse(row.essai_debut_at) || Date.now();
-  const finIso = new Date(debutMs + duree * 86_400_000).toISOString();
+    const row = current as { essai_debut_at: string; license_version: number };
+    const currentVer = row.license_version ?? 1;
+    const debutMs = Date.parse(row.essai_debut_at) || Date.now();
+    const finIso = new Date(debutMs + duree * 86_400_000).toISOString();
 
-  const { error: updErr } = await admin
-    .from("clients")
-    .update({
-      essai_duree_jours: duree,
-      essai_fin_at: finIso,
-      license_version: (row.license_version ?? 1) + 1,
-    })
-    .eq("id", clientId);
-  if (updErr) return { erreur: messageUtilisateur(updErr, "Mise à jour de la durée impossible") };
+    const { data: updated, error: updErr } = await admin
+      .from("clients")
+      .update({
+        essai_duree_jours: duree,
+        essai_fin_at: finIso,
+        license_version: currentVer + 1,
+      })
+      .eq("id", clientId)
+      .eq("license_version", currentVer)
+      .select("id");
+    if (updErr) return { erreur: messageUtilisateur(updErr, "Mise à jour de la durée impossible") };
+    if (!updated || updated.length === 0) {
+      return { erreur: "Conflit de mise à jour concurrente de la licence. Réessayez." };
+    }
+  }
 
   revalidatePath("/master");
   return { ok: true, succes: `Durée d’essai mise à jour à ${duree} jours.` };
@@ -366,23 +479,38 @@ export async function masterMarquerPaye(
   const admin = createAdminClient();
   if (!admin) return { erreur: "SUPABASE_SERVICE_ROLE_KEY manquant." };
 
-  const { data: current } = await admin
-    .from("clients")
-    .select("license_version")
-    .eq("id", clientId)
-    .single();
-  const nextVer = ((current as { license_version?: number } | null)?.license_version ?? 1) + 1;
+  const rpcRes = await admin.rpc("master_maj_licence_admin", {
+    p_client_id: clientId,
+    p_action: "marquer_paye",
+    p_master_email: master.email,
+  });
+  if (rpcRes.error) {
+    if (rpcRes.error.code !== "PGRST202" && rpcRes.error.code !== "42883") {
+      return { erreur: messageUtilisateur(rpcRes.error, "Activation paiement impossible") };
+    }
+    const { data: current } = await admin
+      .from("clients")
+      .select("license_version")
+      .eq("id", clientId)
+      .single();
+    const currentVer = (current as { license_version?: number } | null)?.license_version ?? 1;
 
-  const { error } = await admin
-    .from("clients")
-    .update({
-      statut_abonnement: "paye",
-      paye_at: new Date().toISOString(),
-      paye_par_master: master.email,
-      license_version: nextVer,
-    })
-    .eq("id", clientId);
-  if (error) return { erreur: messageUtilisateur(error, "Activation paiement impossible") };
+    const { data: updated, error } = await admin
+      .from("clients")
+      .update({
+        statut_abonnement: "paye",
+        paye_at: new Date().toISOString(),
+        paye_par_master: master.email,
+        license_version: currentVer + 1,
+      })
+      .eq("id", clientId)
+      .eq("license_version", currentVer)
+      .select("id");
+    if (error) return { erreur: messageUtilisateur(error, "Activation paiement impossible") };
+    if (!updated || updated.length === 0) {
+      return { erreur: "Conflit de mise à jour concurrente de la licence. Réessayez." };
+    }
+  }
 
   revalidatePath("/master");
   return {
@@ -408,21 +536,36 @@ export async function masterChangerStatut(
   const admin = createAdminClient();
   if (!admin) return { erreur: "SUPABASE_SERVICE_ROLE_KEY manquant." };
 
-  const { data: current } = await admin
-    .from("clients")
-    .select("license_version")
-    .eq("id", clientId)
-    .single();
-  const nextVer = ((current as { license_version?: number } | null)?.license_version ?? 1) + 1;
+  const rpcRes = await admin.rpc("master_maj_licence_admin", {
+    p_client_id: clientId,
+    p_action: "changer_statut",
+    p_statut: statut,
+  });
+  if (rpcRes.error) {
+    if (rpcRes.error.code !== "PGRST202" && rpcRes.error.code !== "42883") {
+      return { erreur: messageUtilisateur(rpcRes.error, "Modification de statut impossible") };
+    }
+    const { data: current } = await admin
+      .from("clients")
+      .select("license_version")
+      .eq("id", clientId)
+      .single();
+    const currentVer = (current as { license_version?: number } | null)?.license_version ?? 1;
 
-  const { error } = await admin
-    .from("clients")
-    .update({
-      statut_abonnement: statut,
-      license_version: nextVer,
-    })
-    .eq("id", clientId);
-  if (error) return { erreur: messageUtilisateur(error, "Modification de statut impossible") };
+    const { data: updated, error } = await admin
+      .from("clients")
+      .update({
+        statut_abonnement: statut,
+        license_version: currentVer + 1,
+      })
+      .eq("id", clientId)
+      .eq("license_version", currentVer)
+      .select("id");
+    if (error) return { erreur: messageUtilisateur(error, "Modification de statut impossible") };
+    if (!updated || updated.length === 0) {
+      return { erreur: "Conflit de mise à jour concurrente de la licence. Réessayez." };
+    }
+  }
 
   revalidatePath("/master");
   return { ok: true, succes: `Statut mis à jour : ${statut}.` };

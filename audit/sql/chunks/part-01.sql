@@ -963,3 +963,90 @@ begin
 
     v_remaining := (b->>'qty')::numeric;
     if v_remaining is null or v_remaining <= 0 then
+      raise exception 'Besoin invalide.';
+    end if;
+
+    for v_lot in
+      select l.id, l.numero, l.qte_rest, l.pu
+        from public.lots l
+       where l.client_id = v_client
+         and l.article_id = v_article
+         and l.site_id = v_of.site_id
+         and not l.bloque
+         and l.qte_rest > 0
+       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
+         for update
+    loop
+      exit when v_remaining <= 0;
+      v_take := least(v_lot.qte_rest, v_remaining);
+      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = v_lot.id;
+      v_remaining := round(v_remaining - v_take, 4);
+      v_consommations := v_consommations || jsonb_build_object(
+        'articleId', v_article,
+        'code', v_code,
+        'lotId', v_lot.id,
+        'numero', v_lot.numero,
+        'qty', v_take,
+        'pu', coalesce(v_lot.pu, 0),
+        'puEstime', coalesce(v_lot.pu, 0) <= 0
+      );
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, v_article, v_lot.id, v_of.site_id, 'production', -v_take, coalesce(v_lot.pu, 0), v_of.numero, 'Production');
+    end loop;
+
+    if v_remaining > 0 then
+      v_manquants := v_manquants || jsonb_build_object(
+        'articleId', v_article,
+        'code', v_code,
+        'qty', v_remaining
+      );
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, v_article, null, v_of.site_id, 'production', -v_remaining, 0, v_of.numero, 'Production sans stock');
+    end if;
+  end loop;
+
+  update public.ordres_fabrication o
+     set statut = 'encours',
+         date_lancement = coalesce(o.date_lancement, current_date),
+         consommations = v_consommations,
+         manquants = v_manquants
+   where o.id = p_of_id;
+
+  return jsonb_build_object(
+    'of_id', p_of_id,
+    'numero', v_of.numero,
+    'consommations', jsonb_array_length(v_consommations),
+    'manquants', jsonb_array_length(v_manquants)
+  );
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Cloture partielle ou totale : recoit le lot produit au cout connu
+-- (matiere consommee + hors-œuvre par unite ; la main-d'oeuvre n'est pas
+-- calculable sans taux horaire -> cout des couts connus uniquement).
+-- ---------------------------------------------------------------------
+create or replace function public.terminer_of(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_of record;
+  v_produit uuid;
+  v_rendement numeric;
+  v_energie numeric;
+  v_emballage numeric;
+  v_frais numeric;
+  v_numero text;
+  v_rest numeric;
+  v_known numeric := 0;

@@ -1,203 +1,3 @@
-
-  if coalesce(p_bloque, false) and coalesce(p_descendants, false) then
-    -- BFS : miroirs de transfert (source qte<0) + lots produits par les OF
-    -- consommateurs, profondeur max3.
-    while coalesce(array_length(v_frontier, 1), 0) > 0 and v_depth < 3 loop
-      v_next := '{}';
-      for v_outer in select unnest(v_frontier) loop
-        if v_outer = any(v_visited) then continue; end if;
-        v_visited := array_append(v_visited, v_outer);
-        v_touches := array_append(v_touches, v_outer);
-        for v_m in
-          select m.type, m.qte, m.ref from public.mouvements m
-           where m.client_id = v_client and m.lot_id = v_outer
-        loop
-          if v_m.type = 'transfert' and v_m.qte < 0 then
-            for v_hit in
-              select distinct m2.lot_id from public.mouvements m2
-               where m2.client_id = v_client and m2.ref = v_m.ref
-                 and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
-            loop
-              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
-            end loop;
-          elsif v_m.type = 'production' and v_m.qte < 0 then
-            select o.id, o.lots_produits into v_of from public.ordres_fabrication o
-             where o.client_id = v_client and o.numero = v_m.ref;
-            if found and v_of.lots_produits is not null then
-              for v_p in select value from jsonb_array_elements(v_of.lots_produits) loop
-                begin
-                  v_hit := (v_p->>'lotId')::uuid;
-                exception when invalid_text_representation then continue;
-                end;
-                if v_hit is not null and not (v_hit = any(v_visited)) then
-                  v_next := array_append(v_next, v_hit);
-                end if;
-              end loop;
-            end if;
-          end if;
-        end loop;
-      end loop;
-      v_frontier := v_next;
-      v_depth := v_depth + 1;
-    end loop;
-  else
-    v_touches := array[p_lot_id];
-  end if;
-
-  if coalesce(p_bloque, false) then
-    update public.lots l set bloque = true, bloque_motif = v_motif
-     where l.id = any(v_touches) and l.client_id = v_client;
-  else
-    -- Déblocage : uniquement le lot choisi (jamais propagé).
-    update public.lots l set bloque = false, bloque_motif = null
-     where l.id = p_lot_id and l.client_id = v_client;
-    v_touches := array[p_lot_id];
-  end if;
-
-  return jsonb_build_object(
-    'lot_id', p_lot_id,
-    'bloque', coalesce(p_bloque, false),
-    'touches', coalesce(array_length(v_touches, 1), 0));
-end;
-$$;
-revoke execute on function public.bloquer_lot(uuid, boolean, text, boolean) from public, anon;
-grant execute on function public.bloquer_lot(uuid, boolean, text, boolean) to authenticated, service_role;
-
-create or replace function public.rappel_lot(p_lot_id uuid)
-returns jsonb
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_lot record;
-  v_frontier uuid[] := array[p_lot_id];
-  v_next uuid[];
-  v_visited uuid[] := '{}';
-  v_outer uuid;
-  v_hit uuid;
-  v_m record;
-  v_depth int := 0;
-  v_ventes jsonb := '[]'::jsonb;
-  v_of_cons jsonb := '[]'::jsonb;
-  v_transferts jsonb := '[]'::jsonb;
-  v_desc jsonb := '[]'::jsonb;
-  v_of_prod jsonb := null;
-  v_of record;
-  v_t record;
-  v_p jsonb;
-  v_dir text;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if p_lot_id is null then raise exception 'Lot obligatoire.'; end if;
-
-  select l.id, l.numero, l.article_id, l.site_id, l.dlc, l.bloque, l.bloque_motif,
-         a.code, a.nom
-    into v_lot
-    from public.lots l join public.articles a on a.id = l.article_id
-   where l.id = p_lot_id and l.client_id = v_client;
-  if not found then raise exception 'Lot introuvable.'; end if;
-
-  -- OF producteur du lot (contexte)
-  select jsonb_build_object('numero', o.numero, 'statut', o.statut) into v_of_prod
-    from public.ordres_fabrication o
-   where o.client_id = v_client
-     and o.lots_produits @> jsonb_build_array(jsonb_build_object('lotId', p_lot_id::text))
-   limit 1;
-
-  while coalesce(array_length(v_frontier, 1), 0) > 0 and v_depth < 3 loop
-    v_next := '{}';
-    for v_outer in select unnest(v_frontier) loop
-      if v_outer = any(v_visited) then continue; end if;
-      v_visited := array_append(v_visited, v_outer);
-      if v_outer <> p_lot_id then
-        v_desc := v_desc || (select coalesce(jsonb_agg(jsonb_build_object(
-            'id', l.id, 'numero', l.numero, 'code', a.code, 'nom', a.nom,
-            'dlc', l.dlc, 'site_id', l.site_id, 'bloque', l.bloque)), '[]'::jsonb)
-          from public.lots l join public.articles a on a.id = l.article_id
-         where l.id = v_outer and l.client_id = v_client);
-      end if;
-      for v_m in
-        select m.type, m.qte, m.ref from public.mouvements m
-         where m.client_id = v_client and m.lot_id = v_outer
-      loop
-        if v_m.type = 'vente' then
-          v_ventes := v_ventes || (select coalesce(jsonb_agg(jsonb_build_object(
-              'ticket', vt.ticket, 'date_vente', vt.date_vente, 'total_ht', vt.total_ht,
-              'site_id', vt.site_id)), '[]'::jsonb)
-            from public.ventes vt
-           where vt.client_id = v_client and vt.ticket = v_m.ref);
-        elsif v_m.type = 'production' and v_m.qte < 0 then
-          select jsonb_build_object('numero', o.numero, 'statut', o.statut) into v_t
-            from public.ordres_fabrication o
-           where o.client_id = v_client and o.numero = v_m.ref;
-          if found then v_of_cons := v_of_cons || to_jsonb(v_t); end if;
-          select o.id, o.lots_produits into v_of from public.ordres_fabrication o
-           where o.client_id = v_client and o.numero = v_m.ref;
-          if found and v_of.lots_produits is not null then
-            for v_p in select value from jsonb_array_elements(v_of.lots_produits) loop
-              begin
-                v_hit := (v_p->>'lotId')::uuid;
-              exception when invalid_text_representation then continue;
-              end;
-              if v_hit is not null and not (v_hit = any(v_visited)) then
-                v_next := array_append(v_next, v_hit);
-              end if;
-            end loop;
-          end if;
-        elsif v_m.type = 'transfert' then
-          v_dir := case when v_m.qte < 0 then 'depart' else 'arrivee' end;
-          if not exists (select 1 from jsonb_array_elements(v_transferts) e
-                          where e->>'ref' = v_m.ref and e->>'direction' = v_dir) then
-            v_transferts := v_transferts || jsonb_build_object('ref', v_m.ref, 'direction', v_dir);
-          end if;
-          if v_m.qte < 0 then
-            for v_hit in
-              select distinct m2.lot_id from public.mouvements m2
-               where m2.client_id = v_client and m2.ref = v_m.ref
-                 and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
-            loop
-              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
-            end loop;
-          end if;
-        end if;
-      end loop;
-    end loop;
-    v_frontier := v_next;
-    v_depth := v_depth + 1;
-  end loop;
-
-  -- Ventes des lots descendants (via leurs mouvements de vente)
-  declare
-    v_desc_ventes jsonb := '[]'::jsonb;
-    v_d uuid;
-  begin
-    for v_d in select unnest(v_visited) loop
-      if v_d = p_lot_id then continue; end if;
-      v_desc_ventes := v_desc_ventes || (select coalesce(jsonb_agg(jsonb_build_object(
-          'ticket', vt.ticket, 'date_vente', vt.date_vente, 'total_ht', vt.total_ht,
-          'code', a.code, 'nom', a.nom)), '[]'::jsonb)
-        from public.mouvements m
-        join public.ventes vt on vt.client_id = m.client_id and vt.ticket = m.ref
-        join public.articles a on a.id = m.article_id
-       where m.client_id = v_client and m.lot_id = v_d and m.type = 'vente');
-    end loop;
-    return jsonb_build_object(
-      'lot', jsonb_build_object(
-        'id', v_lot.id, 'numero', v_lot.numero, 'code', v_lot.code, 'nom', v_lot.nom,
-        'dlc', v_lot.dlc, 'site_id', v_lot.site_id,
-        'bloque', v_lot.bloque, 'bloque_motif', v_lot.bloque_motif),
-      'of_producteur', v_of_prod,
-      'ventes', coalesce(v_ventes, '[]'::jsonb),
-      'of_consigneurs', coalesce(v_of_cons, '[]'::jsonb),
-      'transferts', coalesce(v_transferts, '[]'::jsonb),
       'descendants', coalesce(v_desc, '[]'::jsonb),
       'ventes_descendants', coalesce(v_desc_ventes, '[]'::jsonb));
   end;
@@ -806,3 +606,270 @@ $fn$;
 -- Aucun droit hérité de PUBLIC, puis exécution limitée aux comptes connectés.
 revoke all on function public.restaurer_sauvegarde(jsonb) from public, anon, authenticated;
 grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated, service_role;
+
+-- ===== 19-confidentialite-familles-recettes.sql =====
+-- Les familles de recettes exposent la structure de gamme, même en l'absence
+-- de versions. Aligner leur lecture (y compris via PostgREST) sur la migration
+-- 17 : uniquement le propriétaire et le laboratoire du même établissement.
+
+drop policy if exists recette_familles_tenant_read on public.recette_familles;
+drop policy if exists recette_familles_cost_read on public.recette_familles;
+create policy recette_familles_cost_read on public.recette_familles
+  for select to authenticated using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- ===== 20-creation-fournisseur.sql =====
+-- US-15.3 — ajout d'une fiche fournisseur depuis Achats / le guide.
+-- Pas d'UPDATE ni de DELETE : accès en insertion au seul établissement du rôle autorisé.
+
+-- Remplacer les grants INSERT par défaut de Supabase par les deux colonnes utiles.
+revoke insert on public.fournisseurs from public, anon, authenticated;
+grant insert (client_id, nom) on public.fournisseurs to authenticated;
+
+drop policy if exists fournisseurs_tenant_insert on public.fournisseurs;
+create policy fournisseurs_tenant_insert on public.fournisseurs
+  for insert to authenticated with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+    and char_length(btrim(nom)) between 1 and 120
+  );
+
+-- ===== 21-prix-demain-panier.sql =====
+-- =====================================================================
+-- Migration 21 — Volets A & B :
+--   * Confidentialité RLS sur `historique_prix` et `bons_commande`
+--     (prix d'achat fournisseurs réservés à proprietaire et labo).
+--   * `receptionner_lot` alimente `historique_prix` dès que p_pu > 0
+--     (mercuriale vérifiée sans ressaisie, sans OCR).
+--   * Éligibilité FEFO explicite : exclusion des lots bloqués ET des lots
+--     périmés (`l.dlc is null or l.dlc >= current_date` / `p_date`) dans
+--     `vendre_panier`, `vendre_article`, `demarrer_of`, `transferer_article`
+--     et `importer_z` — traçabilité, blocage et rappel intégralement conservés.
+--   * Panier de caisse multiproduit atomique & idempotent (`vendre_panier`),
+--     verrouillage ordonné anti-interblocage, arrondi exact au centime par
+--     ligne, mode de règlement enregistré (`ventes.mode_paiement`, nullable
+--     pour compatibilité sauvegarde v1).
+--   * Table `demandes_reassort` + RPC `creer_demande_reassort` et
+--     `traiter_demandes_reassort` (« Demain au labo » : boutique → labo).
+--   * Transferts tracés avec `ref` et `responsable` (nullables).
+--   * `saisir_cloture` enrichi d'un `p_caisse_bilan` facultatif séparé des
+--     6 flux quantités produits (`clotures.caisse_bilan`, nullable).
+--   * `restaurer_sauvegarde` mis à jour avec `demandes_reassort` tout en
+--     acceptant les sauvegardes v1 antérieures (22 tables).
+--
+-- Migration 100 % idempotente et rejouable. Aucun reseed de données.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- 1. Confidentialité des prix d'achat fournisseurs (RLS)
+-- ---------------------------------------------------------------------
+drop policy if exists historique_prix_tenant_read on public.historique_prix;
+drop policy if exists historique_prix_cout_read on public.historique_prix;
+create policy historique_prix_cout_read on public.historique_prix
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+drop policy if exists bons_commande_tenant_read on public.bons_commande;
+drop policy if exists bons_commande_cout_read on public.bons_commande;
+create policy bons_commande_cout_read on public.bons_commande
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- ---------------------------------------------------------------------
+-- 2. Colonnes nullables (100 % compatibles jsonb_populate_recordset v1)
+-- ---------------------------------------------------------------------
+alter table public.ventes
+  add column if not exists mode_paiement text null;
+
+alter table public.ventes
+  drop constraint if exists ventes_mode_paiement_valid;
+alter table public.ventes
+  add constraint ventes_mode_paiement_valid
+  check (mode_paiement is null or mode_paiement in ('especes', 'carte', 'cheque_virement'));
+
+alter table public.transferts
+  add column if not exists ref text null;
+alter table public.transferts
+  add column if not exists responsable text null;
+
+alter table public.clotures
+  add column if not exists caisse_bilan jsonb null;
+
+-- ---------------------------------------------------------------------
+-- 3. Table `demandes_reassort` (« Demain au labo » : boutique -> labo)
+-- ---------------------------------------------------------------------
+create table if not exists public.demandes_reassort (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  site_id uuid not null references public.sites(id) on delete cascade,
+  article_id uuid not null references public.articles(id) on delete cascade,
+  date_cible date not null,
+  qte numeric(14,4) not null check (qte > 0 and qte <= 100000000),
+  motif text not null default '',
+  demandeur text not null default '',
+  statut text not null default 'ouverte'
+    check (statut in ('ouverte', 'planifiee', 'transferee', 'annulee')),
+  of_id uuid null references public.ordres_fabrication(id) on delete set null,
+  transfert_id uuid null references public.transferts(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists demandes_reassort_client_date_idx
+  on public.demandes_reassort (client_id, date_cible, statut);
+
+alter table public.demandes_reassort enable row level security;
+
+revoke all on table public.demandes_reassort from public, anon;
+grant select on table public.demandes_reassort to authenticated, service_role;
+
+drop policy if exists demandes_reassort_tenant_read on public.demandes_reassort;
+create policy demandes_reassort_tenant_read on public.demandes_reassort
+  for select to authenticated
+  using (client_id = public.patisgest_mon_client());
+
+create or replace function public.creer_demande_reassort(
+  p_site_id uuid,
+  p_article_id uuid,
+  p_date_cible date,
+  p_qte numeric,
+  p_motif text default '',
+  p_demandeur text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_art record;
+  v_motif text := trim(coalesce(p_motif, ''));
+  v_demandeur text := trim(coalesce(p_demandeur, ''));
+  v_id uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then
+    raise exception 'Role non autorise.';
+  end if;
+
+  if p_site_id is null or p_article_id is null or p_date_cible is null then
+    raise exception 'Boutique, produit et date cible sont obligatoires.';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantite demandee invalide.';
+  end if;
+  if length(v_motif) > 200 then
+    raise exception 'Motif trop long (200 caracteres maximum).';
+  end if;
+  if length(v_demandeur) > 80 then
+    raise exception 'Demandeur trop long (80 caracteres maximum).';
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then
+    raise exception 'Boutique introuvable ou hors perimetre.';
+  end if;
+
+  select a.id, a.client_id, a.niveau, a.nom into v_art
+    from public.articles a where a.id = p_article_id;
+  if v_art.client_id is distinct from v_client or v_art.niveau <> 'produit' then
+    raise exception 'Produit fini introuvable ou hors perimetre.';
+  end if;
+
+  insert into public.demandes_reassort
+    (client_id, site_id, article_id, date_cible, qte, motif, demandeur, statut)
+  values
+    (v_client, p_site_id, p_article_id, p_date_cible, round(p_qte, 4), v_motif, v_demandeur, 'ouverte')
+  returning id into v_id;
+
+  return jsonb_build_object('id', v_id, 'produit', v_art.nom, 'qte', round(p_qte, 4), 'date_cible', p_date_cible);
+end;
+$$;
+
+revoke all on function public.creer_demande_reassort(uuid, uuid, date, numeric, text, text) from public, anon, authenticated;
+grant execute on function public.creer_demande_reassort(uuid, uuid, date, numeric, text, text) to authenticated, service_role;
+
+create or replace function public.traiter_demandes_reassort(
+  p_ids uuid[],
+  p_statut text,
+  p_of_id uuid default null,
+  p_transfert_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_count int := 0;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise : validation reservee au laboratoire ou au proprietaire.';
+  end if;
+  if p_statut not in ('ouverte', 'planifiee', 'transferee', 'annulee') then
+    raise exception 'Statut de demande invalide.';
+  end if;
+  if p_ids is null or coalesce(array_length(p_ids, 1), 0) = 0 then
+    return jsonb_build_object('updated', 0);
+  end if;
+  if p_of_id is not null and not exists (
+    select 1 from public.ordres_fabrication o where o.id = p_of_id and o.client_id = v_client
+  ) then
+    raise exception 'OF hors perimetre.';
+  end if;
+  if p_transfert_id is not null and not exists (
+    select 1 from public.transferts t where t.id = p_transfert_id and t.client_id = v_client
+  ) then
+    raise exception 'Transfert hors perimetre.';
+  end if;
+
+  update public.demandes_reassort d
+     set statut = p_statut,
+         of_id = coalesce(p_of_id, d.of_id),
+         transfert_id = coalesce(p_transfert_id, d.transfert_id)
+   where d.client_id = v_client
+     and d.id = any(p_ids);
+  get diagnostics v_count = row_count;
+
+  return jsonb_build_object('updated', v_count, 'statut', p_statut);
+end;
+$$;
+
+revoke all on function public.traiter_demandes_reassort(uuid[], text, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.traiter_demandes_reassort(uuid[], text, uuid, uuid) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------
+-- 4. Réception de lot : alimente aussi `historique_prix` quand p_pu > 0
+-- ---------------------------------------------------------------------
+create or replace function public.receptionner_lot(
+  p_article_id uuid,
+  p_site_id uuid,
+  p_numero text,
+  p_qte numeric,
+  p_pu numeric,
+  p_dlc date default null,
+  p_fournisseur_id uuid default null,
+  p_ref text default null
+)
+returns uuid

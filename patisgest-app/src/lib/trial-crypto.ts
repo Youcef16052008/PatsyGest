@@ -85,20 +85,34 @@ function deriveDeterministicP256Jwk(seed: string): { privateJwk: EcJwk; publicJw
 }
 
 export function getLicenseKeyPair(): { privateJwk: EcJwk; publicJwk: EcJwk } {
-  const jwkEnv = process.env.PATISGEST_LICENSE_PRIVATE_JWK;
-  const keyTag = jwkEnv || serverSeed();
+  const jwkEnv = process.env.PATISGEST_LICENSE_PRIVATE_JWK?.trim();
+  const keyTag = jwkEnv ? `jwk:${jwkEnv}` : `seed:${serverSeed()}`;
   if (cachedKeys && cachedKeys.seedKey === keyTag) {
     return { privateJwk: cachedKeys.privateJwk, publicJwk: cachedKeys.publicJwk };
   }
   if (jwkEnv) {
-    const parsed = JSON.parse(jwkEnv) as EcJwk;
-    if (parsed.kty === "EC" && parsed.crv === "P-256" && parsed.x && parsed.y && parsed.d) {
-      const publicJwk: EcJwk = { kty: "EC", crv: "P-256", x: parsed.x, y: parsed.y };
-      cachedKeys = { seedKey: keyTag, privateJwk: parsed, publicJwk };
-      return { privateJwk: parsed, publicJwk };
+    let parsed: Partial<EcJwk>;
+    try {
+      parsed = JSON.parse(jwkEnv) as Partial<EcJwk>;
+    } catch {
+      throw new Error("PATISGEST_LICENSE_PRIVATE_JWK invalide (JSON mal formé).");
     }
+    if (
+      parsed &&
+      parsed.kty === "EC" &&
+      parsed.crv === "P-256" &&
+      typeof parsed.x === "string" && parsed.x.length > 0 &&
+      typeof parsed.y === "string" && parsed.y.length > 0 &&
+      typeof parsed.d === "string" && parsed.d.length > 0
+    ) {
+      const privateJwk: EcJwk = { kty: "EC", crv: "P-256", x: parsed.x, y: parsed.y, d: parsed.d };
+      const publicJwk: EcJwk = { kty: "EC", crv: "P-256", x: parsed.x, y: parsed.y };
+      cachedKeys = { seedKey: keyTag, privateJwk, publicJwk };
+      return { privateJwk, publicJwk };
+    }
+    throw new Error("PATISGEST_LICENSE_PRIVATE_JWK incomplet (champs EC P-256 x, y, d requis).");
   }
-  const derived = deriveDeterministicP256Jwk(keyTag);
+  const derived = deriveDeterministicP256Jwk(serverSeed());
   cachedKeys = { seedKey: keyTag, ...derived };
   return derived;
 }

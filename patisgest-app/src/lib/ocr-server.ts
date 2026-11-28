@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { createWorker, OEM } from "tesseract.js";
 
@@ -15,6 +16,7 @@ export type CodeErreurOcr =
   | "missing"
   | "bad-format"
   | "too-large"
+  | "too-many-requests"
   | "unauthorized"
   | "no-text"
   | "ocr-error";
@@ -49,6 +51,40 @@ export function validerImageOcr(
   return { ok: true };
 }
 
+/** Vérifie la signature binaire réelle (octets magiques) contre le MIME déclaré. */
+export function validerOctetsImageOcr(
+  octets: Uint8Array,
+  mime: string,
+): ValidationImageOcr {
+  if (!octets || octets.length === 0) {
+    return { ok: false, code: "bad-format", status: 415, erreur: "Photo illisible." };
+  }
+  if (octets.length > TAILLE_IMAGE_OCR_MAX) {
+    return { ok: false, code: "too-large", status: 413, erreur: "Photo trop volumineuse." };
+  }
+  const png =
+    octets.length >= 8 &&
+    octets[0] === 0x89 && octets[1] === 0x50 && octets[2] === 0x4e && octets[3] === 0x47 &&
+    octets[4] === 0x0d && octets[5] === 0x0a && octets[6] === 0x1a && octets[7] === 0x0a;
+  const jpeg =
+    octets.length >= 3 &&
+    octets[0] === 0xff && octets[1] === 0xd8 && octets[2] === 0xff;
+  const webp =
+    octets.length >= 12 &&
+    octets[0] === 0x52 && octets[1] === 0x49 && octets[2] === 0x46 && octets[3] === 0x46 &&
+    octets[8] === 0x57 && octets[9] === 0x45 && octets[10] === 0x42 && octets[11] === 0x50;
+
+  const valide =
+    (mime === "image/png" && png) ||
+    (mime === "image/jpeg" && jpeg) ||
+    (mime === "image/webp" && webp);
+
+  if (!valide) {
+    return { ok: false, code: "bad-format", status: 415, erreur: "Signature binaire d’image invalide." };
+  }
+  return { ok: true };
+}
+
 /** Trouve la racine applicative même si le process démarre depuis le dépôt. */
 function racineAppli(): string {
   const candidats = [
@@ -62,19 +98,40 @@ function racineAppli(): string {
   return process.cwd();
 }
 
+function trouverModule(racine: string, ...segments: string[]): string {
+  const local = path.join(racine, "node_modules", ...segments);
+  if (existsSync(local)) return local;
+  const hoisted = path.resolve(racine, "..", "node_modules", ...segments);
+  if (existsSync(hoisted)) return hoisted;
+  return local;
+}
+
+function trouverCoreTesseract(racine: string, workerPath: string): string {
+  const direct = trouverModule(racine, "tesseract.js-core");
+  if (existsSync(direct)) return direct;
+  if (existsSync(workerPath)) {
+    try {
+      const req = createRequire(realpathSync(workerPath));
+      return path.dirname(req.resolve("tesseract.js-core/package.json"));
+    } catch {
+      // Fallback below
+    }
+  }
+  return direct;
+}
+
 export async function recognizeInvoiceImage(image: Buffer): Promise<ResultatOcr> {
   const racine = racineAppli();
   const langPath = path.join(racine, "public", "tessdata");
-  const corePath = path.join(racine, "node_modules", "tesseract.js-core");
-  const workerPath = path.join(
+  const workerPath = trouverModule(
     racine,
-    "node_modules",
     "tesseract.js",
     "src",
     "worker-script",
     "node",
     "index.js",
   );
+  const corePath = trouverCoreTesseract(racine, workerPath);
 
   if (
     !existsSync(path.join(langPath, "fra.traineddata")) ||

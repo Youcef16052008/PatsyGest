@@ -449,6 +449,12 @@
       "sha256": "885745d7e2d10c6636882dbf577700663e05270645ca729af40a0df4f05bb38d",
       "hors_fixture_pilote": true,
       "note": "VAGUE 4 D : RPC idempotente importer_pack_patisserie_dz, pack DZ isolé par client_id et version 57."
+    },
+    {
+      "file": "58-durcissement-forensique-prod.sql",
+      "sha256": "47583d1e7001065240ecaf888e93a014ac9a266c9b67bd7ecaa914933308461b",
+      "hors_fixture_pilote": true,
+      "note": "Durcissement forensique prod : verrou FOR UPDATE sur avoirs + multi-articles + TTC aligné, verrou advisory + avoirs espèces sur valider_tiroir_jour, gardes modules caisse/cloture, intégrité/audit/Loi 18-07 credits_clients & transferts, RPCs atomiques provisionnement/master et version 58."
     }
   ],
   "exclus": [

@@ -234,7 +234,7 @@ export type ZImportResult = {
  * Import de Z sécurisé : format strict revérifié côté serveur, codes articles
  * résolus et validés par la RPC `importer_z` (aucune ligne ignorée), FEFO éligible,
  * idempotence par (date, caisse, n° Z), confirmation exigée si un autre Z du
- * jour a le même total HT. Rôles propriétaire + labo.
+ * jour a le même total HT. Rôle propriétaire uniquement.
  */
 export async function importZReal(_prev: SaleState, formData: FormData): Promise<SaleState> {
   const ctx = await getSessionContext();
@@ -324,11 +324,15 @@ export async function createAvoir(_prev: AvoirState, formData: FormData): Promis
   if (!estProprietaireSeul(ctx.role)) return { erreur: "Seul le propriétaire peut enregistrer un avoir ou retour." };
 
   const venteId = String(formData.get("venteId") ?? "").trim();
+  const articleId = String(formData.get("articleId") ?? "").trim();
   const mode = String(formData.get("mode") ?? "").trim();
   const motif = String(formData.get("motif") ?? "").trim();
   const qte = Number(String(formData.get("qte") ?? "").replace(",", "."));
 
   if (!venteId) return { erreur: "Choisissez la vente concernée." };
+  if (articleId && !/^[0-9a-f-]{36}$/i.test(articleId)) {
+    return { erreur: "Article de retour invalide." };
+  }
   if (!Number.isFinite(qte) || qte <= 0) return { erreur: "Quantité rendue invalide." };
   if (motif.length < 3) return { erreur: "Indiquez le motif du retour (au moins 3 caractères)." };
   if (mode !== "remise_en_stock" && mode !== "destruction") {
@@ -337,12 +341,29 @@ export async function createAvoir(_prev: AvoirState, formData: FormData): Promis
 
   try {
     const supabase = await createClient();
-    const { data, error } = await supabase.rpc("enregistrer_avoir", {
-      p_vente_id: venteId,
-      p_mode: mode,
-      p_motif: motif,
-      p_qte: qte,
-    });
+    let rpcRes = articleId
+      ? await supabase.rpc("enregistrer_avoir_article", {
+          p_vente_id: venteId,
+          p_mode: mode,
+          p_motif: motif,
+          p_qte: qte,
+          p_article_id: articleId,
+        })
+      : await supabase.rpc("enregistrer_avoir", {
+          p_vente_id: venteId,
+          p_mode: mode,
+          p_motif: motif,
+          p_qte: qte,
+        });
+    if (articleId && rpcRes.error && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
+      rpcRes = await supabase.rpc("enregistrer_avoir", {
+        p_vente_id: venteId,
+        p_mode: mode,
+        p_motif: motif,
+        p_qte: qte,
+      });
+    }
+    const { data, error } = rpcRes;
     if (error) {
       if (error.code === "P0001") return { erreur: error.message };
       if (error.code === "42501") return { erreur: "Votre rôle n'autorise pas cette opération." };

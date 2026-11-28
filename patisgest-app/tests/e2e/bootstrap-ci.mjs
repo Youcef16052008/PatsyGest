@@ -164,11 +164,11 @@ try {
   assert.ifError(me.error && new Error(`Lecture utilisateurs : ${me.error.message}`));
   const schemaVer = await anon.from('app_schema_version').select('version').maybeSingle();
   assert.ifError(schemaVer.error && new Error(`Lecture app_schema_version : ${schemaVer.error.message}`));
-  assert.equal(schemaVer.data?.version, 57);
+  assert.equal(schemaVer.data?.version, 58);
   const arts = await anon.from('articles').select('id').limit(1);
   assert.ifError(arts.error && new Error(`Lecture articles : ${arts.error.message}`));
 
-  console.log('Bootstrap E2E prêt (chaîne 01..57, comptes Auth réels, seed et PostgREST vérifiés).');
+  console.log('Bootstrap E2E prêt (chaîne 01..58, comptes Auth réels, seed et PostgREST vérifiés).');
 } finally {
   await sql.end();
 }

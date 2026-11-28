@@ -64,11 +64,11 @@ after(async () => {
   if (etat?.db) await etat.db.close();
 });
 
-test('profil langue 56 : version 57, défaut FR et contrainte stricte', async () => {
+test('profil langue 56 : version 58, défaut FR et contrainte stricte', async () => {
   const { db, version, fichiers } = etat;
-  assert.equal(version, 57);
-  assert.equal(fichiers.length, 56);
-  assert.equal(fichiers.at(-1), '57-onboarding-pack-dz-rpc.sql');
+  assert.equal(version, 58);
+  assert.equal(fichiers.length, 57);
+  assert.equal(fichiers.at(-1), '58-durcissement-forensique-prod.sql');
 
   await superutilisateur(db);
   const colonne = await db.query(`select data_type, column_default, is_nullable

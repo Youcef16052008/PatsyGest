@@ -1,90 +1,3 @@
-      raise exception 'Besoin invalide.';
-    end if;
-
-    for v_lot in
-      select l.id, l.numero, l.qte_rest, l.pu
-        from public.lots l
-       where l.client_id = v_client
-         and l.article_id = v_article
-         and l.site_id = v_of.site_id
-         and not l.bloque
-         and l.qte_rest > 0
-       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
-         for update
-    loop
-      exit when v_remaining <= 0;
-      v_take := least(v_lot.qte_rest, v_remaining);
-      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = v_lot.id;
-      v_remaining := round(v_remaining - v_take, 4);
-      v_consommations := v_consommations || jsonb_build_object(
-        'articleId', v_article,
-        'code', v_code,
-        'lotId', v_lot.id,
-        'numero', v_lot.numero,
-        'qty', v_take,
-        'pu', coalesce(v_lot.pu, 0),
-        'puEstime', coalesce(v_lot.pu, 0) <= 0
-      );
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_article, v_lot.id, v_of.site_id, 'production', -v_take, coalesce(v_lot.pu, 0), v_of.numero, 'Production');
-    end loop;
-
-    if v_remaining > 0 then
-      v_manquants := v_manquants || jsonb_build_object(
-        'articleId', v_article,
-        'code', v_code,
-        'qty', v_remaining
-      );
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_article, null, v_of.site_id, 'production', -v_remaining, 0, v_of.numero, 'Production sans stock');
-    end if;
-  end loop;
-
-  update public.ordres_fabrication o
-     set statut = 'encours',
-         date_lancement = coalesce(o.date_lancement, current_date),
-         consommations = v_consommations,
-         manquants = v_manquants
-   where o.id = p_of_id;
-
-  return jsonb_build_object(
-    'of_id', p_of_id,
-    'numero', v_of.numero,
-    'consommations', jsonb_array_length(v_consommations),
-    'manquants', jsonb_array_length(v_manquants)
-  );
-end;
-$$;
-
--- ---------------------------------------------------------------------
--- Cloture partielle ou totale : recoit le lot produit au cout connu
--- (matiere consommee + hors-œuvre par unite ; la main-d'oeuvre n'est pas
--- calculable sans taux horaire -> cout des couts connus uniquement).
--- ---------------------------------------------------------------------
-create or replace function public.terminer_of(
-  p_of_id uuid,
-  p_qte numeric,
-  p_numero_lot text,
-  p_dlc date
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_of record;
-  v_produit uuid;
-  v_rendement numeric;
-  v_energie numeric;
-  v_emballage numeric;
-  v_frais numeric;
-  v_numero text;
-  v_rest numeric;
-  v_known numeric := 0;
   v_pu_estime boolean := false;
   v_overhead_unit numeric := 0;
   v_per_unit numeric;
@@ -923,3 +836,129 @@ declare
 begin
   if v_auth is null then raise exception 'Non authentifie.'; end if;
   if p_commande_id is null or p_site_id is null then raise exception 'Commande et site obligatoires.'; end if;
+  if p_receptions is null or jsonb_typeof(p_receptions) <> 'array' or jsonb_array_length(p_receptions) < 1
+     or jsonb_array_length(p_receptions) > 100 then
+    raise exception 'Reception invalide (1 a 100 lignes).';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+
+  select b.* into v_bc from public.bons_commande b where b.id = p_commande_id for update;
+  if not found then raise exception 'Commande introuvable.'; end if;
+  if v_bc.client_id <> v_client then raise exception 'Commande hors perimetre.'; end if;
+  if v_bc.statut = 'recu' then raise exception 'Commande deja entierement recue.'; end if;
+
+  v_lignes := coalesce(v_bc.lignes, '[]'::jsonb);
+  if jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
+    raise exception 'Commande sans lignes.';
+  end if;
+
+  for r in select value from jsonb_array_elements(p_receptions) loop
+    v_idx := (r->>'index')::integer;
+    v_qte := (r->>'qte')::numeric;
+    v_numero := trim(coalesce(r->>'numero',''));
+    begin
+      v_dlc := (r->>'dlc')::date;
+    exception when invalid_text_representation or datetime_field_overflow then
+      raise exception 'DLC invalide.';
+    end;
+    if v_idx is null or v_idx < 0 or v_idx >= jsonb_array_length(v_lignes) then
+      raise exception 'Ligne de commande inexistante.';
+    end if;
+    if v_qte is null or v_qte <= 0 or v_qte > 100000000 then
+      raise exception 'Quantite recue invalide.';
+    end if;
+    if length(v_numero) < 1 or length(v_numero) > 80 then
+      raise exception 'Numero de lot invalide.';
+    end if;
+    if v_dlc is null or v_dlc < current_date then
+      raise exception 'DLC invalide (doit etre au moins au jour).';
+    end if;
+
+    v_line := v_lignes->v_idx;
+    v_rest := (v_line->>'qte')::numeric - coalesce((v_line->>'recu')::numeric, 0);
+    if v_qte > v_rest then
+      raise exception '%', 'Quantite superieure au reste a recevoir (reste : ' || v_rest || ').';
+    end if;
+
+    insert into public.lots
+      (client_id, article_id, site_id, fournisseur_id, numero, qte_init, qte_rest, pu, dlc, date_reception, ref)
+    values
+      (v_client, (v_line->>'articleId')::uuid, p_site_id, v_bc.fournisseur_id, v_numero, v_qte, v_qte,
+       (v_line->>'pu')::numeric, v_dlc, current_date, v_bc.numero)
+    returning id into v_lot_id;
+
+    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+    values (v_client, (v_line->>'articleId')::uuid, v_lot_id, p_site_id, 'reception', v_qte,
+            (v_line->>'pu')::numeric, v_bc.numero, 'Reception');
+
+    insert into public.historique_prix (client_id, article_id, fournisseur_id, date_prix, pu)
+    values (v_client, (v_line->>'articleId')::uuid, v_bc.fournisseur_id, current_date, (v_line->>'pu')::numeric);
+
+    v_lignes := jsonb_set(v_lignes, array[v_idx::text, 'recu'],
+      to_jsonb(coalesce((v_lignes->v_idx->>'recu')::numeric, 0) + v_qte));
+    v_n_lots := v_n_lots + 1;
+  end loop;
+
+  for v_idx in 0 .. jsonb_array_length(v_lignes) - 1 loop
+    if coalesce((v_lignes->v_idx->>'recu')::numeric, 0) < (v_lignes->v_idx->>'qte')::numeric then
+      v_all_done := false;
+      exit;
+    end if;
+  end loop;
+
+  update public.bons_commande b
+     set lignes = v_lignes,
+         statut = case when v_all_done then 'recu' else 'partiel' end
+   where b.id = p_commande_id;
+
+  return jsonb_build_object(
+    'commande_id', p_commande_id,
+    'numero', v_bc.numero,
+    'statut', case when v_all_done then 'recu' else 'partiel' end,
+    'lots', v_n_lots
+  );
+end;
+$$;
+
+revoke execute on function public.recevoir_commande(uuid, uuid, jsonb) from public, anon;
+grant execute on function public.recevoir_commande(uuid, uuid, jsonb) to authenticated, service_role;
+
+-- ===== 11-import-z.sql =====
+-- =====================================================================
+-- Migration 11 — Import Z sécurisé : journal des imports + RPC
+-- (format strict, codes résolus côté serveur, FEFO, idempotence,
+--  confirmation si même total HT le même jour).
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+-- =====================================================================
+
+create table if not exists public.z_imports (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  site_id uuid not null references public.sites(id) on delete cascade,
+  date_z date not null,
+  caisse text not null,
+  numero_z text not null,
+  lignes jsonb not null default '[]'::jsonb,
+  total_ht numeric not null default 0,
+  total_ttc numeric not null default 0,
+  vente_id uuid references public.ventes(id) on delete set null,
+  imported_by uuid,
+  imported_at timestamptz not null default now()
+);
+alter table public.z_imports enable row level security;
+create unique index if not exists z_imports_unique
+  on public.z_imports (client_id, date_z, site_id, caisse, numero_z);
+-- Lecture tenant uniquement : aucune policy d'écriture → tout passe par la RPC.
+create policy select_z_imports on public.z_imports
+  for select using (client_id = public.patisgest_mon_client());
+
+-- =====================================================================
+-- RPC : importer_z — aperçu revérifié, résolution des codes, FEFO,
