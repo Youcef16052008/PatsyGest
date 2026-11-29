@@ -3,6 +3,8 @@ import { getRealSessionContext, PILOT_ACCOUNTS, requireSession, ROLE_LABELS } fr
 import { createClient } from "@/lib/supabase/server";
 import OwnerAccountSwitcher, { type ShopAccountItem } from "@/components/owner-account-switcher";
 import BoutiqueStaffManager from "@/components/boutique-staff-manager";
+import StorageModeSettings from "@/components/storage-mode-settings";
+import { jourLocal } from "@/lib/workspace-data";
 import ModulesSettings, { type ModulesCompte } from "@/components/modules-settings";
 import SitesSettings, { type SiteCompte } from "@/components/sites-settings";
 import EquipeSettings, { type EquipeDonnees } from "@/components/equipe-settings";
@@ -382,6 +384,11 @@ export default async function Parametres() {
                 />
               </div>
             </Disclosure>
+            <StorageModeSettings
+              scopeKey={ctx.mode === "supabase" ? ctx.clientId : "demo"}
+              shopName={etablissement.nom}
+              today={jourLocal()}
+            />
           </>
         ) : (
           <section className="pg-card pg-card-pad text-sm">
