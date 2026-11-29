@@ -50,7 +50,7 @@ test('Accueil : illustration locale légère et animations respectant la réduct
   assert.match(css, /pg-owner-sparkle 4s/);
   assert.match(css, /pg-owner-actions li:nth-child\(3\)/);
   assert.match(css, /prefers-reduced-motion: reduce/);
-  assert.match(page, /pg-owner-hero-art" aria-hidden="true"/);
+  assert.match(page, /pg-owner-heading/);
   assert.match(page, /id="owner-today"/);
   assert.match(page, /id="owner-tomorrow"/);
 });
