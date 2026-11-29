@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { receive, recordDailyProduction, updateArticleAlert, type State, type Article } from '@/lib/patisgest-store';
+import { discardBoutiqueStock, receive, recordDailyProduction, updateArticleAlert, type State, type Article } from '@/lib/patisgest-store';
 import { canAccessModule, type Role } from '@/lib/permissions';
 import { PurchaseOperations, ProductionOperations, TransferOperations } from './sprint2-operations';
 import { RecipeOperations } from './recipe-operations';
@@ -323,16 +323,23 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
           today={today}
           canViewMoney={isOwner}
           authorName={isOwner ? "Propriétaire" : "Laboratoire"}
-          products={db.articles
-            .filter((a) => a.niveau === "produit")
-            .map((a) => ({
-              id: a.id,
-              nom: a.nom,
-              code: a.code,
-              unite: a.unite,
-              seuil: a.seuil,
-              prixTTC: isOwner ? Math.round(a.prix * (1 + a.tva / 100) * 100) / 100 : 0,
-            }))}
+          products={(() => {
+            const recipeProductIds = new Set(db.recipes.map((r) => r.productId));
+            return db.articles
+              .filter(
+                (a) =>
+                  a.niveau === "produit" &&
+                  (recipeProductIds.size === 0 || recipeProductIds.has(a.id)),
+              )
+              .map((a) => ({
+                id: a.id,
+                nom: a.nom,
+                code: a.code,
+                unite: a.unite,
+                seuil: a.seuil,
+                prixTTC: isOwner ? Math.round(a.prix * (1 + a.tva / 100) * 100) / 100 : 0,
+              }));
+          })()}
           lots={lots}
           boutiqueSites={DEMO_SITES.filter((s) => s.type === "boutique").map((s) => ({ id: s.id, label: s.label }))}
           sales={db.sales.map((s) => ({
@@ -347,6 +354,9 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
           }))}
           entries={db.dailyProductions ?? []}
           onDemoRecord={handleDailyProduction}
+          onDemoDiscard={(articleId) => {
+            save(discardBoutiqueStock(db, articleId));
+          }}
           onDemoCreateProduct={handleCreateProductFromProduction}
         />
         <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">

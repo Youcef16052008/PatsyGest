@@ -15,7 +15,7 @@ import { Icon } from "./workspace-icons";
 
 const allFilters = [
   { id: "tous", label: "Tout" }, { id: "alerte", label: "À racheter" },
-  { id: "produit", label: "Gâteaux" }, { id: "matiere", label: "Ingrédients" },
+  { id: "matiere", label: "Ingrédients" },
 ] as const;
 const sellerFilters = [
   { id: "tous", label: "Tous les produits" }, { id: "alerte", label: "Stock bas / rupture" },
@@ -98,7 +98,11 @@ export default function StockList({
   );
   const effectiveArticles = useMemo(() => {
     if (!articles) return null;
-    const base = sellerMode ? articles.filter((a) => a.niveau === "produit") : articles;
+    // Les gâteaux finis ne sont pas stockés dans l'inventaire des matières premières :
+    // ils sont gérés dans Production du jour et Caisse rapide.
+    const base = sellerMode
+      ? articles.filter((a) => a.niveau === "produit")
+      : articles.filter((a) => a.niveau !== "produit");
     return base.map((a) => ({
       ...a,
       alerteJours: a.alerteJours ?? storedAlertDays[a.id] ?? 7,

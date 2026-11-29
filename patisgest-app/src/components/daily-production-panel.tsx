@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
 import Link from "next/link";
-import { recordDailyProductionAction } from "@/lib/actions-stock";
+import { discardBoutiqueStockAction, recordDailyProductionAction } from "@/lib/actions-stock";
 import {
   computeDailyProductionAnalytics,
   DAILY_PROD_STORAGE_KEY_PREFIX,
@@ -64,6 +64,7 @@ export default function DailyProductionPanel({
   sales,
   entries = [],
   onDemoRecord,
+  onDemoDiscard,
   onDemoCreateProduct,
 }: {
   mode: "demo" | "supabase";
@@ -82,6 +83,7 @@ export default function DailyProductionPanel({
     date: string;
     dlcDays?: number;
   }) => void;
+  onDemoDiscard?: (articleId: string) => void;
   onDemoCreateProduct?: (input: { nom: string; prixTtc: number; seuil: number }) => void;
 }) {
   const [selectedDate, setSelectedDate] = useState(today);
@@ -214,6 +216,39 @@ export default function DailyProductionPanel({
     setNewSeuil("6");
     setShowNewForm(false);
     setFeedback({ kind: "success", text: `Produit « ${nom} » ajouté à la liste de production du jour.` });
+  }
+
+  function discardStock(articleId: string, nom: string) {
+    setFeedback(null);
+    if (mode === "demo") {
+      onDemoDiscard?.(articleId);
+      setFeedback({
+        kind: "success",
+        text: `${nom} retiré du comptoir et de la caisse.`,
+      });
+      return;
+    }
+    setBusyArticleId(articleId);
+    startTransition(async () => {
+      try {
+        const fd = new FormData();
+        fd.set("articleId", articleId);
+        fd.set("siteId", siteId);
+        const res = await discardBoutiqueStockAction({}, fd);
+        if (res.erreur) {
+          setFeedback({ kind: "error", text: res.erreur });
+        } else {
+          setFeedback({
+            kind: "success",
+            text: res.succes ?? `${nom} retiré du comptoir et de la caisse.`,
+          });
+        }
+      } catch {
+        setFeedback({ kind: "error", text: "Impossible de retirer ces gâteaux du comptoir." });
+      } finally {
+        setBusyArticleId(null);
+      }
+    });
   }
 
   return (
@@ -520,6 +555,17 @@ export default function DailyProductionPanel({
                         {isBusy ? "…" : "En boutique"}
                       </button>
                     </form>
+                    {row.currentBoutiqueStock > 0 && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => discardStock(row.articleId, row.nom)}
+                        className="pg-button pg-button-secondary pg-danger whitespace-nowrap px-3 py-1.5 text-xs"
+                        title="Retirer les gâteaux restants du comptoir et de la caisse (invendus d’hier ou abîmés)"
+                      >
+                        Retirer du comptoir
+                      </button>
+                    )}
                   </div>
                 </li>
               );

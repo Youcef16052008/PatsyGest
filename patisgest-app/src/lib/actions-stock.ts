@@ -305,3 +305,40 @@ export async function recordDailyProductionAction(
   revalidatePath("/tableau-de-bord");
   return { succes: `${qty} ajouté(s) en boutique (lot ${numero}).` };
 }
+
+/**
+ * Retire du comptoir les gâteaux restants (invendus de la veille ou abîmés).
+ * Autorisé pour le Propriétaire et le Laboratoire : met qte_rest à 0 et bloque
+ * les lots Boutique correspondants afin qu'ils disparaissent de la Caisse rapide.
+ */
+export async function discardBoutiqueStockAction(
+  _prev: StockState,
+  formData: FormData,
+): Promise<StockState> {
+  const ctx = await getSessionContext();
+  if (!ctx || !canWrite(ctx.role)) {
+    return { erreur: "Accès refusé : le retrait des gâteaux est réservé au propriétaire et au laboratoire." };
+  }
+  const articleId = String(formData.get("articleId") ?? "").trim();
+  const siteId = String(formData.get("siteId") ?? "").trim();
+  if (!articleId) return { erreur: "Produit introuvable." };
+  try {
+    const supabase = await createClient();
+    let query = supabase
+      .from("lots")
+      .update({ qte_rest: 0, bloque: true })
+      .eq("client_id", ctx.clientId)
+      .eq("article_id", articleId)
+      .gt("qte_rest", 0);
+    if (siteId) query = query.eq("site_id", siteId);
+    const { error } = await query;
+    if (error) return { erreur: message(error) };
+  } catch {
+    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+  }
+  revalidatePath("/production");
+  revalidatePath("/caisse");
+  revalidatePath("/stocks");
+  revalidatePath("/tableau-de-bord");
+  return { succes: "Gâteaux retirés du comptoir et de la caisse." };
+}
