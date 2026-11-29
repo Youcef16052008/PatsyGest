@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { canWrite, getSessionContext } from "./auth";
 import { echecHttpReessayable, messageUtilisateur } from "./erreurs-db";
 import { createClient } from "./supabase/server";
+import { resolveDefaultSiteId } from "./workspace-read";
 import { parseOfCreateInput, parseOfFinishInput } from "./stock-input";
 
 export type OfState = {
@@ -30,6 +31,16 @@ export async function createOf(_prev: OfState, formData: FormData): Promise<OfSt
   const denied = await requireWriter();
   if (denied) return denied;
 
+  const ctx = await getSessionContext();
+  const supabase = await createClient();
+  if (ctx) {
+    const rawSiteId = String(formData.get("siteId") ?? "").trim();
+    const resolvedSiteId = await resolveDefaultSiteId(supabase, ctx.clientId, rawSiteId);
+    if (resolvedSiteId && resolvedSiteId !== rawSiteId) {
+      formData.set("siteId", resolvedSiteId);
+    }
+  }
+
   let input;
   try {
     input = parseOfCreateInput(formData);
@@ -42,7 +53,6 @@ export async function createOf(_prev: OfState, formData: FormData): Promise<OfSt
   const clientRef = /^[\w-]{1,64}$/.test(clientRefRaw) ? clientRefRaw : null;
 
   try {
-    const supabase = await createClient();
     const { data, error, status } = await supabase.rpc("creer_of", {
       p_version_id: input.versionId,
       p_site_id: input.siteId,
@@ -55,6 +65,8 @@ export async function createOf(_prev: OfState, formData: FormData): Promise<OfSt
     const numero = r?.numero ?? "";
     revalidatePath("/production");
     revalidatePath("/tableau-de-bord");
+    revalidatePath("/caisse");
+    revalidatePath("/stocks");
     if (r?.duplicate) {
       return { succes: `OF ${numero} déjà enregistré (idempotence hors-ligne).`, numero, duplicate: true };
     }
