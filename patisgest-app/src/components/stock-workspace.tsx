@@ -67,14 +67,13 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
           </Disclosure>
         )}
         {produits.length > 0 && ctx.role !== "labo" && <Disclosure title="Étiquettes des produits" description="Ingrédients, allergènes, numéro de lot et date." icon="print">
-          {recettes?.error || !lots ? <Notice kind="warning">Les recettes ou les lots n’ont pas pu être chargés. Vérifiez la connexion avant de préparer des étiquettes.</Notice> :
+          {recettes?.error || !lots ? <Notice kind="warning">Recettes ou lots indisponibles.</Notice> :
             <LabelMaker produits={produits} recipes={ingredients} lots={lotsParProduit} allergenes={allergenes}/>}
         </Disclosure>}
-        {ctx.role === "labo" && <Notice kind="warning">Les étiquettes avec ingrédients ne sont pas encore disponibles en vue laboratoire.</Notice>}
       </div>}
       {ctx.role === "labo" && !articles
         ? <Notice kind="error">Le stock n&apos;est pas disponible sur cette installation : le module de confidentialité par rôle n&apos;a pas été appliqué en base. Le propriétaire peut lire les articles et les lots normalement.</Notice>
-        : <StockList key={filtre ?? "tous"} articles={mappedArticles} lots={lots} sites={sites} today={today} filtre={filtre}/>}
+        : <StockList key={filtre ?? "tous"} articles={mappedArticles} lots={lots} sites={sites} today={today} filtre={filtre} canEditAlerts={peutEcrire} sellerMode={ctx.role === "vendeur"} mode="supabase" scopeKey={clientId}/>}
       {ctx.role === "vendeur" && (
         <RestockRequestQuickForm
           mode="supabase"

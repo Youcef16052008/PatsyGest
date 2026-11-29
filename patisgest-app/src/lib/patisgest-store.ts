@@ -1,15 +1,16 @@
 /** Moteur de démonstration local. Aucune donnée n'est synchronisée avec Supabase. */
 import type { PaymentMode } from './pos-cart.ts';
 import type { CashDrawerDeclaration } from './reconciliation.ts';
+import { normalizeAlertSettings, type DailyProductionEntry } from './daily-production.ts';
 
-export type Article = { id: string; code: string; nom: string; niveau: 'matiere' | 'sous_recette' | 'produit'; unite: string; seuil: number; prix: number; tva: number };
+export type Article = { id: string; code: string; nom: string; niveau: 'matiere' | 'sous_recette' | 'produit'; unite: string; seuil: number; alerteJours?: number; prix: number; tva: number };
 export type Lot = { id: string; articleId: string; site: string; numero: string; qte: number; pu: number; dlc: string; date: string; bloque: boolean; congele: boolean; costEstimated?: boolean; origin?: LotOrigin };
 export type LotOrigin = {type:'purchase'; purchaseId:string; supplier:string} | {type:'production'; productionId:string} | {type:'transfer'; fromLotId:string; transferId:string};
 export type Movement = { id: string; lotId: string; articleId: string; qte: number; reference: string; date: string };
 export type SaleCartLine = { articleId: string; qty: number; unitPriceHT: number; vatPercent: number; totalHT: number; totalTTC: number; missing: number; lots: string[]; lotDetails: {lotId:string; qty:number}[] };
 export type Sale = { id: string; numero?: string; articleId: string; qty: number; totalHT: number; totalTTC: number; missing: number; lots: string[]; lotDetails?: {lotId:string; qty:number}[]; lines?: SaleCartLine[]; modePaiement?: PaymentMode; date: string; source?: 'caisse'|'z-import'; unitPriceHT?:number; vatPercent?:number };
 export type RestockRequest = { id: string; targetDate: string; site: string; articleId: string; qty: number; motif: string; demandeur: string; status: 'ouverte'|'planifiee'|'transferee'|'annulee'; ofId?: string; transferId?: string; createdAt: string };
-export type State = { articles: Article[]; lots: Lot[]; movements: Movement[]; sales: Sale[]; suppliers: string[]; purchases: PurchaseOrder[]; productions: ProductionOrder[]; transfers: Transfer[]; recipes: Recipe[]; closings: DailyClosing[]; temperatures: TemperatureReading[]; cleanings: CleaningRecord[]; incidents: QualityIncident[]; cakes: CakeOrder[]; lotEvents: LotEvent[]; planningTasks: PlanningTask[]; dailyCapacity:number; zImports: ZImport[]; restockRequests?: RestockRequest[] };
+export type State = { articles: Article[]; lots: Lot[]; movements: Movement[]; sales: Sale[]; suppliers: string[]; purchases: PurchaseOrder[]; productions: ProductionOrder[]; transfers: Transfer[]; recipes: Recipe[]; closings: DailyClosing[]; temperatures: TemperatureReading[]; cleanings: CleaningRecord[]; incidents: QualityIncident[]; cakes: CakeOrder[]; lotEvents: LotEvent[]; planningTasks: PlanningTask[]; dailyCapacity:number; zImports: ZImport[]; restockRequests?: RestockRequest[]; dailyProductions?: DailyProductionEntry[] };
 const today = () =>
   new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Algiers',
@@ -34,7 +35,7 @@ export const seed: State = {
     { id:'l3',articleId:'beurre',site:'Labo',numero:'BEU-01',qte:8,pu:700,dlc:'2027-01-01',date:'2026-11-01',bloque:false,congele:false },
     { id:'l4',articleId:'sucre',site:'Labo',numero:'SUC-01',qte:30,pu:120,dlc:'2027-06-01',date:'2026-11-01',bloque:false,congele:false },
     { id:'l5',articleId:'eclair',site:'Boutique',numero:'ECL-01',qte:20,pu:100,dlc:'2027-01-02',date:'2026-11-01',bloque:false,congele:false },
-  ], movements: [], sales: [], suppliers: ['Moulins d’Oran', 'Laiterie El Bahdja', 'Épicerie Pro'], purchases:[], productions:[], transfers:[], recipes:[defaultRecipe()], closings:[], temperatures:[], cleanings:[], incidents:[], cakes:[], lotEvents:[], planningTasks:[], dailyCapacity:480, zImports:[], restockRequests:[]
+  ], movements: [], sales: [], suppliers: ['Moulins d’Oran', 'Laiterie El Bahdja', 'Épicerie Pro'], purchases:[], productions:[], transfers:[], recipes:[defaultRecipe()], closings:[], temperatures:[], cleanings:[], incidents:[], cakes:[], lotEvents:[], planningTasks:[], dailyCapacity:480, zImports:[], restockRequests:[], dailyProductions:[]
 };
 /** Lots éligibles FEFO : exclut toujours les bloqués, et exclut les lots périmés (dlc < asOf) dès qu'une date de référence est fournie. */
 export function fefo(lots: Lot[], articleId: string, site?: string, asOf?: string): Lot[] {
@@ -231,7 +232,7 @@ export type Transfer = { id:string; ref?:string; date:string; articleId:string; 
 
 // Existing browser data from the first iteration can be opened without losing edits.
 export function upgradeState(raw: State): State {
-  return {...raw, purchases:raw.purchases ?? [], productions:raw.productions ?? [], transfers:raw.transfers ?? [], recipes:raw.recipes ?? [defaultRecipe()], closings:raw.closings ?? [], temperatures:raw.temperatures ?? [], cleanings:raw.cleanings ?? [], incidents:raw.incidents ?? [], cakes:raw.cakes ?? [], lotEvents:raw.lotEvents ?? [], planningTasks:raw.planningTasks ?? [], dailyCapacity:raw.dailyCapacity ?? 480, zImports:raw.zImports ?? [], restockRequests:raw.restockRequests ?? []};
+  return {...raw, purchases:raw.purchases ?? [], productions:raw.productions ?? [], transfers:raw.transfers ?? [], recipes:raw.recipes ?? [defaultRecipe()], closings:raw.closings ?? [], temperatures:raw.temperatures ?? [], cleanings:raw.cleanings ?? [], incidents:raw.incidents ?? [], cakes:raw.cakes ?? [], lotEvents:raw.lotEvents ?? [], planningTasks:raw.planningTasks ?? [], dailyCapacity:raw.dailyCapacity ?? 480, zImports:raw.zImports ?? [], restockRequests:raw.restockRequests ?? [], dailyProductions:raw.dailyProductions ?? []};
 }
 const round4 = (n:number) => Math.round(n*10000)/10000;
 const positive = (n:number) => Number.isFinite(n) && n >= 0.0001 && Math.abs(round4(n)-n)<1e-9;
@@ -646,4 +647,99 @@ export function importZ(state:State,date:string,register:string,zNumber:string,c
   }
   const z:ZImport={id:zId,date,site:'Boutique',register:register.trim(),zNumber:zNumber.trim(),lines:preview.lines,totalHT:preview.totalHT,totalTTC:preview.totalTTC,saleIds,importedAt:new Date().toISOString()};
   return {...next,zImports:[...next.zImports,z]};
+}
+
+/** Met à jour le seuil minimum et le délai d'alerte DLC d'un article (propriétaire & labo). */
+export function updateArticleAlert(
+  state: State,
+  articleId: string,
+  seuil: number,
+  alerteJours = 7,
+): State {
+  if (!state.articles.some((a) => a.id === articleId)) {
+    throw new Error("Article introuvable.");
+  }
+  const clean = normalizeAlertSettings(seuil, alerteJours);
+  return {
+    ...state,
+    articles: state.articles.map((a) =>
+      a.id === articleId ? { ...a, seuil: clean.seuil, alerteJours: clean.alerteJours } : a,
+    ),
+  };
+}
+
+/**
+ * Mise en production du jour (gâteaux, tartes, viennoiseries) :
+ * enregistre la quantité produite pour `date` et alimente immédiatement le stock
+ * de la Boutique (caisse) pour éviter les produits à 0.
+ */
+export function recordDailyProduction(
+  state: State,
+  input: {
+    articleId: string;
+    qty: number;
+    date?: string;
+    recordedBy?: string;
+    dlcDays?: number;
+    note?: string;
+  },
+): State {
+  const article = state.articles.find(
+    (a) => a.id === input.articleId && a.niveau === "produit",
+  );
+  if (!article) throw new Error("Choisissez un gâteau, une tarte ou un produit fini.");
+  if (!positive(input.qty) || input.qty > 1e6) {
+    throw new Error("La quantité produite doit être strictement positive.");
+  }
+  const prodDate = input.date && isValidDate(input.date) ? input.date : today();
+  const dlcDays =
+    input.dlcDays != null && Number.isFinite(input.dlcDays) && input.dlcDays >= 1 && input.dlcDays <= 90
+      ? Math.round(input.dlcDays)
+      : 3;
+  const dlcObj = new Date(`${prodDate}T00:00:00Z`);
+  dlcObj.setUTCDate(dlcObj.getUTCDate() + dlcDays);
+  const dlc = dlcObj.toISOString().slice(0, 10);
+
+  const entryId = id();
+  const numero = `PROD-${prodDate.replace(/-/g, "")}-${entryId.slice(0, 4).toUpperCase()}`;
+  const existingLot = state.lots.find((l) => l.articleId === article.id && l.pu > 0);
+  const unitCost = existingLot ? existingLot.pu : Math.round(article.prix * 0.4 * 100) / 100;
+
+  const lot: Lot = {
+    id: id(),
+    articleId: article.id,
+    site: "Boutique",
+    numero,
+    qte: input.qty,
+    pu: unitCost,
+    dlc,
+    date: prodDate,
+    bloque: false,
+    congele: false,
+    origin: { type: "production", productionId: entryId },
+  };
+  const movement: Movement = {
+    id: id(),
+    lotId: lot.id,
+    articleId: article.id,
+    qte: input.qty,
+    reference: `Production du jour ${prodDate} · ${numero}`,
+    date: prodDate,
+  };
+  const entry: DailyProductionEntry = {
+    id: entryId,
+    date: prodDate,
+    articleId: article.id,
+    qtyProduced: input.qty,
+    note: (input.note ?? "").trim().slice(0, 160) || undefined,
+    recordedAt: new Date().toISOString(),
+    recordedBy: (input.recordedBy ?? "").trim().slice(0, 80) || undefined,
+  };
+
+  return {
+    ...state,
+    lots: [...state.lots, lot],
+    movements: [...state.movements, movement],
+    dailyProductions: [entry, ...(state.dailyProductions ?? [])],
+  };
 }

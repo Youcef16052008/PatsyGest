@@ -20,9 +20,8 @@ function SiteForm({ site }: { site?: SiteCompte }) {
 }
 export default function SitesSettings({ sites, error }: { sites: SiteCompte[]; error: boolean }) {
   return <section className="pg-card pg-card-pad mt-6"><h2>Boutiques et laboratoires</h2>
-    <p>Ajoutez et modifiez les sites de votre établissement. Les sites existants ne sont pas supprimés pour préserver leur historique.</p>
-    <p className="pg-help">L’attribution sécurisée des sites aux employés est en cours de développement ; cette liste ne limite pas encore leurs accès.</p>
-    {error ? <p role="alert">Liste indisponible : réessayez avant de gérer les sites.</p> : <>
+    <p>Ajoutez et gérez vos boutiques et laboratoires.</p>
+    {error ? <p role="alert">Liste indisponible : réessayez.</p> : <>
       {sites.length === 0 && <p>Aucun site configuré.</p>}
       {sites.map(site => <details key={site.id} className="mt-3"><summary>{site.nom} · {site.type}</summary><SiteForm site={site}/></details>)}
       <details className="mt-4"><summary>Ajouter une boutique ou un laboratoire</summary><SiteForm/></details>

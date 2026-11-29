@@ -38,6 +38,7 @@ type VenteAffichee = Omit<SaleState, "modePaiement"> & {
   modePaiement: PaymentMode | string;
   at: string;
   etablissement: Etablissement | null;
+  creditNom?: string;
 };
 
 /**
@@ -55,6 +56,7 @@ export default function SaleForm({
   etablissement,
   guide = false,
   guideTermine = false,
+  canProduce = false,
   catalogueHorsLigne,
 }: {
   articles: CatalogProduct[];
@@ -65,6 +67,7 @@ export default function SaleForm({
   etablissement?: Etablissement | null;
   guide?: boolean;
   guideTermine?: boolean;
+  canProduce?: boolean;
   /** NF-02/D5 : de quoi alimenter l'ouverture hors-ligne, étiqueté par compte. */
   catalogueHorsLigne?: {
     clientId: string;
@@ -162,6 +165,11 @@ export default function SaleForm({
               l.nom,
             qty: l.qty,
             unit: articles.find((a) => a.id === l.articleId)?.unit,
+            // Prix de l'unité, tel qu'il doit apparaître sur le ticket.
+            unitTTC:
+              l.puHT != null && Number.isFinite(Number(l.puHT))
+                ? Math.round(Number(l.puHT) * (1 + Number(l.tva ?? 0) / 100) * 100) / 100
+                : undefined,
             totalTTC: l.totalTTC,
           }))
         : qLines.map((q) => ({ label: q.articleLabel, qty: q.qte, unit: q.unit }));
@@ -255,7 +263,10 @@ export default function SaleForm({
             queue.write(removeSale(queue.read(), sale.ticket));
             const ticket = ticketVente(state, sale);
             if (ticket) {
-              if (creditMode) ticket.modePaiement = "À crédit (Carnet)";
+              if (creditMode) {
+                ticket.modePaiement = "À crédit (Carnet)";
+                ticket.creditNom = creditNom;
+              }
               setLastSale(ticket);
             }
             if (creditMode && status === "ok" && (state.totalTTC ?? 0) > 0) {
@@ -418,6 +429,7 @@ export default function SaleForm({
             stock={stock}
             expiredStock={expiredStock}
             scopeKey={queueIdentity.clientId}
+            canProduce={canProduce}
             onSubmit={onSubmit}
             busy={pending || !!queueState.error}
             status={

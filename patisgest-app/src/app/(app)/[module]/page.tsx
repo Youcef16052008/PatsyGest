@@ -15,7 +15,7 @@ import { IngredientImpactConnected, type QuickPriceAlert } from "@/components/in
 import { TomorrowLabConnected } from "@/components/tomorrow-lab-panel";
 import { computePriceAlerts } from "@/lib/price-alerts";
 import { computeCashReconciliation, computeReconciliation, type CashDrawerDeclaration, type ClosingRecord, type SaleRecord } from "@/lib/reconciliation";
-import { lireVentesPeriode } from "@/lib/workspace-read";
+import { lireLots, lireVentesPeriode } from "@/lib/workspace-read";
 import { lireDemainAuLabo } from "@/lib/tomorrow-lab-server";
 import { jourLocal, plusJours } from "@/lib/workspace-data";
 import ReconPanel from "@/components/recon-panel";
@@ -39,6 +39,7 @@ import ChargeCapacitePanel from "@/components/charge-capacite-panel";
 import { lireListeCourses } from "@/lib/courses-server";
 import FreeRecipesWorkspace from "@/components/free-recipes-workspace";
 import SellerBlindClosing from "@/components/seller-blind-closing";
+import StockAlertManager from "@/components/stock-alert-manager";
 import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
 
 const modules = {
@@ -417,10 +418,11 @@ export default async function ModulePage({ params, searchParams }: {
     writeForms=<CakeForms cakes={cakeRows} recipes={(recipeRes.data??[]) as {version_id:string;nom:string;version:number;rendement_qte:number;rendement_unite:string}[]} sites={(siteRes.data??[]) as {id:string;nom:string}[]} optionsError={Boolean(recipeRes.error || siteRes.error || linkRes.error)} role={ctx.role}/>;
   } else if (key==='achats' && canWrite(ctx.role)) {
     // BC multi-lignes + réceptions partielles/totales (RPC creer/recevoir_commande).
-    const [artRes,sitesRes,histRes]=await Promise.all([
-      supabase.from('articles').select('id, code, nom, pv_ht').eq('client_id',ctx.clientId).order('nom').limit(300),
+    const [artRes,sitesRes,histRes,lotsAchats]=await Promise.all([
+      supabase.from('articles').select('id, code, nom, niveau, unite, seuil, pv_ht').eq('client_id',ctx.clientId).order('nom').limit(300),
       supabase.from('sites').select('id, nom').eq('client_id',ctx.clientId).order('nom'),
       supabase.from('historique_prix').select('article_id, fournisseur_id, date_prix, pu').eq('client_id',ctx.clientId).order('date_prix',{ascending:false}).limit(300),
+      lireLots(supabase, ctx.clientId, ctx.role),
     ]);
     const priceAlerts=computePriceAlerts(((histRes.data??[]) as {article_id:string;fournisseur_id:string;date_prix:string;pu:number}[])
       .map(h=>({articleId:h.article_id,fournisseurId:h.fournisseur_id,datePrix:h.date_prix,pu:Number(h.pu)})));
@@ -431,13 +433,25 @@ export default async function ModulePage({ params, searchParams }: {
       lireListeCourses(ctx.clientId),
     ]);
     const cmdRows=((bcRes.data??[]) as {id:string;numero:string;statut:string;lignes:{articleId:string;qte:number;pu:number;recu:number}[]|null;fournisseur_id:string}[]);
-    writeForms=<><ListeCoursesPanel donnees={courses} peutVoir={canReadCosts(ctx.role)} /><FournisseurForm /><CommandeForms
-      alerts={priceAlerts}
-      fournisseurs={fourRows.map(f=>({id:f.id,label:f.nom}))}
-      articles={((artRes.data??[]) as {id:string;code:string;nom:string;pv_ht:number|null}[]).map(a=>({id:a.id,label:a.pv_ht&&Number(a.pv_ht)>0?`${a.code} — ${a.nom} (${Number(a.pv_ht).toLocaleString('fr-FR')} DA)`:`${a.code} — ${a.nom}`}))}
-      sites={((sitesRes.data??[]) as {id:string;nom:string}[]).map(s=>({id:s.id,label:s.nom}))}
-      commandes={cmdRows.map(c=>({id:c.id,numero:c.numero,statut:c.statut,fournisseur:fourById.get(c.fournisseur_id)??"",lignes:c.lignes??[]}))}
-    /></>;
+    const artList=(artRes.data??[]) as {id:string;code:string;nom:string;niveau:string;unite:string;seuil:number|null;pv_ht:number|null}[];
+    writeForms=<>
+      <StockAlertManager
+        articles={artList.map(a=>({id:a.id,code:a.code,nom:a.nom,niveau:a.niveau,unite:a.unite,seuil:Number(a.seuil??0)}))}
+        lots={lotsAchats??[]}
+        today={jourLocal()}
+        mode="supabase"
+        scopeKey={ctx.clientId}
+      />
+      <ListeCoursesPanel donnees={courses} peutVoir={canReadCosts(ctx.role)} />
+      <FournisseurForm />
+      <CommandeForms
+        alerts={priceAlerts}
+        fournisseurs={fourRows.map(f=>({id:f.id,label:f.nom}))}
+        articles={artList.map(a=>({id:a.id,label:a.pv_ht&&Number(a.pv_ht)>0?`${a.code} — ${a.nom} (${Number(a.pv_ht).toLocaleString('fr-FR')} DA)`:`${a.code} — ${a.nom}`}))}
+        sites={((sitesRes.data??[]) as {id:string;nom:string}[]).map(s=>({id:s.id,label:s.nom}))}
+        commandes={cmdRows.map(c=>({id:c.id,numero:c.numero,statut:c.statut,fournisseur:fourById.get(c.fournisseur_id)??"",lignes:c.lignes??[]}))}
+      />
+    </>;
   }
   return <>
     <PageIntro title={info.title} description={moduleDescriptions[key]}/>

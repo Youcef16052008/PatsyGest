@@ -7,32 +7,43 @@ import { lireStatutEssaiPartage } from "./trial-server";
 import { essaiActif } from "./licence-mode";
 
 import {
+  canAccessDailyProduction,
   canAccessModule,
   canCreateOrEditCakeQuotes,
   canDeleteRecipes,
   canManageCreditsAdmin,
   canManagePrices,
+  canManageStockAlerts,
   canReadCosts,
+  canSeeRawMaterials,
   canSellAtPos,
+  canSwitchShopAccounts,
   canUseCredits,
+  canViewSalesMoney,
   canWrite,
   roleDisponible,
   type AppModule,
   type Role,
 } from "./permissions";
+import { OWNER_SWITCH_COOKIE, verifyOwnerSwitchToken } from "./owner-switch";
 import { comptePilotePropre } from "./pilot-account";
 import { PILOT_ACCOUNTS } from "./pilot-accounts";
 export { PILOT_ACCOUNTS } from "./pilot-accounts";
 
 export {
+  canAccessDailyProduction,
   canAccessModule,
   canCreateOrEditCakeQuotes,
   canDeleteRecipes,
   canManageCreditsAdmin,
   canManagePrices,
+  canManageStockAlerts,
   canReadCosts,
+  canSeeRawMaterials,
   canSellAtPos,
+  canSwitchShopAccounts,
   canUseCredits,
+  canViewSalesMoney,
   canWrite,
   roleDisponible,
 };
@@ -47,6 +58,12 @@ export interface SessionContext {
   clientNom: string;
   role: Role;
   mode: "supabase" | "pilote-local";
+  /** Présent uniquement lorsque le propriétaire connecté utilise directement un compte labo/vendeur de sa boutique. */
+  actingAsOwner?: {
+    ownerNom: string;
+    ownerEmail: string;
+    ownerUtilisateurId: string;
+  };
 }
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -128,8 +145,8 @@ export async function getSessionContextDetaille(
   return { ctx, raison: null };
 }
 
-/** Lecture brute de la session, SANS aucune règle métier. */
-async function lireContexteBrut(): Promise<SessionContext | null> {
+/** Session réelle sous-jacente (sans bascule de compte propriétaire). */
+export async function getRealSessionContext(): Promise<SessionContext | null> {
   const cookieStore = await cookies();
   const pilotCookie = cookieStore.get(PILOT_COOKIE_NAME)?.value;
 
@@ -182,6 +199,33 @@ async function lireContexteBrut(): Promise<SessionContext | null> {
   } catch {
     return null;
   }
+}
+
+/** Lecture brute de la session, appliquant une bascule signée uniquement pour un vrai propriétaire. */
+async function lireContexteBrut(): Promise<SessionContext | null> {
+  const realCtx = await getRealSessionContext();
+  if (!realCtx) return null;
+  if (realCtx.role !== "proprietaire") return realCtx;
+
+  const cookieStore = await cookies();
+  const switchToken = cookieStore.get(OWNER_SWITCH_COOKIE)?.value;
+  if (!switchToken) return realCtx;
+
+  const verified = verifyOwnerSwitchToken(switchToken, realCtx.authUserId, realCtx.clientId);
+  if (!verified) return realCtx;
+
+  return {
+    ...realCtx,
+    role: verified.targetRole,
+    nom: verified.targetNom,
+    email: verified.targetEmail,
+    utilisateurId: verified.targetUtilisateurId,
+    actingAsOwner: {
+      ownerNom: realCtx.nom,
+      ownerEmail: realCtx.email,
+      ownerUtilisateurId: realCtx.utilisateurId,
+    },
+  };
 }
 
 /** Exige une session (sinon → page de connexion). */

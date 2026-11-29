@@ -1,16 +1,13 @@
-import fs from "node:fs";
-import path from "node:path";
 import type { NextConfig } from "next";
 
-// Lorsque l'application est lancée depuis la racine du dépôt (workspace npm),
-// charger un éventuel `.env.local` ou `.env` racine en repli sans jamais
-// écraser `process.env` ni `patisgest-app/.env.local`.
-for (const envName of [".env.local", ".env"]) {
-  const rootEnvPath = path.resolve(process.cwd(), "..", envName);
-  if (fs.existsSync(rootEnvPath) && typeof process.loadEnvFile === "function") {
-    process.loadEnvFile(rootEnvPath);
-  }
-}
+const allowedDevOrigins = [
+  ...(process.env.E2B_SANDBOX_ID
+    ? [`3000-${process.env.E2B_SANDBOX_ID}.e2b.app`]
+    : []),
+  ...(process.env.NG_ALLOWED_HOSTS
+    ? process.env.NG_ALLOWED_HOSTS.split(",").map((h) => h.trim()).filter(Boolean)
+    : []),
+];
 
 const nextConfig: NextConfig = {
   output: "standalone",
@@ -39,13 +36,8 @@ const nextConfig: NextConfig = {
     // limite de 4,5 Mo du corps de requête sur l'hébergement de production.
     serverActions: { bodySizeLimit: "4.25mb" },
   },
-  // Allow AI Studio preview and sandbox dev hosts to reach development resources.
-  allowedDevOrigins: [
-    "*.run.app",
-    ...(process.env.E2B_SANDBOX_ID
-      ? [`3000-${process.env.E2B_SANDBOX_ID}.e2b.app`]
-      : []),
-  ],
+  // Allow sandbox and AI Studio preview hosts to reach development resources.
+  allowedDevOrigins: ["*.run.app", ...allowedDevOrigins],
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
     const securityHeaders = [

@@ -227,3 +227,81 @@ export async function transferReal(_prev: TransferState, formData: FormData): Pr
     return { erreur: "Supabase est inaccessible depuis ce serveur." };
   }
 }
+
+/**
+ * Permet au propriétaire et au laboratoire de régler le seuil minimum d'alerte
+ * d'un article directement depuis Stocks ou Achats.
+ */
+export async function updateArticleAlertAction(
+  _prev: StockState,
+  formData: FormData,
+): Promise<StockState> {
+  const ctx = await getSessionContext();
+  if (!ctx || !canWrite(ctx.role)) {
+    return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
+  }
+  const articleId = String(formData.get("articleId") ?? "").trim();
+  const seuil = Number(formData.get("seuil"));
+  if (!articleId || !Number.isFinite(seuil) || seuil < 0 || seuil > 1e8) {
+    return { erreur: "Article ou seuil minimum invalide (nombre positif ou nul attendu)." };
+  }
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase
+      .from("articles")
+      .update({ seuil: Math.round(seuil * 10000) / 10000 })
+      .eq("client_id", ctx.clientId)
+      .eq("id", articleId);
+    if (error) return { erreur: message(error) };
+  } catch {
+    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+  }
+  revalidatePath("/stocks");
+  revalidatePath("/achats");
+  revalidatePath("/tableau-de-bord");
+  return { succes: "Seuil d’alerte enregistré." };
+}
+
+/**
+ * Mise en production du jour (gâteaux, tartes, viennoiseries) -> alimente directement
+ * le stock Boutique pour la caisse, réservée au propriétaire et au laboratoire.
+ */
+export async function recordDailyProductionAction(
+  _prev: StockState,
+  formData: FormData,
+): Promise<StockState> {
+  const ctx = await getSessionContext();
+  if (!ctx || !canWrite(ctx.role)) {
+    return { erreur: "Accès refusé : la production du jour est réservée au propriétaire et au laboratoire." };
+  }
+  const articleId = String(formData.get("articleId") ?? "").trim();
+  const siteId = String(formData.get("siteId") ?? "").trim();
+  const qty = Number(formData.get("qty"));
+  const dlc = String(formData.get("dlc") ?? "").trim();
+  const dateStr = String(formData.get("date") ?? "").trim().replace(/-/g, "").slice(0, 8) || "JOUR";
+  if (!articleId || !siteId || !Number.isFinite(qty) || qty <= 0 || qty > 1e6) {
+    return { erreur: "Produit, boutique ou quantité invalide." };
+  }
+  const numero = `PROD-${dateStr}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.rpc("receptionner_lot", {
+      p_article_id: articleId,
+      p_site_id: siteId,
+      p_numero: numero,
+      p_qte: Math.round(qty * 10000) / 10000,
+      p_pu: 0,
+      p_dlc: dlc || null,
+      p_fournisseur_id: null,
+      p_ref: `Production du jour ${dateStr}`,
+    });
+    if (error) return { erreur: message(error) };
+  } catch {
+    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+  }
+  revalidatePath("/production");
+  revalidatePath("/caisse");
+  revalidatePath("/stocks");
+  revalidatePath("/tableau-de-bord");
+  return { succes: `${qty} ajouté(s) en boutique (lot ${numero}).` };
+}

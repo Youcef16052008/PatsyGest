@@ -1,0 +1,13 @@
+{
+  "name": "patisgest",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix patisgest-app run dev",
+    "build": "npm --prefix patisgest-app run build",
+    "start": "npm --prefix patisgest-app run start",
+    "lint": "npm --prefix patisgest-app run lint",
+    "typecheck": "npm --prefix patisgest-app run typecheck",
+    "test": "npm --prefix patisgest-app run test"
+  }
+}

@@ -16,7 +16,6 @@ export type CodeErreurOcr =
   | "missing"
   | "bad-format"
   | "too-large"
-  | "too-many-requests"
   | "unauthorized"
   | "no-text"
   | "ocr-error";
@@ -98,40 +97,42 @@ function racineAppli(): string {
   return process.cwd();
 }
 
-function trouverModule(racine: string, ...segments: string[]): string {
-  const local = path.join(racine, "node_modules", ...segments);
-  if (existsSync(local)) return local;
-  const hoisted = path.resolve(racine, "..", "node_modules", ...segments);
-  if (existsSync(hoisted)) return hoisted;
-  return local;
-}
-
-function trouverCoreTesseract(racine: string, workerPath: string): string {
-  const direct = trouverModule(racine, "tesseract.js-core");
-  if (existsSync(direct)) return direct;
-  if (existsSync(workerPath)) {
-    try {
-      const req = createRequire(realpathSync(workerPath));
-      return path.dirname(req.resolve("tesseract.js-core/package.json"));
-    } catch {
-      // Fallback below
-    }
+function resoudreDossierPaquet(nom: string, base: string, racine: string): string {
+  const candidats = [
+    path.join(racine, "node_modules", nom),
+    path.resolve(racine, "..", "node_modules", nom),
+  ];
+  for (const c of candidats) {
+    if (existsSync(c)) return realpathSync(c);
   }
-  return direct;
+  try {
+    const req = createRequire(base);
+    return realpathSync(path.dirname(req.resolve(`${nom}/package.json`)));
+  } catch {
+    return candidats[0];
+  }
 }
 
 export async function recognizeInvoiceImage(image: Buffer): Promise<ResultatOcr> {
   const racine = racineAppli();
   const langPath = path.join(racine, "public", "tessdata");
-  const workerPath = trouverModule(
-    racine,
+  const tesseractDir = resoudreDossierPaquet(
     "tesseract.js",
+    path.join(racine, "package.json"),
+    racine,
+  );
+  const corePath = resoudreDossierPaquet(
+    "tesseract.js-core",
+    path.join(tesseractDir, "package.json"),
+    racine,
+  );
+  const workerPath = path.join(
+    tesseractDir,
     "src",
     "worker-script",
     "node",
     "index.js",
   );
-  const corePath = trouverCoreTesseract(racine, workerPath);
 
   if (
     !existsSync(path.join(langPath, "fra.traineddata")) ||
