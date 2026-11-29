@@ -208,7 +208,7 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
         <div className="my-2 border-t border-dashed border-slate-500" />
 
         <div className="flex items-baseline justify-between text-[12px] font-extrabold">
-          <span>Total TTC DA</span>
+          <span>{t.ticketTotal} DA</span>
           <span className="tabular-nums">{formatAmount(data.totalTTC)}</span>
         </div>
 
