@@ -33,7 +33,9 @@
     "src/lib/actions-auth.ts": [
       "login",
       "logout",
-      "quickDemoLogin"
+      "quickDemoLogin",
+      "returnToOwnerAccount",
+      "switchOwnerToAccount"
     ],
     "src/lib/actions-caisse.ts": [
       "createAvoir",
@@ -159,7 +161,9 @@
     "src/lib/actions-stock.ts": [
       "createArticle",
       "receiveLot",
-      "transferReal"
+      "recordDailyProductionAction",
+      "transferReal",
+      "updateArticleAlertAction"
     ],
     "src/lib/actions-vitrine.ts": [
       "enregistrerPhotoVitrine",
