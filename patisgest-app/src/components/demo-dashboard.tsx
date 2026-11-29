@@ -221,6 +221,7 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
         scopeKey="demo"
         initialCredits={owner ? initialCredits : []}
         initialOwnerAlerts={owner ? initialOwnerAlerts : []}
+        dailyEntries={data.dailyProductions ?? []}
         onDemoImportPack={importPackIntoDemo}
       />
     );

@@ -108,6 +108,7 @@ export default function DemoCaisse({
           label: art?.label ?? l.articleId,
           qty: l.qty,
           unit: art?.unit,
+          unitTTC: Math.round(l.unitPriceHT * (1 + l.vatPercent / 100) * 100) / 100,
           totalTTC: l.totalTTC,
         };
       });
@@ -181,17 +182,17 @@ export default function DemoCaisse({
         stock={stockParSite(lots, today)}
         expiredStock={stockPerimeParSite(lots, today)}
         onSubmit={submit}
+        canProduce={canEdit}
         demo
-        creditCustomers={starterDemoCredits(today).map((c) => ({
-          nom: c.nomDebiteur,
-          telephone: c.telephone,
-          type: c.typeCompte,
-        }))}
       />
       {feedback && <Notice kind={feedback.kind}>{feedback.message}</Notice>}
       {ticket && <SaleTicket data={ticket} />}
-      {!dashboard && <CreditsWorkspace mode="demo" scopeKey="demo" shop={shop} today={today} canManageAdmin={canManageCreditsAdmin} />}
       {!dashboard && <SaleHistory sales={demoSales(data)} demo />}
+      {!dashboard && (
+        <Disclosure title="Carnet des crédits" description="Qui doit encore payer, et combien." icon="receipt">
+          <CreditsWorkspace mode="demo" scopeKey="demo" shop={shop} today={today} canManageAdmin={canManageCreditsAdmin} />
+        </Disclosure>
+      )}
       {!dashboard && canEdit && (
         <Disclosure title="Importer un Z de caisse" icon="list">
           <ZImportOperations

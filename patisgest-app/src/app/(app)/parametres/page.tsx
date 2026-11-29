@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
-import { requireSession, ROLE_LABELS } from "@/lib/auth";
+import { getRealSessionContext, PILOT_ACCOUNTS, requireSession, ROLE_LABELS } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import OwnerAccountSwitcher, { type ShopAccountItem } from "@/components/owner-account-switcher";
+import BoutiqueStaffManager from "@/components/boutique-staff-manager";
 import ModulesSettings, { type ModulesCompte } from "@/components/modules-settings";
 import SitesSettings, { type SiteCompte } from "@/components/sites-settings";
 import EquipeSettings, { type EquipeDonnees } from "@/components/equipe-settings";
@@ -35,7 +37,46 @@ export const metadata = { title: "Paramètres — PâtisGest" };
  * session et les champs restent vides — la page doit s'ouvrir, pas planter.
  */
 export default async function Parametres() {
-  const ctx = await requireSession();
+  const [ctx, realCtx] = await Promise.all([requireSession(), getRealSessionContext()]);
+  const isRealOwner = realCtx?.role === "proprietaire";
+  const shopAccounts: ShopAccountItem[] = [];
+  if (isRealOwner) {
+    if (ctx.mode === "pilote-local") {
+      for (const acc of Object.values(PILOT_ACCOUNTS)) {
+        if (acc.clientId === ctx.clientId && (acc.role === "labo" || acc.role === "vendeur")) {
+          shopAccounts.push({
+            id: acc.utilisateurId,
+            nom: acc.nom,
+            email: acc.email,
+            role: acc.role,
+          });
+        }
+      }
+    } else {
+      try {
+        const db = await createClient();
+        const { data } = await db
+          .from("utilisateurs")
+          .select("id, nom, email, role")
+          .eq("client_id", ctx.clientId)
+          .in("role", ["labo", "vendeur"])
+          .order("role")
+          .limit(50);
+        for (const row of (data ?? []) as { id: string; nom: string; email: string; role: string }[]) {
+          if (row.role === "labo" || row.role === "vendeur") {
+            shopAccounts.push({
+              id: row.id,
+              nom: row.nom,
+              email: row.email,
+              role: row.role,
+            });
+          }
+        }
+      } catch {
+        /* fallback par rôle assuré dans OwnerAccountSwitcher */
+      }
+    }
+  }
 
   let etablissement: Etablissement = {
     nom: ctx.clientNom,
@@ -241,19 +282,29 @@ export default async function Parametres() {
   return (
     <div className="pg-stack">
       <PageIntro title="Paramètres" description={`${ctx.clientNom} · ${ROLE_LABELS[ctx.role]}`}/>
+      {isRealOwner && (
+        <OwnerAccountSwitcher
+          shopName={ctx.clientNom}
+          activeRole={ctx.role}
+          actingAsOwner={ctx.actingAsOwner}
+          accounts={shopAccounts}
+        />
+      )}
       <TelephoneAlerteForm
         initialPhone={essaiStatut?.utilisateurTelephone ?? null}
         roleLabel={ROLE_LABELS[ctx.role]}
       />
       <section className="pg-card pg-card-pad">
-        <div className="pg-card-head">
-          <div>
-            <h2>Mode de navigation</h2>
-            <p>Gardez les 6 onglets essentiels au quotidien, ou affichez tous les modules atelier.</p>
+        {ctx.role === "proprietaire" && (
+          <div className="pg-card-head">
+            <div>
+              <h2>Mode de navigation</h2>
+              <p>Gardez les onglets essentiels au quotidien, ou affichez tous les modules atelier.</p>
+            </div>
+            <AdvancedModeToggle initial={advancedMode} />
           </div>
-          <AdvancedModeToggle initial={advancedMode} />
-        </div>
-        <div className="pg-card-head border-t pt-4 mt-4 mb-0">
+        )}
+        <div className={`pg-card-head ${ctx.role === "proprietaire" ? "border-t pt-4 mt-4 " : ""}mb-0`}>
           <div>
             <h2>Langue de l’interface / اللغة</h2>
             <p>Basculez entre Français et Arabe (avec mise en page RTL automatique).</p>
@@ -293,6 +344,15 @@ export default async function Parametres() {
               mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
             />
             {ctx.mode === 'supabase' && <SitesSettings sites={sites} error={sitesError}/>}
+            <BoutiqueStaffManager
+              scopeKey={ctx.mode === "supabase" ? ctx.clientId : "demo"}
+              boutiques={
+                ctx.mode === "supabase" && sites.length > 0
+                  ? sites.map((s) => ({ id: s.id, nom: s.nom, type: s.type }))
+                  : [{ id: "boutique-1", nom: ctx.clientNom || "Boutique principale", type: "boutique" }]
+              }
+              defaultOwnerPhone={essaiStatut?.utilisateurTelephone ?? etablissement.telephone ?? ""}
+            />
             {ctx.mode === 'supabase' && equipeExperimentale && <EquipeSettings data={equipe} sites={sites} error={equipeError}/>}
             {ctx.mode === "supabase" ? (
               <SauvegardePanel />

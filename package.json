@@ -1,0 +1,16 @@
+{
+  "name": "patisgest",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "patisgest-app"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=patisgest-app",
+    "build": "npm run build --workspace=patisgest-app",
+    "start": "npm run start --workspace=patisgest-app",
+    "lint": "npm run lint --workspace=patisgest-app",
+    "typecheck": "npm run typecheck --workspace=patisgest-app",
+    "test": "npm test --workspace=patisgest-app"
+  }
+}

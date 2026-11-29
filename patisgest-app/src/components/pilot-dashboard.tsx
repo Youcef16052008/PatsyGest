@@ -20,6 +20,7 @@ import {
 import { whatsappOrderUrl } from "@/lib/whatsapp";
 import { sumOpenCreditsDa, type CreditEntry } from "@/lib/credits";
 import type { OwnerPriceAlert } from "@/lib/owner-price-guard";
+import { computeDailyProductionAnalytics, type DailyProductionEntry } from "@/lib/daily-production";
 import ProductionBoard from "./production-board";
 import SalesChart from "./sales-chart";
 import CashClosingQuickWidget from "./cash-closing-quick";
@@ -71,6 +72,7 @@ export default function PilotDashboard({
   initialCredits = [],
   creditsTableAvailable = true,
   initialOwnerAlerts = [],
+  dailyEntries = [],
   onDemoImportPack,
 }: {
   nom: string;
@@ -94,6 +96,7 @@ export default function PilotDashboard({
   initialCredits?: CreditEntry[];
   creditsTableAvailable?: boolean;
   initialOwnerAlerts?: OwnerPriceAlert[];
+  dailyEntries?: DailyProductionEntry[];
   onDemoImportPack?: (activity: import("@/lib/pack-patisserie-dz").StarterDzActivity, tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime) => void;
 }) {
   const insight = dashboardInsights(series, articles, lots, today);
@@ -125,6 +128,30 @@ export default function PilotDashboard({
   const alreadyClosed = Boolean(closing && closing.length > 0 && closing.every((c) => c.closed));
   const openCreditsTotal = sumOpenCreditsDa(initialCredits);
   const showExpressOnboarding = owner && articles !== null && articles.length === 0;
+  const dailyProdSummary =
+    owner && articles && lots
+      ? computeDailyProductionAnalytics({
+          date: today,
+          products: articles
+            .filter((a) => a.niveau === "produit")
+            .map((a) => ({
+              id: a.id,
+              nom: a.nom,
+              code: a.code,
+              unite: a.unite,
+              seuil: a.seuil,
+              prixTTC: a.prixTTC ?? 0,
+            })),
+          entries: dailyEntries,
+          lots,
+          sales: (sales ?? []).map((s) => ({
+            date: s.date,
+            totalTTC: s.totalTTC ?? 0,
+            lignes: s.lignes,
+          })),
+          boutiqueSiteIds: shopIds ?? [],
+        })
+      : null;
 
   return (
     <div className="pg-dashboard pg-pilot-home pg-stack">
@@ -171,6 +198,37 @@ export default function PilotDashboard({
           <OwnerDayOverview nom={nom} shop={shop} today={today} articles={articles} lots={lots}
             cakes={cakesAvailable ? upcomingCakes : null} orders={orders} series={series}
             creditsDa={openCreditsTotal} creditsAvailable={mode === "demo" || creditsTableAvailable}/>
+          {dailyProdSummary && dailyProdSummary.rows.length > 0 && (
+            <section className="pg-card pg-card-pad" aria-label="Production et ventes du jour">
+              <div className="pg-card-head">
+                <div>
+                  <h2>Production &amp; vitrine du jour</h2>
+                  <p>Fabriqué aujourd’hui, vendu en caisse, restant en boutique et recette du jour.</p>
+                </div>
+                <Link href="/production" className="pg-button pg-button-secondary">
+                  Production du jour <Icon name="arrow" size={16} />
+                </Link>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+                  <div className="text-xs pg-muted">Fabriqué</div>
+                  <strong className="text-lg">{quantite(dailyProdSummary.totalProduced, "pcs")}</strong>
+                </div>
+                <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+                  <div className="text-xs pg-muted">Vendu en caisse</div>
+                  <strong className="text-lg">{quantite(dailyProdSummary.totalSold, "pcs")}</strong>
+                </div>
+                <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+                  <div className="text-xs pg-muted">Restant en boutique</div>
+                  <strong className="text-lg">{quantite(dailyProdSummary.totalRemaining, "pcs")}</strong>
+                </div>
+                <div className="rounded-xl border p-3" style={{ background: "var(--pg-ok-bg)", color: "var(--pg-ok-ink)" }}>
+                  <div className="text-xs">Gagné aujourd’hui</div>
+                  <strong className="text-lg">{dinars(dailyProdSummary.totalRevenueDa, false)}</strong>
+                </div>
+              </div>
+            </section>
+          )}
           <OwnerPriceAlerts
             mode={mode}
             scopeKey={scopeKey}
@@ -183,263 +241,263 @@ export default function PilotDashboard({
               onDemoImportPack={onDemoImportPack}
             />
           )}
-          <section id="cloture-du-soir" className="pg-stack">
-            <Disclosure title="Fermer la caisse du soir" description="Livraisons à venir et comptage du soir" icon="receipt">
-            {/* 2 blocs opérationnels simples */}
-            <div className="grid gap-4 lg:grid-cols-2">
-              <section className="pg-card pg-card-pad pg-stack">
-                <div className="pg-card-head">
-                  <div>
-                    <h2><Tr fr="Prochaines commandes à livrer" ar="الطلبيات القادمة للتسليم" /></h2>
-                    <p><Tr fr="Mariages, anniversaires · acomptes & WhatsApp client" ar="أفراح، أعياد ميلاد · العربون وواتساب الزبون" /></p>
-                  </div>
-                  <Link className="pg-text-link" href="/cake-design">
-                    <Tr fr="Tout voir →" ar="عرض الكل ←" />
-                  </Link>
-                </div>
-                {!cakesAvailable ? (
-                  <Notice kind="warning">La liste des commandes est indisponible ou incomplète. Consultez le module Commandes &amp; Gâteaux.</Notice>
-                ) : activeCakes.length === 0 ? (
-                  <div className="pg-empty">
-                    <b>Aucune commande en attente</b>
-                    <p>Enregistrez vos commandes spéciales (mariage, anniversaire) avec acompte.</p>
-                    <Link href="/cake-design" className="pg-button pg-button-secondary mt-2">
-                      + Ajouter une commande
-                    </Link>
-                  </div>
-                ) : (
-                  <ul className="space-y-3">
-                    {activeCakes.slice(0, 4).map((c) => {
-                      const wa = whatsappOrderUrl({
-                        phone: c.telephone,
-                        client: c.client,
-                        numero: c.numero,
-                        eventDate: c.eventDate,
-                        parts: c.portions,
-                        resteDa: c.resteDa,
-                      });
-                      return (
-                        <li key={c.id} className="rounded-xl border p-3 text-sm space-y-2" style={{ background: "var(--pg-subtle)" }}>
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <b>{c.client}</b> · <span className="pg-muted">{c.portions} parts</span>
-                              <div className="text-xs pg-muted">
-                                Retrait : <b>{dateLisible(c.eventDate, "full")}</b>
-                                {c.notes ? ` · ${c.notes}` : ""}
-                              </div>
-                            </div>
-                            {wa && (
-                              <a
-                                href={wa}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
-                              >
-                                WhatsApp
-                              </a>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap gap-2 text-xs">
-                            <span className="pg-badge" data-tone="success">
-                              Acompte : {dinars(c.acompteDa, false)}
-                            </span>
-                            <span className="pg-badge" data-tone={c.resteDa > 0 ? "warning" : "success"}>
-                              Reste : {dinars(c.resteDa, false)}
-                            </span>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
+          <Disclosure title="Conseils financiers" description="Charges et objectif de ventes indicatif" icon="trend">
+          <ShopAdvisorPanel
+            scopeKey={scopeKey}
+            today={today}
+            series={series}
+            sales={sales}
+            articles={articles}
+            lots={lots}
+            shopIds={shopIds}
+            openCreditsDa={openCreditsTotal}
+            pendingPriceAlertsCount={initialOwnerAlerts.filter((a) => a.traiteStatut === "en_attente").length}
+            estimatedMarginPct={displayedMarginPct}
+          />
+          </Disclosure>
+          <Disclosure title="Analyse des ventes" description="Indicateurs et produits vendus" icon="trend">
+          <div className="pg-stack">
+          {/* 4 cartes KPI fortes */}
+          <section className="pg-home-kpis" aria-label="Indicateurs clés du jour">
+            <Link href="/caisse" className="pg-card pg-metric">
+              <div>
+                <span><Tr fr="Ventes du jour" ar="مبيعات اليوم" /></span>
+                <span className="pg-emblem">
+                  <Icon name="trend" size={18} />
+                </span>
+              </div>
+              <strong>{series ? dinars(todayRevenue, false) : "—"}</strong>
+              <small>
+                {series
+                  ? `${todaySales?.tickets ?? 0} ticket${(todaySales?.tickets ?? 0) > 1 ? "s" : ""}${
+                      avgTicketToday ? ` · Moy. ${dinars(avgTicketToday, false)}` : ""
+                    }${
+                      insight.variation !== null
+                        ? ` · ${insight.variation >= 0 ? "+" : ""}${insight.variation.toFixed(0)} % vs sem.`
+                        : ""
+                    }`
+                  : "Lecture indisponible"}
+              </small>
+            </Link>
 
-              <CashClosingQuickWidget
-                today={today}
-                shop={shop}
-                mode={mode}
-                siteId={shopIds?.[0] ?? ""}
-                expectedCashDa={cashToday?.cashDa ?? todayRevenue}
-                cardDa={cashToday?.cardDa ?? 0}
-                transferDa={cashToday?.transferDa ?? 0}
-                totalVentesDa={todayRevenue}
-                resteEncaisserDa={totalResteCakes + openCreditsTotal}
-                tickets={cashToday?.tickets ?? todaySales?.tickets ?? 0}
-                alreadyClosed={alreadyClosed}
-                ownerPhoneDefault={ownerPhoneDefault}
-              />
-            </div>
+            <Link href="/recettes" className="pg-card pg-metric">
+              <div>
+                <span><Tr fr="Ventes moins coût des recettes (estim.)" ar="المبيعات ناقص تكلفة الوصفات (تقديري)" /></span>
+                <span className="pg-emblem" style={{ background: "var(--pg-ok-bg)", color: "var(--pg-ok-ink)" }}>
+                  <Icon name="check" size={18} />
+                </span>
+              </div>
+              <strong>{series && displayedMarginDa !== null ? dinars(displayedMarginDa, false) : "—"}</strong>
+              <small>
+                {displayedMarginPct !== null
+                  ? `Estimation ~${displayedMarginPct.toFixed(0)} % · hors charges fixes`
+                  : "Coûts insuffisants pour une estimation fiable"}
+              </small>
+            </Link>
 
-            </Disclosure>
+            <Link href="/cake-design" className="pg-card pg-metric">
+              <div>
+                <span><Tr fr="Commandes & gâteaux" ar="الطلبيات والحلويات" /></span>
+                <span className="pg-emblem" style={{ background: "var(--pg-violet-bg)", color: "var(--pg-violet-ink)" }}>
+                  <Icon name="cake" size={18} />
+                </span>
+              </div>
+              <strong>{activeCakes.length} à livrer</strong>
+              <small>
+                {todayCakesCount > 0 ? `${todayCakesCount} aujourd’hui · ` : ""}
+                Reste à encaisser : {dinars(totalResteCakes, false)}
+              </small>
+            </Link>
+
+            <Link href="/stocks?filtre=alerte" className="pg-card pg-metric">
+              <div>
+                <span><Tr fr="Alertes stock" ar="تنبيهات المخزون" /></span>
+                <span
+                  className="pg-emblem"
+                  style={
+                    (low?.length ?? 0) > 0
+                      ? { background: "var(--pg-warn-bg)", color: "var(--pg-warn-ink)" }
+                      : { background: "var(--pg-ok-bg)", color: "var(--pg-ok-ink)" }
+                  }
+                >
+                  <Icon name="alert" size={18} />
+                </span>
+              </div>
+              <strong>{low === null ? "—" : `${low.length} alerte${low.length > 1 ? "s" : ""}`}</strong>
+              <small>
+                {low === null
+                  ? "Stock indisponible"
+                  : low.length === 0
+                    ? "Tous les stocks sont bons ✓"
+                    : `${low
+                        .slice(0, 2)
+                        .map((x) => x.a.nom)
+                        .join(", ")}`}
+              </small>
+            </Link>
           </section>
 
-          <Disclosure title="Statistiques & outils avancés" description="Conseiller boutique, indicateurs détaillés, graphique, Top 5 et carnet complet" icon="trend">
-            <div className="pg-stack">
-              <ShopAdvisorPanel
-                scopeKey={scopeKey}
-                today={today}
-                series={series}
-                sales={sales}
-                articles={articles}
-                lots={lots}
-                shopIds={shopIds}
-                openCreditsDa={openCreditsTotal}
-                pendingPriceAlertsCount={initialOwnerAlerts.filter((a) => a.traiteStatut === "en_attente").length}
-                estimatedMarginPct={displayedMarginPct}
-              />
+          {/* 2 visuels clairs côte à côte */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <SalesChart series={series} />
 
-              {/* 4 cartes KPI fortes */}
-              <section className="pg-home-kpis" aria-label="Indicateurs clés du jour">
-                <Link href="/caisse" className="pg-card pg-metric">
-                  <div>
-                    <span><Tr fr="Ventes du jour" ar="مبيعات اليوم" /></span>
-                    <span className="pg-emblem">
-                      <Icon name="trend" size={18} />
-                    </span>
-                  </div>
-                  <strong>{series ? dinars(todayRevenue, false) : "—"}</strong>
-                  <small>
-                    {series
-                      ? `${todaySales?.tickets ?? 0} ticket${(todaySales?.tickets ?? 0) > 1 ? "s" : ""}${
-                          avgTicketToday ? ` · Moy. ${dinars(avgTicketToday, false)}` : ""
-                        }${
-                          insight.variation !== null
-                            ? ` · ${insight.variation >= 0 ? "+" : ""}${insight.variation.toFixed(0)} % vs sem.`
-                            : ""
-                        }`
-                      : "Lecture indisponible"}
-                  </small>
+            <section className="pg-card pg-card-pad pg-stack">
+              <div className="pg-card-head">
+                <div>
+                  <h2>Top 5 des produits les plus vendus</h2>
+                  <p>Sur les 7 derniers jours · ce qui fait votre chiffre</p>
+                </div>
+                <Link className="pg-text-link" href="/caisse">
+                  Voir les ventes →
                 </Link>
-
-                <Link href="/recettes" className="pg-card pg-metric">
-                  <div>
-                    <span><Tr fr="Ventes moins coût des recettes (estim.)" ar="المبيعات ناقص تكلفة الوصفات (تقديري)" /></span>
-                    <span className="pg-emblem" style={{ background: "var(--pg-ok-bg)", color: "var(--pg-ok-ink)" }}>
-                      <Icon name="check" size={18} />
-                    </span>
-                  </div>
-                  <strong>{series && displayedMarginDa !== null ? dinars(displayedMarginDa, false) : "—"}</strong>
-                  <small>
-                    {displayedMarginPct !== null
-                      ? `Estimation ~${displayedMarginPct.toFixed(0)} % · hors charges fixes`
-                      : "Coûts insuffisants pour une estimation fiable"}
-                  </small>
-                </Link>
-
-                <Link href="/cake-design" className="pg-card pg-metric">
-                  <div>
-                    <span><Tr fr="Commandes & gâteaux" ar="الطلبيات والحلويات" /></span>
-                    <span className="pg-emblem" style={{ background: "var(--pg-violet-bg)", color: "var(--pg-violet-ink)" }}>
-                      <Icon name="cake" size={18} />
-                    </span>
-                  </div>
-                  <strong>{activeCakes.length} à livrer</strong>
-                  <small>
-                    {todayCakesCount > 0 ? `${todayCakesCount} aujourd’hui · ` : ""}
-                    Reste à encaisser : {dinars(totalResteCakes, false)}
-                  </small>
-                </Link>
-
-                <Link href="/stocks?filtre=alerte" className="pg-card pg-metric">
-                  <div>
-                    <span><Tr fr="Alertes stock" ar="تنبيهات المخزون" /></span>
-                    <span
-                      className="pg-emblem"
-                      style={
-                        (low?.length ?? 0) > 0
-                          ? { background: "var(--pg-warn-bg)", color: "var(--pg-warn-ink)" }
-                          : { background: "var(--pg-ok-bg)", color: "var(--pg-ok-ink)" }
-                      }
-                    >
-                      <Icon name="alert" size={18} />
-                    </span>
-                  </div>
-                  <strong>{low === null ? "—" : `${low.length} alerte${low.length > 1 ? "s" : ""}`}</strong>
-                  <small>
-                    {low === null
-                      ? "Stock indisponible"
-                      : low.length === 0
-                        ? "Tous les stocks sont bons ✓"
-                        : `${low
-                            .slice(0, 2)
-                            .map((x) => x.a.nom)
-                            .join(", ")}`}
-                  </small>
-                </Link>
-              </section>
-
-              {/* 2 visuels clairs côte à côte */}
-              <div className="grid gap-4 lg:grid-cols-2">
-                <SalesChart series={series} />
-
-                <section className="pg-card pg-card-pad pg-stack">
-                  <div className="pg-card-head">
-                    <div>
-                      <h2>Top 5 des produits les plus vendus</h2>
-                      <p>Sur les 7 derniers jours · ce qui fait votre chiffre</p>
-                    </div>
-                    <Link className="pg-text-link" href="/caisse">
-                      Voir les ventes →
-                    </Link>
-                  </div>
-                  {topProducts === null ? (
-                    <Notice kind="warning">Détail des ventes par produit indisponible.</Notice>
-                  ) : topProducts.length === 0 ? (
-                    <p className="pg-muted text-sm">Aucune vente enregistrée sur les 7 derniers jours.</p>
-                  ) : (
-                    <ul className="space-y-3">
-                      {topProducts.map((p, idx) => {
-                        const vel = velocityById.get(p.id);
-                        return (
-                          <li key={p.id} className="space-y-1">
-                            <div className="flex items-center justify-between gap-2 text-sm">
-                              <span className="font-bold">
-                                <span className="pg-muted mr-1.5">#{idx + 1}</span>
-                                {p.nom}
-                                {vel && (
-                                  <span
-                                    className="ml-2 pg-badge"
-                                    data-tone={vel.days < 1.5 ? "danger" : vel.days < 3 ? "warning" : "neutral"}
-                                  >
-                                    {vel.days < 0.5 ? "Stock épuisé" : `~${vel.days.toFixed(1)}j stock`}
-                                  </span>
-                                )}
-                              </span>
-                              <span className="text-right font-bold">
-                                {quantite(p.qty, p.unite)}
-                                {p.revenueDa > 0 ? ` · ${dinars(p.revenueDa, false)}` : ""}
-                              </span>
-                            </div>
-                            <div className="h-2.5 w-full overflow-hidden rounded-full" style={{ background: "var(--pg-subtle)" }}>
-                              <div
-                                className="h-full rounded-full"
-                                style={{
-                                  width: `${Math.max(8, p.sharePct)}%`,
-                                  background: "var(--pg-accent)",
-                                }}
-                              />
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </section>
               </div>
-
-              {(mode === "demo" || creditsTableAvailable) && (
-                <CreditsWorkspace
-                  mode={mode}
-                  scopeKey={scopeKey}
-                  shop={shop}
-                  today={today}
-                  initialCredits={initialCredits}
-                  compact
-                  canManageAdmin={owner}
-                />
+              {topProducts === null ? (
+                <Notice kind="warning">Détail des ventes par produit indisponible.</Notice>
+              ) : topProducts.length === 0 ? (
+                <p className="pg-muted text-sm">Aucune vente enregistrée sur les 7 derniers jours.</p>
+              ) : (
+                <ul className="space-y-3">
+                  {topProducts.map((p, idx) => {
+                    const vel = velocityById.get(p.id);
+                    return (
+                      <li key={p.id} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-sm">
+                          <span className="font-bold">
+                            <span className="pg-muted mr-1.5">#{idx + 1}</span>
+                            {p.nom}
+                            {vel && (
+                              <span
+                                className="ml-2 pg-badge"
+                                data-tone={vel.days < 1.5 ? "danger" : vel.days < 3 ? "warning" : "neutral"}
+                              >
+                                {vel.days < 0.5 ? "Stock épuisé" : `~${vel.days.toFixed(1)}j stock`}
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-right font-bold">
+                            {quantite(p.qty, p.unite)}
+                            {p.revenueDa > 0 ? ` · ${dinars(p.revenueDa, false)}` : ""}
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full" style={{ background: "var(--pg-subtle)" }}>
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.max(8, p.sharePct)}%`,
+                              background: "var(--pg-accent)",
+                            }}
+                          />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
-            </div>
+            </section>
+          </div>
+
+          </div>
           </Disclosure>
+          <Disclosure title="Caisse et commandes" description="Livraisons à venir et comptage du soir" icon="receipt">
+          {/* 2 blocs opérationnels simples */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="pg-card pg-card-pad pg-stack">
+              <div className="pg-card-head">
+                <div>
+                  <h2>Prochaines commandes à livrer</h2>
+                  <p>Mariages, anniversaires · acomptes &amp; WhatsApp client</p>
+                </div>
+                <Link className="pg-text-link" href="/cake-design">
+                  Tout voir →
+                </Link>
+              </div>
+              {!cakesAvailable ? (
+                <Notice kind="warning">La liste des commandes est indisponible ou incomplète. Consultez le module Commandes &amp; Gâteaux.</Notice>
+              ) : activeCakes.length === 0 ? (
+                <div className="pg-empty">
+                  <b>Aucune commande en attente</b>
+                  <p>Enregistrez vos commandes spéciales (mariage, anniversaire) avec acompte.</p>
+                  <Link href="/cake-design" className="pg-button pg-button-secondary mt-2">
+                    + Ajouter une commande
+                  </Link>
+                </div>
+              ) : (
+                <ul className="space-y-3">
+                  {activeCakes.slice(0, 4).map((c) => {
+                    const wa = whatsappOrderUrl({
+                      phone: c.telephone,
+                      client: c.client,
+                      numero: c.numero,
+                      eventDate: c.eventDate,
+                      parts: c.portions,
+                      resteDa: c.resteDa,
+                    });
+                    return (
+                      <li key={c.id} className="rounded-xl border p-3 text-sm space-y-2" style={{ background: "var(--pg-subtle)" }}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <b>{c.client}</b> · <span className="pg-muted">{c.portions} parts</span>
+                            <div className="text-xs pg-muted">
+                              Retrait : <b>{dateLisible(c.eventDate, "full")}</b>
+                              {c.notes ? ` · ${c.notes}` : ""}
+                            </div>
+                          </div>
+                          {wa && (
+                            <a
+                              href={wa}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+                            >
+                              WhatsApp
+                            </a>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                          <span className="pg-badge" data-tone="success">
+                            Acompte : {dinars(c.acompteDa, false)}
+                          </span>
+                          <span className="pg-badge" data-tone={c.resteDa > 0 ? "warning" : "success"}>
+                            Reste : {dinars(c.resteDa, false)}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            <CashClosingQuickWidget
+              today={today}
+              shop={shop}
+              mode={mode}
+              siteId={shopIds?.[0] ?? ""}
+              expectedCashDa={cashToday?.cashDa ?? todayRevenue}
+              cardDa={cashToday?.cardDa ?? 0}
+              transferDa={cashToday?.transferDa ?? 0}
+              totalVentesDa={todayRevenue}
+              resteEncaisserDa={totalResteCakes + openCreditsTotal}
+              tickets={cashToday?.tickets ?? todaySales?.tickets ?? 0}
+              alreadyClosed={alreadyClosed}
+              ownerPhoneDefault={ownerPhoneDefault}
+            />
+          </div>
+
+          </Disclosure>
+          {(mode === "demo" || creditsTableAvailable) && (
+            <Disclosure title="Carnet de crédits" description="Suivre et encaisser les montants dus" icon="book">
+            <CreditsWorkspace
+              mode={mode}
+              scopeKey={scopeKey}
+              shop={shop}
+              today={today}
+              initialCredits={initialCredits}
+              compact
+              canManageAdmin={owner}
+            />
+            </Disclosure>
+          )}
         </>
       )}
 

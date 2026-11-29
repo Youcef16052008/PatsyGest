@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { ROLE_LABELS, canAccessModule, canReadCosts, getSessionContextDetaille, roleDisponible } from "@/lib/auth";
-import { logout } from "@/lib/actions-auth";
+import { logout, returnToOwnerAccount } from "@/lib/actions-auth";
 import { WORKSPACE_LINKS } from "@/lib/workspace-nav";
 import { LanguageToggle } from "@/components/locale-provider";
 import { ADVANCED_MODE_COOKIE, readAdvancedMode } from "@/lib/appearance";
@@ -12,6 +12,7 @@ import WorkspaceNav from "@/components/workspace-nav";
 import NetworkStatusPill from "@/components/network-status-pill";
 import { DemoWorkspaceProvider } from "@/components/demo-workspace";
 import TrialGuardClient from "@/components/trial-guard-client";
+import StaffAccessGuard from "@/components/staff-access-guard";
 import ClientLogout from "@/components/client-logout";
 import { Icon } from "@/components/workspace-icons";
 import { createClient } from "@/lib/supabase/server";
@@ -79,8 +80,33 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         />
       )}
       <NetworkStatusPill />
+      {ctx.actingAsOwner && (
+        <div
+          role="status"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-sm"
+          style={{ background: "var(--pg-warn-bg)", color: "var(--pg-warn-ink)" }}
+        >
+          <span>
+            <b>Mode accès compte :</b> vous utilisez <b>{ctx.nom.split(" (")[0]}</b> ({ROLE_LABELS[ctx.role]}) depuis votre compte Propriétaire.
+          </span>
+          <form action={returnToOwnerAccount}>
+            <button type="submit" className="pg-button px-3 py-1.5 text-xs">
+              Revenir au compte Propriétaire
+            </button>
+          </form>
+        </div>
+      )}
       {demo && <div className="pg-demo-banner"><span>DÉMO LOCALE</span> <span>Données fictives · enregistrées dans ce navigateur uniquement.</span></div>}
-      {serverLocked ? null : demo ? <DemoWorkspaceProvider>{children}</DemoWorkspaceProvider> : children}
+      {serverLocked ? null : (
+        <StaffAccessGuard
+          scopeKey={demo ? "demo" : ctx.clientId}
+          userEmail={ctx.email}
+          userRole={ctx.role}
+          actingAsOwner={Boolean(ctx.actingAsOwner)}
+        >
+          {demo ? <DemoWorkspaceProvider>{children}</DemoWorkspaceProvider> : children}
+        </StaffAccessGuard>
+      )}
     </main>
     <footer className="pg-footer"><Link href="/mentions-legales">Mentions légales &amp; CGU</Link><span>PâtisGest · Espace de gestion</span></footer>
   </div>;

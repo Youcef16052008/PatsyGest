@@ -4,7 +4,7 @@ import { useState } from "react";
 import { type Etablissement } from "@/lib/etablissement";
 import { isPaymentMode, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
 import { whatsappSaleReceiptUrl } from "@/lib/whatsapp";
-import { dinars, quantite } from "@/lib/workspace-data";
+import { quantite } from "@/lib/workspace-data";
 import { useLocale } from "./locale-provider";
 import { Icon } from "./workspace-icons";
 
@@ -12,12 +12,14 @@ export type SaleTicketLine = {
   label: string;
   qty: number;
   unit?: string;
+  unitTTC?: number;
   totalTTC?: number;
 };
 
 /**
- * Ticket de caisse simple (format 80 mm, style Algérie) :
- * nom du magasin, date et heure, produits avec leurs prix, et total final en DA.
+ * Ticket de caisse thermique 80 mm (style algérien authentique) :
+ * nom de la boutique, numéro de ticket, date/heure, articles, total TTC DA,
+ * mode de règlement, nombre d'articles et code-barres long — sans NIF/NIS/RC.
  */
 export type SaleTicketData = {
   numero?: string;
@@ -34,11 +36,61 @@ export type SaleTicketData = {
   etablissement?: Etablissement | null;
 };
 
+function formatAmount(value: number): string {
+  return Number.isFinite(value)
+    ? value.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\u202f|\u00a0/g, " ")
+    : "0.00";
+}
+
+/** Génère un motif de barres 1D déterministe et lisible pour le numéro de ticket. */
+function buildBarcodeBars(code: string): number[] {
+  const clean = (code || "T000001").toUpperCase().replace(/[^A-Z0-9-]/g, "");
+  const bars: number[] = [2, 1, 2, 1, 1, 2]; // start guard
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean.charCodeAt(i);
+    const bits = (ch * 31 + i * 17) & 0x3f;
+    bars.push((bits & 1) ? 2 : 1);
+    bars.push((bits & 2) ? 2 : 1);
+    bars.push((bits & 4) ? 3 : 1);
+    bars.push((bits & 8) ? 2 : 1);
+    bars.push((bits & 16) ? 2 : 1);
+    bars.push((bits & 32) ? 1 : 2);
+  }
+  bars.push(2, 1, 1, 2, 2); // stop guard
+  return bars;
+}
+
+function TicketBarcode({ code }: { code: string }) {
+  const bars = buildBarcodeBars(code);
+  const totalUnits = bars.reduce((s, w) => s + w, 0);
+  const rects: { x: number; w: number }[] = [];
+  let cursor = 0;
+  for (let i = 0; i < bars.length; i++) {
+    const w = bars[i];
+    if (i % 2 === 0) rects.push({ x: cursor, w });
+    cursor += w;
+  }
+  return (
+    <div className="my-2 flex flex-col items-center">
+      <svg
+        viewBox={`0 0 ${totalUnits} 36`}
+        className="h-10 w-[88%]"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={`Code-barres ticket ${code}`}
+      >
+        {rects.map((r, i) => (
+          <rect key={i} x={r.x} y={0} width={r.w} height={36} fill="#000" />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
 export default function SaleTicket({ data }: { data: SaleTicketData }) {
   const { t } = useLocale();
   const shopName = data.etablissement?.nom?.trim() || "Boutique";
   const shopAddress = data.etablissement?.adresse?.trim() || "";
-  const shopPhone = data.etablissement?.telephone?.trim() || "";
   const lines: SaleTicketLine[] =
     data.lines && data.lines.length > 0
       ? data.lines
@@ -52,17 +104,20 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
     ? ""
     : when.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
+  const ticketNumber = data.numero?.trim() || `T${String(when.getTime()).slice(-6)}`;
+  const totalArticleCount = lines.reduce((sum, l) => sum + (Number.isInteger(l.qty) ? l.qty : 1), 0);
+
   const modeLabel = isPaymentMode(data.modePaiement)
     ? PAYMENT_MODE_LABELS[data.modePaiement]
     : typeof data.modePaiement === "string" && data.modePaiement.trim()
       ? data.modePaiement
-      : undefined;
+      : "Espèces";
 
   const [clientPhone, setClientPhone] = useState("");
   const waUrl = whatsappSaleReceiptUrl({
     phone: clientPhone,
     shop: shopName,
-    numero: data.numero ?? "Ticket",
+    numero: ticketNumber,
     totalDa: data.totalTTC,
     lines: lines.map((l) => ({ label: l.label, qty: l.qty, unit: l.unit, totalDa: l.totalTTC })),
     modePaiement: modeLabel,
@@ -120,36 +175,61 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
           </button>
         </div>
       </div>
-      <div className="sale-ticket mx-auto w-[80mm] max-w-full wrap-anywhere border border-dashed border-slate-400 bg-white p-3 font-mono text-[11px] leading-snug text-black">
-        <div className="text-center text-[13px] font-extrabold uppercase">{shopName}</div>
-        {shopAddress && <div className="text-center text-[10px]">{shopAddress}</div>}
-        {shopPhone && <div className="text-center text-[10px]">{t.ticketPhone} {shopPhone}</div>}
+
+      <div className="sale-ticket mx-auto w-[80mm] max-w-full wrap-anywhere border border-dashed border-slate-400 bg-white px-3.5 py-4 font-mono text-[11px] leading-snug text-black">
+        <div className="text-center text-[14px] font-extrabold uppercase tracking-wide">{shopName}</div>
+        {shopAddress && <div className="mt-0.5 text-center text-[10px] uppercase">{shopAddress}</div>}
         {data.demo && <div className="mt-1 text-center text-[10px] font-bold">{t.ticketDemo}</div>}
-        <div className="my-1.5 border-t border-dashed border-slate-400" />
-        <div className="flex justify-between text-[11px]">
-          <span>{dateStr}</span>
-          <span>{timeStr}</span>
+
+        <div className="mt-2.5 text-center text-[11px]">
+          <div>
+            Ticket Num. {ticketNumber} · {data.siteLabel || "Caisse N° 01"}
+          </div>
+          <div>
+            Date: {dateStr} {timeStr ? `Heure: ${timeStr}` : ""}
+          </div>
         </div>
-        <div className="my-1.5 border-t border-dashed border-slate-400" />
+
+        <div className="my-2 border-t border-dashed border-slate-500" />
+
         <div className="space-y-1">
           {lines.map((l, idx) => (
             <div key={idx} className="flex items-baseline justify-between gap-2">
               <span className="min-w-0 flex-1">
-                <span className="font-bold">{quantite(l.qty, l.unit)}</span> × {l.label}
+                <span className="font-bold">{quantite(l.qty, l.unit)}</span> {l.label}
               </span>
-              <span className="shrink-0 font-bold">
-                {l.totalTTC != null ? dinars(l.totalTTC) : ""}
+              <span className="shrink-0 tabular-nums">
+                {l.totalTTC != null ? formatAmount(l.totalTTC) : ""}
               </span>
             </div>
           ))}
         </div>
-        <div className="my-1.5 border-t border-dashed border-slate-400" />
-        <div className="flex justify-between text-[13px] font-extrabold">
-          <span>{t.ticketTotal}</span>
-          <span>{dinars(data.totalTTC)}</span>
+
+        <div className="my-2 border-t border-dashed border-slate-500" />
+
+        <div className="flex items-baseline justify-between text-[12px] font-extrabold">
+          <span>Total TTC DA</span>
+          <span className="tabular-nums">{formatAmount(data.totalTTC)}</span>
         </div>
-        <div className="my-1.5 border-t border-dashed border-slate-400" />
-        <div className="text-center text-[10px]">{t.ticketThanks}</div>
+
+        <div className="my-2 border-t border-dashed border-slate-500" />
+
+        <div className="flex items-baseline justify-between text-[11px] uppercase">
+          <span>{modeLabel}</span>
+          <span className="tabular-nums">{formatAmount(data.totalTTC)}</span>
+        </div>
+
+        <div className="mt-2 text-center text-[11px] font-semibold uppercase">
+          {totalArticleCount} ARTICLE(S)
+        </div>
+
+        <TicketBarcode code={ticketNumber} />
+
+        <div className="mt-1 text-center text-[10px] leading-tight">
+          Nous vous remercions de votre confiance
+          <br />
+          et de votre fidélité
+        </div>
       </div>
     </div>
   );

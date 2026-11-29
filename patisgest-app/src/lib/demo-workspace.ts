@@ -523,5 +523,12 @@ export function createDemoWorkspace(today = jourLocal()): State {
   const aFinir = state.productions.at(-1)!;
   state = startProduction(state, aFinir.id);
   state = completeProduction(state, aFinir.id, 18, "TP-DEMO-01", plusJours(today, 7));
+  // Mise en production du jour (gâteaux, tartes, viennoiseries) alimentant la boutique aujourd'hui.
+  state.dailyProductions = [
+    { id: "dp-demo-eclair", date: today, articleId: "eclair", qtyProduced: 24, recordedAt: `${today}T06:30:00Z`, recordedBy: "Labo" },
+    { id: "dp-demo-croissant", date: today, articleId: "demo-croissant", qtyProduced: 30, recordedAt: `${today}T06:00:00Z`, recordedBy: "Labo" },
+    { id: "dp-demo-pain", date: today, articleId: "demo-pain", qtyProduced: 24, recordedAt: `${today}T06:15:00Z`, recordedBy: "Labo" },
+    { id: "dp-demo-tarte", date: today, articleId: "demo-tarte", qtyProduced: 18, recordedAt: `${today}T07:00:00Z`, recordedBy: "Labo" },
+  ];
   return state;
 }

@@ -1,32 +1,39 @@
 import "server-only";
 import Link from "next/link";
 import { canWrite, type SessionContext } from "@/lib/auth";
-import { lireProduction, lireSites, type WorkspaceDB } from "@/lib/workspace-read";
-import { jourLocal } from "@/lib/workspace-data";
+import { lireArticles, lireLots, lireProduction, lireSites, lireVentesPeriode, type WorkspaceDB } from "@/lib/workspace-read";
+import { jourLocal, plusJours } from "@/lib/workspace-data";
 import OfForms from "./of-forms";
 import KitchenLabScreen from "./kitchen-lab-screen";
-import { PageIntro } from "./workspace-ui";
+import DailyProductionPanel from "./daily-production-panel";
+import { Disclosure, PageIntro } from "./workspace-ui";
 
 export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionContext; db: WorkspaceDB }) {
   const { clientId } = ctx;
   const canEdit = canWrite(ctx.role);
-  const labo=ctx.role === "labo";
+  const isOwner = ctx.role === "proprietaire";
+  const labo = ctx.role === "labo";
   const today = jourLocal();
-  const [sites, versionsRes] = await Promise.all([
+  const [sites, versionsRes, articlesRaw, lots, ventesPeriode] = await Promise.all([
     lireSites(db, clientId),
     canEdit && !labo ? db.from("recette_versions").select("id, version, recette_familles!inner(nom)")
       .eq("client_id", clientId).order("version", { ascending: false }) : null,
+    labo
+      ? db.from("labo_articles").select("id, nom, code, niveau, unite, seuil").eq("client_id", clientId).eq("niveau", "produit").order("nom").limit(500).then((r) => (r.error ? [] : (r.data ?? []).map((a) => ({ ...a, pv_ht: 0, tva: 0 }))))
+      : lireArticles(db, clientId).then((list) => (list ?? []).filter((a) => a.niveau === "produit")),
+    lireLots(db, clientId, ctx.role),
+    isOwner ? lireVentesPeriode(db, clientId, plusJours(today, -7), today) : Promise.resolve(null),
   ]);
   const [orders, labVersions, familles, cakesRes] = await Promise.all([
     lireProduction(db, clientId, sites, undefined, ctx.role),
-    labo ? db.from("labo_recette_versions").select("id, version, famille_id").eq("client_id",clientId) : null,
-    labo ? db.from("recette_familles").select("id, nom").eq("client_id",clientId) : null,
+    labo ? db.from("labo_recette_versions").select("id, version, famille_id").eq("client_id", clientId) : null,
+    labo ? db.from("recette_familles").select("id, nom").eq("client_id", clientId) : null,
     db.from(labo ? "labo_cakes" : "cakes").select("id, numero, client_nom, date_event, nb_parts, statut").eq("client_id", clientId).gte("date_event", today).order("date_event").limit(20),
   ]);
   const versions = (versionsRes?.data ?? []).flatMap(v => {
     const famille = Array.isArray(v.recette_familles) ? v.recette_familles[0] : v.recette_familles;
     return famille?.nom ? [{ id: v.id, label: `${famille.nom} · v${v.version}` }] : [];
-  }).concat((labVersions?.data??[]).flatMap(v=>{const fam=(familles?.data??[]).find(f=>f.id===v.famille_id);return fam ? [{id:v.id,label:`${fam.nom} · v${v.version}`}] : [];})).sort((a,b) => a.label.localeCompare(b.label,"fr"));
+  }).concat((labVersions?.data ?? []).flatMap(v => { const fam = (familles?.data ?? []).find(f => f.id === v.famille_id); return fam ? [{ id: v.id, label: `${fam.nom} · v${v.version}` }] : []; })).sort((a, b) => a.label.localeCompare(b.label, "fr"));
   const cakes = ((cakesRes.data ?? []) as { id: string; numero: string; client_nom: string; date_event: string; nb_parts: number; statut: string }[]).map((c) => ({
     id: c.id,
     numero: c.numero,
@@ -35,24 +42,56 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
     portions: c.nb_parts,
     statut: c.statut,
   }));
+  const boutiqueSites = (sites ?? []).filter((s) => s.type === "boutique").map((s) => ({ id: s.id, label: s.label }));
+  const fallbackSites = boutiqueSites.length > 0 ? boutiqueSites : (sites ?? []).map((s) => ({ id: s.id, label: s.label }));
+  const products = (articlesRaw ?? []).map((a) => ({
+    id: a.id,
+    nom: a.nom,
+    code: a.code,
+    unite: a.unite,
+    seuil: Number(a.seuil ?? 0),
+    prixTTC: isOwner ? Math.round(Number(a.pv_ht ?? 0) * (1 + Number(a.tva ?? 0) / 100) * 100) / 100 : 0,
+  }));
+  const dailySales = isOwner && ventesPeriode?.rows
+    ? ventesPeriode.rows.map((v) => ({
+        date: v.date,
+        totalTTC: v.totalTTC,
+        lignes: v.lignes,
+      }))
+    : [];
   return <>
     <PageIntro
-      title="Production"
+      title="Production du jour"
       label="Laboratoire"
-      description="Planifiez les quantités et voyez immédiatement où en est chaque fournée."
+      description="Gâteaux, tartes et viennoiseries du jour — renouvelé chaque matin et envoyé directement en caisse."
       actions={<Link href="/planning" className="pg-button pg-button-secondary">Demain au labo →</Link>}
     />
     <div className="pg-stack">
-      <KitchenLabScreen
+      <DailyProductionPanel
         mode="supabase"
         scopeKey={clientId}
         today={today}
-        auteurNom={ctx.nom.split(" (")[0]}
-        auteurRole={ctx.role}
-        orders={orders}
-        cakes={cakesRes.error || (cakesRes.data?.length ?? 0) >= 20 ? null : cakes}
+        canViewMoney={isOwner}
+        authorName={ctx.nom.split(" (")[0]}
+        products={products}
+        lots={lots ?? []}
+        boutiqueSites={fallbackSites}
+        sales={dailySales}
       />
-      <OfForms sites={sites ?? []} orders={orders} canEdit={canEdit} versions={versions} optionsIndisponibles={Boolean(versionsRes?.error || labVersions?.error || familles?.error || !sites)}/>
+      <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">
+        <KitchenLabScreen
+          mode="supabase"
+          scopeKey={clientId}
+          today={today}
+          auteurNom={ctx.nom.split(" (")[0]}
+          auteurRole={ctx.role}
+          orders={orders}
+          cakes={cakesRes.error || (cakesRes.data?.length ?? 0) >= 20 ? null : cakes}
+        />
+      </Disclosure>
+      <Disclosure title="Ordres de fabrication détaillés (avancé)" description="Créer un OF relié à une version de recette." icon="list">
+        <OfForms sites={sites ?? []} orders={orders} canEdit={canEdit} versions={versions} optionsIndisponibles={Boolean(versionsRes?.error || labVersions?.error || familles?.error || !sites)} />
+      </Disclosure>
     </div>
   </>;
 }
