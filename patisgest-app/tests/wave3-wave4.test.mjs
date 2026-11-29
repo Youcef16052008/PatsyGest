@@ -50,7 +50,8 @@ test("B.2 bilingual FR / AR i18n: locale parser and RTL dictionary coverage", ()
   assert.equal(readLocale(undefined), "fr");
   assert.equal(readLocale("fr"), "fr");
   assert.equal(readLocale("ar"), "ar");
-  assert.equal(readLocale("en"), "fr");
+  assert.equal(readLocale("en"), "en");
+  assert.equal(readLocale("es"), "fr");
 
   for (const href of ["/tableau-de-bord", "/caisse", "/cake-design", "/recettes", "/stocks", "/parametres"]) {
     assert.ok(NAV_LABELS_AR[href] && NAV_LABELS_AR[href].length > 0);
