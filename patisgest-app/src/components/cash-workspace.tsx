@@ -25,12 +25,18 @@ export function CashPanel({ articles, sites, lots, identite, queueIdentity, clie
 }) {
   if (articles === null || sites === null) return <Notice kind="error">Impossible de charger les produits ou les sites. Rechargez la page avant d’encaisser.</Notice>;
   const today = jourLocal();
-  // NF-02/D5 : on réserve le catalogue pour l'ouverture hors-ligne, étiqueté
-  // par compte. Sans cet appel, /hors-ligne n'aurait jamais rien à lire — c'est
-  // exactement ce qui manquait avant (cache présent, jamais alimenté).
-  const produits = articles.filter(a => a.niveau === "produit").map(produitCaisse);
+  const stockMap = lots ? stockParSite(lots, today) : null;
+  // Seuls les gâteaux produits (ou restants non retirés) apparaissent dans la caisse rapide.
+  const produits = articles
+    .filter((a) => {
+      if (a.niveau !== "produit") return false;
+      if (!stockMap) return true;
+      const totalDispo = Object.values(stockMap).reduce((sum, byArt) => sum + (byArt[a.id] ?? 0), 0);
+      return totalDispo > 0;
+    })
+    .map(produitCaisse);
   return <SaleForm key={`${queueIdentity.clientId}:${queueIdentity.authUserId}`} queueIdentity={queueIdentity} articles={produits} sites={sites}
-    stock={lots ? stockParSite(lots, today) : null} expiredStock={lots ? stockPerimeParSite(lots, today) : null} etablissement={identite} canProduce={canProduce}
+    stock={stockMap} expiredStock={lots ? stockPerimeParSite(lots, today) : null} etablissement={identite} canProduce={canProduce}
     catalogueHorsLigne={{ clientId, produits, sites, identite: identite as unknown as CatalogueHorsLigne["identite"] }}/>;
 }
 

@@ -56,9 +56,49 @@ export function lireArticlesQuantites(db: WorkspaceDB, clientId: string, labo = 
 export const articleAffiche = (a: ArticleRow): StockArticle => ({ id: a.id, nom: a.nom, code: a.code, niveau: a.niveau, unite: a.unite, seuil: Number(a.seuil) });
 export const produitCaisse = (a: ArticleRow): CatalogProduct => ({ id: a.id, label: a.nom, code: a.code, unit: a.unite, prixHT: Number(a.pv_ht), tva: Number(a.tva) });
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Résout automatiquement le site par défaut d'un établissement.
+ * Si l'établissement n'a encore aucun site en base, crée « Boutique principale »
+ * afin que le propriétaire, le labo et le vendeur ne soient jamais bloqués.
+ */
+export async function resolveDefaultSiteId(
+  db: WorkspaceDB,
+  clientId: string,
+  requestedSiteId?: string | null,
+): Promise<string | null> {
+  const candidate = (requestedSiteId ?? "").trim();
+  if (UUID_RE.test(candidate)) return candidate;
+  const { data: existing } = await db
+    .from("sites")
+    .select("id, type")
+    .eq("client_id", clientId)
+    .order("nom")
+    .limit(10);
+  const list = (existing ?? []) as { id: string; type?: string | null }[];
+  if (list.length > 0) {
+    const boutique = list.find((s) => s.type === "boutique");
+    return (boutique ?? list[0]).id;
+  }
+  const { data: created } = await db
+    .from("sites")
+    .insert({ client_id: clientId, nom: "Boutique principale", type: "boutique" })
+    .select("id")
+    .maybeSingle();
+  return (created as { id?: string } | null)?.id ?? null;
+}
+
 export async function lireSites(db: WorkspaceDB, clientId: string): Promise<WorkspaceSite[] | null> {
   const rows = await lirePages<{ id: string; nom: string; type: string }>((start, end) => db.from("sites").select("id, nom, type")
     .eq("client_id", clientId).order("nom").order("id").range(start, end));
+  if (rows && rows.length === 0) {
+    // Auto-provisionne un site par défaut pour éviter tout blocage « Aucun site configuré ».
+    const defaultId = await resolveDefaultSiteId(db, clientId);
+    if (defaultId) {
+      return [{ id: defaultId, label: "Boutique principale", type: "boutique" }];
+    }
+  }
   return rows?.map(({ id, nom, type }) => ({ id, label: nom, type })) ?? null;
 }
 

@@ -22,6 +22,9 @@ export async function enregistrerLangueUtilisateur(langue: string): Promise<{ ok
   });
 
   if (garde.denied || !garde.ctx || garde.ctx.mode !== "supabase") return { ok: false };
+  // Migration 56 restricts enregistrer_langue_utilisateur RPC to ('fr', 'ar').
+  // English is persisted via cookie without calling Postgres.
+  if (next !== "fr" && next !== "ar") return { ok: true };
 
   try {
     const db = await createClient();

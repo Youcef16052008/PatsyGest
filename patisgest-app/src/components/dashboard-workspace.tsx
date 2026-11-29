@@ -8,14 +8,15 @@ import { Icon, type IconName } from "./workspace-icons";
 import { EmptyState, Notice, PageIntro } from "./workspace-ui";
 import SalesChart from "./sales-chart";
 import ProductionBoard from "./production-board";
+import GuidedOnboardingCard from "./guided-onboarding-card";
 
 function Metric({ label, value, hint, href, icon, extra = "" }: { label: string; value: ReactNode; hint: string; href: string; icon: IconName; extra?: string }) {
   return <Link href={href} className={`pg-card pg-metric ${extra}`}><div><span>{label}</span><span className="pg-emblem"><Icon name={icon} size={18}/></span></div><strong>{value ?? "—"}</strong><small>{hint}</small></Link>;
 }
 
-export default function DashboardWorkspace({ nom, shop, today, series, articles, lots, orders, guide, caisse, canReadRecipes, seller = false }: {
+export default function DashboardWorkspace({ nom, shop, today, series, articles, lots, orders, guide, caisse, canReadRecipes, seller = false, mode = "demo" }: {
   nom: string; shop: string; today: string; series: VentesJour[] | null; articles: StockArticle[] | null; lots: StockLot[] | null; orders: ProductionItem[] | null;
-  guide?: ReactNode; caisse: ReactNode; canReadRecipes: boolean; seller?: boolean;
+  guide?: ReactNode; caisse: ReactNode; canReadRecipes: boolean; seller?: boolean; mode?: "demo" | "supabase";
 }) {
   const ventes = series?.at(-1);
   const enCours = orders?.filter(o => colonneProduction(o.statut) === "encours").length;
@@ -43,18 +44,20 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
         </div>
       </div>
       <span className="pg-dash-date"><Icon name="calendar" size={16}/> {dateLisible(today, "full")}</span>
-      <div className="pg-dash-photo" aria-hidden="true"><span><Icon name="logo" size={18}/> L’ART DE FAIRE</span></div>
     </header>
+    {seller && <GuidedOnboardingCard role="vendeur" mode={mode} />}
     <div className="pg-home-cash">
       <PageIntro title="Le comptoir" label="Boutique" description="Choisissez un produit et sa quantité, puis enregistrez la vente."
         actions={<Link className="pg-button pg-button-secondary" href="/caisse#ventes-recentes"><Icon name="receipt" size={17}/> Ventes récentes</Link>}/>
       {caisse}
     </div>
     {guide}
-    <section className="pg-home-next pg-card pg-card-pad" aria-label="Votre prochaine action">
-      <span className="pg-badge"><Icon name="guide" size={16}/> Votre journée</span><h2>{premier.nom}</h2><p>{premier.info}</p>
-      <Link className="pg-button" href={premier.lien}><Icon name={premier.icon} size={17}/> {premier.nom}<Icon name="arrow" size={16}/></Link>
-    </section>
+    {!seller && (
+      <section className="pg-home-next pg-card pg-card-pad" aria-label="Votre prochaine action">
+        <span className="pg-badge"><Icon name="guide" size={16}/> Votre journée</span><h2>{premier.nom}</h2><p>{premier.info}</p>
+        <Link className="pg-button" href={premier.lien}><Icon name={premier.icon} size={17}/> {premier.nom}<Icon name="arrow" size={16}/></Link>
+      </section>
+    )}
     <section className="pg-home-kpis" aria-label="Indicateurs du jour">
       {!seller ? (
         <>
@@ -91,11 +94,13 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
         </section>
       )}
     </div>
-    <section className="pg-home-shortcuts" aria-label="Raccourcis métier">
-      <div className="pg-card-head"><h2>Vos raccourcis</h2></div>
-      <ul>{liens.map(l => <li key={l.href}><Link className="pg-card pg-shortcut" href={l.href}>
-        <span className="pg-emblem"><Icon name={l.icon} size={19}/></span><span><b>{l.title}</b><small>{l.description}</small></span><Icon name="chevron" size={16}/>
-      </Link></li>)}</ul>
-    </section>
+    {!seller && (
+      <section className="pg-home-shortcuts" aria-label="Raccourcis métier">
+        <div className="pg-card-head"><h2>Vos raccourcis</h2></div>
+        <ul>{liens.map(l => <li key={l.href}><Link className="pg-card pg-shortcut" href={l.href}>
+          <span className="pg-emblem"><Icon name={l.icon} size={19}/></span><span><b>{l.title}</b><small>{l.description}</small></span><Icon name="chevron" size={16}/>
+        </Link></li>)}</ul>
+      </section>
+    )}
   </div>;
 }

@@ -118,8 +118,8 @@ test('B.2 : le dictionnaire étendu couvre les dashboards et le harnais DOM est 
   for (const fichier of ['../src/components/demo-dashboard.tsx', '../src/components/demo-module.tsx']) {
     assert.match(await lire(fichier), /useTranslator/, `${fichier} : coquille non traduite`);
   }
-  const layout = await lire('../src/app/(app)/layout.tsx');
-  assert.match(layout, /LanguageToggle/, 'bascule de langue absente du layout');
+  const parametres = await lire('../src/app/(app)/parametres/page.tsx');
+  assert.match(parametres, /LanguageSelector/, 'sélecteur de langue absent des paramètres');
 });
 
 test('B.4 : le parseur pré-remplit des lignes sans jamais les enregistrer tout seul', () => {

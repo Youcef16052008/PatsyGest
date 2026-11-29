@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { receive, recordDailyProduction, updateArticleAlert, type State, type Article } from '@/lib/patisgest-store';
+import { discardBoutiqueStock, receive, recordDailyProduction, updateArticleAlert, type State, type Article } from '@/lib/patisgest-store';
 import { canAccessModule, type Role } from '@/lib/permissions';
 import { PurchaseOperations, ProductionOperations, TransferOperations } from './sprint2-operations';
 import { RecipeOperations } from './recipe-operations';
@@ -29,15 +29,17 @@ import {
   type OwnerPriceAlert,
 } from '@/lib/owner-price-guard';
 import { DEMO_SITES, demoLots, demoOrders } from '@/lib/demo-workspace';
+import type { CleOnboarding } from '@/lib/onboarding';
 import { jourLocal } from '@/lib/workspace-data';
 import { Disclosure, Notice, PageIntro } from './workspace-ui';
 import { Icon } from './workspace-icons';
+import DemoModuleGuide from './demo-module-guide';
 
 type Module = 'stocks'|'achats'|'recettes'|'caisse'|'production'|'transferts'|'cloture'|'qualite'|'cake-design'|'tracabilite'|'planning'|'simulation';
 const field='pg-input';
 const btn='pg-button';
 const box='pg-card pg-card-pad';
-export default function DemoModule({ module, role, filtre, shop }: { module: Module; role: Role; filtre?: string; shop?: string }) {
+export default function DemoModule({ module, role, filtre, shop, guideStep }: { module: Module; role: Role; filtre?: string; shop?: string; guideStep?: CleOnboarding }) {
   const { data, save: persist } = useDemoWorkspace();
   const tx = useTranslator();
   const [message, setMessage] = useState('');
@@ -56,6 +58,9 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
         </Link>
       </Notice>
     );
+  }
+  if (guideStep && role === 'proprietaire') {
+    return <DemoModuleGuide cle={guideStep} modulePath={module} />;
   }
   const db=data;
   const isOwner = role === 'proprietaire';
@@ -177,7 +182,7 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
     {message && <p role="status" className="rounded-lg bg-violet-50 p-3 text-sm text-violet-900">{message}</p>}
     {module === 'stocks' && <>
       {canEdit && <div id="nouvel-article" className="pg-stack">
-        <section className="pg-card pg-card-pad pg-stock-actions" aria-label="Entrée de stock">
+        <section className="pg-card pg-card-pad pg-stock-actions" aria-label="Entrée de stock" data-tour="stock-actions">
           <div className="pg-card-head">
             <div>
               <h2>Que voulez-vous faire ?</h2>
@@ -318,16 +323,23 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
           today={today}
           canViewMoney={isOwner}
           authorName={isOwner ? "Propriétaire" : "Laboratoire"}
-          products={db.articles
-            .filter((a) => a.niveau === "produit")
-            .map((a) => ({
-              id: a.id,
-              nom: a.nom,
-              code: a.code,
-              unite: a.unite,
-              seuil: a.seuil,
-              prixTTC: isOwner ? Math.round(a.prix * (1 + a.tva / 100) * 100) / 100 : 0,
-            }))}
+          products={(() => {
+            const recipeProductIds = new Set(db.recipes.map((r) => r.productId));
+            return db.articles
+              .filter(
+                (a) =>
+                  a.niveau === "produit" &&
+                  (recipeProductIds.size === 0 || recipeProductIds.has(a.id)),
+              )
+              .map((a) => ({
+                id: a.id,
+                nom: a.nom,
+                code: a.code,
+                unite: a.unite,
+                seuil: a.seuil,
+                prixTTC: isOwner ? Math.round(a.prix * (1 + a.tva / 100) * 100) / 100 : 0,
+              }));
+          })()}
           lots={lots}
           boutiqueSites={DEMO_SITES.filter((s) => s.type === "boutique").map((s) => ({ id: s.id, label: s.label }))}
           sales={db.sales.map((s) => ({
@@ -342,6 +354,9 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
           }))}
           entries={db.dailyProductions ?? []}
           onDemoRecord={handleDailyProduction}
+          onDemoDiscard={(articleId) => {
+            save(discardBoutiqueStock(db, articleId));
+          }}
           onDemoCreateProduct={handleCreateProductFromProduction}
         />
         <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">

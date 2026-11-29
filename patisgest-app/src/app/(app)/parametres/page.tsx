@@ -14,7 +14,7 @@ import SauvegardePanel from "@/components/sauvegarde-panel";
 import { lireStatutEssaiServeur } from "@/lib/trial-server";
 import { paiementActif } from "@/lib/licence-mode";
 import { AppearanceSettings } from "@/components/appearance";
-import { LanguageToggle } from "@/components/locale-provider";
+import { LanguageSelector } from "@/components/locale-provider";
 import AdvancedModeToggle from "@/components/advanced-mode-toggle";
 import { ADVANCED_MODE_COOKIE, readAdvancedMode } from "@/lib/appearance";
 import { Disclosure, PageIntro } from "@/components/workspace-ui";
@@ -296,24 +296,27 @@ export default async function Parametres() {
         initialPhone={essaiStatut?.utilisateurTelephone ?? null}
         roleLabel={ROLE_LABELS[ctx.role]}
       />
-      <section className="pg-card pg-card-pad">
-        {ctx.role === "proprietaire" && (
-          <div className="pg-card-head">
+      <section className="pg-card pg-card-pad" data-tour="settings-language">
+        <div className="pg-card-head mb-0">
+          <div>
+            <h2>Langue de l’interface</h2>
+            <p>Choisissez la langue d’affichage de PâtisGest.</p>
+          </div>
+          <LanguageSelector />
+        </div>
+      </section>
+
+      {ctx.role === "proprietaire" && (
+        <section className="pg-card pg-card-pad">
+          <div className="pg-card-head mb-0">
             <div>
               <h2>Mode de navigation</h2>
-              <p>Gardez les onglets essentiels au quotidien, ou affichez tous les modules atelier.</p>
+              <p>Affichez uniquement les onglets essentiels ou tous les modules atelier.</p>
             </div>
             <AdvancedModeToggle initial={advancedMode} />
           </div>
-        )}
-        <div className={`pg-card-head ${ctx.role === "proprietaire" ? "border-t pt-4 mt-4 " : ""}mb-0`}>
-          <div>
-            <h2>Langue de l’interface / اللغة</h2>
-            <p>Basculez entre Français et Arabe (avec mise en page RTL automatique).</p>
-          </div>
-          <LanguageToggle />
-        </div>
-      </section>
+        </section>
+      )}
 
       {paiementOuvert && (
         <section className="pg-card pg-card-pad">

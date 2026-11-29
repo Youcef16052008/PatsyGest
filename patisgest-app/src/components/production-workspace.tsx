@@ -27,7 +27,7 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
   const [orders, labVersions, familles, cakesRes] = await Promise.all([
     lireProduction(db, clientId, sites, undefined, ctx.role),
     labo ? db.from("labo_recette_versions").select("id, version, famille_id").eq("client_id", clientId) : null,
-    labo ? db.from("recette_familles").select("id, nom").eq("client_id", clientId) : null,
+    db.from("recette_familles").select("id, nom, produit_id").eq("client_id", clientId),
     db.from(labo ? "labo_cakes" : "cakes").select("id, numero, client_nom, date_event, nb_parts, statut").eq("client_id", clientId).gte("date_event", today).order("date_event").limit(20),
   ]);
   const versions = (versionsRes?.data ?? []).flatMap(v => {
@@ -44,14 +44,21 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
   }));
   const boutiqueSites = (sites ?? []).filter((s) => s.type === "boutique").map((s) => ({ id: s.id, label: s.label }));
   const fallbackSites = boutiqueSites.length > 0 ? boutiqueSites : (sites ?? []).map((s) => ({ id: s.id, label: s.label }));
-  const products = (articlesRaw ?? []).map((a) => ({
-    id: a.id,
-    nom: a.nom,
-    code: a.code,
-    unite: a.unite,
-    seuil: Number(a.seuil ?? 0),
-    prixTTC: isOwner ? Math.round(Number(a.pv_ht ?? 0) * (1 + Number(a.tva ?? 0) / 100) * 100) / 100 : 0,
-  }));
+  const recipeProductIds = new Set(
+    ((familles?.data ?? []) as { produit_id?: string | null }[])
+      .map((f) => f.produit_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const products = (articlesRaw ?? [])
+    .filter((a) => recipeProductIds.size === 0 || recipeProductIds.has(a.id))
+    .map((a) => ({
+      id: a.id,
+      nom: a.nom,
+      code: a.code,
+      unite: a.unite,
+      seuil: Number(a.seuil ?? 0),
+      prixTTC: isOwner ? Math.round(Number(a.pv_ht ?? 0) * (1 + Number(a.tva ?? 0) / 100) * 100) / 100 : 0,
+    }));
   const dailySales = isOwner && ventesPeriode?.rows
     ? ventesPeriode.rows.map((v) => ({
         date: v.date,

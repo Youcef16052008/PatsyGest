@@ -743,3 +743,37 @@ export function recordDailyProduction(
     dailyProductions: [entry, ...(state.dailyProductions ?? [])],
   };
 }
+
+/**
+ * Retire du comptoir les gâteaux restants (invendus d'hier ou produits abîmés).
+ * Accessible au Laboratoire et au Propriétaire : met les lots Boutique à 0 et
+ * les retire immédiatement de la Caisse rapide.
+ */
+export function discardBoutiqueStock(
+  state: State,
+  articleId: string,
+  reason = "Retrait / invendus comptoir",
+): State {
+  const now = today();
+  const movementsToAdd: Movement[] = [];
+  const nextLots = state.lots.map((l) => {
+    if (l.articleId === articleId && l.site === "Boutique" && l.qte > 0) {
+      movementsToAdd.push({
+        id: id(),
+        lotId: l.id,
+        articleId: l.articleId,
+        qte: -l.qte,
+        reference: `${reason} · ${l.numero}`,
+        date: now,
+      });
+      return { ...l, qte: 0, bloque: true };
+    }
+    return l;
+  });
+  if (movementsToAdd.length === 0) return state;
+  return {
+    ...state,
+    lots: nextLots,
+    movements: [...state.movements, ...movementsToAdd],
+  };
+}

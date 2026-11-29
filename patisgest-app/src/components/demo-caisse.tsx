@@ -71,9 +71,17 @@ export default function DemoCaisse({
   })();
   if (!data) return <p role="status" className="pg-muted">Chargement des produits…</p>;
 
-  const articles = demoProducts(data);
   const lots = demoLots(data);
   const today = jourLocal();
+  const stockBySite = stockParSite(lots, today);
+  const boutiqueStock = stockBySite["Boutique"] ?? {};
+  const recipeProductIds = new Set(data.recipes.map((r) => r.productId));
+  // Seuls les gâteaux issus des recettes et réellement produits (ou restants non retirés) apparaissent en caisse.
+  const articles = demoProducts(data).filter(
+    (a) =>
+      (recipeProductIds.size === 0 || recipeProductIds.has(a.id)) &&
+      (boutiqueStock[a.id] ?? 0) > 0,
+  );
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

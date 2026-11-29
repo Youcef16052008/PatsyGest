@@ -160,6 +160,7 @@
     ],
     "src/lib/actions-stock.ts": [
       "createArticle",
+      "discardBoutiqueStockAction",
       "receiveLot",
       "recordDailyProductionAction",
       "transferReal",

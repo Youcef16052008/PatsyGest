@@ -37,14 +37,14 @@ function estDejaArabe(texte: string): boolean {
 const ATTRS_TRADUISIBLES = ["title", "placeholder", "aria-label", "alt"] as const;
 const BALISES_A_EXCLURE = "script,style,noscript,textarea,input,[data-i18n-skip]";
 
-type EntreeTexte = { fr: string; ar: string };
+type EntreeTexte = { fr: string; ar: string; en: string };
 
 /**
  * Filet de sécurité B.2 : les composants enfants rendent leur propre JSX et ne
  * sont pas traversés par un wrapper. Un MutationObserver traduit donc les nœuds
  * texte et les attributs de libellé après hydratation, en conservant le texte
- * français d'origine pour la bascule AR → FR. Les nœuds déjà en arabe (rendus
- * par React via `Tr`/`t`) sont laissés au rendu React.
+ * français d'origine pour les bascules FR ↔ AR ↔ EN. Les nœuds déjà en arabe
+ * (rendus par React via `Tr`/`t`) sont laissés au rendu React.
  */
 function useDomTranslation(locale: Locale) {
   const textes = useRef(new WeakMap<Text, EntreeTexte>());
@@ -52,7 +52,9 @@ function useDomTranslation(locale: Locale) {
 
   useEffect(() => {
     function cible(entree: EntreeTexte) {
-      return locale === "ar" ? entree.ar : entree.fr;
+      if (locale === "ar") return entree.ar;
+      if (locale === "en") return entree.en;
+      return entree.fr;
     }
 
     function traiterTexte(noeud: Text) {
@@ -62,18 +64,24 @@ function useDomTranslation(locale: Locale) {
       const connu = textes.current.get(noeud);
       if (!connu) {
         if (estDejaArabe(courant)) return; // déjà traduit par React, ne pas mémoriser comme FR
-        const entree = { fr: courant, ar: translateUI(courant, "ar") };
+        const entree: EntreeTexte = {
+          fr: courant,
+          ar: translateUI(courant, "ar"),
+          en: translateUI(courant, "en"),
+        };
         textes.current.set(noeud, entree);
-        if (locale === "ar" && entree.ar !== courant) noeud.nodeValue = entree.ar;
+        const attendu = cible(entree);
+        if (attendu !== courant) noeud.nodeValue = attendu;
         return;
       }
-      if (courant === connu.fr || courant === connu.ar) {
+      if (courant === connu.fr || courant === connu.ar || courant === connu.en) {
         const attendu = cible(connu);
         if (courant !== attendu) noeud.nodeValue = attendu;
       } else if (!estDejaArabe(courant)) {
         // Mise à jour naturelle d'un libellé français par l'application.
         connu.fr = courant;
         connu.ar = translateUI(courant, "ar");
+        connu.en = translateUI(courant, "en");
         noeud.nodeValue = cible(connu);
       }
     }
@@ -91,7 +99,11 @@ function useDomTranslation(locale: Locale) {
         let entree = memoire[attr];
         if (!entree) {
           if (estDejaArabe(courant)) continue;
-          entree = { fr: courant, ar: translateUI(courant, "ar") };
+          entree = {
+            fr: courant,
+            ar: translateUI(courant, "ar"),
+            en: translateUI(courant, "en"),
+          };
           memoire[attr] = entree;
         }
         const attendu = cible(entree);
@@ -180,9 +192,11 @@ export function useTranslator() {
   return (fr: string) => translateUI(fr, locale);
 }
 
-export function Tr({ fr, ar }: { fr: string; ar?: string }) {
+export function Tr({ fr, ar, en }: { fr: string; ar?: string; en?: string }) {
   const { locale } = useLocale();
-  return <>{locale === "ar" ? ar ?? translateUI(fr, "ar") : fr}</>;
+  if (locale === "ar") return <>{ar ?? translateUI(fr, "ar")}</>;
+  if (locale === "en") return <>{en ?? translateUI(fr, "en")}</>;
+  return <>{fr}</>;
 }
 
 const PROPS_TRADUISIBLES = new Set([
@@ -227,6 +241,39 @@ function traduireNoeud(noeud: ReactNode, locale: Locale): ReactNode {
 export function AutoTr({ children }: { children: ReactNode }) {
   const { locale } = useLocale();
   return <>{traduireNoeud(children, locale)}</>;
+}
+
+export function LanguageSelector() {
+  const { locale, setLocale } = useLocale();
+  const options: { value: Locale; label: string }[] = [
+    { value: "fr", label: "Français" },
+    { value: "ar", label: "العربية" },
+    { value: "en", label: "English" },
+  ];
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Langue de l’interface"
+      className="pg-lang-segmented"
+      data-i18n-skip=""
+    >
+      {options.map((opt) => {
+        const checked = locale === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            onClick={() => setLocale(opt.value)}
+            className="pg-lang-option"
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 export function LanguageToggle() {

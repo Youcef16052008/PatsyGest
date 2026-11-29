@@ -101,7 +101,7 @@ export default function FormulaireGuide({ groupes, valider, action, onSubmit, pe
       )}
       <fieldset disabled={pending}>
         {groupes.map((g, i) => (
-          <div key={g.nom} hidden={i !== actif} data-groupe={i}>
+          <div key={g.nom} hidden={i !== actif} data-groupe={i} className={i === actif ? "pg-guide-step-enter" : undefined}>
             <h2 tabIndex={-1} className="text-lg font-bold tracking-tight text-slate-900">{g.titre}</h2>
             {g.aide && <p className="mt-1 text-sm text-slate-600">{g.aide}</p>}
             <div className="mt-4">{g.contenu}</div>

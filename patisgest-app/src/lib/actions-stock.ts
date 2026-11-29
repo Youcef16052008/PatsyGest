@@ -5,6 +5,7 @@ import { canManagePrices, canWrite, getSessionContext } from "./auth";
 import { messageUtilisateur } from "./erreurs-db";
 import { evaluateEmployeePriceSubmission } from "./owner-price-guard";
 import { createClient } from "./supabase/server";
+import { resolveDefaultSiteId } from "./workspace-read";
 import { parseArticleInput, parseReceptionInput, parseTransferInput } from "./stock-input";
 
 export type StockState = { erreur?: string; succes?: string };
@@ -87,6 +88,9 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
 
   revalidatePath("/stocks");
   revalidatePath("/tableau-de-bord");
+  revalidatePath("/production");
+  revalidatePath("/caisse");
+  revalidatePath("/recettes");
   if (!isOwner && Number.isFinite(suggestedTtc) && suggestedTtc > 0) {
     return {
       succes: `Article « ${input.nom} » créé (prix suggéré ${Math.round(suggestedTtc)} DA envoyé au propriétaire — non vendable en caisse avant validation).`,
@@ -100,6 +104,13 @@ export async function receiveLot(_prev: StockState, formData: FormData): Promise
   const ctx = await getSessionContext();
   if (!ctx || !canWrite(ctx.role)) return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
 
+  const supabase = await createClient();
+  const rawSiteId = String(formData.get("siteId") ?? "").trim();
+  const resolvedSiteId = await resolveDefaultSiteId(supabase, ctx.clientId, rawSiteId);
+  if (resolvedSiteId && resolvedSiteId !== rawSiteId) {
+    formData.set("siteId", resolvedSiteId);
+  }
+
   let input;
   try {
     input = parseReceptionInput(formData);
@@ -108,7 +119,6 @@ export async function receiveLot(_prev: StockState, formData: FormData): Promise
   }
 
   try {
-    const supabase = await createClient();
     const { error } = await supabase.rpc("receptionner_lot", {
       p_article_id: input.articleId,
       p_site_id: input.siteId,
@@ -125,6 +135,9 @@ export async function receiveLot(_prev: StockState, formData: FormData): Promise
   }
 
   revalidatePath("/stocks");
+  revalidatePath("/tableau-de-bord");
+  revalidatePath("/production");
+  revalidatePath("/caisse");
   return { succes: `Lot ${input.numero} réceptionné (${input.qte}).` };
 }
 
@@ -275,16 +288,20 @@ export async function recordDailyProductionAction(
     return { erreur: "Accès refusé : la production du jour est réservée au propriétaire et au laboratoire." };
   }
   const articleId = String(formData.get("articleId") ?? "").trim();
-  const siteId = String(formData.get("siteId") ?? "").trim();
+  const rawSiteId = String(formData.get("siteId") ?? "").trim();
   const qty = Number(formData.get("qty"));
   const dlc = String(formData.get("dlc") ?? "").trim();
   const dateStr = String(formData.get("date") ?? "").trim().replace(/-/g, "").slice(0, 8) || "JOUR";
-  if (!articleId || !siteId || !Number.isFinite(qty) || qty <= 0 || qty > 1e6) {
-    return { erreur: "Produit, boutique ou quantité invalide." };
+  if (!articleId || !Number.isFinite(qty) || qty <= 0 || qty > 1e6) {
+    return { erreur: "Produit ou quantité invalide." };
   }
   const numero = `PROD-${dateStr}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
   try {
     const supabase = await createClient();
+    const siteId = await resolveDefaultSiteId(supabase, ctx.clientId, rawSiteId);
+    if (!siteId) {
+      return { erreur: "Impossible de préparer le site boutique par défaut." };
+    }
     const { error } = await supabase.rpc("receptionner_lot", {
       p_article_id: articleId,
       p_site_id: siteId,
@@ -304,4 +321,43 @@ export async function recordDailyProductionAction(
   revalidatePath("/stocks");
   revalidatePath("/tableau-de-bord");
   return { succes: `${qty} ajouté(s) en boutique (lot ${numero}).` };
+}
+
+/**
+ * Retire du comptoir les gâteaux restants (invendus de la veille ou abîmés).
+ * Autorisé pour le Propriétaire et le Laboratoire : met qte_rest à 0 et bloque
+ * les lots Boutique correspondants afin qu'ils disparaissent de la Caisse rapide.
+ */
+export async function discardBoutiqueStockAction(
+  _prev: StockState,
+  formData: FormData,
+): Promise<StockState> {
+  const ctx = await getSessionContext();
+  if (!ctx || !canWrite(ctx.role)) {
+    return { erreur: "Accès refusé : le retrait des gâteaux est réservé au propriétaire et au laboratoire." };
+  }
+  const articleId = String(formData.get("articleId") ?? "").trim();
+  const siteId = String(formData.get("siteId") ?? "").trim();
+  if (!articleId) return { erreur: "Produit introuvable." };
+  try {
+    const supabase = await createClient();
+    let query = supabase
+      .from("lots")
+      .update({ qte_rest: 0, bloque: true })
+      .eq("client_id", ctx.clientId)
+      .eq("article_id", articleId)
+      .gt("qte_rest", 0);
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(siteId)) {
+      query = query.eq("site_id", siteId);
+    }
+    const { error } = await query;
+    if (error) return { erreur: message(error) };
+  } catch {
+    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+  }
+  revalidatePath("/production");
+  revalidatePath("/caisse");
+  revalidatePath("/stocks");
+  revalidatePath("/tableau-de-bord");
+  return { succes: "Gâteaux retirés du comptoir et de la caisse." };
 }

@@ -36,7 +36,7 @@ test('H20-07 : surface() reste comparée au JSON, mais le parseur est plus compl
   assert.deepEqual(reel, attendu);
   assert.equal(Object.keys(reel.actions).length, 30);
   const total = Object.values(reel.actions).reduce((n, a) => n + a.length, 0);
-  assert.equal(total, 94, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
+  assert.equal(total, 95, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
 });
 
 test('H20-11 : les commentaires exécutables ne figent plus « 87 actions »', async () => {
