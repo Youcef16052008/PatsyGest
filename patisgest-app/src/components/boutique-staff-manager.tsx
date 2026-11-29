@@ -165,10 +165,9 @@ export default function BoutiqueStaffManager({
     <section className="pg-card pg-card-pad pg-stack mt-6" aria-label="Équipe par boutique et horaires d'accès">
       <div className="pg-card-head">
         <div>
-          <h2>Équipe par boutique, vendeurs &amp; horaires d’accès</h2>
+          <h2>Équipe &amp; horaires par boutique</h2>
           <p>
-            Pour chaque boutique, créez son laboratoire et un ou plusieurs vendeurs (email + mot de passe),
-            fixez les horaires autorisés (ex : 08:00 – 19:00) et validez la première connexion ou les accès hors horaires.
+            Ajoutez vos laboratoires et vendeurs par boutique et réglez leurs horaires d’accès.
           </p>
         </div>
         {pendingRequests.length > 0 && (

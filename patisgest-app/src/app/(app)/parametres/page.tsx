@@ -313,21 +313,17 @@ export default async function Parametres() {
         </div>
       </section>
 
-      <section className="pg-card pg-card-pad">
-        <div className="pg-card-head">
-          <div>
-            <h2>Licence &amp; abonnement</h2>
-            <p>
-              {paiementOuvert
-                ? "Votre abonnement est géré par l’administrateur Master ; aucun paiement n’est demandé dans l’application."
-                : "Cette version est entièrement gratuite : pas d’essai daté, pas de paiement dans l’application, aucun écran de verrouillage."}
-            </p>
+      {paiementOuvert && (
+        <section className="pg-card pg-card-pad">
+          <div className="pg-card-head">
+            <div>
+              <h2>Abonnement</h2>
+              <p>Votre abonnement est géré par votre administrateur.</p>
+            </div>
+            <span className="pg-badge" data-tone="warning">Abonnement</span>
           </div>
-          <span className="pg-badge" data-tone={paiementOuvert ? "warning" : "success"}>
-            {paiementOuvert ? "Abonnement" : "Gratuit · illimité"}
-          </span>
-        </div>
-      </section>
+        </section>
+      )}
 
       <section className="pg-card pg-card-pad">
         <h2>Apparence</h2>
@@ -389,17 +385,11 @@ export default async function Parametres() {
           </>
         ) : (
           <section className="pg-card pg-card-pad text-sm">
-            <h2 className="font-bold">Identité de l’établissement</h2>
-            <p className="mt-1 pg-muted">
-              Seul le propriétaire peut modifier ces informations.
-            </p>
-            <ul className="mt-3 space-y-1 font-mono text-xs">
-              <li>Nom : {etablissement.nom}</li>
-              <li>Adresse : {etablissement.adresse ?? "—"}</li>
-              <li>Téléphone : {etablissement.telephone ?? "—"}</li>
-              <li>NIF : {etablissement.nif ?? "—"}</li>
-              <li>NIS : {etablissement.nis ?? "—"}</li>
-              <li>RC : {etablissement.rc ?? "—"}</li>
+            <h2 className="font-bold">Boutique</h2>
+            <ul className="mt-2 space-y-1 text-xs pg-muted">
+              <li>Nom : <b>{etablissement.nom}</b></li>
+              {etablissement.adresse && <li>Adresse : {etablissement.adresse}</li>}
+              {etablissement.telephone && <li>Téléphone : {etablissement.telephone}</li>}
             </ul>
           </section>
         )}
