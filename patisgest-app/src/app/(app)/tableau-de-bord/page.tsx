@@ -34,7 +34,7 @@ export default async function Dashboard() {
     const stocksOn=!disabled.has('stocks'), productionOn=!disabled.has('production');
     const salesOn=owner&&!disabled.has('caisse'), closingOn=owner&&!disabled.has('cloture'), cakesOn=owner&&!disabled.has('cake-design');
     const sitesPromise=lireSites(db,clientId);
-    const [articles,lots,sites,orders,ventes,close,cakesRes,fullArticles,creditsRes,clientRes,alertsRes] = await Promise.all([
+    const [articles,lots,sites,orders,ventes,close,cakesRes,fullArticles,creditsRes,clientRes,alertsRes,ownerProgression] = await Promise.all([
       stocksOn ? lireArticlesQuantites(db,clientId,ctx.role === "labo") : null, stocksOn ? lireLots(db,clientId,ctx.role) : null, sitesPromise,
       productionOn ? sitesPromise.then(s=>lireProduction(db,clientId,s,today,ctx.role)) : null,
       salesOn ? lireVentesPeriode(db,clientId,plusJours(today,-29),today) : null,
@@ -48,6 +48,7 @@ export default async function Dashboard() {
       owner ? loadCreditsCloud() : Promise.resolve({ ok: false, tableAvailable: false, credits: [] }),
       owner ? db.from("clients").select("telephone").eq("id", clientId).maybeSingle() : Promise.resolve({ data: null }),
       owner ? loadOwnerPriceAlertsCloud() : Promise.resolve({ ok: false, tableAvailable: false, alerts: [] }),
+      owner && coutsAutorises && canWrite(ctx.role) ? compterGuide(ctx, db) : Promise.resolve(null),
     ]);
     const boutiques=sites?.filter(s=>s.type==='boutique');
     const closing=owner && boutiques && close && !close.error && (close.data?.length??0)<1000 ? boutiques.map(s=>{
@@ -73,7 +74,7 @@ export default async function Dashboard() {
       };
     });
     const ownerPhoneDefault = String((clientRes.data as { telephone?: string | null } | null)?.telephone ?? "");
-    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} closing={closing} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts}/>;
+    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} closing={closing} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression}/>;
   }
   const afficheOnboarding = ctx.mode === 'supabase' && coutsAutorises && canWrite(ctx.role);
   const guide = afficheOnboarding ? compterGuide(ctx, db) : null;
@@ -85,7 +86,7 @@ export default async function Dashboard() {
     guide,
     lireIdentiteCaisse(db, ctx),
   ]);
-  return <DashboardWorkspace nom={nom} shop={ctx.clientNom} today={today} canReadRecipes={coutsAutorises} seller={seller}
+  return <DashboardWorkspace nom={nom} shop={ctx.clientNom} today={today} canReadRecipes={coutsAutorises} seller={seller} mode="supabase"
     articles={articles?.map(articleAffiche) ?? null} lots={lots} orders={null} series={null}
     guide={progression ? <OnboardingPanel progression={progression}/> : afficheOnboarding ? <Notice kind="warning">Guide indisponible. Vérifiez votre connexion et rechargez la page.</Notice> : null}
     caisse={<CashPanel queueIdentity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} articles={articles} sites={sites} lots={lots} identite={identite} clientId={ctx.clientId}/>}/>;

@@ -5,7 +5,6 @@ import { cookies } from "next/headers";
 import { ROLE_LABELS, canAccessModule, canReadCosts, getSessionContextDetaille, roleDisponible } from "@/lib/auth";
 import { logout, returnToOwnerAccount } from "@/lib/actions-auth";
 import { WORKSPACE_LINKS } from "@/lib/workspace-nav";
-import { LanguageToggle } from "@/components/locale-provider";
 import { ADVANCED_MODE_COOKIE, readAdvancedMode } from "@/lib/appearance";
 import { lireModulesDesactives } from "@/lib/modules-access";
 import WorkspaceNav from "@/components/workspace-nav";
@@ -14,6 +13,7 @@ import { DemoWorkspaceProvider } from "@/components/demo-workspace";
 import TrialGuardClient from "@/components/trial-guard-client";
 import StaffAccessGuard from "@/components/staff-access-guard";
 import ClientLogout from "@/components/client-logout";
+import GuidedTourOverlay from "@/components/guided-tour-overlay";
 import { Icon } from "@/components/workspace-icons";
 import { createClient } from "@/lib/supabase/server";
 import { verifierVersionSchema } from "@/lib/schema-version";
@@ -62,7 +62,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <span className="pg-brand-copy"><strong>PâtisGest</strong><small title={ctx.clientNom}>{ctx.clientNom}</small></span></Link>
       <div className="pg-top-actions">
         {demo && <span className="pg-demo-pill" title="Données fictives enregistrées dans ce navigateur">Démo locale</span>}
-        <LanguageToggle/>
         <span className="pg-user" title={`${ctx.nom} · ${ROLE_LABELS[ctx.role]}`}><span className="pg-avatar" aria-hidden="true">{ctx.nom.trim().slice(0, 1).toLocaleUpperCase("fr")}</span><span><b>{ctx.nom.split(" (")[0]}</b><small>{ROLE_LABELS[ctx.role]}</small></span></span>
         <ClientLogout ariaLabel="Déconnexion" title="Déconnexion" className="pg-icon-button"><Icon name="logout" size={18}/></ClientLogout>
       </div>
@@ -96,7 +95,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           </form>
         </div>
       )}
-      {demo && <div className="pg-demo-banner"><span>DÉMO LOCALE</span> <span>Données fictives · enregistrées dans ce navigateur uniquement.</span></div>}
       {serverLocked ? null : (
         <StaffAccessGuard
           scopeKey={demo ? "demo" : ctx.clientId}
@@ -108,6 +106,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         </StaffAccessGuard>
       )}
     </main>
+    <GuidedTourOverlay role={ctx.role} />
     <footer className="pg-footer"><Link href="/mentions-legales">Mentions légales &amp; CGU</Link><span>PâtisGest · Espace de gestion</span></footer>
   </div>;
 }

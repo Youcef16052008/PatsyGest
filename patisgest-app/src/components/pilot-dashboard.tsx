@@ -21,7 +21,7 @@ import { whatsappOrderUrl } from "@/lib/whatsapp";
 import { sumOpenCreditsDa, type CreditEntry } from "@/lib/credits";
 import type { OwnerPriceAlert } from "@/lib/owner-price-guard";
 import { computeDailyProductionAnalytics, type DailyProductionEntry } from "@/lib/daily-production";
-import ProductionBoard from "./production-board";
+import type { ProgressionOnboarding } from "@/lib/onboarding";
 import SalesChart from "./sales-chart";
 import CashClosingQuickWidget from "./cash-closing-quick";
 import CreditsWorkspace from "./credits-workspace";
@@ -29,6 +29,7 @@ import ExpressOnboarding from "./express-onboarding";
 import OwnerPriceAlerts from "./owner-price-alerts";
 import KitchenLabScreen from "./kitchen-lab-screen";
 import ShopAdvisorPanel from "./shop-advisor-panel";
+import GuidedOnboardingCard from "./guided-onboarding-card";
 import { Tr } from "./locale-provider";
 import { Icon } from "./workspace-icons";
 import { Disclosure, Notice } from "./workspace-ui";
@@ -73,6 +74,7 @@ export default function PilotDashboard({
   creditsTableAvailable = true,
   initialOwnerAlerts = [],
   dailyEntries = [],
+  progression = null,
   onDemoImportPack,
 }: {
   nom: string;
@@ -97,6 +99,7 @@ export default function PilotDashboard({
   creditsTableAvailable?: boolean;
   initialOwnerAlerts?: OwnerPriceAlert[];
   dailyEntries?: DailyProductionEntry[];
+  progression?: ProgressionOnboarding | null;
   onDemoImportPack?: (activity: import("@/lib/pack-patisserie-dz").StarterDzActivity, tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime) => void;
 }) {
   const insight = dashboardInsights(series, articles, lots, today);
@@ -157,35 +160,18 @@ export default function PilotDashboard({
     <div className="pg-dashboard pg-pilot-home pg-stack">
       {!owner && <header className="pg-dashboard-lead">
         <div className="pg-dash-copy">
-          <p className="pg-kicker">
-            {shop} · {owner ? "TABLEAU DE BORD PATRON" : "LABORATOIRE"}
-          </p>
-          <h1>Bonjour {nom}.</h1>
-          <p className="pg-page-description">
-            {owner
-              ? "Pilotage complet Boulangerie, Viennoiserie, Pâtisserie & Cake Shop : seuil de rentabilité, alertes robot anti-perte, caisse et commandes."
-              : "Vos fournées à préparer et les quantités disponibles en stock."}
+          <p className="pg-kicker pg-dash-identity">{`${shop} · LABORATOIRE`}</p>
+          <h1>{`Bonjour ${nom}.`}</h1>
+          <p className="pg-page-description pg-dash-description">
+            Vos fournées à préparer et les quantités disponibles en stock.
           </p>
           <div className="pg-dash-hero-actions">
-            {owner ? (
-              <>
-                <Link className="pg-button" href="/caisse">
-                  <Icon name="receipt" size={17} /> Ouvrir la caisse
-                </Link>
-                <Link className="pg-button pg-button-secondary" href="/cake-design">
-                  <Icon name="cake" size={17} /> Nouvelle commande gâteau
-                </Link>
-              </>
-            ) : (
-              <>
-                <Link className="pg-button" href="/production">
-                  Voir la production
-                </Link>
-                <Link className="pg-button pg-button-secondary" href="/stocks">
-                  Voir les stocks
-                </Link>
-              </>
-            )}
+            <Link className="pg-button" href="/production">
+              Voir la production
+            </Link>
+            <Link className="pg-button pg-button-secondary" href="/stocks">
+              Voir les stocks
+            </Link>
           </div>
         </div>
         <span className="pg-dash-date">
@@ -198,6 +184,7 @@ export default function PilotDashboard({
           <OwnerDayOverview nom={nom} shop={shop} today={today} articles={articles} lots={lots}
             cakes={cakesAvailable ? upcomingCakes : null} orders={orders} series={series}
             creditsDa={openCreditsTotal} creditsAvailable={mode === "demo" || creditsTableAvailable}/>
+          <GuidedOnboardingCard role="proprietaire" mode={mode} progression={progression} />
           {dailyProdSummary && dailyProdSummary.rows.length > 0 && (
             <section className="pg-card pg-card-pad" aria-label="Production et ventes du jour">
               <div className="pg-card-head">
@@ -503,23 +490,26 @@ export default function PilotDashboard({
 
       {!owner && (
         <>
-          <KitchenLabScreen
-            mode={mode}
-            scopeKey={scopeKey}
-            today={today}
-            auteurNom={nom}
-            auteurRole="labo"
-            orders={orders}
-            cakes={cakesAvailable ? upcomingCakes.map((c) => ({
-              id: c.id,
-              numero: c.numero,
-              client: c.client,
-              eventDate: c.eventDate,
-              portions: c.portions,
-              statut: c.statut,
-              notes: c.notes,
-            })) : null}
-          />
+          <GuidedOnboardingCard role="labo" mode={mode} />
+          <div data-tour="kitchen-screen">
+            <KitchenLabScreen
+              mode={mode}
+              scopeKey={scopeKey}
+              today={today}
+              auteurNom={nom}
+              auteurRole="labo"
+              orders={orders}
+              cakes={cakesAvailable ? upcomingCakes.map((c) => ({
+                id: c.id,
+                numero: c.numero,
+                client: c.client,
+                eventDate: c.eventDate,
+                portions: c.portions,
+                statut: c.statut,
+                notes: c.notes,
+              })) : null}
+            />
+          </div>
           <section className="pg-card pg-card-pad">
             <h2>Stocks à vérifier</h2>
             {low === null ? (
@@ -541,8 +531,6 @@ export default function PilotDashboard({
           </section>
         </>
       )}
-
-      {!owner && <ProductionBoard orders={orders} preview />}
     </div>
   );
 }

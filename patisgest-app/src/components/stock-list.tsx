@@ -167,7 +167,7 @@ export default function StockList({
     });
   }
 
-  return <section className="pg-stock pg-card pg-card-pad" aria-labelledby={id}>
+  return <section className="pg-stock pg-card pg-card-pad" aria-labelledby={id} data-tour="stock-list">
     <div className="pg-card-head"><div><h2 id={id}>{sellerMode ? "Produits disponibles en boutique" : "Ce qui reste"}</h2><p>{sellerMode ? "Quantités prêtes à vendre à la caisse (lecture seule)." : "Touchez une ligne pour voir les lots et régler le seuil d’alerte (minimum et délai DLC)."}</p></div>
       {!sellerMode && !!effectiveSites?.length && <label className="pg-field pg-site-filter">Site
         <select className="pg-input" value={site} onChange={(event) => { setSite(event.target.value); setLimit(LIMIT); }}>

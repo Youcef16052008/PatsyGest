@@ -14,14 +14,13 @@ export default function TelephoneAlerteForm({
 
   return (
     <section className="mb-6 rounded-2xl border bg-white p-5">
-      <h2 className="mb-1 font-bold">Alertes coupure Internet (&gt; 1 heure) · {roleLabel}</h2>
+      <h2 className="mb-1 font-bold">{`Alertes coupure Internet (> 1 heure) · ${roleLabel}`}</h2>
       <p className="mb-3 text-xs text-slate-500">
-        Les alertes SMS et WhatsApp ne sont pas garanties. Elles nécessitent un fournisseur configuré,
-        une surveillance active et des numéros valides. Vérifiez leur fonctionnement avant de les proposer.
+        Recevez une alerte par SMS ou WhatsApp si la boutique perd sa connexion plus d’une heure.
       </p>
       <form action={action} className="flex flex-wrap items-end gap-3">
         <label className="block min-w-[240px] flex-1 text-xs font-semibold text-slate-600">
-          Votre numéro SMS / WhatsApp (ex. 0550123456 ou +213550123456)
+          Votre numéro SMS / WhatsApp
           <input
             name="telephone"
             type="tel"

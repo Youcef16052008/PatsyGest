@@ -185,7 +185,7 @@ export default function SaleComposer({
   return (
     <div className="pg-pos">
       {/* 1 — les produits */}
-      <section className="pg-card pg-card-pad pg-catalog" aria-labelledby={`${id}-catalog`}>
+      <section className="pg-card pg-card-pad pg-catalog" aria-labelledby={`${id}-catalog`} data-tour="pos-products">
         <div className="pg-card-head">
           <h2 id={`${id}-catalog`}>{t.posProducts}</h2>
           {status}
@@ -310,7 +310,7 @@ export default function SaleComposer({
       </section>
 
       {/* 2 — le ticket en cours */}
-      <section ref={ticket} tabIndex={-1} className="pg-card pg-card-pad pg-sale-draft" aria-labelledby={`${id}-draft`}>
+      <section ref={ticket} tabIndex={-1} className="pg-card pg-card-pad pg-sale-draft" aria-labelledby={`${id}-draft`} data-tour="pos-cart">
         <div className="pg-sale-draft-head">
           <span className="pg-emblem">
             <Icon name="receipt" size={22} />

@@ -3,7 +3,6 @@ import { cakeDayLabel, ownerDayPlan, productionDayLabel, type DayCake } from '@/
 import { dinars, dateLisible, plusJours, type ProductionItem, type StockArticle, type StockLot, type VentesJour } from '@/lib/workspace-data';
 import { Tr } from './locale-provider';
 import { Icon } from './workspace-icons';
-import OwnerMotionControl from './owner-motion-control';
 
 export default function OwnerDayOverview({ nom, shop, today, articles, lots, cakes, orders, series, creditsDa, creditsAvailable }: {
   nom: string; shop: string; today: string; articles: StockArticle[] | null; lots: StockLot[] | null;
@@ -19,10 +18,10 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
       <div className="pg-owner-hero-copy">
         <p className="pg-owner-eyebrow"><span aria-hidden="true"/> <Tr fr="Votre atelier au quotidien" ar="محلك ومخبرك اليومي" /></p>
         <h1><Tr fr="Bonjour" ar="مرحباً" /> {nom}<span className="pg-owner-greeting-dot">.</span></h1>
-        <p className="pg-owner-hero-description"><Tr fr="Voici l’essentiel pour aujourd’hui et demain." ar="إليك ملخص اليوم والغد بكل بساطة." /></p>
+        <p className="pg-owner-hero-description"><Tr fr="L’essentiel pour aujourd’hui et demain." ar="الأساسيات لليوم والغد." en="The essentials for today and tomorrow." /></p>
         <p className="pg-owner-date"><Icon name="calendar" size={15}/> <span>{shop} · {dateLisible(today, 'full')}</span></p>
         <div className="mt-4 flex flex-wrap gap-2">
-          <Link href="/caisse" className="pg-button pg-owner-hero-button">
+          <Link href="/caisse" className="pg-button pg-owner-hero-button" data-tour="hero-primary-cta">
             <Icon name="receipt" size={17}/> <Tr fr="Ouvrir la caisse" ar="فتح الصندوق" /> <Icon name="arrow" size={16}/>
           </Link>
           <Link href="/cake-design" className="pg-button pg-button-secondary">
@@ -36,13 +35,6 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
           </a>
         </div>
       </div>
-      <div className="pg-owner-hero-art" aria-hidden="true">
-        <span className="pg-owner-signature"><span className="pg-owner-signature-ring"/><Icon name="logo" size={25}/></span>
-        <span className="pg-owner-art-sparkle pg-owner-art-sparkle-one"><Icon name="guide" size={24}/></span>
-        <span className="pg-owner-art-sparkle pg-owner-art-sparkle-two"><Icon name="guide" size={13}/></span>
-        <span className="pg-owner-art-stamp"><Icon name="cake" size={18}/> <Tr fr="Fait avec passion" ar="صُنع بشغف" /></span>
-      </div>
-      <OwnerMotionControl/>
     </header>
 
     <section className="grid gap-3 sm:grid-cols-3" aria-label="Chiffres clés du jour">
@@ -81,7 +73,7 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
     </section>
 
     <div className="pg-owner-overview">
-      <section className="pg-card pg-card-pad pg-owner-priorities" aria-labelledby="owner-today">
+      <section className="pg-card pg-card-pad pg-owner-priorities" aria-labelledby="owner-today" data-tour="owner-priorities">
         <div className="pg-owner-section-heading">
           <div className="pg-owner-section-title">
             <span className="pg-owner-section-icon"><Icon name="sun" size={20}/></span>

@@ -44,11 +44,10 @@ export default function OwnerAccountSwitcher({
     <section className="pg-card pg-card-pad pg-stack" aria-label="Accès direct aux comptes de la boutique">
       <div className="pg-card-head">
         <div>
-          <p className="pg-kicker">CONTRÔLE PROPRIÉTAIRE · {shopName}</p>
+          <p className="pg-kicker">{`CONTRÔLE PROPRIÉTAIRE · ${shopName}`}</p>
           <h2>Accéder aux comptes de vos boutiques</h2>
           <p>
-            En tant que propriétaire, vous avez la main sur toute la boutique : ouvrez directement le compte
-            <b> Laboratoire</b> ou <b>Vendeur</b> pour travailler ou vérifier leur écran, puis revenez en un clic.
+            Ouvrez le compte Laboratoire ou Vendeur pour vérifier leur écran, puis revenez en un clic.
           </p>
         </div>
         <span className="pg-badge" data-tone={actingAsOwner ? "warning" : "success"}>
@@ -95,8 +94,8 @@ export default function OwnerAccountSwitcher({
                 {acc.email && <p className="mt-1 text-xs pg-muted">{acc.email}</p>}
                 <p className="mt-2 text-xs pg-muted">
                   {isLabo
-                    ? "Accès : Production du jour, Stocks & seuils d’alerte, Achats (sans prix), Recettes (sans coûts). Pas d’accès à la caisse ni aux chiffres de ventes."
-                    : "Accès : Caisse rapide, Stock produits finis en boutique (lecture seule), Commandes à livrer, Comptage caisse. Pas d’accès à la production, aux recettes ni aux achats."}
+                    ? "Accès : Production, Stocks et Recettes (sans coûts ni caisse)."
+                    : "Accès : Caisse, Commandes et Stock boutique (lecture seule)."}
                 </p>
               </div>
 

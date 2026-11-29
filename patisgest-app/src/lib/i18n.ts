@@ -1,12 +1,18 @@
 import { UI_TEXT_AR_COMPLET } from "./ui-text-ar-complet.ts";
 import { estDonneePure } from "./i18n-data.ts";
+import { NAV_LABELS_EN, UI_TEXT_EN, translateToEn } from "./i18n-en.ts";
+import { REGLES_DYNAMIQUES_AR_CLEAN, UI_TEXT_AR_CLEAN } from "./i18n-ar-clean.ts";
 
-export type Locale = "fr" | "ar";
+export { NAV_LABELS_EN, UI_TEXT_EN };
+
+export type Locale = "fr" | "ar" | "en";
 
 export const LOCALE_COOKIE = "patisgest.lang";
 
 export function readLocale(cookieValue: string | undefined | null): Locale {
-  return cookieValue === "ar" ? "ar" : "fr";
+  if (cookieValue === "ar") return "ar";
+  if (cookieValue === "en") return "en";
+  return "fr";
 }
 
 export const NAV_LABELS_AR: Record<string, string> = {
@@ -156,6 +162,71 @@ export const UI_DICT = {
     invoiceOcrTooLarge: "الصورة كبيرة جداً.",
     invoiceOcrBadFormat: "صيغة الصورة غير مدعومة.",
     invoiceOcrOffline: "قراءة دون اتصال على الخادم.",
+  },
+  en: {
+    dir: "ltr" as const,
+    modeSimple: "Simple Mode",
+    modeAvance: "Advanced Mode",
+    logout: "Sign out",
+    kitchenTitle: "To prepare today & tomorrow",
+    kitchenSub: "Bakery tablet: only cakes and batches to make — no cash figures shown.",
+    kitchenBtnNew: "+ New cake / recipe & price",
+    stageTodo: "To do",
+    stagePrep: "In prep",
+    stageBake: "Baking / Deco",
+    stageReady: "Ready for shop ✓",
+    posProducts: "Products to sell",
+    posCartTitle: "Active ticket",
+    posEmpty: "Empty cart",
+    posPay: "Charge",
+    posSimPay: "Simulate sale",
+    posTotal: "Total due",
+    posCreditToggle: "On credit (Ledger)",
+    posChangeDue: "Change due",
+    dashOwnerKicker: "OWNER DASHBOARD",
+    dashLaboKicker: "BAKERY LAB",
+    kpiSales: "Today’s sales",
+    kpiProfit: "Estimated profit (today)",
+    kpiOrders: "Orders & cakes",
+    kpiStock: "Stock alerts",
+    closingTitle: "Daily cash closing",
+    ticketTitle: "Last receipt",
+    ticketTotal: "TOTAL",
+    ticketPhone: "Tel:",
+    ticketDemo: "DEMO · NO FISCAL VALUE",
+    ticketThanks: "Thank you for your visit!",
+    ticketPrint: "Print",
+    ticketSendWhatsApp: "Send WhatsApp receipt",
+    ticketWhatsAppLabel: "Customer WhatsApp number",
+    ticketWhatsAppPlaceholder: "Customer WhatsApp (0550...)",
+    invoiceTitle: "Supplier invoice / slip by photo",
+    invoiceSubtitle: "Snap the supplier slip, paste or type your lines, then confirm stock entry.",
+    invoicePhoto: "📷 Snap a slip",
+    invoiceRemovePhoto: "Remove photo",
+    invoiceBon: "Slip / Invoice #",
+    invoiceSite: "Receiving site",
+    invoiceSaisie: "Quick entry (1 line = Product + Qty + Unit price DA)",
+    invoicePlaceholder: "Example:\nFlour 25 95\nButter 10 950\nAlmonds 5 1900",
+    invoicePrefill: "Prefill lines →",
+    invoiceAddLine: "+ Add manual line",
+    invoiceCheck: "Human review required before stock entry",
+    invoiceTotal: "Estimated total",
+    invoiceArticle: "Item",
+    invoiceRecognized: "recognized ✓",
+    invoiceToCheck: "to verify",
+    invoiceQte: "Quantity",
+    invoicePu: "Unit price (DA)",
+    invoiceRemove: "Remove",
+    invoiceValidate: "Confirm & add {n} line(s) to stock ✓",
+    invoiceSaving: "Saving…",
+    invoiceOcrReading: "Reading photo…",
+    invoiceOcrRetry: "Retry reading",
+    invoiceOcrSuccess: "Photo read: {n} line(s) suggested. Review before confirming.",
+    invoiceOcrEmpty: "No text recognized in this photo.",
+    invoiceOcrError: "Unable to read photo.",
+    invoiceOcrTooLarge: "Photo is too large.",
+    invoiceOcrBadFormat: "Unsupported photo format.",
+    invoiceOcrOffline: "Offline reading on server.",
   },
 } as const;
 
@@ -574,8 +645,12 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
     "تم تسجيل الرقم. يعتمد استقبال التنبيهات على التهيئة وليس مضموناً.",
 };
 
-/** Dictionnaire complet : couverture générée hors ligne + noyau validé prioritaire. */
-export const UI_TEXT_AR: Record<string, string> = { ...UI_TEXT_AR_COMPLET, ...UI_TEXT_AR_NOYAU };
+/** Dictionnaire complet : couverture générée hors ligne + noyau validé + overrides MSA propres. */
+export const UI_TEXT_AR: Record<string, string> = {
+  ...UI_TEXT_AR_COMPLET,
+  ...UI_TEXT_AR_NOYAU,
+  ...UI_TEXT_AR_CLEAN,
+};
 
 const MOIS_AR: Record<string, string> = {
   "janvier": "جانفي", "janv.": "جانفي", "février": "فيفري", "févr.": "فيفري",
@@ -664,16 +739,32 @@ const REGLES_DYNAMIQUES: readonly (readonly [RegExp, string])[] = [
  * Les chaînes métier inconnues (noms de produits, clients) sont conservées.
  */
 export function translateUI(fr: string, locale: Locale): string {
-  if (locale !== "ar") return fr;
+  if (locale === "fr") return fr;
+  if (locale === "en") return translateToEn(fr);
   // React rend parfois le pluriel en trois nœuds : « 2 », « ticket », « s ».
   if (fr.trim() === "s") return fr.replace("s", "");
   const cle = fr.trim();
-  let out = UI_TEXT_AR[cle] ?? cle;
-  if (out === cle && estDonneePure(cle)) return fr;
+  const cleNorm = cle.replace(/'/g, "’");
+  let out = UI_TEXT_AR[cleNorm] ?? UI_TEXT_AR[cle] ?? cleNorm;
 
-  if (out === cle) {
+  if (out === cleNorm) {
+    for (const [motif, remplacement] of REGLES_DYNAMIQUES_AR_CLEAN) {
+      if (motif.test(cleNorm)) {
+        out = cleNorm.replace(motif, remplacement);
+        break;
+      }
+    }
+  }
+
+  if (out === cleNorm && estDonneePure(cle)) return fr;
+
+  if (out === cleNorm) {
     for (const [motif, remplacement] of REGLES_DYNAMIQUES) {
-      if (motif.test(cle)) {
+      if (motif.test(cleNorm)) {
+        out = cleNorm.replace(motif, remplacement);
+        break;
+      }
+      if (cle !== cleNorm && motif.test(cle)) {
         out = cle.replace(motif, remplacement);
         break;
       }
@@ -689,8 +780,8 @@ export function translateUI(fr: string, locale: Locale): string {
     .replace(/\bpcs\b/g, "قطعة")
     .replace(/\bboîte\b/g, "علبة")
     .replace(/\bunité\b/g, "وحدة")
-    .replace(/\bL\b/g, "ل")
-    .replace(/\bg\b/g, "غ");
+    .replace(/(^|\d\s?)L(?=$|[\s.,;/)])/g, "$1ل")
+    .replace(/(^|\d\s?)g(?=$|[\s.,;/)])/g, "$1غ");
   for (const [mot, ar] of Object.entries(MOIS_AR).sort((a, b) => b[0].length - a[0].length)) {
     const motif = new RegExp(`(^|[^\\p{L}\\p{N}])${echapperRegex(mot)}(?=$|[^\\p{L}\\p{N}])`, "giu");
     out = out.replace(motif, (_tout, avant: string) => `${avant}${ar}`);

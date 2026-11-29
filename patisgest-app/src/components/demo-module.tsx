@@ -29,15 +29,17 @@ import {
   type OwnerPriceAlert,
 } from '@/lib/owner-price-guard';
 import { DEMO_SITES, demoLots, demoOrders } from '@/lib/demo-workspace';
+import type { CleOnboarding } from '@/lib/onboarding';
 import { jourLocal } from '@/lib/workspace-data';
 import { Disclosure, Notice, PageIntro } from './workspace-ui';
 import { Icon } from './workspace-icons';
+import DemoModuleGuide from './demo-module-guide';
 
 type Module = 'stocks'|'achats'|'recettes'|'caisse'|'production'|'transferts'|'cloture'|'qualite'|'cake-design'|'tracabilite'|'planning'|'simulation';
 const field='pg-input';
 const btn='pg-button';
 const box='pg-card pg-card-pad';
-export default function DemoModule({ module, role, filtre, shop }: { module: Module; role: Role; filtre?: string; shop?: string }) {
+export default function DemoModule({ module, role, filtre, shop, guideStep }: { module: Module; role: Role; filtre?: string; shop?: string; guideStep?: CleOnboarding }) {
   const { data, save: persist } = useDemoWorkspace();
   const tx = useTranslator();
   const [message, setMessage] = useState('');
@@ -56,6 +58,9 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
         </Link>
       </Notice>
     );
+  }
+  if (guideStep && role === 'proprietaire') {
+    return <DemoModuleGuide cle={guideStep} modulePath={module} />;
   }
   const db=data;
   const isOwner = role === 'proprietaire';
@@ -177,7 +182,7 @@ export default function DemoModule({ module, role, filtre, shop }: { module: Mod
     {message && <p role="status" className="rounded-lg bg-violet-50 p-3 text-sm text-violet-900">{message}</p>}
     {module === 'stocks' && <>
       {canEdit && <div id="nouvel-article" className="pg-stack">
-        <section className="pg-card pg-card-pad pg-stock-actions" aria-label="Entrée de stock">
+        <section className="pg-card pg-card-pad pg-stock-actions" aria-label="Entrée de stock" data-tour="stock-actions">
           <div className="pg-card-head">
             <div>
               <h2>Que voulez-vous faire ?</h2>
