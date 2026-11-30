@@ -98,7 +98,18 @@ jobs:
           source "$RUNNER_TEMP/supabase-test.env"
           set +a
           export PATSYGEST_DISPOSABLE=yes
-          node --test tests/integration/auth-postgrest.mjs
+          # Conserver le diagnostic dans les annotations même si les logs
+          # détaillés du runner ne sont pas accessibles depuis le poste de revue.
+          if ! node --test tests/integration/auth-postgrest.mjs > "$RUNNER_TEMP/auth-postgrest.log" 2>&1; then
+            cat "$RUNNER_TEMP/auth-postgrest.log"
+            while IFS= read -r line; do
+              line="${line//'%'/'%25'}"
+              line="${line//$'\r'/'%0D'}"
+              echo "::error title=Auth PostgREST::$line"
+            done < <(tail -70 "$RUNNER_TEMP/auth-postgrest.log")
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/auth-postgrest.log"
       - name: Détruire la pile locale
         if: always()
         shell: bash
