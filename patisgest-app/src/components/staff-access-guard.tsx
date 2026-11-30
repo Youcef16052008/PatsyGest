@@ -1,161 +1,117 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import {
   buildOwnerApprovalSmsUrl,
   buildOwnerApprovalWhatsAppUrl,
-  evaluateStaffAccess,
   loadStaffAccessState,
-  saveStaffAccessState,
-  STAFF_ACCESS_EVENT,
-  type AccessRequest,
-  type StaffAccessState,
-  type StaffAccount,
+  type AccessRequestReason,
+  type VerdictAccesEquipe,
 } from "@/lib/staff-access";
 
+/**
+ * Écran de refus d'accès équipe.
+ *
+ * S02-F001 : ce composant décidait lui-même l'accès à partir du localStorage et
+ * **échouait ouvert** (`if (!matched) return children`). La décision est
+ * maintenant prise par le serveur (`patisgest_verifier_acces_equipe`,
+ * migration 59) et passée en propriété : ce composant ne décide plus rien, il
+ * ne fait qu'afficher le refus et proposer de prévenir le propriétaire.
+ */
 export default function StaffAccessGuard({
+  verdict,
   scopeKey,
-  userEmail,
-  userRole,
-  actingAsOwner,
+  staffNom,
+  role,
+  boutiqueNom,
   children,
 }: {
+  verdict: VerdictAccesEquipe;
   scopeKey: string;
-  userEmail: string;
-  userRole: "proprietaire" | "labo" | "vendeur";
-  actingAsOwner?: boolean;
+  staffNom: string;
+  role: "proprietaire" | "labo" | "vendeur";
+  boutiqueNom: string;
   children: ReactNode;
 }) {
-  const [state, setState] = useState<StaffAccessState>({ ownerPhone: "", accounts: [], requests: [] });
-  const [now, setNow] = useState<Date>(() => new Date());
-  const [requestSent, setRequestSent] = useState(false);
-
-  useEffect(() => {
-    if (userRole === "proprietaire" || actingAsOwner) return;
-    const sync = () => {
-      setState(loadStaffAccessState(scopeKey));
-      setNow(new Date());
-    };
-    sync();
-    const timer = window.setInterval(() => setNow(new Date()), 30_000);
-    window.addEventListener("storage", sync);
-    window.addEventListener(STAFF_ACCESS_EVENT, sync);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("storage", sync);
-      window.removeEventListener(STAFF_ACCESS_EVENT, sync);
-    };
-  }, [scopeKey, userRole, actingAsOwner]);
-
-  if (userRole === "proprietaire" || actingAsOwner) {
-    return <>{children}</>;
-  }
-
-  const normalizedEmail = userEmail.trim().toLowerCase();
-  const matched: StaffAccount | undefined = state.accounts.find(
-    (a) => a.email.toLowerCase() === normalizedEmail,
+  // Seul usage restant du stockage local : le numéro du propriétaire pour les
+  // liens WhatsApp/SMS. Il n'accorde AUCUN droit — la décision, elle, est
+  // déjà prise par le serveur. `useSyncExternalStore` évite un setState dans
+  // un effet (rendu en cascade) et reste correct au rendu serveur.
+  const ownerPhone = useSyncExternalStore(
+    () => () => {},
+    () => loadStaffAccessState(scopeKey).ownerPhone || "",
+    () => "",
   );
-  if (!matched) {
-    return <>{children}</>;
-  }
 
-  const decision = evaluateStaffAccess(matched, now);
-  if (decision.allowed) {
-    return <>{children}</>;
-  }
+  if (verdict.autorise) return <>{children}</>;
 
-  const reason = decision.reason === "first_login" ? "first_login" : "off_hours";
-  const timeStr = now.toLocaleTimeString("fr-FR", {
+  const timeStr = new Date().toLocaleTimeString("fr-FR", {
     timeZone: "Africa/Algiers",
     hour: "2-digit",
     minute: "2-digit",
   });
-
-  const waUrl = buildOwnerApprovalWhatsAppUrl({
-    ownerPhone: state.ownerPhone,
-    staffNom: matched.nom,
-    role: matched.role,
-    boutiqueNom: matched.boutiqueNom,
-    reason,
+  const raisonLien: AccessRequestReason =
+    verdict.raison === "hors_horaires" ? "off_hours" : "first_login";
+  const parametres = {
+    ownerPhone,
+    staffNom,
+    role: role === "labo" ? ("labo" as const) : ("vendeur" as const),
+    boutiqueNom,
+    reason: raisonLien,
     timeStr,
-  });
-  const smsUrl = buildOwnerApprovalSmsUrl({
-    ownerPhone: state.ownerPhone,
-    staffNom: matched.nom,
-    role: matched.role,
-    boutiqueNom: matched.boutiqueNom,
-    reason,
-    timeStr,
-  });
+  };
+  const waUrl = verdict.raison === "inactif" || verdict.raison === "indisponible"
+    ? null
+    : buildOwnerApprovalWhatsAppUrl(parametres);
+  const smsUrl = verdict.raison === "inactif" || verdict.raison === "indisponible"
+    ? null
+    : buildOwnerApprovalSmsUrl(parametres);
 
-  function sendApprovalRequest() {
-    if (!matched) return;
-    const current = loadStaffAccessState(scopeKey);
-    const alreadyPending = current.requests.some(
-      (r) => r.staffId === matched.id && r.reason === reason && r.status === "pending",
-    );
-    if (!alreadyPending) {
-      const req: AccessRequest = {
-        id: crypto.randomUUID(),
-        staffId: matched.id,
-        staffNom: matched.nom,
-        staffEmail: matched.email,
-        role: matched.role,
-        boutiqueNom: matched.boutiqueNom,
-        reason,
-        requestedAt: new Date().toISOString(),
-        status: "pending",
-      };
-      saveStaffAccessState(scopeKey, { ...current, requests: [req, ...current.requests] });
-    }
-    setRequestSent(true);
-  }
+  const titre =
+    verdict.raison === "premiere_connexion"
+      ? "Première connexion en attente d’approbation"
+      : verdict.raison === "hors_horaires"
+        ? "Accès interdit hors horaires autorisés"
+        : verdict.raison === "inactif"
+          ? "Compte suspendu"
+          : verdict.raison === "indisponible"
+            ? "Vérification d’accès impossible"
+            : "Accès refusé";
 
   return (
     <section className="pg-card pg-card-pad mx-auto my-8 max-w-lg space-y-4 text-center" role="alert">
-      <h1 className="text-xl font-extrabold">
-        {decision.reason === "first_login"
-          ? "Première connexion en attente d’approbation"
-          : decision.reason === "off_hours"
-            ? "Accès interdit hors horaires autorisés"
-            : "Compte suspendu"}
-      </h1>
-      <p className="text-sm pg-muted">{decision.message}</p>
+      <h1 className="text-xl font-extrabold">{titre}</h1>
+      <p className="text-sm pg-muted">{verdict.message}</p>
 
-      {decision.reason !== "inactive" && (
-        <div className="space-y-3 pt-2">
-          <button type="button" onClick={sendApprovalRequest} className="pg-button w-full justify-center">
-            {requestSent
-              ? "Demande envoyée au propriétaire ✓"
-              : "Demander l’autorisation au propriétaire"}
-          </button>
-
-          {(waUrl || smsUrl) && (
-            <div className="flex flex-wrap justify-center gap-2">
-              {waUrl && (
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={sendApprovalRequest}
-                  className="pg-button pg-button-secondary text-xs"
-                >
-                  Alerter le propriétaire sur WhatsApp
-                </a>
-              )}
-              {smsUrl && (
-                <a
-                  href={smsUrl}
-                  onClick={sendApprovalRequest}
-                  className="pg-button pg-button-secondary text-xs"
-                >
-                  Envoyer un SMS au propriétaire
-                </a>
-              )}
-            </div>
+      {(waUrl || smsUrl) && (
+        <div className="flex flex-wrap justify-center gap-2 pt-2">
+          {waUrl && (
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pg-button pg-button-secondary text-xs"
+            >
+              Alerter le propriétaire sur WhatsApp
+            </a>
+          )}
+          {smsUrl && (
+            <a href={smsUrl} className="pg-button pg-button-secondary text-xs">
+              Envoyer un SMS au propriétaire
+            </a>
           )}
         </div>
       )}
+
+      <div className="pt-1">
+        <button
+          type="button"
+          className="pg-button pg-button-secondary text-xs"
+          onClick={() => window.location.reload()}
+        >
+          Réessayer
+        </button>
+      </div>
     </section>
   );
 }

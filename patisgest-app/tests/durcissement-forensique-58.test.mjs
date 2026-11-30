@@ -75,7 +75,7 @@ after(async () => {
 
 test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et déduction tiroir vendeur', async () => {
   const { db, version } = etat;
-  assert.equal(version, 58);
+  assert.equal(version, 59, "la chaîne doit atteindre la migration 59");
 
   // Vérifier la présence structurelle du verrou FOR UPDATE et pg_advisory_xact_lock dans les définitions compilées
   const defs = await db.query(`
@@ -346,10 +346,24 @@ test('Unit : rate-limiter, sémaphore de concurrence et extraction IP', () => {
   r2();
   assert.equal(sem.inFlight(), 0);
 
+  // S04-F002 : l'en-tête `x-forwarded-for` est une LISTE « déclaratif,
+  // …, pair le plus proche ». Seule la DERNIÈRE entrée est ajoutée par le
+  // proxy : les précédentes viennent du client et sont falsifiables.
   const ip = extractClientIpFromHeaders({
-    get: (k) => (k === 'x-forwarded-for' ? '197.200.1.5, 10.0.0.1' : null),
+    get: (k) => (k === 'x-forwarded-for' ? '1.2.3.4, 197.200.1.5' : null),
   });
   assert.equal(ip, '197.200.1.5');
+  // Une valeur forgée à gauche ne change plus l'identité retenue.
+  const forge = extractClientIpFromHeaders({
+    get: (k) => (k === 'x-forwarded-for' ? '9.9.9.9, 197.200.1.5' : null),
+  });
+  assert.equal(forge, ip);
+  // Les en-têtes de plateforme priment sur tout `x-forwarded-for`.
+  const vercel = extractClientIpFromHeaders({
+    get: (k) => (k === 'x-vercel-forwarded-for' ? '198.51.100.7'
+      : k === 'x-forwarded-for' ? '9.9.9.9' : null),
+  });
+  assert.equal(vercel, '198.51.100.7');
 });
 
 test('Unit : validation des magic bytes OCR (PNG/JPEG/WebP vs contenu falsifié)', () => {

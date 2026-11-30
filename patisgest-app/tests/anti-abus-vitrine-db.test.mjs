@@ -79,11 +79,15 @@ test('B-008 : la table n’est lisible ni par anon ni par authentifié', async (
   } finally { await db.close(); }
 });
 
-test('B-008 : anon peut appeler la vérification par source (exposition voulue)', async () => {
+test('S04-F001 : anon ne peut plus appeler la vérification par source', async () => {
   const db = await chargerTout();
   try {
+    // Avant la 59, `anon` pouvait appeler cette RPC directement : le plafond
+    // par source devenait facultatif, l'appelant choisissait sa `p_source`.
     const r = (await db.query(`select has_function_privilege('anon','public.patisgest_verifier_source_vitrine(text,text)','execute') as v`)).rows[0];
-    assert.equal(r.v, true);
+    assert.equal(r.v, false);
+    const d = (await db.query(`select has_function_privilege('anon','public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)','execute') as v`)).rows[0];
+    assert.equal(d.v, false);
   } finally { await db.close(); }
 });
 

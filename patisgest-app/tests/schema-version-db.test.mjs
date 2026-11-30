@@ -45,14 +45,18 @@ test('F-19 migration 35 : lecture réservée aux authentifiés, pas d’écritur
 });
 
 test('F-19 vérification application : absent, ancien, à jour', () => {
-  assert.equal(VERSION_SCHEMA_REQUISE, 37);
+  // S18-F003 : la constante était restée à 37 alors que la base atteignait 58.
+  // Une base arrêtée à la 37 se croyait à jour et les correctifs de sécurité
+  // des migrations 38..59 n'étaient jamais exigés. Elle doit suivre la
+  // dernière migration livrée.
+  assert.equal(VERSION_SCHEMA_REQUISE, 59);
   assert.equal(verifierVersionSchema(null, { code: '42P01' }).ok, false);
   assert.equal(verifierVersionSchema(null, null).ok, false);
   const ancien = verifierVersionSchema({ version: 35 }, null);
   assert.equal(ancien.ok, false);
   assert.equal(ancien.raison, 'ancien');
-  assert.match(ancien.message, /35.*37/);
-  assert.deepEqual(verifierVersionSchema({ version: 37 }, null), { ok: true, version: 37 });
-  assert.equal(verifierVersionSchema({ version: 36 }, null).ok, false, '36 seul ne suffit plus');
-  assert.equal(verifierVersionSchema({ version: 38 }, null).ok, true);
+  assert.match(ancien.message, /35.*59/);
+  assert.deepEqual(verifierVersionSchema({ version: 59 }, null), { ok: true, version: 59 });
+  assert.equal(verifierVersionSchema({ version: 58 }, null).ok, false, '58 seul ne suffit plus');
+  assert.equal(verifierVersionSchema({ version: 60 }, null).ok, true);
 });

@@ -42,7 +42,14 @@ test('erreurs : table inexistante (déploiement incomplet) ne fuit pas le schém
 
 test('erreurs : panne réseau / réponse vide → message actionnable', () => {
   assert.ok(/connexion/i.test(messageUtilisateur(null, 'Vente refusée')));
-  assert.ok(/connexion/i.test(messageUtilisateur({ code: 'PGRST301' }, 'Vente refusée')));
+  // S13-F001 : une session expirée n'est pas une panne réseau. Le message doit
+  // dire quoi faire (se reconnecter), pas laisser chercher le wifi.
+  const expiree = messageUtilisateur({ code: 'PGRST301' }, 'Vente refusée');
+  assert.ok(/session/i.test(expiree), expiree);
+  assert.equal(/connexion/i.test(expiree), false, expiree);
+  // PGRST116 = « aucune ligne / plusieurs lignes », pas une panne non plus.
+  const introuvable = messageUtilisateur({ code: 'PGRST116' }, 'Vente refusée');
+  assert.ok(/introuvable|ambigu/i.test(introuvable), introuvable);
 });
 
 test('erreurs : code inconnu → message générique avec demande de support', () => {

@@ -53,8 +53,11 @@ export async function loadFreeRecipesCloud(): Promise<FreeRecipeCloudResult> {
   }
   try {
     const db = await createClient();
+    // S03-F003 : la lecture passe par la vue, qui masque `frais_fixes_da` et
+    // `prix_vente_da` pour le laboratoire. La table elle-même n'est plus
+    // lisible (seule la colonne `id` reste accordée pour les `RETURNING id`).
     const { data, error } = await db
-      .from("recettes_libres")
+      .from("recettes_libres_visibles")
       // `*` : tolère l'absence de la colonne `photo_url` (migration photo non
       // encore appliquée) sans casser la lecture des recettes existantes.
       .select("*")

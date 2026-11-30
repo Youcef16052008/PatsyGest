@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { ROLE_LABELS, canAccessModule, canReadCosts, getSessionContextDetaille, roleDisponible } from "@/lib/auth";
-import { logout, returnToOwnerAccount } from "@/lib/actions-auth";
+import { logout } from "@/lib/actions-auth";
 import { WORKSPACE_LINKS } from "@/lib/workspace-nav";
 import { ADVANCED_MODE_COOKIE, readAdvancedMode } from "@/lib/appearance";
 import { lireModulesDesactives } from "@/lib/modules-access";
@@ -12,6 +12,8 @@ import NetworkStatusPill from "@/components/network-status-pill";
 import { DemoWorkspaceProvider } from "@/components/demo-workspace";
 import TrialGuardClient from "@/components/trial-guard-client";
 import StaffAccessGuard from "@/components/staff-access-guard";
+import RetourProprietaireForm from "@/components/retour-proprietaire-form";
+import { verifierAccesEquipe } from "@/lib/staff-access-server";
 import ClientLogout from "@/components/client-logout";
 import GuidedTourOverlay from "@/components/guided-tour-overlay";
 import { Icon } from "@/components/workspace-icons";
@@ -55,6 +57,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const nav = WORKSPACE_LINKS.filter(({ href, advanced }) => (advancedMode || !advanced) && (!navCouts.has(href) || canReadCosts(ctx.role) || (ctx.role === "labo" && href === "/recettes")) && (href === '/parametres' || href === '/tableau-de-bord' || (canAccessModule(ctx.role, href.slice(1)) && disabled !== null && !disabled.has(href.slice(1)))));
   const demo = ctx.mode === "pilote-local";
   const serverLocked = suiviLicence && Boolean(trialStatus?.verrouille);
+  // S02-F001 : l'accès de l'équipe est décidé ici, côté serveur, et non plus
+  // dans le navigateur. Un compte désactivé ou hors horaires ne reçoit jamais
+  // les enfants du layout, même si son localStorage est vide ou modifié.
+  const accesEquipe = serverLocked
+    ? { autorise: true, raison: "ok" as const, message: "" }
+    : await verifierAccesEquipe({ role: ctx.role, demo });
   return <div className="pg-shell">
     <a href="#contenu" className="pg-skip">Aller au contenu</a>
     <header className="pg-topbar">
@@ -88,19 +96,16 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <span>
             <b>Mode accès compte :</b> vous utilisez <b>{ctx.nom.split(" (")[0]}</b> ({ROLE_LABELS[ctx.role]}) depuis votre compte Propriétaire.
           </span>
-          <form action={returnToOwnerAccount}>
-            <button type="submit" className="pg-button px-3 py-1.5 text-xs">
-              Revenir au compte Propriétaire
-            </button>
-          </form>
+          <RetourProprietaireForm nomProprietaire={ctx.email} />
         </div>
       )}
       {serverLocked ? null : (
         <StaffAccessGuard
+          verdict={accesEquipe}
           scopeKey={demo ? "demo" : ctx.clientId}
-          userEmail={ctx.email}
-          userRole={ctx.role}
-          actingAsOwner={Boolean(ctx.actingAsOwner)}
+          staffNom={ctx.nom}
+          role={ctx.role}
+          boutiqueNom={ctx.clientNom ?? "Boutique"}
         >
           {demo ? <DemoWorkspaceProvider>{children}</DemoWorkspaceProvider> : children}
         </StaffAccessGuard>
