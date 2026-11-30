@@ -68,8 +68,16 @@ export type StaffAccessState = {
 export const STAFF_ACCESS_STORAGE_PREFIX = "patisgest_staff_access_v1:";
 export const STAFF_ACCESS_EVENT = "patisgest-staff-access-updated";
 
+/**
+ * Horaire par défaut d'un nouveau membre.
+ *
+ * La restriction est **facultative** : un compte créé sans y toucher ne se
+ * ferme pas à 19 h. La version précédente activait 08:00–19:00 par défaut, ce
+ * qui refusait un vendeur du soir sans que personne l'ait demandé — un défaut
+ * qui ferme n'est pas un défaut sûr, c'est une panne silencieuse.
+ */
 export const DEFAULT_SCHEDULE: StaffSchedule = {
-  enabled: true,
+  enabled: false,
   startTime: "08:00",
   endTime: "19:00",
 };

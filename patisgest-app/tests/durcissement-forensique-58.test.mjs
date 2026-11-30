@@ -448,7 +448,10 @@ test('Unit : next.config.ts configure les en-têtes de sécurité (dev & prod)',
     assert.equal(prodMap['X-Content-Type-Options'], 'nosniff');
     assert.equal(prodMap['X-Frame-Options'], 'DENY');
     assert.match(prodMap['Strict-Transport-Security'], /max-age=31536000/);
-    assert.match(prodMap['Content-Security-Policy'], /frame-ancestors 'none'/);
+    // S17-F003 : la CSP a quitté ce fichier. Une politique statique
+    // s'intersecterait avec celle du proxy et bloquerait les scripts à nonce.
+    assert.equal(prodMap['Content-Security-Policy'], undefined,
+      'la CSP doit être émise par proxy.ts, avec un nonce par réponse');
   } finally {
     process.env.NODE_ENV = prevEnv;
   }
