@@ -195,3 +195,5 @@ Les correctifs d'audit forensique de la PR #33 ont été intégrés depuis `main
 La vue `recettes_libres_visibles` est enrichie avec les liens et un coût réservé au propriétaire, sans rétablir le SELECT direct révoqué par l'audit. Le test de liaison utilise cette vue. Les tests des correctifs d'audit et de la liaison passent ensemble. La chaîne d'audit est régénérée dans `audit/sql/chain-01-58.sql` (nom historique adopté par main).
 
 Aucune migration de base hébergée supplémentaire n'a été exécutée pour cette réconciliation. Une base Test ayant reçu les anciennes migrations 59/60 doit être réconciliée selon son historique réel avant d'appliquer cette chaîne ; ne pas déduire son état du seul numéro de version.
+
+Validation de la chaîne réconciliée : **970 tests, 964 réussis, 0 échec, 3 ignorés et 3 TODO**. Typecheck/lint/build réussis ; trois scénarios Chromium réussis après intégration. Le minimum de schéma exigé par l'application est désormais 61 pour refuser explicitement une base non migrée. Les répliques historiques Auth reçoivent uniquement le contrat catalogue nécessaire à leur rendu ; elles ne sont pas présentées comme un rejeu complet de 60/61.
