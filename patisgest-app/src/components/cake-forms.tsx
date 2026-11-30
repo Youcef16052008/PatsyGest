@@ -144,7 +144,8 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
       )}
 
       {/* 2 — écrire un gâteau */}
-      {canCreateOrEditQuotes ? (
+      {canCreateOrEditQuotes && recipes.length === 0 && <section className="pg-card pg-card-pad"><h2>Aucune recette — commandes maison en pause</h2><p>{optionsError ? "Recettes indisponibles : réessayez avant de créer une commande." : "Créez une recette avant de préparer un gâteau."}</p><Link href="/recettes" className="pg-button">Créer une recette</Link></section>}
+      {canCreateOrEditQuotes && recipes.length > 0 ? (
         <section className="pg-card pg-card-pad">
           <div className="pg-card-head">
             <div>

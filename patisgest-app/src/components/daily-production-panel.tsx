@@ -394,8 +394,8 @@ export default function DailyProductionPanel({
                 <Icon name="plus" size={16} /> Nouveau gâteau / tarte
               </button>
             ) : (
-              <Link href="/stocks#article" className="pg-button pg-button-secondary">
-                <Icon name="plus" size={16} /> Nouveau produit
+              <Link href="/recettes" className="pg-button pg-button-secondary">
+                <Icon name="plus" size={16} /> Nouvelle recette
               </Link>
             )}
             {canViewMoney && (
@@ -465,11 +465,18 @@ export default function DailyProductionPanel({
         {filteredRows.length === 0 ? (
           <EmptyState
             icon="cake"
-            title={products.length === 0 ? "Aucun gâteau ou tarte au catalogue" : "Aucun produit trouvé"}
+            title={products.length === 0 ? "Aucune recette — production maison en pause" : "Aucun produit trouvé"}
             text={
               products.length === 0
-                ? "Créez d’abord un gâteau ou une tarte pour lancer votre production du jour."
+                ? "Créez d’abord une recette dans « Mes recettes & mes prix » : elle apparaîtra ici automatiquement. Les produits achetés prêts à revendre (ex : Baklawa en boîte de 20 kg) se vendent directement en caisse depuis « Mes stocks → Achat-revente »."
                 : "Essayez un autre nom."
+            }
+            action={
+              products.length === 0 ? (
+                <Link href="/recettes" className="pg-button">
+                  Créer une recette <Icon name="arrow" size={16} />
+                </Link>
+              ) : undefined
             }
           />
         ) : (

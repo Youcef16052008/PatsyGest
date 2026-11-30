@@ -11,11 +11,12 @@ import {
 import { correspond, dateLisible, indexLots, ordreLots, quantite, stockArticle, type StockArticle, type StockLot, type WorkspaceSite } from "@/lib/workspace-data";
 import { EmptyState, Notice } from "./workspace-ui";
 import { stockAlertRank, stockOverview } from "@/lib/stock-overview";
+import { isManagedInStockInventory, isResaleArticle } from "@/lib/recipe-linkage";
 import { Icon } from "./workspace-icons";
 
 const allFilters = [
   { id: "tous", label: "Tout" }, { id: "alerte", label: "À racheter" },
-  { id: "matiere", label: "Ingrédients" },
+  { id: "matiere", label: "Ingrédients" }, { id: "revente", label: "Achat-revente" },
 ] as const;
 const sellerFilters = [
   { id: "tous", label: "Tous les produits" }, { id: "alerte", label: "Stock bas / rupture" },
@@ -60,7 +61,7 @@ export default function StockList({
 }) {
   const id = useId();
   const [recherche, setRecherche] = useState("");
-  const [selection, setSelection] = useState(filtre === "alerte" ? "alerte" : "tous");
+  const [selection, setSelection] = useState(filtre === "alerte" || filtre === "revente" ? filtre : "tous");
   const [site, setSite] = useState("");
   const [limit, setLimit] = useState(LIMIT);
   const [drafts, setDrafts] = useState<Record<string, { seuil: string; alerteJours: string }>>({});
@@ -102,7 +103,7 @@ export default function StockList({
     // ils sont gérés dans Production du jour et Caisse rapide.
     const base = sellerMode
       ? articles.filter((a) => a.niveau === "produit")
-      : articles.filter((a) => a.niveau !== "produit");
+      : articles.filter((a) => isManagedInStockInventory(a, new Set(articles.filter(a => a.origine === "recette").map(a => a.id)), false));
     return base.map((a) => ({
       ...a,
       alerteJours: a.alerteJours ?? storedAlertDays[a.id] ?? 7,
@@ -123,7 +124,7 @@ export default function StockList({
   const alertes = summary?.alertes ?? null;
   const nomsSites = new Map(sites?.map(s => [s.id, s.label]));
   const filters = sellerMode ? sellerFilters : allFilters;
-  const visible = rows.filter(({ article, items, stock }) => (selection === "tous" || selection === article.niveau || (selection === "alerte" && (stock?.signals.length ?? 0) > 0)) &&
+  const visible = rows.filter(({ article, items, stock }) => (selection === "tous" || selection === article.niveau || (selection === "revente" && isResaleArticle(article, new Set())) || (selection === "alerte" && (stock?.signals.length ?? 0) > 0)) &&
     correspond(`${article.nom} ${article.code} ${items.map((l) => l.numero).join(" ")}`, recherche))
     .sort((a, b) => selection === "alerte" ? stockAlertRank(a.stock?.signals ?? []) - stockAlertRank(b.stock?.signals ?? []) : 0);
 
@@ -213,7 +214,7 @@ export default function StockList({
           </summary>
           <div className="pg-stock-details">
             <dl className="pg-stock-meta">
-              <div><dt>Type</dt><dd>{nomType(a.niveau)}</dd></div>
+              <div><dt>Type</dt><dd>{a.origine === "revente" ? "Achat-revente" : nomType(a.niveau)}</dd></div>
               <div><dt>Code</dt><dd>{a.code}</dd></div>
               <div><dt>Alerter sous</dt><dd>{a.seuil > 0 ? quantite(a.seuil, a.unite) : "Désactivé"}</dd></div>
               <div><dt>Alerte DLC</dt><dd>{(a.alerteJours ?? 7) > 0 ? `${a.alerteJours ?? 7} jours avant` : "Désactivée"}</dd></div>

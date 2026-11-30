@@ -1,228 +1,3 @@
---     aucune politique SQL ne protège d'un superutilisateur. C'est écrit ici
---     pour que personne ne croie à une garantie qu'on n'a pas donnée.)
---   * ISOLATION — lecture réservée au propriétaire du même client. Le labo et
---     le vendeur n'ont pas à lire l'historique global des actions du tenant.
---
--- Additive only. Ne modifie aucune migration déjà appliquée. Rejouable.
--- =====================================================================
-
-do $garde$
-begin
-  if to_regclass('public.clients') is null then
-    raise exception 'Migration 40 : table clients absente (migration 01 requise).';
-  end if;
-  if to_regclass('public.utilisateurs') is null then
-    raise exception 'Migration 40 : table utilisateurs absente (migration 01 requise).';
-  end if;
-  if to_regprocedure('public.patisgest_mon_client()') is null then
-    raise exception 'Migration 40 : patisgest_mon_client() absente (migration 05 requise).';
-  end if;
-end
-$garde$;
-
--- ---------- Table ----------
--- `details` reste jsonb volontairement : le journal doit pouvoir enregistrer
--- une forme qui change (prix avant/après, quantités, motif) sans migration.
--- Aucune clé étrangère vers `utilisateurs` : supprimer un compte ne doit jamais
--- effacer l'historique de ses actions (l'email est donc conservé en texte).
-create table if not exists public.journal_audit (
-  id           uuid primary key default gen_random_uuid(),
-  client_id    uuid not null references public.clients (id),
-  acteur_id    uuid,
-  acteur_email text not null default 'inconnu',
-  action       text not null,
-  table_cible  text not null,
-  ligne_id     uuid,
-  details      jsonb not null default '{}'::jsonb,
-  cree_le      timestamptz not null default now()
-);
-
-comment on table public.journal_audit is
-  'Journal d''audit NF-10 : qui, quoi, quand. Immuable, isolation par tenant, conservation 10 ans (RI-06).';
-comment on column public.journal_audit.acteur_email is
-  'Copie de l''email au moment de l''action : survit à la suppression du compte.';
-comment on column public.journal_audit.details is
-  'Charge utile libre (avant/après, motif). Ne jamais y stocker de secret ni de coût fournisseur détaillé.';
-
-create index if not exists journal_audit_client_date_idx
-  on public.journal_audit (client_id, cree_le desc);
-create index if not exists journal_audit_cible_idx
-  on public.journal_audit (client_id, table_cible, ligne_id, cree_le desc);
-create index if not exists journal_audit_acteur_idx
-  on public.journal_audit (client_id, acteur_id, cree_le desc);
-
--- ---------- Immuabilité ----------
--- Déclencheur plutôt que simple absence de GRANT : un GRANT oublié sur une
--- base restaurée ou recréée doit échouer bruyamment, pas silencieusement.
-create or replace function public.patisgest_journal_audit_immuable()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_recent boolean;
-begin
-  if tg_op = 'UPDATE' then
-    raise exception 'Journal d''audit immuable : la ligne % ne peut pas être modifiée.', old.id
-      using errcode = 'insufficient_privilege';
-  end if;
-  -- DELETE : refusé dans tous les cas sur une ligne de moins de 10 ans (RI-06).
-  -- Au-delà, seul un rôle de confiance (service_role / propriétaire) peut agir ;
-  -- les rôles applicatifs n'ont de toute façon pas le privilège DELETE.
-  select exists (
-    select 1 from public.journal_audit j
-     where j.id = old.id and j.cree_le > now() - interval '10 years'
-  ) into v_recent;
-  if v_recent then
-    raise exception 'Journal d''audit immuable : purge interdite avant 10 ans (RI-06), ligne %.', old.id
-      using errcode = 'insufficient_privilege';
-  end if;
-  return old;
-end
-$$;
-
-drop trigger if exists journal_audit_immuable on public.journal_audit;
-create trigger journal_audit_immuable
-  before update or delete on public.journal_audit
-  for each row execute function public.patisgest_journal_audit_immuable();
-
--- Une fonction de déclencheur n'a aucune raison d'être appelable en RPC.
--- Sans ces révocations, `anon` peut l'invoquer via PostgREST (test droits-execution).
-revoke all on function public.patisgest_journal_audit_immuable() from public, anon, authenticated;
-
--- ---------- RLS ----------
-alter table public.journal_audit enable row level security;
-
-revoke all on public.journal_audit from public, anon, authenticated;
--- Insertion réservée aux déclencheurs (SECURITY DEFINER). Aucun droit
--- d'écriture directe : sinon l'acteur pourrait fabriquer un faux événement.
--- Lecture : le propriétaire de son tenant, plus la service_role d'exploitation.
-grant select on public.journal_audit to authenticated;
-
-drop policy if exists journal_audit_lecture_proprietaire on public.journal_audit;
-create policy journal_audit_lecture_proprietaire on public.journal_audit
-  for select to authenticated
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() = 'proprietaire'
-  );
-
--- ---------- Écriture par déclencheur ----------
--- Une seule fonction d'enregistrement, appelée par les déclencheurs cibles.
--- Elle impose l'identité depuis la session et ignore toute valeur fournie.
-create or replace function public.patisgest_journaliser(
-  p_client_id uuid,
-  p_action text,
-  p_table text,
-  p_ligne_id uuid default null,
-  p_details jsonb default '{}'::jsonb
-)
-returns void
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_email text := 'inconnu';
-  v_uid   uuid := auth.uid();
-begin
-  if p_client_id is null then
-    return; -- rien à rattacher (contexte de service) : on n'écrit pas de ligne orpheline
-  end if;
-  if v_uid is not null then
-    select u.email into v_email from public.utilisateurs u where u.auth_user_id = v_uid limit 1;
-  end if;
-  insert into public.journal_audit (client_id, acteur_id, acteur_email, action, table_cible, ligne_id, details)
-  values (p_client_id, v_uid, coalesce(v_email, 'inconnu'), p_action, p_table, p_ligne_id, coalesce(p_details, '{}'::jsonb));
-exception
-  when others then
-    -- Invariant produit « alerte, jamais blocage » (RG-01.1) : une panne du
-    -- journal ne doit pas annuler une vente. On journalise l'échec dans les
-    -- journaux PostgreSQL pour qu'il soit visible à l'exploitation.
-    raise warning 'journal_audit : écriture impossible pour %.% (action %) : %',
-      p_table, coalesce(p_ligne_id::text, '-'), p_action, sqlerrm;
-end
-$$;
-
-revoke all on function public.patisgest_journaliser(uuid, text, text, uuid, jsonb) from public, anon, authenticated;
-
--- ---------- Déclencheurs métier ----------
--- NF-10 nomme explicitement ventes, stocks, clôtures et connexions.
-
-create or replace function public.patisgest_audit_ligne()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_ligne record;
-  v_client uuid;
-  v_details jsonb := '{}'::jsonb;
-begin
-  if tg_op = 'DELETE' then
-    v_ligne := old;
-  else
-    v_ligne := new;
-  end if;
-  -- `client_id` est présent sur toutes les tables auditées (RI-01).
-  execute format('select ($1).client_id') into v_client using v_ligne;
-  -- On ne conserve pas les montants ni les coûts dans `details` : le journal
-  -- ne doit pas devenir une seconde base de données financière lisible.
-  if tg_op = 'INSERT' then
-    v_details := jsonb_build_object('operation', 'INSERT');
-  elsif tg_op = 'UPDATE' then
-    v_details := jsonb_build_object('operation', 'UPDATE');
-  else
-    v_details := jsonb_build_object('operation', 'DELETE');
-  end if;
-  perform public.patisgest_journaliser(
-    v_client,
-    lower(tg_table_name) || '.' || lower(tg_op),
-    tg_table_name,
-    v_ligne.id,
-    v_details
-  );
-  return coalesce(new, old);
-end
-$$;
-
--- Idem pour la fonction de déclencheur métier : elle ne doit pas être exposée
--- comme RPC. `postgres` conserve EXECUTE, donc les déclencheurs fonctionnent.
-revoke all on function public.patisgest_audit_ligne() from public, anon, authenticated;
-
-do $declencheurs$
-declare
-  v_table text;
-begin
-  foreach v_table in array array['ventes', 'mouvements', 'clotures', 'ordres_fabrication', 'articles', 'lots'] loop
-    if to_regclass('public.' || v_table) is null then
-      continue; -- tableau absent sur une base partielle : ne pas bloquer la migration
-    end if;
-    execute format('drop trigger if exists audit_%1$s on public.%1$I;', v_table);
-    execute format(
-      'create trigger audit_%1$s after insert or update or delete on public.%1$I
-         for each row execute function public.patisgest_audit_ligne();',
-      v_table
-    );
-  end loop;
-end
-$declencheurs$;
-
--- Connexions / changements de rôle : la table utilisateurs porte l'arrivée d'un
--- compte et les changements de rôle (c'est là qu'un droit est accordé). Les
--- vraies connexions Auth vivent chez Supabase ; on trace ce qui est auditable
--- depuis le schéma public, et on ne prétend pas faire plus.
-drop trigger if exists audit_utilisateurs on public.utilisateurs;
-create trigger audit_utilisateurs
-  after insert or update of role on public.utilisateurs
-  for each row execute function public.patisgest_audit_ligne();
-
--- ---------- Version de schéma ----------
-insert into public.app_schema_version (id, version)
-values (1, 40)
-on conflict (id) do update
   set version = excluded.version,
       applique_le = now()
   where public.app_schema_version.version < excluded.version;
@@ -1044,3 +819,276 @@ begin
 
   if not found then raise exception 'Credit introuvable.'; end if;
   if v_row.statut <> 'ouvert' then raise exception 'Ce credit est deja solde ou annule.'; end if;
+
+  v_new_regle := round((v_row.montant_regle_da + p_montant_da)::numeric, 2);
+  if v_new_regle > v_row.montant_total_da then
+    raise exception 'Le montant depasse le reste a payer.';
+  end if;
+
+  v_new_statut := case when v_new_regle >= v_row.montant_total_da then 'solde' else 'ouvert' end;
+  v_entry := jsonb_build_object(
+    'montant_da', round(p_montant_da::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 200),
+    'at', now(),
+    'par', v_auth
+  );
+
+  update public.credits_clients
+     set montant_regle_da = v_new_regle,
+         statut = v_new_statut,
+         reglements = reglements || jsonb_build_array(v_entry),
+         updated_at = now()
+   where id = v_row.id;
+
+  return jsonb_build_object(
+    'id', v_row.id,
+    'montant_regle_da', v_new_regle,
+    'reste_da', round((v_row.montant_total_da - v_new_regle)::numeric, 2),
+    'statut', v_new_statut
+  );
+end;
+$$;
+
+revoke execute on function public.enregistrer_reglement_credit(uuid, numeric, text) from public, anon;
+grant execute on function public.enregistrer_reglement_credit(uuid, numeric, text) to authenticated, service_role;
+
+-- ===== 47-onboarding-pack-dz.sql =====
+-- Migration 46 — Validation rapide du tiroir depuis le Dashboard + Pack Pâtisserie DZ
+-- Additive only. Idempotente.
+
+create or replace function public.valider_tiroir_jour(
+  p_date date,
+  p_site_id uuid,
+  p_fond_initial numeric,
+  p_especes_comptees numeric,
+  p_attendu numeric default 0,
+  p_note text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_existing int;
+  v_revision int;
+  v_bilan jsonb;
+  v_id uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then raise exception 'Role non autorise.'; end if;
+  if p_date is null or p_date > current_date then raise exception 'Date invalide.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if p_fond_initial is null or p_fond_initial < 0 then raise exception 'Fond initial invalide.'; end if;
+  if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
+
+  select coalesce(max(c.revision), 0) into v_existing
+    from public.clotures c
+   where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
+  v_revision := v_existing + 1;
+
+  v_bilan := jsonb_build_object(
+    'fond_ouverture', round(p_fond_initial::numeric, 2),
+    'especes_attendues', round(coalesce(p_attendu, 0)::numeric, 2),
+    'especes_comptees', round(p_especes_comptees::numeric, 2),
+    'ecart', round((p_especes_comptees - (p_fond_initial + coalesce(p_attendu, 0)))::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 250),
+    'source', 'dashboard_rapide',
+    'valide_at', now()
+  );
+
+  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
+  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
+  returning id into v_id;
+
+  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
+end;
+$$;
+
+revoke execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon;
+grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
+
+-- ===== 48-notifications-patron.sql =====
+-- Migration 47 — Notifications & Alertes Prix au Propriétaire (B.6)
+-- Quand un employé saisit le prix d'un nouveau gâteau, tarte, cake ou recette,
+-- le patron reçoit immédiatement une alerte (critique si le prix est trop bas).
+
+create table if not exists public.notifications_patron (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  type text not null check (type in ('nouveau_prix_employe', 'prix_trop_bas')),
+  severite text not null default 'warning' check (severite in ('info', 'warning', 'critical')),
+  cible_type text not null check (cible_type in ('recette_libre', 'article', 'cake', 'nouveau_produit')),
+  cible_id text not null default '',
+  nom_produit text not null check (char_length(trim(nom_produit)) between 1 and 160),
+  categorie text not null default 'gateau',
+  prix_saisi_da numeric(12,2) not null check (prix_saisi_da >= 0 and prix_saisi_da <= 100000000),
+  cout_estime_da numeric(12,2) null,
+  prix_conseille_da numeric(12,2) null,
+  auteur_id uuid null references auth.users(id) on delete set null,
+  auteur_nom text not null default 'Employé',
+  message text not null,
+  traite_statut text not null default 'en_attente' check (traite_statut in ('en_attente', 'approuve', 'corrige', 'bloque')),
+  prix_final_da numeric(12,2) null,
+  traite_par uuid null references auth.users(id) on delete set null,
+  traite_at timestamptz null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists notifications_patron_client_statut_idx
+  on public.notifications_patron (client_id, traite_statut, created_at desc);
+
+alter table public.notifications_patron enable row level security;
+
+revoke all on public.notifications_patron from public, anon;
+grant select, insert, update, delete on public.notifications_patron to authenticated, service_role;
+
+drop policy if exists notifications_patron_select on public.notifications_patron;
+create policy notifications_patron_select on public.notifications_patron
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and (
+      public.patisgest_mon_role() = 'proprietaire'
+      or auteur_id = auth.uid()
+    )
+  );
+
+drop policy if exists notifications_patron_insert on public.notifications_patron;
+create policy notifications_patron_insert on public.notifications_patron
+  for insert to authenticated
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo', 'vendeur')
+  );
+
+drop policy if exists notifications_patron_update on public.notifications_patron;
+create policy notifications_patron_update on public.notifications_patron
+  for update to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
+
+create or replace function public.traiter_alerte_prix_patron(
+  p_alerte_id uuid,
+  p_decision text,
+  p_nouveau_prix numeric default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_row public.notifications_patron%rowtype;
+  v_prix_final numeric(12,2);
+  v_uuid uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Reserve au proprietaire.'; end if;
+  if p_decision not in ('approuve', 'corrige', 'bloque') then
+    raise exception 'Decision invalide.';
+  end if;
+
+  select * into v_row
+    from public.notifications_patron
+   where id = p_alerte_id and client_id = v_client
+   for update;
+
+  if not found then raise exception 'Notification introuvable.'; end if;
+
+  if p_decision = 'corrige' then
+    if p_nouveau_prix is null or p_nouveau_prix <= 0 then
+      raise exception 'Nouveau prix positif requis.';
+    end if;
+    v_prix_final := round(p_nouveau_prix::numeric, 2);
+  elsif p_decision = 'approuve' then
+    v_prix_final := v_row.prix_saisi_da;
+  else
+    v_prix_final := null;
+  end if;
+
+  update public.notifications_patron
+     set traite_statut = p_decision,
+         prix_final_da = v_prix_final,
+         traite_par = v_auth,
+         traite_at = now()
+   where id = v_row.id;
+
+  if v_row.cible_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    v_uuid := v_row.cible_id::uuid;
+    if v_row.cible_type = 'recette_libre' and to_regclass('public.recettes_libres') is not null then
+      update public.recettes_libres
+         set prix_vente_da = coalesce(v_prix_final, prix_vente_da),
+             statut_prix = case when p_decision = 'bloque' then 'bloque' else 'valide' end,
+             updated_at = now()
+       where id = v_uuid and client_id = v_client;
+    elsif v_row.cible_type = 'article' then
+      update public.articles
+         set pv_ht = coalesce(v_prix_final, pv_ht)
+       where id = v_uuid and client_id = v_client;
+    end if;
+  end if;
+
+  return jsonb_build_object('id', v_row.id, 'statut', p_decision, 'prix_final_da', v_prix_final);
+end;
+$$;
+
+revoke execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) from public, anon;
+grant execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) to authenticated, service_role;
+
+-- ===== 49-wave3-wave4.sql =====
+-- Migration 48 — Wave 3 & 4 : Photos produits (B.1) & justificatifs factures (B.4)
+-- Additive only. Idempotente.
+
+alter table public.articles
+  add column if not exists photo_url text null;
+
+alter table public.bons_commande
+  add column if not exists facture_photo_url text null;
+
+create or replace function public.sauver_photo_article(
+  p_article_id uuid,
+  p_photo_url text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo') then raise exception 'Role non autorise.'; end if;
+  if p_photo_url is not null and length(p_photo_url) > 350000 then
+    raise exception 'Photo trop volumineuse (compressez avant envoi).';
+  end if;
+
+  update public.articles

@@ -14,26 +14,27 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
   const isOwner = ctx.role === "proprietaire";
   const labo = ctx.role === "labo";
   const today = jourLocal();
-  const [sites, versionsRes, articlesRaw, lots, ventesPeriode] = await Promise.all([
+  const [sites, versionsRes, articlesRaw, lots, ventesPeriode, linkageRes] = await Promise.all([
     lireSites(db, clientId),
-    canEdit && !labo ? db.from("recette_versions").select("id, version, recette_familles!inner(nom)")
-      .eq("client_id", clientId).order("version", { ascending: false }) : null,
+    canEdit && !labo ? db.from("recette_versions").select("id, version, recette_familles!inner(nom, produit_id)")
+      .eq("client_id", clientId).eq("active",true).order("version", { ascending: false }) : null,
     labo
-      ? db.from("labo_articles").select("id, nom, code, niveau, unite, seuil").eq("client_id", clientId).eq("niveau", "produit").order("nom").limit(500).then((r) => (r.error ? [] : (r.data ?? []).map((a) => ({ ...a, pv_ht: 0, tva: 0 }))))
+      ? db.from("labo_articles").select("id, nom, code, niveau, unite, seuil, origine").eq("client_id", clientId).eq("niveau", "produit").order("nom").limit(500).then((r) => (r.error ? [] : (r.data ?? []).map((a) => ({ ...a, pv_ht: 0, tva: 0, recetteActive: undefined as boolean | undefined }))))
       : lireArticles(db, clientId).then((list) => (list ?? []).filter((a) => a.niveau === "produit")),
     lireLots(db, clientId, ctx.role),
     isOwner ? lireVentesPeriode(db, clientId, plusJours(today, -7), today) : Promise.resolve(null),
+    db.rpc("catalogue_liaison"),
   ]);
   const [orders, labVersions, familles, cakesRes] = await Promise.all([
     lireProduction(db, clientId, sites, undefined, ctx.role),
-    labo ? db.from("labo_recette_versions").select("id, version, famille_id").eq("client_id", clientId) : null,
+    labo ? db.from("labo_recette_versions").select("id, version, famille_id").eq("client_id", clientId).eq("active",true) : null,
     db.from("recette_familles").select("id, nom, produit_id").eq("client_id", clientId),
     db.from(labo ? "labo_cakes" : "cakes").select("id, numero, client_nom, date_event, nb_parts, statut").eq("client_id", clientId).gte("date_event", today).order("date_event").limit(20),
   ]);
   const versions = (versionsRes?.data ?? []).flatMap(v => {
     const famille = Array.isArray(v.recette_familles) ? v.recette_familles[0] : v.recette_familles;
-    return famille?.nom ? [{ id: v.id, label: `${famille.nom} · v${v.version}` }] : [];
-  }).concat((labVersions?.data ?? []).flatMap(v => { const fam = (familles?.data ?? []).find(f => f.id === v.famille_id); return fam ? [{ id: v.id, label: `${fam.nom} · v${v.version}` }] : []; })).sort((a, b) => a.label.localeCompare(b.label, "fr"));
+    return famille?.nom && famille.produit_id ? [{ id: v.id, label: `${famille.nom} · v${v.version}` }] : [];
+  }).concat((labVersions?.data ?? []).flatMap(v => { const fam = (familles?.data ?? []).find(f => f.id === v.famille_id); return fam?.produit_id ? [{ id: v.id, label: `${fam.nom} · v${v.version}` }] : []; })).sort((a, b) => a.label.localeCompare(b.label, "fr"));
   const cakes = ((cakesRes.data ?? []) as { id: string; numero: string; client_nom: string; date_event: string; nb_parts: number; statut: string }[]).map((c) => ({
     id: c.id,
     numero: c.numero,
@@ -49,8 +50,9 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
       .map((f) => f.produit_id)
       .filter((id): id is string => Boolean(id)),
   );
+  const activeProductIds = new Set(((linkageRes.data ?? []) as {article_id:string;recette_active:boolean}[]).filter(r => r.recette_active).map(r=>r.article_id));
   const products = (articlesRaw ?? [])
-    .filter((a) => recipeProductIds.size === 0 || recipeProductIds.has(a.id))
+    .filter((a) => a.origine !== "revente" && recipeProductIds.has(a.id) && activeProductIds.has(a.id))
     .map((a) => ({
       id: a.id,
       nom: a.nom,

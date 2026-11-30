@@ -29,6 +29,7 @@ import {
   type OwnerPriceAlert,
 } from '@/lib/owner-price-guard';
 import { DEMO_SITES, demoLots, demoOrders } from '@/lib/demo-workspace';
+import { isProducibleInLab } from '@/lib/recipe-linkage';
 import type { CleOnboarding } from '@/lib/onboarding';
 import { jourLocal } from '@/lib/workspace-data';
 import { Disclosure, Notice, PageIntro } from './workspace-ui';
@@ -78,7 +79,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
     const tva=isOwner ? Number(f.get('tva')??0) : 0;
     if (!Number.isFinite(prixTtc)||prixTtc<0||!Number.isFinite(tva)||tva<0||tva>100) {setMessage('Valeurs invalides.');return;}
     const prixHt = isOwner ? (tva>0?Math.round((prixTtc/(1+tva/100))*100)/100:prixTtc) : 0;
-    const a:Article={id:crypto.randomUUID(),code,nom,niveau:String(f.get('niveau'))==='produit'?'produit':'matiere',unite:String(f.get('unite')).trim()||'pcs',seuil:Number(f.get('seuil') ?? 0),alerteJours:7,prix:prixHt,tva};
+    const a:Article={id:crypto.randomUUID(),code,nom,niveau:String(f.get('niveau'))==='produit'?'produit':'matiere',unite:String(f.get('unite')).trim()||'pcs',seuil:Number(f.get('seuil') ?? 0),alerteJours:7,prix:prixHt,tva,...(String(f.get('niveau'))==='produit'?{origine:'revente' as const}:{})};
     if (!Number.isFinite(a.seuil)||a.seuil<0) {setMessage('Valeurs invalides.');return;}
     if (save({...db,articles:[...db.articles,a]})) {
       if (isLabo && prixTtc > 0) {
@@ -131,22 +132,6 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Production non enregistrée.');
     }
-  }
-  function handleCreateProductFromProduction(input: { nom: string; prixTtc: number; seuil: number }) {
-    const tva = isOwner ? 19 : 0;
-    const prixHt = isOwner ? Math.round((input.prixTtc / (1 + tva / 100)) * 100) / 100 : 0;
-    const a: Article = {
-      id: crypto.randomUUID(),
-      code: `PF-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
-      nom: input.nom,
-      niveau: 'produit',
-      unite: 'pcs',
-      seuil: input.seuil,
-      alerteJours: 7,
-      prix: prixHt,
-      tva,
-    };
-    save({ ...db, articles: [...db.articles, a] });
   }
   function addLot(e:FormEvent<HTMLFormElement>) {e.preventDefault(); const f=new FormData(e.currentTarget); try {const next=receive(db,{articleId:String(f.get('article')),numero:String(f.get('numero')).trim(),site:String(f.get('site')),qte:Number(f.get('qte')),pu:isOwner?Number(f.get('pu')):0,dlc:String(f.get('dlc'))});if (save(next)) {e.currentTarget.reset();setMessage('Lot réceptionné localement.');}} catch(err){setMessage(err instanceof Error?err.message:'Erreur');}}
   const title={stocks:isSeller?'Stock produits boutique':'Mes stocks',achats:'Achats & fournisseurs',recettes:isOwner?'Mes recettes & mes prix':'Mes recettes',caisse:'Caisse rapide',production:'Production du jour',transferts:'Transferts',cloture:isSeller?'Comptage de caisse':'Clôture & pertes',qualite:'HACCP & qualité','cake-design':'Commandes & Gâteaux',tracabilite:'Traçabilité des lots',planning:'Planning de production',simulation:'Simulation de prix'}[module];
@@ -220,7 +205,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
               <form onSubmit={addArticle} className="pg-stock-form">
                 <div className="pg-stock-form-row">
                   <label className="pg-field pg-stock-form-wide">Nom<input name="nom" required maxLength={120} placeholder="Ex : Mille-feuille, Farine T45…" className="pg-input" /></label>
-                  <label className="pg-field">C’est…<select name="niveau" className="pg-input"><option value="produit">Un gâteau à vendre</option><option value="matiere">Un ingrédient</option></select></label>
+                  <label className="pg-field">C’est…<select name="niveau" className="pg-input"><option value="produit">Achat-revente (produit reçu prêt à vendre)</option><option value="matiere">Un ingrédient</option></select></label>
                   <label className="pg-field">Unité<select name="unite" defaultValue="pcs" className="pg-input"><option value="pcs">pièces</option><option value="kg">kg</option><option value="g">g</option><option value="L">litres</option><option value="ml">ml</option></select></label>
                   <label className="pg-field">{isLabo ? 'Prix proposé au patron (DA)' : 'Prix de vente (DA)'}<input name="prix" type="number" inputMode="decimal" min="0" step="0.01" defaultValue={0} className="pg-input" /></label>
                   <label className="pg-field">Seuil d’alerte min.<input name="seuil" type="number" min="0" step="any" defaultValue={0} className="pg-input" /></label>
@@ -326,11 +311,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
           products={(() => {
             const recipeProductIds = new Set(db.recipes.map((r) => r.productId));
             return db.articles
-              .filter(
-                (a) =>
-                  a.niveau === "produit" &&
-                  (recipeProductIds.size === 0 || recipeProductIds.has(a.id)),
-              )
+              .filter((a) => isProducibleInLab(a, recipeProductIds))
               .map((a) => ({
                 id: a.id,
                 nom: a.nom,
@@ -357,7 +338,6 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
           onDemoDiscard={(articleId) => {
             save(discardBoutiqueStock(db, articleId));
           }}
-          onDemoCreateProduct={handleCreateProductFromProduction}
         />
         <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">
           <KitchenLabScreen
@@ -404,6 +384,8 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         userRole={role}
         userName={role === 'labo' ? 'Labo' : 'Équipe'}
         stockLinkedNode={<RecipeOperations data={db} canEdit={canEdit} canReadCosts={isOwner} save={save} notify={setMessage}/>}
+        demoState={db}
+        onDemoStateChange={save}
       />
     )}
     {module === 'caisse' && <DemoCaisse canEdit={isOwner} canManageCreditsAdmin={isOwner} shop={shop}/>}

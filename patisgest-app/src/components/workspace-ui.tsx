@@ -21,6 +21,6 @@ export function Notice({ children, kind = "info" }: { children: ReactNode; kind?
   </div>;
 }
 
-export function EmptyState({ title, text, icon = "box" }: { title: string; text?: string; icon?: IconName }) {
-  return <div className="pg-empty"><span className="pg-emblem"><Icon name={icon} size={24}/></span><b>{title}</b>{text && <p>{text}</p>}</div>;
+export function EmptyState({ title, text, icon = "box", action }: { title: string; text?: string; icon?: IconName; action?: ReactNode }) {
+  return <div className="pg-empty"><span className="pg-emblem"><Icon name={icon} size={24}/></span><b>{title}</b>{text && <p>{text}</p>}{action}</div>;
 }

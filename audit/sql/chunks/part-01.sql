@@ -1186,3 +1186,50 @@ grant execute on function public.terminer_of(uuid, numeric, text, date) to authe
 -- quantite. Toutes les ecritures passent par la fonction (SECURITY
 -- DEFINER, frontiere d'autorisation testee) : aucune politique
 -- INSERT/UPDATE sur transferts. Rejouable (idempotent au niveau DDL).
+-- =====================================================================
+
+create or replace function public.transferer_article(
+  p_article_id uuid,
+  p_from_site_id uuid,
+  p_to_site_id uuid,
+  p_qte numeric,
+  p_motif text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_article_client uuid;
+  v_from_client uuid;
+  v_to_client uuid;
+  v_available numeric;
+  v_remaining numeric;
+  v_take numeric;
+  v_transfert_id uuid;
+  v_ref text;
+  v_lignes jsonb := '[]'::jsonb;
+  v_ligne jsonb;
+  v_lot record;
+  v_dest_id uuid;
+  v_motif text;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  if p_article_id is null or p_from_site_id is null or p_to_site_id is null then
+    raise exception 'Article et sites obligatoires.';
+  end if;
+  if p_from_site_id = p_to_site_id then
+    raise exception 'Sites de depart et d arrivee distincts requis.';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantite invalide.';
+  end if;
+  v_motif := nullif(trim(coalesce(p_motif, '')), '');
+  if v_motif is not null and length(v_motif) > 120 then
+    raise exception 'Motif trop long (120 caractères maximum).';

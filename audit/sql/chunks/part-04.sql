@@ -1,90 +1,3 @@
--- résiduel hérité de PUBLIC.
--- Rejouable (drop policy if exists / create or replace).
--- =====================================================================
-
--- ---------------------------------------------------------------- RLS coûts
--- parametres_couts : taux horaire + charges % (RC-04)
-drop policy if exists select_pc on public.parametres_couts;
-create policy select_pc on public.parametres_couts
-  for select to authenticated using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo'));
-
--- recette_versions : mo_min, energie, emballage, frais_generaux, cuisson_perte_pct
-drop policy if exists recette_versions_tenant_read on public.recette_versions;
-create policy recette_versions_cost_read on public.recette_versions
-  for select to authenticated using (
-    client_id in (select u.client_id from public.utilisateurs u
-                   where u.auth_user_id = auth.uid())
-    and public.patisgest_mon_role() in ('proprietaire', 'labo'));
-
--- ------------------------------------------------- RPC simuler_recette
--- SECURITY DEFINER : elle contourne la RLS, donc elle doit vérifier le rôle
--- elle-même. Corps inchangé (relevé sur la base le 2026-11-17), + garde rôle.
-create or replace function public.simuler_recette(p_produit_id uuid, p_qte numeric)
-returns jsonb
-language plpgsql
-stable security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_fam record;
-  v_ver record;
-  v_scale numeric;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  -- Simuler une recette, c'est lire sa structure de coût.
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Role non autorise : simulation reservee aux roles proprietaire et labo.';
-  end if;
-  if p_produit_id is null then raise exception 'Produit obligatoire.'; end if;
-  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
-    raise exception 'Quantite invalide.';
-  end if;
-
-  select rf.id, rf.code, rf.nom into v_fam
-    from public.recette_familles rf
-   where rf.client_id = v_client and rf.produit_id = p_produit_id
-   limit 1;
-  if not found then raise exception 'Aucune recette pour ce produit.'; end if;
-
-  select rv.id, rv.version, rv.rendement_qte, rv.rendement_unite, rv.ingredients into v_ver
-    from public.recette_versions rv
-   where rv.famille_id = v_fam.id and rv.active = true
-   limit 1;
-  if not found then raise exception 'Aucune version active pour ce produit.'; end if;
-  if v_ver.rendement_qte is null or v_ver.rendement_qte <= 0 then
-    raise exception 'Rendement invalide.';
-  end if;
-
-  v_scale := p_qte / v_ver.rendement_qte;
-  return jsonb_build_object(
-    'famille', jsonb_build_object('code', v_fam.code, 'nom', v_fam.nom),
-    'version', v_ver.version,
-    'rendement_qte', v_ver.rendement_qte,
-    'rendement_unite', v_ver.rendement_unite,
-    'scale', round(v_scale, 6),
-    'besoins', public.patisgest_besoins_de_version(v_client, v_ver.id, v_scale, 0));
-end;
-$fn$;
-revoke all on function public.simuler_recette(uuid, numeric) from public, anon, authenticated;
-grant execute on function public.simuler_recette(uuid, numeric) to authenticated, service_role;
-
--- ---------------------------------------- Surcharge creer_of obsolète (4 args)
--- La migration 16 a livré creer_of(...,p_client_ref). L'ancienne signature
--- restait joignable (y compris par `anon`) et créait un OF sans idempotence.
--- rejeu: surcharge 4 args absente
--- rejeu: surcharge 4 args absente
-
--- creer_of 5 args : n'était accordée qu'à authenticated, mais l'ACL portait
--- aussi le droit par défaut `=X` (PUBLIC), que `anon` héritait -> révoqué.
-revoke execute on function public.creer_of(uuid, uuid, numeric, date, text) from public;
 
 -- --------------------------------------------------- outil DDL non exposé
 revoke all on function public.rls_auto_enable() from public, anon, authenticated;
@@ -1037,3 +950,139 @@ begin
     values (v_client, p_article_id, v_lot.id, p_from_site_id, 'transfert', -v_take, v_lot.pu, v_ref,
             coalesce('Transfert · ' || v_resp, 'Transfert'));
     insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+    values (v_client, p_article_id, v_dest_id, p_to_site_id, 'transfert', v_take, v_lot.pu, v_ref,
+            coalesce('Transfert · ' || v_resp, 'Transfert'));
+
+    v_lignes := v_lignes || jsonb_build_object(
+      'articleId', p_article_id,
+      'fromLotId', v_lot.id,
+      'toLotId', v_dest_id,
+      'numero', v_lot.numero,
+      'dlc', v_lot.dlc,
+      'qty', v_take
+    );
+  end loop;
+
+  if v_remaining > 0 then
+    raise exception 'Stock eligible insuffisant pour ce transfert.';
+  end if;
+
+  insert into public.transferts
+    (client_id, date_transfert, from_site_id, to_site_id, ref, responsable, motif, lignes)
+  values
+    (v_client, current_date, p_from_site_id, p_to_site_id, v_ref, v_resp, v_motif, v_lignes)
+  returning id into v_transfert_id;
+
+  return jsonb_build_object(
+    'transfert_id', v_transfert_id,
+    'ref', v_ref,
+    'responsable', v_resp,
+    'lots', jsonb_array_length(v_lignes),
+    'qte', p_qte
+  );
+end;
+$$;
+
+revoke all on function public.transferer_article(uuid, uuid, uuid, numeric, text, text) from public, anon, authenticated;
+grant execute on function public.transferer_article(uuid, uuid, uuid, numeric, text, text) to authenticated, service_role;
+
+-- Import Z : applique la même exclusion des lots périmés à `p_date`.
+create or replace function public.importer_z(
+  p_date date,
+  p_site_id uuid,
+  p_caisse text,
+  p_numero_z text,
+  p_csv text,
+  p_confirm boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_caisse text := trim(coalesce(p_caisse, ''));
+  v_numero text := trim(coalesce(p_numero_z, ''));
+  v_rows text[];
+  v_row text;
+  v_parts text[];
+  v_idx int := 0;
+  v_code text;
+  v_qty numeric;
+  v_pu numeric;
+  v_cnt int;
+  v_article record;
+  v_line_ht numeric;
+  v_line_ttc numeric;
+  v_total_ht numeric := 0;
+  v_total_ttc numeric := 0;
+  v_lines jsonb := '[]'::jsonb;
+  v_z_id uuid;
+  v_similar int;
+  v_ticket text;
+  v_numero_vente text;
+  v_sale_id uuid;
+  v_remaining numeric;
+  v_take numeric;
+  v_consumed jsonb;
+  v_line_missing numeric;
+  v_missing_total numeric := 0;
+  v_lignes_out jsonb := '[]'::jsonb;
+  v_manquants jsonb := '[]'::jsonb;
+  r record;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then raise exception 'Role non autorise.'; end if;
+  if p_date is null or p_date > current_date then raise exception 'Date Z invalide.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then raise exception 'Site introuvable ou hors perimetre.'; end if;
+  if length(v_caisse) < 1 or length(v_caisse) > 80 or length(v_numero) < 1 or length(v_numero) > 80 then
+    raise exception 'Caisse et numero Z obligatoires (80 caracteres max).';
+  end if;
+  if p_csv is null or length(trim(p_csv)) < 1 or length(p_csv) > 50000 then
+    raise exception 'Contenu Z invalide.';
+  end if;
+
+  v_rows := regexp_split_to_array(trim(p_csv), E'\\r?\\n');
+  foreach v_row in array v_rows loop
+    v_row := trim(v_row);
+    if v_row = '' then continue; end if;
+    v_idx := v_idx + 1;
+    if v_idx > 100 then raise exception 'Trop de lignes (100 maximum).'; end if;
+    v_parts := regexp_split_to_array(v_row, ';');
+    if coalesce(array_length(v_parts, 1), 0) <> 3 then
+      raise exception '%', 'Ligne ' || v_idx || ' invalide : utilisez code;quantite;prix HT (sans en-tete).';
+    end if;
+    v_code := trim(v_parts[1]);
+    if v_code = '' or v_code !~ '^[0-9A-Za-z._-]+$' then
+      raise exception '%', 'Ligne ' || v_idx || ' invalide : code produit.';
+    end if;
+    if v_parts[2] !~ '^[0-9]+([.,][0-9]{1,4})?$' or v_parts[3] !~ '^[0-9]+([.,][0-9]{1,2})?$' then
+      raise exception '%', 'Ligne ' || v_idx || ' invalide : utilisez code;quantite;prix HT (sans en-tete).';
+    end if;
+    v_qty := replace(v_parts[2], ',', '.')::numeric;
+    v_pu := replace(v_parts[3], ',', '.')::numeric;
+    if v_qty is null or v_qty <= 0 or v_qty > 1000000 or v_pu is null or v_pu < 0 or v_pu > 1000000000 then
+      raise exception '%', 'Quantite ou prix invalide a la ligne ' || v_idx || '.';
+    end if;
+
+    select count(*) into v_cnt from public.articles a
+     where a.client_id = v_client and upper(a.code) = upper(v_code) and a.niveau = 'produit';
+    if v_cnt = 0 then
+      raise exception '%', 'Code produit inconnu a la ligne ' || v_idx || ' : ' || v_code || '. Aucun import n''a ete effectue.';
+    end if;
+    if v_cnt > 1 then
+      raise exception '%', 'Code produit ambigu a la ligne ' || v_idx || ' : ' || v_code || '.';
+    end if;
+    select a.id, a.code, a.tva into v_article from public.articles a
+     where a.client_id = v_client and upper(a.code) = upper(v_code) and a.niveau = 'produit';
+    if v_article.tva is null or v_article.tva < 0 or v_article.tva > 100 then
+      raise exception '%', 'TVA invalide pour ' || v_article.code || '.';

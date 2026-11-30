@@ -179,6 +179,25 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
   const versionRequise = Number(sourceVersion.match(/VERSION_SCHEMA_REQUISE\s*=\s*(\d+)/)?.[1]);
   assert.ok(Number.isInteger(versionRequise) && versionRequise > 0, 'VERSION_SCHEMA_REQUISE introuvable dans la source');
   await sql.unsafe(`update public.app_schema_version set version = ${versionRequise}, applique_le = now()`);
+  // Contrat catalogue requis par l'UI actuelle sur cette réplique historique.
+  // Ce n'est pas le rejeu des migrations 60/61 : celui-ci est testé séparément
+  // sur la chaîne complète. Conserver le filtrage tenant et les droits RPC.
+  await sql.unsafe(`
+    alter table public.articles add column if not exists origine text;
+    alter table public.articles add column if not exists photo_url text;
+    create or replace function public.catalogue_liaison()
+    returns table(article_id uuid, recette_active boolean)
+    language sql stable security definer set search_path='' as $$
+      select a.id, exists (
+        select 1 from public.recette_familles f join public.recette_versions v on v.famille_id=f.id
+        where f.client_id=a.client_id and f.produit_id=a.id and v.active
+      ) from public.articles a
+      where a.client_id=public.patisgest_mon_client()
+        and public.patisgest_mon_role() in ('proprietaire','labo','vendeur') and a.niveau='produit'
+    $$;
+    revoke all on function public.catalogue_liaison() from public,anon;
+    grant execute on function public.catalogue_liaison() to authenticated;
+  `);
   const emails = ['owner@example.test', 'labo@example.test', 'vendeur@example.test', 'autre@example.test'];
   const roles = ['proprietaire', 'labo', 'vendeur', 'proprietaire'];
   const password = 'Test-only-password-12345!';
@@ -800,8 +819,9 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    // onglet lié à un autre compte ne doit jamais créer la vente.
    const cashPage=await fetch('http://127.0.0.1:3414/caisse',{headers:{cookie:renewed},redirect:'manual'});
    assert.equal(cashPage.status,200);
+   await cashPage.text(); // consommer le rendu avant de lire le manifeste généré
    const manifest=JSON.parse(await readFile(path.join(root,'.next/dev/server/app/(app)/[module]/page/server-reference-manifest.json'),'utf8'));
-   const saleAction=Object.entries(manifest.node).find(([,v])=>v.filename==='src/lib/actions-caisse.ts' && v.exportedName==='sellCart')?.[0];
+   const saleAction=Object.entries(manifest.node).find(([,v])=>v.filename?.replaceAll('\\','/').endsWith('src/lib/actions-caisse.ts') && v.exportedName==='sellCart')?.[0];
    assert.ok(saleAction,'Action caisse introuvable dans le manifeste Next');
    const saleTicket='cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
    async function envoyerVente(expectedUser, ticket=saleTicket, qte=1) {

@@ -461,6 +461,18 @@
       "sha256": "b75a5db3f1ed6ccba2135efe8454748b05b9dc0fa226ced7f0505cd5674e32f2",
       "hors_fixture_pilote": true,
       "note": "Audit forensique P0-A : politique vendeur restrictive sur coûts/recettes/clôtures/ventes, trigger articles qui préserve les prix au UPDATE, garde patisgest_site_autorise() dans vendre_panier/avoir/creer_of, notifications patron non approuvées, RPC vitrine retirées à anon, photo_url sans URL externe, lots_reception_unique normalisé, restauration + 6 tables et client_id obligatoire, export Loi 18-07 étendu, version 59."
+    },
+    {
+      "file": "60-recettes-catalogue-liaison.sql",
+      "sha256": "9934a15f12a8060257da753ce2a6a2ebb8c003f0986457ced04a291e6a251665",
+      "hors_fixture_pilote": true,
+      "note": "Liaison recettes et coûts sans stock ; numérotation réconciliée après audit forensique 59."
+    },
+    {
+      "file": "61-recettes-couts-sans-stock.sql",
+      "sha256": "11bebb9981a5d4dfd2e79f2f6015cdcde2b6073962cb85e9a627e9f0b42cc0a5",
+      "hors_fixture_pilote": true,
+      "note": "Liaison recettes et coûts sans stock ; numérotation réconciliée après audit forensique 59."
     }
   ],
   "exclus": [

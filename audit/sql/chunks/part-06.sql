@@ -1,142 +1,3 @@
-  end if;
- end loop;
-end $$;
-
--- ===== 24-index-exploitation.sql =====
--- =====================================================================
--- Migration 24 — Index d'exploitation multi-tenant.
---
--- Pourquoi maintenant : le pilote ne compte qu'un établissement et
--- 8 ventes, donc tout est instantané même sans index. Le modèle visé
--- (50 comptes · 100 boutiques · dizaines de tickets par jour) met
--- toutes les boutiques dans les MÊMES tables, séparées par client_id.
--- Relevé du 2026-11-19 sur la base pilote (evepzygucfxarpdnflzv) :
---   ventes (8 lignes)      → 2 index : pkey + (client_id, ticket)
---   mouvements (7)         → 1 index : pkey
---   lots (13)              → 1 index : pkey
---   clotures / OF / etc.   → 1 index : pkey
--- Chaque écran filtre client_id puis trie par date : sans index
--- composite, PostgreSQL balaie la table entière à chaque affichage,
--- pour toutes les boutiques à la fois.
---
--- Portée volontairement limitée : uniquement les prédicats réellement
--- écrits dans src/ (relevés fichier par fichier) et dans les RPC
--- FEFO des migrations 06 à 11. Aucun index « au cas où ».
---
--- Coût : quelques Mo pour 1,8 M tickets/an. Aucun verrou long sur des
--- tables de cette taille. Sur une base déjà volumineuse, remplacer
--- chaque `create index` par `create index concurrently` (hors
--- transaction) pour ne pas bloquer la caisse.
---
--- Idempotent : `if not exists`, rejouable sans effet.
--- =====================================================================
-
--- ------------------------------------------------------------- ventes
--- lireVentesJours : eq(client_id) + date_vente entre … order by id
--- Clôture / reconstitution : order by date_vente desc limit 500
-create index if not exists ventes_client_date_idx
-  on public.ventes (client_id, date_vente);
-
--- lireHistoriqueCaisse : order by created_at desc, id desc limit 40
-create index if not exists ventes_client_created_idx
-  on public.ventes (client_id, created_at desc, id desc);
-
--- --------------------------------------------------------- mouvements
--- Journal immuable : lecture d'un lot, d'un article ou d'une période.
-create index if not exists mouvements_client_date_idx
-  on public.mouvements (client_id, date_mvt desc);
-
-create index if not exists mouvements_client_lot_idx
-  on public.mouvements (client_id, lot_id);
-
--- ---------------------------------------------------------------- lots
--- Cœur du FEFO (migrations 06, 07, 08, 10, 11) : le prédicat est
---   client_id = … and article_id = … and site_id = …
---   and not bloque and qte_rest > 0
--- suivi de `order by congele, dlc nulls last, date_reception, id`.
--- Index partiel : il ne contient que les lots consommables, donc il
--- reste petit même après des années d'historique épuisé.
-create index if not exists lots_fefo_idx
-  on public.lots (client_id, article_id, site_id, congele, dlc, date_reception, id)
-  where qte_rest > 0 and not bloque;
-
--- Traçabilité / rappel de lot : recherche par numéro.
-create index if not exists lots_client_numero_idx
-  on public.lots (client_id, numero);
-
--- ---------------------------------------------------------- production
--- lireProduction : eq(client_id) + order by date_prevue
-create index if not exists ordres_client_date_idx
-  on public.ordres_fabrication (client_id, date_prevue);
-
--- --------------------------------------------------------- clôtures
-create index if not exists clotures_client_date_idx
-  on public.clotures (client_id, date_cloture desc);
-
--- ----------------------------------------------------- qualité (HACCP)
-create index if not exists temperatures_client_date_idx
-  on public.releve_temperatures (client_id, date_releve desc);
-
-create index if not exists nettoyages_client_date_idx
-  on public.nettoyages (client_id, date_nettoyage desc);
-
-create index if not exists non_conformites_client_date_idx
-  on public.non_conformites (client_id, date_nc desc);
-
--- ----------------------------------------------------------- planning
-create index if not exists taches_client_date_idx
-  on public.taches_planning (client_id, date_tache);
-
--- ------------------------------------------------ achats / prix / Z
-create index if not exists historique_prix_client_date_idx
-  on public.historique_prix (client_id, article_id, date_prix desc);
-
-create index if not exists z_imports_client_date_idx
-  on public.z_imports (client_id, date_z desc);
-
--- ------------------------------------------------- cakes et transferts
-create index if not exists cakes_client_event_idx
-  on public.cakes (client_id, date_event);
-
-create index if not exists transferts_client_date_idx
-  on public.transferts (client_id, date_transfert desc);
-
--- ------------------------------------------------ listes de référence
--- Les sélecteurs trient les articles et les sites par nom (lireArticles,
--- lireSites, écrans Stocks/Caisse/Clôture).
-create index if not exists articles_client_nom_idx
-  on public.articles (client_id, nom);
-
-create index if not exists sites_client_nom_idx
-  on public.sites (client_id, nom);
-
--- -------------------------------------------- confirmation de lecture
--- À exécuter après application pour vérifier que les 14 index existent :
---
---   select tablename, indexname from pg_indexes
---    where schemaname = 'public' and indexname like '%_idx'
---    order by tablename, indexname;
-
--- ===== 25-domaines-boutiques.sql =====
--- =====================================================================
--- Migration 25 — Domaines des boutiques en ligne (prérequis vitrine)
---
--- Objectif produit : chaque pâtisserie a un sous-domaine gratuit
--- (`elyasmine.patisgest.dz`), et l'offre Pro peut recevoir son propre
--- domaine (`patisserie-elyasmine.com`) via un CNAME → Cloudflare for SaaS.
---
--- ⚠️ Trois corrections par rapport au plan « évident » qu'on lit souvent :
---
---  1. `subdomain NOT NULL` casserait tout : la base pilote contient déjà
---     2 sites sans sous-domaine. La colonne est donc NULLABLE, et la
---     contrainte finale n'exige un sous-domaine QUE pour les sites dont
---     la vitrine est publiée (`publication <> 'aucune'`).
---
---  2. Un sous-domaine n'existe pas en double dans le monde : un client
---     pouvait prendre « el-yasmine » avant qu'un autre ne le veuille.
---     Le format est donc verrouillé (minuscules, chiffres, tirets) pour
---     qu'il soit aussi un nom DNS valide, et la réservation se fait via
---     une RPC (migration suivante) et non par un UPDATE direct.
 --
 --  3. Pas de `UNIQUE` global sur `custom_domain` sans normalisation : la
 --     casse et le « www. » créeraient deux entrées pour le même site.
@@ -1089,3 +950,204 @@ grant execute on function public.patisgest_enregistrer_fiche_vitrine(uuid, boole
   to authenticated;
 
 -- ---------------------------------------------- retirer / supprimer
+-- « Seul le propriétaire peut ajouter ou supprimer des recettes. »
+-- Retirer de la vitrine = dépublier (réversible, labo autorisé).
+-- SUPPRIMER la recette = propriétaire seul.
+create or replace function public.patisgest_supprimer_recette(
+  p_famille_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_nom text;
+  v_versions int;
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then
+    raise exception 'Seul le propriétaire peut supprimer une recette.';
+  end if;
+
+  select f.nom into v_nom from public.recette_familles f
+   where f.id = p_famille_id and f.client_id = v_client;
+  if v_nom is null then
+    raise exception 'Recette introuvable dans cet établissement.';
+  end if;
+
+  -- Une recette qui porte des versions est le support de la traçabilité
+  -- des lots (RG-15, rappel). On la dépublie, on ne la supprime pas.
+  select count(*) into v_versions from public.recette_versions v
+   where v.famille_id = p_famille_id;
+  if v_versions > 0 then
+    raise exception 'Cette recette a des versions : dépubliez-la de la vitrine au lieu de la supprimer.';
+  end if;
+
+  delete from public.recette_familles f where f.id = p_famille_id;
+  return jsonb_build_object('id', p_famille_id, 'supprimee', true, 'nom', v_nom);
+end;
+$$;
+
+revoke all on function public.patisgest_supprimer_recette(uuid) from public, anon;
+grant execute on function public.patisgest_supprimer_recette(uuid) to authenticated;
+
+-- ------------------------------------------------ vérification
+--   -- aucune écriture directe possible : 0 policy d'écriture
+--   select c.relname,
+--          (select count(*) from pg_policy p
+--            where p.polrelid = c.oid and p.polcmd in ('w','a','d','*'))
+--     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+--    where n.nspname = 'public' and c.relname in ('recette_familles', 'cakes');
+
+-- ===== 31-publication-vitrine.sql =====
+-- =====================================================================
+-- Migration 31 — Publication d'une vitrine (propriétaire seul)
+--
+-- Pourquoi une RPC alors que `sites` a déjà des policies d'écriture :
+-- `sites_update_staff` autorise propriétaire **et labo**. Or publier une
+-- vitrine engage l'établissement (nom, prix, adresse publique) : la règle
+-- métier dit « propriétaire ». Un `update` direct depuis l'interface
+-- laisserait donc le laboratoire publier, ce qui n'est pas voulu.
+--
+-- Cette fonction fait aussi les contrôles que la RPC de réservation ne
+-- peut pas faire seule :
+--   • publier sans adresse est impossible (contrainte `sites_publiee_a_une_adresse`) ;
+--   • publier une vitrine sans AUCUNE recette visible donnerait une page
+--     vide au visiteur — on refuse avec un message actionnable.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+create or replace function public.patisgest_publier_vitrine(
+  p_site_id uuid,
+  p_publication text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site record;
+  v_visibles int;
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+
+  -- Publier engage l'établissement : propriétaire seul.
+  if v_role <> 'proprietaire' then
+    raise exception 'Seul le propriétaire peut publier ou dépublier une vitrine.';
+  end if;
+
+  if p_publication not in ('aucune', 'brouillon', 'publiee') then
+    raise exception 'État de publication invalide.';
+  end if;
+
+  select s.* into v_site from public.sites s
+   where s.id = p_site_id and s.client_id = v_client
+   for update;
+  if not found then
+    raise exception 'Site introuvable dans cet établissement.';
+  end if;
+
+  if p_publication = 'publiee' then
+    if coalesce(trim(v_site.subdomain), '') = '' and coalesce(trim(v_site.custom_domain), '') = '' then
+      raise exception 'Réservez d''abord une adresse (sous-domaine) pour cette boutique.';
+    end if;
+
+    select count(*) into v_visibles
+      from public.recette_familles f
+     where f.client_id = v_client and f.visible_vitrine;
+    if v_visibles = 0 then
+      raise exception 'Publiez au moins une recette sur la vitrine avant de la mettre en ligne.';
+    end if;
+  end if;
+
+  update public.sites s
+     set publication = p_publication,
+         vitrine_publiee_le = case
+           when p_publication = 'publiee' then coalesce(s.vitrine_publiee_le, now())
+           else s.vitrine_publiee_le
+         end
+   where s.id = p_site_id;
+
+  return jsonb_build_object(
+    'site_id', p_site_id,
+    'publication', p_publication,
+    'recettes_visibles', v_visibles);
+end;
+$$;
+
+revoke all on function public.patisgest_publier_vitrine(uuid, text) from public, anon;
+grant execute on function public.patisgest_publier_vitrine(uuid, text) to authenticated;
+
+-- ------------------------------------------------ vérification
+--   -- le laboratoire doit être refusé
+--   begin;
+--     set local request.jwt.claims = '{"sub":"…302","role":"authenticated"}';
+--     set local role authenticated;
+--     select public.patisgest_publier_vitrine('<site>', 'publiee');  -- erreur attendue
+--   rollback;
+
+-- ===== 32-garde-prix-vitrine-rattrapage.sql =====
+-- =====================================================================
+-- 32 — Rattrapage Phase 1 de la revue : F-01 et F-18.
+--
+-- Pourquoi une migration et pas une édition de 21 / 27 : ces fichiers sont
+-- déjà appliqués au pilote et leur empreinte est figée (repetition.json,
+-- fixtures pilote). On corrige donc le corps INSTALLÉ, avec des gardes
+-- strictes : si le corps n'est pas exactement celui attendu, la migration
+-- s'arrête au lieu de deviner.
+--
+-- F-01 : une vente ne peut pas décrémenter le stock à un prix nul. Le
+--        contrôle est dans vendre_panier (vendre_article en est un wrapper).
+-- F-18 : patisgest_demander_commande lit v_site.subdomain ; la sélection
+--        initiale ne charge que s.nom => « record "v_site" has no field
+--        "subdomain" » pour tout visiteur. On sélectionne subdomain.
+--
+-- Compatible avec le brouillon 127 : si subdomain est déjà sélectionné,
+-- 127 ne fait rien.
+-- =====================================================================
+
+do $migration$
+declare
+  definition text;
+  corrigee text;
+  n integer;
+begin
+  -- ---- F-01 : vendre_panier refuse un prix de vente nul ----------------
+  select pg_get_functiondef(p.oid) into definition
+    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public'
+     and p.oid = to_regprocedure('public.vendre_panier(uuid,jsonb,text,text)');
+  if definition is null then
+    raise exception 'RPC vendre_panier absente : appliquer 21 avant 32.';
+  end if;
+
+  n := (length(definition) - length(replace(definition,
+         'if v_art.pv_ht is null or v_art.pv_ht < 0 or',
+         ''))) / length('if v_art.pv_ht is null or v_art.pv_ht < 0 or');
+  if n = 0 then
+    if position('if v_art.pv_ht is null or v_art.pv_ht <= 0 or' in definition) > 0 then
+      null; -- déjà corrigée
+    else
+      raise exception 'Corps de vendre_panier inattendu : réconciliation manuelle requise.';
+    end if;
+  elsif n = 1 then
+    corrigee := replace(definition,
+      'if v_art.pv_ht is null or v_art.pv_ht < 0 or',
+      'if v_art.pv_ht is null or v_art.pv_ht <= 0 or');
+    execute corrigee;

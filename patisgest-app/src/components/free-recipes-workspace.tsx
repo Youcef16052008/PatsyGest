@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
+import Link from "next/link";
 import {
   deleteFreeRecipeCloud,
   saveFreeRecipeCloud,
@@ -24,6 +25,12 @@ import {
   type FreeUnit,
   type StockSuggestion,
 } from "@/lib/free-recipes";
+import {
+  freeRecipesFromState,
+  removeFreeRecipeFromState,
+  syncFreeRecipeToState,
+} from "@/lib/recipe-linkage";
+import type { State } from "@/lib/patisgest-store";
 import FetesPlanner from "./fetes-planner";
 import PortionEstimator from "./portion-estimator";
 import { Icon } from "./workspace-icons";
@@ -85,6 +92,8 @@ export default function FreeRecipesWorkspace({
   initialCloudRecipes,
   cloudTableAvailable = false,
   stockLinkedNode,
+  demoState = null,
+  onDemoStateChange,
 }: {
   scopeKey: string;
   stockSuggestions?: StockSuggestion[];
@@ -96,17 +105,24 @@ export default function FreeRecipesWorkspace({
   initialCloudRecipes?: FreeRecipe[];
   cloudTableAvailable?: boolean;
   stockLinkedNode?: ReactNode;
+  demoState?: State | null;
+  onDemoStateChange?: (next: State) => boolean | void;
 }) {
   const [tab, setTab] = useState<Tab>("libre");
   const storageKey = `${FREE_RECIPES_KEY_PREFIX}${scopeKey}`;
 
-  const [recipes, setRecipes] = useState<FreeRecipe[]>(() =>
-    cloudTableAvailable && Array.isArray(initialCloudRecipes) && initialCloudRecipes.length > 0
-      ? initialCloudRecipes
-      : starterFreeRecipes(),
-  );
+  const [recipes, setRecipes] = useState<FreeRecipe[]>(() => {
+    if (cloudTableAvailable && Array.isArray(initialCloudRecipes)) {
+      return initialCloudRecipes;
+    }
+    if (sessionMode === "demo" && demoState) {
+      return freeRecipesFromState(demoState);
+    }
+    return sessionMode === "supabase" ? [] : starterFreeRecipes();
+  });
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<FreeRecipe | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string>("");
   const [photoStatus, setPhotoStatus] = useState<string>("");
   const [localOnlyRecipes, setLocalOnlyRecipes] = useState<FreeRecipe[]>([]);
@@ -118,36 +134,42 @@ export default function FreeRecipesWorkspace({
     /* eslint-disable react-hooks/set-state-in-effect */
     try {
       const raw = window.localStorage.getItem(storageKey);
-      if (raw) {
+      if (raw !== null) {
         const parsed = JSON.parse(raw) as FreeRecipe[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           if (cloudTableAvailable && Array.isArray(initialCloudRecipes)) {
             const cloudNames = new Set(initialCloudRecipes.map((r) => r.nom.trim().toLowerCase()));
             const unsynced = parsed.filter((r) => !cloudNames.has(r.nom.trim().toLowerCase()));
             setLocalOnlyRecipes(unsynced);
-            if (initialCloudRecipes.length > 0) {
-              setRecipes(initialCloudRecipes);
-            } else {
-              setRecipes(parsed);
-            }
+            setRecipes(initialCloudRecipes);
           } else {
+            // Respecter même une liste vide `[]` si l'utilisateur a supprimé toutes ses recettes.
             setRecipes(parsed);
           }
         }
-      } else if (cloudTableAvailable && Array.isArray(initialCloudRecipes) && initialCloudRecipes.length > 0) {
+      } else if (cloudTableAvailable && Array.isArray(initialCloudRecipes)) {
         setRecipes(initialCloudRecipes);
+      } else if (sessionMode === "demo" && demoState) {
+        const syncedInitial = freeRecipesFromState(demoState);
+        setRecipes(syncedInitial);
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify(syncedInitial));
+        } catch {
+          /* ignore */
+        }
       }
     } catch {
       /* ignore corrupted local data */
     }
     setLoaded(true);
     /* eslint-enable react-hooks/set-state-in-effect */
-  }, [storageKey, cloudTableAvailable, initialCloudRecipes]);
+  }, [storageKey, cloudTableAvailable, initialCloudRecipes, sessionMode, demoState]);
 
   function persist(next: FreeRecipe[]) {
     setRecipes(next);
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(next));
+      window.dispatchEvent(new Event("patisgest-free-recipes-updated"));
     } catch {
       /* ignore quota errors */
     }
@@ -157,6 +179,17 @@ export default function FreeRecipesWorkspace({
     () => (editing ? computeFreeRecipeSummary(editing) : null),
     [editing],
   );
+
+  const recipeHealthStats = useMemo(() => {
+    const summaries = recipes.map((r) => computeFreeRecipeSummary(r));
+    const priced = summaries.filter((s) => s.margePct !== null);
+    const avgMarginPct =
+      priced.length > 0
+        ? Math.round((priced.reduce((sum, s) => sum + (s.margePct ?? 0), 0) / priced.length) * 10) / 10
+        : null;
+    const lowMarginCount = priced.filter((s) => (s.margePct ?? 100) < 55).length;
+    return { avgMarginPct, lowMarginCount };
+  }, [recipes]);
 
   const visibles = useMemo(() => {
     const q = search.trim().toLocaleLowerCase("fr");
@@ -212,7 +245,7 @@ export default function FreeRecipesWorkspace({
       setFeedback("Ajoutez au moins un ingrédient : il faut juste son nom et sa quantité.");
       return;
     }
-    const saved: FreeRecipe = {
+    let saved: FreeRecipe = {
       ...editing,
       nom: cleanName,
       portions: Math.max(1, Number(editing.portions) || 1),
@@ -221,11 +254,27 @@ export default function FreeRecipesWorkspace({
       updatedAt: jourLocal(),
     };
     const summary = computeFreeRecipeSummary(saved);
+
+    // Liaison automatique avec Production du jour, Caisse rapide, Commandes & Tableau de bord
+    let linkedAcrossModules = false;
+    if (sessionMode === "demo" && demoState && onDemoStateChange) {
+      const synced = syncFreeRecipeToState(demoState, saved);
+      saved = {
+        ...saved,
+        linkedArticleId: synced.linkedArticleId,
+        linkedRecipeId: synced.linkedRecipeId,
+      };
+      if (onDemoStateChange(synced.state) === false) { setFeedback("Enregistrement local impossible, recette non enregistrée."); return; }
+      linkedAcrossModules = true;
+    }
+
     const exists = recipes.some((r) => r.id === saved.id);
     const next = exists ? recipes.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...recipes];
-    persist(next);
-    setEditing(null);
-    setShowExtra(false);
+    if (sessionMode !== "supabase") {
+      persist(next);
+      setEditing(null);
+      setShowExtra(false);
+    }
 
     const isEmployee = userRole !== "proprietaire" && saved.prixVenteDa > 0;
     if (sessionMode === "demo" && isEmployee) {
@@ -262,10 +311,12 @@ export default function FreeRecipesWorkspace({
       startSyncTransition(async () => {
         const res = await saveFreeRecipeCloud(saved);
         const finalId = res.ok && res.id ? res.id : saved.id;
-        if (res.ok && res.id && res.id !== saved.id) {
-          persist(next.map((r) => (r.id === saved.id ? { ...r, id: res.id! } : r)));
+        if (res.ok) {
+          persist(next.map((r) => (r.id === saved.id ? { ...r, id: finalId } : r)));
+          setEditing(null);
+          setShowExtra(false);
         }
-        if (isEmployee) {
+        if (res.ok && isEmployee) {
           await submitEmployeePriceProposalCloud({
             cibleType: "recette_libre",
             cibleId: finalId,
@@ -280,24 +331,33 @@ export default function FreeRecipesWorkspace({
             ? isEmployee
               ? `Recette « ${saved.nom} » enregistrée · Le patron est averti du prix ✓`
               : `Recette « ${saved.nom} » enregistrée ✓`
-            : `Recette « ${saved.nom} » gardée sur cet appareil (${res.erreur ?? "synchro plus tard"}).`,
+            : `Recette non enregistrée : ${res.erreur ?? "réessayez"}. Votre saisie est conservée.`,
         );
       });
+    } else if (sessionMode === "supabase") {
+      setFeedback("Base indisponible : votre saisie est conservée, aucun catalogue n’a été modifié.");
     } else {
-      setFeedback(`Recette « ${saved.nom} » enregistrée ✓`);
+      setFeedback(
+        linkedAcrossModules
+          ? `Recette « ${saved.nom} » enregistrée et reliée à Production, Caisse & Commandes ✓`
+          : `Recette « ${saved.nom} » enregistrée ✓`,
+      );
     }
   }
 
-  function removeRecipe(id: string) {
-    const next = recipes.filter((r) => r.id !== id);
-    persist(next);
-    if (editing?.id === id) setEditing(null);
-    if (sessionMode === "supabase" && cloudTableAvailable) {
-      startSyncTransition(async () => {
-        await deleteFreeRecipeCloud(id);
-      });
+  async function removeRecipe(id: string) {
+    const target = recipes.find((r) => r.id === id);
+    if (sessionMode === "supabase") {
+      const result = await deleteFreeRecipeCloud(id);
+      if (!result.ok) { setFeedback(result.erreur ?? "Suppression refusée."); return; }
     }
-    setFeedback("Recette supprimée.");
+    if (sessionMode === "demo" && demoState && onDemoStateChange && target) {
+      if (onDemoStateChange(removeFreeRecipeFromState(demoState, target)) === false) { setFeedback("Suppression locale impossible."); return; }
+    }
+    persist(recipes.filter((r) => r.id !== id));
+    setConfirmDeleteId(null);
+    if (editing?.id === id) setEditing(null);
+    setFeedback("Recette supprimée et retirée de la production du jour.");
   }
 
   function syncLocalToCloud() {
@@ -313,15 +373,27 @@ export default function FreeRecipesWorkspace({
     });
   }
 
-  function duplicateRecipe(recipe: FreeRecipe) {
-    const copy: FreeRecipe = {
+  async function duplicateRecipe(recipe: FreeRecipe) {
+    let copy: FreeRecipe = {
       ...structuredClone(recipe),
       id: `free-${crypto.randomUUID()}`,
       nom: `${recipe.nom} (copie)`,
+      linkedArticleId: null,
+      linkedRecipeId: null,
       ingredients: recipe.ingredients.map((l) => ({ ...l, id: crypto.randomUUID() })),
     };
+    if (sessionMode === "demo" && demoState && onDemoStateChange) {
+      const synced = syncFreeRecipeToState(demoState, copy);
+      copy = { ...copy, linkedArticleId: synced.linkedArticleId, linkedRecipeId: synced.linkedRecipeId };
+      onDemoStateChange(synced.state);
+    }
+    if (sessionMode === "supabase") {
+      const result = await saveFreeRecipeCloud(copy);
+      if (!result.ok || !result.id) { setFeedback(result.erreur ?? "Copie impossible."); return; }
+      copy = { ...copy, id: result.id };
+    }
     persist([copy, ...recipes]);
-    setFeedback(`Copie de « ${recipe.nom} » ajoutée.`);
+    setFeedback(`Copie de « ${recipe.nom} » ajoutée et reliée au catalogue.`);
   }
 
   function addIngredientRow() {
@@ -404,6 +476,67 @@ export default function FreeRecipesWorkspace({
 
       {tab === "libre" && (
         <>
+          {/* Bandeau de liaison multi-modules Recettes ↔ Production ↔ Caisse ↔ Commandes + Stock revente */}
+          <section
+            aria-label="Liaison des recettes aux modules"
+            className="rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4"
+          >
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--pg-muted)]">
+                  Synchronisation automatique
+                </p>
+                <p className="text-sm font-semibold text-[var(--pg-ink)]">
+                  {recipes.length > 0
+                    ? `${recipes.length} recette${recipes.length > 1 ? "s" : ""} maison${sessionMode === "demo" ? " reliées à Production, Caisse & Commandes" : " enregistrées"}`
+                    : "Aucune recette enregistrée — la production et la caisse maison sont en pause"}
+                  {canReadCosts && recipeHealthStats.avgMarginPct !== null && (
+                    <span
+                      className="ml-2 font-bold tabular-nums"
+                      style={{
+                        color:
+                          recipeHealthStats.avgMarginPct >= 55
+                            ? "#16a34a"
+                            : recipeHealthStats.avgMarginPct >= 40
+                              ? "#d97706"
+                              : "#dc2626",
+                      }}
+                    >
+                      · Marge moy. {recipeHealthStats.avgMarginPct.toFixed(1)} %
+                    </span>
+                  )}
+                </p>
+                <p className="text-xs text-[var(--pg-muted)]">
+                  Les produits achetés prêts à revendre (ex : Baklawa en boîte de 20 kg) ne nécessitent pas de recette : gérez-les dans{" "}
+                  <Link href="/stocks" className="font-semibold text-[var(--pg-accent)] hover:underline">
+                    Mes stocks → Achat-revente
+                  </Link>
+                  .
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Link
+                  href="/production"
+                  className="rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg)] px-3 py-1.5 font-semibold text-[var(--pg-ink)] hover:border-[var(--pg-accent)]"
+                >
+                  Production →
+                </Link>
+                <Link
+                  href="/caisse"
+                  className="rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg)] px-3 py-1.5 font-semibold text-[var(--pg-ink)] hover:border-[var(--pg-accent)]"
+                >
+                  Caisse →
+                </Link>
+                <Link
+                  href="/cake-design"
+                  className="rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg)] px-3 py-1.5 font-semibold text-[var(--pg-ink)] hover:border-[var(--pg-accent)]"
+                >
+                  Commandes →
+                </Link>
+              </div>
+            </div>
+          </section>
+
           {editing && activeSummary && (
             <section className="pg-card pg-card-pad pg-stack" aria-label="Fiche de la recette">
               <div className="pg-card-head">
@@ -822,19 +955,42 @@ export default function FreeRecipesWorkspace({
                         {canReadCosts && (
                           <div className="pg-recipe-figs">
                             <div>
-                              <span>Coût</span>
-                              <b>{money(s.coutTotal)}</b>
-                            </div>
-                            <div>
-                              <span>Prix juste</span>
-                              <b>{money(s.conseils[1].prix)}</b>
+                              <span>Coût / {unitsLabel(r.unitePortion)}</span>
+                              <b className="tabular-nums">{money(s.coutParPart)}</b>
                             </div>
                             <div>
                               <span>Votre prix</span>
-                              <b>{s.prixVente > 0 ? money(s.prixVente) : "—"}</b>
+                              <b className="tabular-nums">{s.prixVente > 0 ? money(s.prixVente) : "—"}</b>
+                            </div>
+                            <div>
+                              <span>Marge</span>
+                              <b
+                                className="tabular-nums"
+                                style={{
+                                  color:
+                                    s.margePct == null
+                                      ? "var(--pg-muted)"
+                                      : s.margePct >= 55
+                                        ? "#16a34a"
+                                        : s.margePct >= 40
+                                          ? "#d97706"
+                                          : "#dc2626",
+                                }}
+                              >
+                                {s.margePct !== null ? `${s.margePct.toFixed(1)} %` : "—"}
+                              </b>
                             </div>
                           </div>
                         )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--pg-muted)]">
+                          <span>{sessionMode === "demo" ? "Reliée : Production · Caisse · Commandes" : "Fiche recette enregistrée"}</span>
+                          {canReadCosts && s.margePct !== null && s.margePct < 55 && (
+                            <span className="font-semibold text-[#d97706]">
+                              Prix conseillé : {money(s.conseils[1].prix)}
+                            </span>
+                          )}
+                        </div>
 
                         <details className="pg-recipe-details">
                           <summary>
@@ -867,15 +1023,32 @@ export default function FreeRecipesWorkspace({
                               Copier
                             </button>
                             {userRole === "proprietaire" && (
-                              <button
-                                type="button"
-                                className="pg-button pg-button-secondary text-red-700"
-                                onClick={() => {
-                                  if (window.confirm(`Supprimer « ${r.nom} » ?`)) removeRecipe(r.id);
-                                }}
-                              >
-                                Supprimer
-                              </button>
+                              confirmDeleteId === r.id ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    className="pg-button bg-red-600 text-white hover:bg-red-700"
+                                    onClick={() => removeRecipe(r.id)}
+                                  >
+                                    Confirmer
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="pg-button pg-button-secondary"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                  >
+                                    Annuler
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="pg-button pg-button-secondary text-red-700"
+                                  onClick={() => setConfirmDeleteId(r.id)}
+                                >
+                                  Supprimer
+                                </button>
+                              )
                             )}
                           </div>
                         )}

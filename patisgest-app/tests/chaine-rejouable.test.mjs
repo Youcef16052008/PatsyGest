@@ -15,8 +15,8 @@ import { appliquerChaineActive } from './support/chaine-active.mjs';
 
 test('les migrations du manifeste 01→59 se rejouent sur PGlite', async () => {
   const resultat = await appliquerChaineActive();
-  assert.equal(resultat.files, 58, '58 fichiers de schéma, seed exclu');
-  assert.equal(resultat.version, 59, 'app_schema_version doit atteindre 59');
+  assert.equal(resultat.files, 60, '58 fichiers de schéma, seed exclu');
+  assert.equal(resultat.version, 61, 'app_schema_version doit atteindre 59');
 });
 
 test('sonde : une migration cassée fait échouer la chaîne active', async () => {

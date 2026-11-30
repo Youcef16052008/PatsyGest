@@ -3,7 +3,7 @@ import type { PaymentMode } from './pos-cart.ts';
 import type { CashDrawerDeclaration } from './reconciliation.ts';
 import { normalizeAlertSettings, type DailyProductionEntry } from './daily-production.ts';
 
-export type Article = { id: string; code: string; nom: string; niveau: 'matiere' | 'sous_recette' | 'produit'; unite: string; seuil: number; alerteJours?: number; prix: number; tva: number };
+export type Article = { id: string; code: string; nom: string; niveau: 'matiere' | 'sous_recette' | 'produit'; unite: string; seuil: number; alerteJours?: number; prix: number; tva: number; origine?: 'recette' | 'revente'; photo?: string | null };
 export type Lot = { id: string; articleId: string; site: string; numero: string; qte: number; pu: number; dlc: string; date: string; bloque: boolean; congele: boolean; costEstimated?: boolean; origin?: LotOrigin };
 export type LotOrigin = {type:'purchase'; purchaseId:string; supplier:string} | {type:'production'; productionId:string} | {type:'transfer'; fromLotId:string; transferId:string};
 export type Movement = { id: string; lotId: string; articleId: string; qte: number; reference: string; date: string };
@@ -73,6 +73,7 @@ export function sellCart(
     if (!article || !Number.isFinite(article.prix) || article.prix <= 0 || !Number.isFinite(article.tva) || article.tva < 0 || article.tva > 100) {
       throw new Error('Produit, prix ou quantité invalide.');
     }
+    if (article.origine === 'recette' && !state.recipes.some(r => r.productId === article.id && r.versions.length > 0)) throw new Error('Recette maison supprimée : vente indisponible.');
     return { article, qty };
   });
   let workingLots = state.lots;
@@ -688,6 +689,9 @@ export function recordDailyProduction(
     (a) => a.id === input.articleId && a.niveau === "produit",
   );
   if (!article) throw new Error("Choisissez un gâteau, une tarte ou un produit fini.");
+  if (article.origine === "revente" || !state.recipes.some(r => r.productId === article.id && r.versions.length > 0)) {
+    throw new Error("Une recette active est requise pour produire un article maison. Les achats-revente se gèrent en stock.");
+  }
   if (!positive(input.qty) || input.qty > 1e6) {
     throw new Error("La quantité produite doit être strictement positive.");
   }

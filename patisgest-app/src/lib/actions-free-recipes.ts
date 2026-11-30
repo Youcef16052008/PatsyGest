@@ -24,12 +24,16 @@ type DbRow = {
   ingredients: unknown;
   statut_prix: string | null;
   updated_at: string;
+  linked_article_id?: string | null;
+  linked_recipe_id?: string | null;
 };
 
 function mapRow(row: DbRow): FreeRecipe {
   const rawIng = Array.isArray(row.ingredients) ? row.ingredients : [];
   return {
     id: row.id,
+    linkedArticleId: row.linked_article_id,
+    linkedRecipeId: row.linked_recipe_id,
     nom: row.nom,
     categorie: row.categorie ?? "Pâtisserie",
     portions: Math.max(1, Number(row.parts) || 1),
@@ -133,7 +137,7 @@ export async function saveFreeRecipeCloud(recipe: FreeRecipe): Promise<{
       }
       return { ok: false, tableAvailable: true, erreur: messageUtilisateur(error, "Enregistrement refusé") };
     }
-    revalidatePath("/recettes");
+    for (const path of ["/recettes","/production","/caisse","/cake-design","/stocks","/tableau-de-bord"]) revalidatePath(path);
     return { ok: true, id: (data as { id?: string } | null)?.id ?? recipe.id, tableAvailable: true };
   } catch {
     return { ok: false, tableAvailable: true, erreur: "Serveur inaccessible." };
@@ -152,7 +156,7 @@ export async function deleteFreeRecipeCloud(id: string): Promise<{ ok: boolean; 
     const db = await createClient();
     const { error } = await db.from("recettes_libres").delete().eq("id", id).eq("client_id", ctx.clientId);
     if (error) return { ok: false, erreur: messageUtilisateur(error, "Suppression impossible") };
-    revalidatePath("/recettes");
+    for (const path of ["/recettes","/production","/caisse","/cake-design","/stocks","/tableau-de-bord"]) revalidatePath(path);
     return { ok: true };
   } catch {
     return { ok: false, erreur: "Serveur inaccessible." };

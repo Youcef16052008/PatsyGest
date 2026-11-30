@@ -16,7 +16,7 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
   const { clientId } = ctx;
   const peutEcrire = canWrite(ctx.role);
   const [articles, lots, sites, fournisseurs, recettes] = await Promise.all([
-    ctx.role === "labo" ? db.from("labo_articles").select("id, nom, code, niveau, unite, seuil, allergenes, traces").eq("client_id",clientId).order("nom").limit(1000).then(r=>r.error ? null : (r.data??[]).map(a=>({...a,pv_ht:0,tva:0}))) : lireArticles(db, clientId), lireLots(db, clientId, ctx.role), lireSites(db, clientId),
+    ctx.role === "labo" ? db.from("labo_articles").select("id, nom, code, niveau, unite, seuil, allergenes, traces, origine").eq("client_id",clientId).order("nom").limit(1000).then(r=>r.error ? null : (r.data??[]).map(a=>({...a,pv_ht:0,tva:0}))) : lireArticles(db, clientId), lireLots(db, clientId, ctx.role), lireSites(db, clientId),
     peutEcrire ? db.from("fournisseurs").select("id, nom").eq("client_id", clientId).order("nom") : null,
     peutEcrire && canReadCosts(ctx.role)
       ? db.from("recette_familles").select("id, produit_id, recette_versions!inner(id, ingredients)").eq("client_id", clientId).eq("recette_versions.active", true)
@@ -42,7 +42,8 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
   }
 
   const today = jourLocal();
-  const mappedArticles = articles?.map(articleAffiche) ?? null;
+  const recipeProductIds = new Set((recettes?.data ?? []).map(r => r.produit_id));
+  const mappedArticles = articles?.map(a => ({ ...articleAffiche(a), ...(recipeProductIds.has(a.id) ? { origine: "recette" as const } : {}) })) ?? null;
 
   return <>
     <PageIntro title={ctx.role === "vendeur" ? "Ce qu’il y a en boutique" : "Mes stocks"} label="Inventaire" description={ctx.role === "vendeur" ? "Regardez ce qui reste, et demandez au labo ce qui manque." : "Ce qui reste, ce qui manque, et ce qui vient d’arriver. Trois choses, rien de plus."}/>

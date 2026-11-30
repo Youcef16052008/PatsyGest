@@ -17,6 +17,17 @@ import DemoCaisse from "./demo-caisse";
 import { useDemoWorkspace } from "./demo-workspace";
 import { useTranslator } from "./locale-provider";
 
+import { FREE_RECIPES_KEY_PREFIX, type FreeRecipe } from "@/lib/free-recipes";
+import { buildUnitCostMapFromState } from "@/lib/recipe-linkage";
+
+function readDemoFreeRecipesSnapshot(): string {
+  try {
+    return window.localStorage.getItem(`${FREE_RECIPES_KEY_PREFIX}demo`) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: string; role: Role }) {
   const { data, save } = useDemoWorkspace();
   const tx = useTranslator();
@@ -60,6 +71,19 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
     () => "[]",
   );
 
+  const demoFreeRecipesSnapshot = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("storage", cb);
+      window.addEventListener("patisgest-free-recipes-updated", cb);
+      return () => {
+        window.removeEventListener("storage", cb);
+        window.removeEventListener("patisgest-free-recipes-updated", cb);
+      };
+    },
+    readDemoFreeRecipesSnapshot,
+    () => "",
+  );
+
   const initialCredits: CreditEntry[] = (() => {
     if (!demoCreditsSnapshot) return [];
     if (demoCreditsSnapshot === "__SEED__") return starterDemoCredits(today);
@@ -75,6 +99,16 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
     try {
       const parsed = JSON.parse(demoAlertsSnapshot);
       return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  const freeRecipesList: FreeRecipe[] = (() => {
+    if (!demoFreeRecipesSnapshot) return [];
+    try {
+      const parsed = JSON.parse(demoFreeRecipesSnapshot);
+      return Array.isArray(parsed) ? (parsed as FreeRecipe[]) : [];
     } catch {
       return [];
     }
@@ -116,12 +150,21 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
           })
         : null;
 
-    // Calcul du bénéfice estimé du jour à partir des recettes réelles
+    const unitCostsByArticleId = owner && data ? buildUnitCostMapFromState(data, freeRecipesList, today) : {};
+    const productRecipeCount = data.recipes.filter((r) =>
+      data.articles.some((a) => a.id === r.productId && a.niveau === "produit"),
+    ).length;
+
+    // Calcul du bénéfice estimé du jour à partir des recettes réelles et coûts d'achat-revente
     let estimatedMarginDa: number | null = null;
     let estimatedMarginPct: number | null = null;
     if (owner && data) {
       const unitCostByProduct = new Map<string, number>();
+      for (const [artId, uc] of Object.entries(unitCostsByArticleId)) {
+        if (uc != null && Number.isFinite(uc)) unitCostByProduct.set(artId, uc);
+      }
       for (const r of data.recipes) {
+        if (unitCostByProduct.has(r.productId)) continue;
         try {
           const c = recipeCost(data, r.id);
           if (c.missingPrices.length === 0 && Number.isFinite(c.perUnit)) {
@@ -205,6 +248,7 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
             niveau: a.niveau,
             unite: a.unite,
             seuil: a.seuil,
+            origine: a.origine,
             prixTTC: owner ? Math.round(a.prix * (1 + a.tva / 100) * 100) / 100 : 0,
           })) ?? null
         }
@@ -216,6 +260,8 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
         closing={closing}
         estimatedMarginDa={estimatedMarginDa}
         estimatedMarginPct={estimatedMarginPct}
+        unitCostsByArticleId={unitCostsByArticleId}
+        recipeCount={productRecipeCount}
         upcomingCakes={upcomingCakes}
         mode="demo"
         scopeKey="demo"

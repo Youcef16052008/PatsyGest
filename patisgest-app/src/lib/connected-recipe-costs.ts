@@ -1,0 +1,81 @@
+import { computeFefoCost, type FefoLot } from './fefo-cost.ts';
+
+export type ConnectedCostArticle = {id:string;code:string;unite:string};
+export type ConnectedCostVersion = {
+ id:string;famille_id:string;version:number;active:boolean;rendement_qte:number;cuisson_perte_pct:number;
+ mo_min:number;energie:number;emballage:number;frais_generaux:number;ingredients:unknown;
+};
+export type ConnectedCostFamily = {id:string;produit_id:string|null};
+export type CostConversion = {from:string;to:string;factor:number};
+
+/** Coût FEFO d'une série complète, y compris sous-recettes, parage, cuisson et MO.
+ * Aucun accès DB/DOM. Une pénurie, conversion absente ou boucle donne null, jamais un coût partiel présenté comme complet.
+ */
+export function computeConnectedRecipeUnitCosts(input:{
+ today:string;articles:readonly ConnectedCostArticle[];families:readonly ConnectedCostFamily[];
+ versions:readonly ConnectedCostVersion[];lotsByArticle:ReadonlyMap<string,FefoLot[]>;
+ hourlyRate:number|null;chargesPct:number;conversions?:readonly CostConversion[];
+}):Record<string,number|null>{
+ const articles=new Map(input.articles.map(a=>[a.id,a]));
+ const codes=new Map(input.articles.map(a=>[a.code,a]));
+ const versions=new Map(input.versions.map(v=>[v.id,v]));
+ const memo=new Map<string,number|null>();
+ const numeric=(x:unknown)=>typeof x==='number'?x:Number(x);
+ const unit=(u:string)=>u.trim().toLowerCase();
+ function convert(q:number,from:string,to:string):number|null{
+  const a=unit(from),b=unit(to);
+  if(a===b)return q;
+  const base:Record<string,[string,number]>={g:['mass',.001],kg:['mass',1],ml:['volume',.001],cl:['volume',.01],l:['volume',1]};
+  if(base[a]&&base[b]&&base[a][0]===base[b][0])return q*base[a][1]/base[b][1];
+  for(const c of input.conversions??[]){
+   if(unit(c.from)===a&&unit(c.to)===b&&c.factor>0)return q*c.factor;
+   if(unit(c.from)===b&&unit(c.to)===a&&c.factor>0)return q/c.factor;
+  }
+  return null;
+ }
+ function cost(id:string,path:ReadonlySet<string>):number|null{
+  if(memo.has(id))return memo.get(id)!;
+  const v=versions.get(id);
+  if(!v||path.has(id)||path.size>20||!Array.isArray(v.ingredients))return null;
+  const net=numeric(v.rendement_qte)*(1-numeric(v.cuisson_perte_pct)/100);
+  if(!(net>0))return null;
+  const minutes=numeric(v.mo_min);
+  if(minutes>0&&input.hourlyRate==null)return null;
+  let total=numeric(v.energie)+numeric(v.emballage)+numeric(v.frais_generaux)+minutes/60*(input.hourlyRate??0)*(1+input.chargesPct/100);
+  const next=new Set([...path,id]);
+  for(const raw of v.ingredients){
+   if(!raw||typeof raw!=='object')return null;
+   const l=raw as Record<string,unknown>;
+   const q=numeric(l.q),parage=numeric(l.parage??0);
+   if(!(q>0)||parage<0||!Number.isFinite(parage))return null;
+   if(typeof l.subVersionId==='string'){
+    const sub=versions.get(l.subVersionId);
+    const subCost=cost(l.subVersionId,next);
+    // Les sous-recettes sont exprimées dans l'unité de leur famille produit.
+    const family=sub&&input.families.find(f=>f.id===sub.famille_id);
+    const article=family?.produit_id?articles.get(family.produit_id):undefined;
+    if(subCost==null||!article)return null;
+    const qty=convert(q*(1+parage/100),String(l.u??article.unite),article.unite);
+    if(qty==null)return null;
+    total+=qty*subCost;
+   }else{
+    const article=typeof l.articleId==='string'?articles.get(l.articleId):codes.get(String(l.code??''));
+    if(!article)return null;
+    const qty=convert(q*(1+parage/100),String(l.u??article.unite),article.unite);
+    if(qty==null)return null;
+    const result=computeFefoCost(input.lotsByArticle.get(article.id)??[],qty,input.today);
+    if(result.insuffisant)return null;
+    total+=result.cout;
+   }
+  }
+  const value=Number.isFinite(total)&&total>=0?Math.round(total/net*100)/100:null;
+  memo.set(id,value);return value;
+ }
+ const map:Record<string,number|null>={};
+ for(const f of input.families){
+  if(!f.produit_id)continue;
+  const current=input.versions.filter(v=>v.famille_id===f.id&&v.active).sort((a,b)=>b.version-a.version)[0];
+  map[f.produit_id]=current?cost(current.id,new Set()):null;
+ }
+ return map;
+}

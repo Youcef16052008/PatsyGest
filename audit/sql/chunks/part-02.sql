@@ -1,50 +1,3 @@
--- =====================================================================
-
-create or replace function public.transferer_article(
-  p_article_id uuid,
-  p_from_site_id uuid,
-  p_to_site_id uuid,
-  p_qte numeric,
-  p_motif text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_article_client uuid;
-  v_from_client uuid;
-  v_to_client uuid;
-  v_available numeric;
-  v_remaining numeric;
-  v_take numeric;
-  v_transfert_id uuid;
-  v_ref text;
-  v_lignes jsonb := '[]'::jsonb;
-  v_ligne jsonb;
-  v_lot record;
-  v_dest_id uuid;
-  v_motif text;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.';
-  end if;
-  if p_article_id is null or p_from_site_id is null or p_to_site_id is null then
-    raise exception 'Article et sites obligatoires.';
-  end if;
-  if p_from_site_id = p_to_site_id then
-    raise exception 'Sites de depart et d arrivee distincts requis.';
-  end if;
-  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
-    raise exception 'Quantite invalide.';
-  end if;
-  v_motif := nullif(trim(coalesce(p_motif, '')), '');
-  if v_motif is not null and length(v_motif) > 120 then
-    raise exception 'Motif trop long (120 caractères maximum).';
   end if;
 
   select u.client_id, u.role::text into v_client, v_role
@@ -1045,3 +998,68 @@ create table if not exists public.conversions (
   created_at timestamptz not null default now(),
   constraint conversions_paires_differentes check (unite_from <> unite_to),
   constraint conversions_facteur_positif check (facteur > 0 and facteur <= 1000000000),
+  constraint conversions_unites_len check (length(unite_from) between 1 and 10 and length(unite_to) between 1 and 10),
+  constraint conversions_unique unique (client_id, unite_from, unite_to)
+);
+alter table public.conversions enable row level security;
+create policy select_conversions on public.conversions
+  for select using (client_id = public.patisgest_mon_client());
+create policy insert_conversions on public.conversions
+  for insert to authenticated with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire','labo'));
+create policy update_conversions on public.conversions
+  for update to authenticated using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire','labo'))
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire','labo'));
+create policy delete_conversions on public.conversions
+  for delete to authenticated using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire','labo'));
+
+-- Convertit qte de p_from vers p_to : identité, facteur direct ou inverse.
+-- Interne uniquement (aucun grant) : appelé par les RPC SECURITY DEFINER.
+create or replace function public.patisgest_convertir(
+  p_client uuid, p_qte numeric, p_from text, p_to text
+)
+returns numeric
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_f numeric;
+begin
+  if p_from = p_to then return p_qte; end if;
+  select c.facteur into v_f from public.conversions c
+   where c.client_id = p_client and c.unite_from = p_from and c.unite_to = p_to;
+  if v_f is not null then return round(p_qte * v_f, 6); end if;
+  select c.facteur into v_f from public.conversions c
+   where c.client_id = p_client and c.unite_from = p_to and c.unite_to = p_from;
+  if v_f is not null and v_f <> 0 then return round(p_qte / v_f, 6); end if;
+  return null;
+end;
+$fn$;
+revoke execute on function public.patisgest_convertir(uuid, numeric, text, text) from public, anon, authenticated;
+-- ------------------------------------------------------------ creer_famille
+create or replace function public.creer_famille(p_code text, p_nom text, p_produit_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_prod record;
+  v_id uuid;
+  v_code text;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;

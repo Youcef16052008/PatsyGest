@@ -30,20 +30,30 @@ export const DEMO_SITES: WorkspaceSite[] = [
   { id: "Boutique", label: "Boutique", type: "boutique" },
   { id: "Labo", label: "Laboratoire", type: "laboratoire" },
 ];
-const photos: Record<string, string> = { eclair: "eclair", "demo-croissant": "croissant", "demo-pain": "pain", "demo-tarte": "tarte" };
+const photos: Record<string, string> = {
+  eclair: "/appearance/eclair.webp",
+  "demo-croissant": "/appearance/croissant.webp",
+  "demo-pain": "/appearance/pain.webp",
+  "demo-tarte": "/appearance/tarte.webp",
+  "demo-baklawa-revente": "/recettes/baklawa.webp",
+};
 
 export const demoProducts = (state: State): CatalogProduct[] =>
   state.articles
     .filter((a) => a.niveau === "produit")
-    .map((a) => ({
-      id: a.id,
-      label: a.nom,
-      code: a.code,
-      unit: a.unite,
-      prixHT: a.prix,
-      tva: a.tva,
-      ...(photos[a.id] && { photo: `/appearance/${photos[a.id]}.webp` }),
-    }))
+    .map((a) => {
+      const resolvedPhoto = a.photo || photos[a.id];
+      return {
+        id: a.id,
+        label: a.nom,
+        code: a.code,
+        unit: a.unite,
+        prixHT: a.prix,
+        tva: a.tva,
+        ...(a.origine ? { origine: a.origine } : {}),
+        ...(resolvedPhoto ? { photo: resolvedPhoto } : {}),
+      };
+    })
     .sort((a, b) => a.label.localeCompare(b.label, "fr"));
 
 export const demoLots = (state: State): StockLot[] =>
@@ -334,6 +344,9 @@ export function demoTomorrowPlan(state: State, targetDate: string): TomorrowLabP
 /** Cas illustratif initial uniquement. N’écrase jamais la démo déjà saisie. */
 export function createDemoWorkspace(today = jourLocal()): State {
   let state = structuredClone(seed);
+  state.articles = state.articles.map((a) =>
+    a.id === "eclair" ? { ...a, origine: "recette", photo: "/appearance/eclair.webp" } : a,
+  );
   // Sous-recette de démonstration pour illustrer la propagation d'une hausse matière (beurre en g → kg).
   state.articles.push({
     id: "demo-creme",
@@ -445,7 +458,18 @@ export function createDemoWorkspace(today = jourLocal()): State {
     },
   ];
   for (const produit of produits) {
-    state.articles.push({ id: produit.id, nom: produit.nom, code: produit.code, prix: produit.prix, niveau: "produit", unite: "pcs", seuil: 10, tva: 19 });
+    state.articles.push({
+      id: produit.id,
+      nom: produit.nom,
+      code: produit.code,
+      prix: produit.prix,
+      niveau: "produit",
+      unite: "pcs",
+      seuil: 10,
+      tva: 19,
+      origine: "recette",
+      photo: photos[produit.id] ?? null,
+    });
     state.lots.push({
       id: `lot-${produit.id}`,
       articleId: produit.id,
@@ -460,6 +484,33 @@ export function createDemoWorkspace(today = jourLocal()): State {
     });
     state = createRecipe(state, produit.nom, produit.id, produit.recette);
   }
+  // Produit d'achat-revente (hors recette maison) : boîte de Baklawa 20 kg achetée prête à revendre en boutique.
+  state.articles.push({
+    id: "demo-baklawa-revente",
+    code: "REV-001",
+    nom: "Baklawa royale (Boîte 20 kg)",
+    niveau: "produit",
+    unite: "kg",
+    seuil: 4,
+    alerteJours: 7,
+    prix: 2400,
+    tva: 0,
+    origine: "revente",
+    photo: "/recettes/baklawa.webp",
+  });
+  state.lots.push({
+    id: "lot-demo-baklawa-revente",
+    articleId: "demo-baklawa-revente",
+    site: "Boutique",
+    numero: "BKL-20KG-01",
+    qte: 20,
+    pu: 1650,
+    dlc: plusJours(today, 25),
+    date: plusJours(today, -3),
+    bloque: false,
+    congele: false,
+    origin: { type: "purchase", purchaseId: "demo-bkl", supplier: "Maison Orientale (Grossiste)" },
+  });
   // Ventes fictives sur 14 jours (dont tickets multiproduits et modes de règlement distincts).
   for (let i = 13; i >= 0; i--) {
     const produitsBoutique = ["eclair", ...produits.map((p) => p.id)];

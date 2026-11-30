@@ -75,7 +75,7 @@ after(async () => {
 
 test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et déduction tiroir vendeur', async () => {
   const { db, version } = etat;
-  assert.equal(version, 59, "la chaîne doit atteindre la migration 59");
+  assert.equal(version, 61, "la chaîne doit atteindre la migration 59");
 
   // Vérifier la présence structurelle du verrou FOR UPDATE et pg_advisory_xact_lock dans les définitions compilées
   const defs = await db.query(`

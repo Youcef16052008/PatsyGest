@@ -1,139 +1,3 @@
-    values (v_client, p_article_id, v_dest_id, p_to_site_id, 'transfert', v_take, v_lot.pu, v_ref,
-            coalesce('Transfert · ' || v_resp, 'Transfert'));
-
-    v_lignes := v_lignes || jsonb_build_object(
-      'articleId', p_article_id,
-      'fromLotId', v_lot.id,
-      'toLotId', v_dest_id,
-      'numero', v_lot.numero,
-      'dlc', v_lot.dlc,
-      'qty', v_take
-    );
-  end loop;
-
-  if v_remaining > 0 then
-    raise exception 'Stock eligible insuffisant pour ce transfert.';
-  end if;
-
-  insert into public.transferts
-    (client_id, date_transfert, from_site_id, to_site_id, ref, responsable, motif, lignes)
-  values
-    (v_client, current_date, p_from_site_id, p_to_site_id, v_ref, v_resp, v_motif, v_lignes)
-  returning id into v_transfert_id;
-
-  return jsonb_build_object(
-    'transfert_id', v_transfert_id,
-    'ref', v_ref,
-    'responsable', v_resp,
-    'lots', jsonb_array_length(v_lignes),
-    'qte', p_qte
-  );
-end;
-$$;
-
-revoke all on function public.transferer_article(uuid, uuid, uuid, numeric, text, text) from public, anon, authenticated;
-grant execute on function public.transferer_article(uuid, uuid, uuid, numeric, text, text) to authenticated, service_role;
-
--- Import Z : applique la même exclusion des lots périmés à `p_date`.
-create or replace function public.importer_z(
-  p_date date,
-  p_site_id uuid,
-  p_caisse text,
-  p_numero_z text,
-  p_csv text,
-  p_confirm boolean default false
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site_client uuid;
-  v_caisse text := trim(coalesce(p_caisse, ''));
-  v_numero text := trim(coalesce(p_numero_z, ''));
-  v_rows text[];
-  v_row text;
-  v_parts text[];
-  v_idx int := 0;
-  v_code text;
-  v_qty numeric;
-  v_pu numeric;
-  v_cnt int;
-  v_article record;
-  v_line_ht numeric;
-  v_line_ttc numeric;
-  v_total_ht numeric := 0;
-  v_total_ttc numeric := 0;
-  v_lines jsonb := '[]'::jsonb;
-  v_z_id uuid;
-  v_similar int;
-  v_ticket text;
-  v_numero_vente text;
-  v_sale_id uuid;
-  v_remaining numeric;
-  v_take numeric;
-  v_consumed jsonb;
-  v_line_missing numeric;
-  v_missing_total numeric := 0;
-  v_lignes_out jsonb := '[]'::jsonb;
-  v_manquants jsonb := '[]'::jsonb;
-  r record;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'labo', 'vendeur') then raise exception 'Role non autorise.'; end if;
-  if p_date is null or p_date > current_date then raise exception 'Date Z invalide.'; end if;
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is distinct from v_client then raise exception 'Site introuvable ou hors perimetre.'; end if;
-  if length(v_caisse) < 1 or length(v_caisse) > 80 or length(v_numero) < 1 or length(v_numero) > 80 then
-    raise exception 'Caisse et numero Z obligatoires (80 caracteres max).';
-  end if;
-  if p_csv is null or length(trim(p_csv)) < 1 or length(p_csv) > 50000 then
-    raise exception 'Contenu Z invalide.';
-  end if;
-
-  v_rows := regexp_split_to_array(trim(p_csv), E'\\r?\\n');
-  foreach v_row in array v_rows loop
-    v_row := trim(v_row);
-    if v_row = '' then continue; end if;
-    v_idx := v_idx + 1;
-    if v_idx > 100 then raise exception 'Trop de lignes (100 maximum).'; end if;
-    v_parts := regexp_split_to_array(v_row, ';');
-    if coalesce(array_length(v_parts, 1), 0) <> 3 then
-      raise exception '%', 'Ligne ' || v_idx || ' invalide : utilisez code;quantite;prix HT (sans en-tete).';
-    end if;
-    v_code := trim(v_parts[1]);
-    if v_code = '' or v_code !~ '^[0-9A-Za-z._-]+$' then
-      raise exception '%', 'Ligne ' || v_idx || ' invalide : code produit.';
-    end if;
-    if v_parts[2] !~ '^[0-9]+([.,][0-9]{1,4})?$' or v_parts[3] !~ '^[0-9]+([.,][0-9]{1,2})?$' then
-      raise exception '%', 'Ligne ' || v_idx || ' invalide : utilisez code;quantite;prix HT (sans en-tete).';
-    end if;
-    v_qty := replace(v_parts[2], ',', '.')::numeric;
-    v_pu := replace(v_parts[3], ',', '.')::numeric;
-    if v_qty is null or v_qty <= 0 or v_qty > 1000000 or v_pu is null or v_pu < 0 or v_pu > 1000000000 then
-      raise exception '%', 'Quantite ou prix invalide a la ligne ' || v_idx || '.';
-    end if;
-
-    select count(*) into v_cnt from public.articles a
-     where a.client_id = v_client and upper(a.code) = upper(v_code) and a.niveau = 'produit';
-    if v_cnt = 0 then
-      raise exception '%', 'Code produit inconnu a la ligne ' || v_idx || ' : ' || v_code || '. Aucun import n''a ete effectue.';
-    end if;
-    if v_cnt > 1 then
-      raise exception '%', 'Code produit ambigu a la ligne ' || v_idx || ' : ' || v_code || '.';
-    end if;
-    select a.id, a.code, a.tva into v_article from public.articles a
-     where a.client_id = v_client and upper(a.code) = upper(v_code) and a.niveau = 'produit';
-    if v_article.tva is null or v_article.tva < 0 or v_article.tva > 100 then
-      raise exception '%', 'TVA invalide pour ' || v_article.code || '.';
     end if;
 
     v_line_ht := round(v_qty * v_pu, 2);
@@ -822,3 +686,142 @@ begin
     execute format('create policy %I on public.%I as restrictive for delete to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
   else
     execute format('create policy %I on public.%I as restrictive for %s to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.cmd,x.modules,'|');
+  end if;
+ end loop;
+end $$;
+
+-- ===== 24-index-exploitation.sql =====
+-- =====================================================================
+-- Migration 24 — Index d'exploitation multi-tenant.
+--
+-- Pourquoi maintenant : le pilote ne compte qu'un établissement et
+-- 8 ventes, donc tout est instantané même sans index. Le modèle visé
+-- (50 comptes · 100 boutiques · dizaines de tickets par jour) met
+-- toutes les boutiques dans les MÊMES tables, séparées par client_id.
+-- Relevé du 2026-11-19 sur la base pilote (evepzygucfxarpdnflzv) :
+--   ventes (8 lignes)      → 2 index : pkey + (client_id, ticket)
+--   mouvements (7)         → 1 index : pkey
+--   lots (13)              → 1 index : pkey
+--   clotures / OF / etc.   → 1 index : pkey
+-- Chaque écran filtre client_id puis trie par date : sans index
+-- composite, PostgreSQL balaie la table entière à chaque affichage,
+-- pour toutes les boutiques à la fois.
+--
+-- Portée volontairement limitée : uniquement les prédicats réellement
+-- écrits dans src/ (relevés fichier par fichier) et dans les RPC
+-- FEFO des migrations 06 à 11. Aucun index « au cas où ».
+--
+-- Coût : quelques Mo pour 1,8 M tickets/an. Aucun verrou long sur des
+-- tables de cette taille. Sur une base déjà volumineuse, remplacer
+-- chaque `create index` par `create index concurrently` (hors
+-- transaction) pour ne pas bloquer la caisse.
+--
+-- Idempotent : `if not exists`, rejouable sans effet.
+-- =====================================================================
+
+-- ------------------------------------------------------------- ventes
+-- lireVentesJours : eq(client_id) + date_vente entre … order by id
+-- Clôture / reconstitution : order by date_vente desc limit 500
+create index if not exists ventes_client_date_idx
+  on public.ventes (client_id, date_vente);
+
+-- lireHistoriqueCaisse : order by created_at desc, id desc limit 40
+create index if not exists ventes_client_created_idx
+  on public.ventes (client_id, created_at desc, id desc);
+
+-- --------------------------------------------------------- mouvements
+-- Journal immuable : lecture d'un lot, d'un article ou d'une période.
+create index if not exists mouvements_client_date_idx
+  on public.mouvements (client_id, date_mvt desc);
+
+create index if not exists mouvements_client_lot_idx
+  on public.mouvements (client_id, lot_id);
+
+-- ---------------------------------------------------------------- lots
+-- Cœur du FEFO (migrations 06, 07, 08, 10, 11) : le prédicat est
+--   client_id = … and article_id = … and site_id = …
+--   and not bloque and qte_rest > 0
+-- suivi de `order by congele, dlc nulls last, date_reception, id`.
+-- Index partiel : il ne contient que les lots consommables, donc il
+-- reste petit même après des années d'historique épuisé.
+create index if not exists lots_fefo_idx
+  on public.lots (client_id, article_id, site_id, congele, dlc, date_reception, id)
+  where qte_rest > 0 and not bloque;
+
+-- Traçabilité / rappel de lot : recherche par numéro.
+create index if not exists lots_client_numero_idx
+  on public.lots (client_id, numero);
+
+-- ---------------------------------------------------------- production
+-- lireProduction : eq(client_id) + order by date_prevue
+create index if not exists ordres_client_date_idx
+  on public.ordres_fabrication (client_id, date_prevue);
+
+-- --------------------------------------------------------- clôtures
+create index if not exists clotures_client_date_idx
+  on public.clotures (client_id, date_cloture desc);
+
+-- ----------------------------------------------------- qualité (HACCP)
+create index if not exists temperatures_client_date_idx
+  on public.releve_temperatures (client_id, date_releve desc);
+
+create index if not exists nettoyages_client_date_idx
+  on public.nettoyages (client_id, date_nettoyage desc);
+
+create index if not exists non_conformites_client_date_idx
+  on public.non_conformites (client_id, date_nc desc);
+
+-- ----------------------------------------------------------- planning
+create index if not exists taches_client_date_idx
+  on public.taches_planning (client_id, date_tache);
+
+-- ------------------------------------------------ achats / prix / Z
+create index if not exists historique_prix_client_date_idx
+  on public.historique_prix (client_id, article_id, date_prix desc);
+
+create index if not exists z_imports_client_date_idx
+  on public.z_imports (client_id, date_z desc);
+
+-- ------------------------------------------------- cakes et transferts
+create index if not exists cakes_client_event_idx
+  on public.cakes (client_id, date_event);
+
+create index if not exists transferts_client_date_idx
+  on public.transferts (client_id, date_transfert desc);
+
+-- ------------------------------------------------ listes de référence
+-- Les sélecteurs trient les articles et les sites par nom (lireArticles,
+-- lireSites, écrans Stocks/Caisse/Clôture).
+create index if not exists articles_client_nom_idx
+  on public.articles (client_id, nom);
+
+create index if not exists sites_client_nom_idx
+  on public.sites (client_id, nom);
+
+-- -------------------------------------------- confirmation de lecture
+-- À exécuter après application pour vérifier que les 14 index existent :
+--
+--   select tablename, indexname from pg_indexes
+--    where schemaname = 'public' and indexname like '%_idx'
+--    order by tablename, indexname;
+
+-- ===== 25-domaines-boutiques.sql =====
+-- =====================================================================
+-- Migration 25 — Domaines des boutiques en ligne (prérequis vitrine)
+--
+-- Objectif produit : chaque pâtisserie a un sous-domaine gratuit
+-- (`elyasmine.patisgest.dz`), et l'offre Pro peut recevoir son propre
+-- domaine (`patisserie-elyasmine.com`) via un CNAME → Cloudflare for SaaS.
+--
+-- ⚠️ Trois corrections par rapport au plan « évident » qu'on lit souvent :
+--
+--  1. `subdomain NOT NULL` casserait tout : la base pilote contient déjà
+--     2 sites sans sous-domaine. La colonne est donc NULLABLE, et la
+--     contrainte finale n'exige un sous-domaine QUE pour les sites dont
+--     la vitrine est publiée (`publication <> 'aucune'`).
+--
+--  2. Un sous-domaine n'existe pas en double dans le monde : un client
+--     pouvait prendre « el-yasmine » avant qu'un autre ne le veuille.
+--     Le format est donc verrouillé (minuscules, chiffres, tirets) pour
+--     qu'il soit aussi un nom DNS valide, et la réservation se fait via
+--     une RPC (migration suivante) et non par un UPDATE direct.

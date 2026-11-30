@@ -1,3 +1,5 @@
+import {computeConnectedRecipeUnitCosts, type ConnectedCostVersion} from "@/lib/connected-recipe-costs";
+import {lireLotsPourArticles, type ClientLots} from "@/lib/lots-batch";
 import { canReadCosts, canWrite, requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { compterGuide } from "@/lib/onboarding-server";
@@ -12,6 +14,8 @@ import PilotDashboard, { type DashboardUpcomingCake } from "@/components/pilot-d
 import { cakeConnectedTotals } from "@/lib/cake-money";
 import { loadCreditsCloud } from "@/lib/actions-credits";
 import { loadOwnerPriceAlertsCloud } from "@/lib/actions-price-alerts";
+import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
+import { computeFreeRecipeSummary } from "@/lib/free-recipes";
 import { Notice } from "@/components/workspace-ui";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +38,7 @@ export default async function Dashboard() {
     const stocksOn=!disabled.has('stocks'), productionOn=!disabled.has('production');
     const salesOn=owner&&!disabled.has('caisse'), closingOn=owner&&!disabled.has('cloture'), cakesOn=owner&&!disabled.has('cake-design');
     const sitesPromise=lireSites(db,clientId);
-    const [articles,lots,sites,orders,ventes,close,cakesRes,fullArticles,creditsRes,clientRes,alertsRes,ownerProgression] = await Promise.all([
+    const [articles,lots,sites,orders,ventes,close,cakesRes,fullArticles,creditsRes,clientRes,alertsRes,ownerProgression,recipesRes,freeRecipesRes,resaleCostsRes] = await Promise.all([
       stocksOn ? lireArticlesQuantites(db,clientId,ctx.role === "labo") : null, stocksOn ? lireLots(db,clientId,ctx.role) : null, sitesPromise,
       productionOn ? sitesPromise.then(s=>lireProduction(db,clientId,s,today,ctx.role)) : null,
       salesOn ? lireVentesPeriode(db,clientId,plusJours(today,-29),today) : null,
@@ -49,14 +53,41 @@ export default async function Dashboard() {
       owner ? db.from("clients").select("telephone").eq("id", clientId).maybeSingle() : Promise.resolve({ data: null }),
       owner ? loadOwnerPriceAlertsCloud() : Promise.resolve({ ok: false, tableAvailable: false, alerts: [] }),
       owner && coutsAutorises && canWrite(ctx.role) ? compterGuide(ctx, db) : Promise.resolve(null),
+      owner ? db.from("recette_familles").select("id, produit_id").eq("client_id", clientId).not("produit_id","is",null).limit(500) : Promise.resolve({ data: null, error: null }),
+      owner ? loadFreeRecipesCloud() : Promise.resolve({ recipes: [] }),
+      owner ? db.from("lots").select("article_id,pu,date_reception").eq("client_id",clientId).gt("pu",0).order("date_reception", {ascending:false}).limit(1000) : Promise.resolve({data:[]}),
     ]);
+    const [costVersions, costParams, costConversions] = await Promise.all([
+      owner && stocksOn ? db.from("recette_versions").select("id,famille_id,version,active,rendement_qte,cuisson_perte_pct,mo_min,energie,emballage,frais_generaux,ingredients").eq("client_id",clientId).limit(1000) : null,
+      owner ? db.from("parametres_couts").select("taux_horaire,charges_pct").eq("client_id",clientId).maybeSingle() : null,
+      owner ? db.from("conversions").select("unite_from,unite_to,facteur").eq("client_id",clientId).limit(1000) : null,
+    ]);
+    const costLots = owner && fullArticles ? await lireLotsPourArticles(db as unknown as ClientLots,clientId,fullArticles.map(a=>a.id)) : null;
+    const unitCostsByArticleId: Record<string,number|null> = fullArticles && costVersions && !costVersions.error && !costLots?.erreur ? computeConnectedRecipeUnitCosts({
+      today, articles:fullArticles, families:recipesRes.data??[],versions:(costVersions.data??[]) as ConnectedCostVersion[],lotsByArticle:costLots?.lots??new Map(),
+      hourlyRate:costParams?.data ? Number(costParams.data.taux_horaire):null,chargesPct:Number(costParams?.data?.charges_pct??0),
+      conversions:(costConversions?.data??[]).map(c=>({from:c.unite_from,to:c.unite_to,factor:Number(c.facteur)})),
+    }):{};
+    for (const lot of resaleCostsRes.data ?? []) {
+      if (fullArticles?.some(a => a.id === lot.article_id && a.origine === "revente") && unitCostsByArticleId[lot.article_id] == null) unitCostsByArticleId[lot.article_id] = Number(lot.pu);
+    }
+    for (const r of freeRecipesRes.recipes ?? []) { if (r.linkedArticleId) unitCostsByArticleId[r.linkedArticleId] = computeFreeRecipeSummary(r).coutParPart; }
     const boutiques=sites?.filter(s=>s.type==='boutique');
     const closing=owner && boutiques && close && !close.error && (close.data?.length??0)<1000 ? boutiques.map(s=>{
       const entries=(close.data??[]).filter(c=>c.site_id===s.id).sort((a,b)=>Number(b.revision??0)-Number(a.revision??0));
       return {id:s.id,site:s.label,closed:entries.length>0,cashDeclared:entries[0]?.caisse_bilan!=null};
     }) : null;
+    const recipeProductIds = new Set(((recipesRes?.data ?? []) as { produit_id?: string | null }[]).map((r) => r.produit_id).filter((x): x is string => Boolean(x)));
     const priceById = new Map((fullArticles ?? []).map((a) => [a.id, Math.round(Number(a.pv_ht ?? 0) * (1 + Number(a.tva ?? 0) / 100) * 100) / 100]));
-    const enrichedArticles = articles ? articles.map((a) => ({ ...a, prixTTC: priceById.get(a.id) ?? 0 })) : null;
+    const enrichedArticles = articles
+      ? articles.map((a) => ({
+          ...a,
+          prixTTC: priceById.get(a.id) ?? 0,
+          ...(a.niveau === "produit"
+            ? { origine: a.origine ?? (recipeProductIds.has(a.id) ? "recette" : "revente") as "recette" | "revente" }
+            : {}),
+        }))
+      : null;
     const upcomingCakes: DashboardUpcomingCake[] = ((cakesRes?.data ?? []) as { id: string; numero: string; client_nom: string; telephone: string | null; date_event: string; nb_parts: number; prix_ht: number; tva_pct: number; acompte: number; statut: string; notes: string | null }[]).map((c) => {
       const totals = cakeConnectedTotals(Number(c.prix_ht), Number(c.tva_pct ?? 0), Number(c.acompte));
       return {
@@ -74,7 +105,8 @@ export default async function Dashboard() {
       };
     });
     const ownerPhoneDefault = String((clientRes.data as { telephone?: string | null } | null)?.telephone ?? "");
-    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} closing={closing} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression}/>;
+    const recipeCount = recipesRes && !recipesRes.error && Array.isArray(recipesRes.data) ? recipesRes.data.filter(r => articles?.some(a => a.id === r.produit_id && a.niveau === "produit")).length : undefined;
+    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} closing={closing} unitCostsByArticleId={unitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression}/>;
   }
   const afficheOnboarding = ctx.mode === 'supabase' && coutsAutorises && canWrite(ctx.role);
   const guide = afficheOnboarding ? compterGuide(ctx, db) : null;
