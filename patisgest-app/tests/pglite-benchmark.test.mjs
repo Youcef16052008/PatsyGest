@@ -24,9 +24,9 @@ function duree(depart) {
 test('PGlite 100 000 ventes : chaîne 58, index couvrant et EXPLAIN local', { timeout: 180_000 }, async () => {
   const { db, fichiers, version } = await creerChaineActive();
   try {
-    assert.equal(version, 58, 'version de chaîne attendue');
-    assert.equal(fichiers.length, 57, 'nombre de fichiers de la chaîne active');
-    assert.equal(fichiers.at(-1), '58-durcissement-forensique-prod.sql');
+    assert.equal(version, 60, 'version de chaîne attendue');
+    assert.equal(fichiers.length, 59, 'nombre de fichiers de la chaîne active');
+    assert.equal(fichiers.at(-1), '60-recettes-couts-sans-stock.sql');
 
     const index = await db.query(
       "select indexname from pg_indexes where schemaname='public' and tablename='ventes' and indexname in ('ventes_client_date_idx','ventes_client_created_idx')",

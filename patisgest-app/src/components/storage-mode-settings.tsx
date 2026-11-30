@@ -48,18 +48,15 @@ export default function StorageModeSettings({
   shopName: string;
   today: string;
 }) {
-  const [config, setConfig] = useState<StorageModeConfig>(() =>
-    typeof window === "undefined" ? DEFAULT_STORAGE_CONFIG : loadStorageModeConfig(scopeKey),
-  );
-  const [history, setHistory] = useState<DailyBackupRecord[]>(() =>
-    typeof window === "undefined" ? [] : loadDailyBackupRecords(scopeKey),
-  );
+  const [config, setConfig] = useState<StorageModeConfig>(DEFAULT_STORAGE_CONFIG);
+  const [history, setHistory] = useState<DailyBackupRecord[]>([]);
   const [feedback, setFeedback] = useState("");
 
   useEffect(() => {
     const loaded = loadStorageModeConfig(scopeKey);
-    if (!shouldRunDailyBackup(loaded, today)) return;
+    const loadedHistory = loadDailyBackupRecords(scopeKey);
     const timer = window.setTimeout(() => {
+      if (!shouldRunDailyBackup(loaded, today)) {setConfig(loaded);setHistory(loadedHistory);return;}
       const payload = JSON.stringify(collectLocalWorkspacePayload(scopeKey, shopName, loaded.mode));
       const nextRecords = recordDailyLocalBackup(scopeKey, today, loaded.mode, payload.length);
       const updated: StorageModeConfig = { ...loaded, lastAutoBackupDate: today };
@@ -135,7 +132,7 @@ export default function StorageModeSettings({
           type="button"
           onClick={() => selectMode("local")}
           className={`rounded-xl border p-4 text-left transition ${
-            config.mode === "local" ? "border-violet-600 bg-violet-50/60 ring-2 ring-violet-200" : "hover:bg-slate-50"
+            config.mode === "local" ? "border-[var(--pg-accent)] bg-[var(--pg-tint)]" : "hover:bg-slate-50"
           }`}
         >
           <div className="flex items-center justify-between gap-2">
@@ -151,7 +148,7 @@ export default function StorageModeSettings({
           type="button"
           onClick={() => selectMode("cloud")}
           className={`rounded-xl border p-4 text-left transition ${
-            config.mode === "cloud" ? "border-violet-600 bg-violet-50/60 ring-2 ring-violet-200" : "hover:bg-slate-50"
+            config.mode === "cloud" ? "border-[var(--pg-accent)] bg-[var(--pg-tint)]" : "hover:bg-slate-50"
           }`}
         >
           <div className="flex items-center justify-between gap-2">
@@ -167,7 +164,7 @@ export default function StorageModeSettings({
           type="button"
           onClick={() => selectMode("hybrid")}
           className={`rounded-xl border p-4 text-left transition ${
-            config.mode === "hybrid" ? "border-violet-600 bg-violet-50/60 ring-2 ring-violet-200" : "hover:bg-slate-50"
+            config.mode === "hybrid" ? "border-[var(--pg-accent)] bg-[var(--pg-tint)]" : "hover:bg-slate-50"
           }`}
         >
           <div className="flex items-center justify-between gap-2">

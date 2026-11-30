@@ -1,77 +1,3 @@
--- idempotence (date + caisse + n° Z), total similaire → confirmation.
--- =====================================================================
-create or replace function public.importer_z(
-  p_date date,
-  p_site_id uuid,
-  p_caisse text,
-  p_numero_z text,
-  p_csv text,
-  p_confirm boolean
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site_client uuid;
-  v_caisse text;
-  v_numero text;
-  v_rows text[];
-  v_row text;
-  v_parts text[];
-  v_idx int := 0;
-  v_code text;
-  v_qty numeric;
-  v_pu numeric;
-  v_tva numeric;
-  v_cnt int;
-  v_article record;
-  v_line_ht numeric;
-  v_line_ttc numeric;
-  v_total_ht numeric := 0;
-  v_total_ttc numeric := 0;
-  v_lines jsonb := '[]'::jsonb;
-  v_z_id uuid;
-  v_similar int;
-  v_ticket text;
-  v_numero_vente text;
-  v_sale_id uuid;
-  v_lignes_out jsonb := '[]'::jsonb;
-  v_manquants jsonb := '[]'::jsonb;
-  v_missing_total numeric := 0;
-  v_remaining numeric;
-  v_take numeric;
-  v_consumed jsonb;
-  v_line_missing numeric;
-  r record;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
-
-  if p_date is null or p_date > current_date then raise exception 'Date de Z invalide.'; end if;
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-  v_caisse := upper(trim(coalesce(p_caisse, '')));
-  v_numero := upper(trim(coalesce(p_numero_z, '')));
-  if length(v_caisse) < 1 or length(v_caisse) > 80 then raise exception 'Caisse requise (80 max).'; end if;
-  if length(v_numero) < 1 or length(v_numero) > 80 then raise exception 'Numero Z requis (80 max).'; end if;
-  if p_csv is null or length(trim(p_csv)) < 1 or length(p_csv) > 50000 then
-    raise exception 'Donnees Z requises (50000 max).';
-  end if;
-
-  v_rows := regexp_split_to_array(trim(p_csv), E'\\r?\\n');
-  foreach v_row in array v_rows loop
-    v_row := trim(v_row);
-    if v_row = '' then continue; end if;
     v_idx := v_idx + 1;
     if v_idx > 100 then raise exception 'Trop de lignes (100 maximum).'; end if;
     v_parts := regexp_split_to_array(v_row, ';');
@@ -895,3 +821,93 @@ begin
       'ventes', coalesce(v_ventes, '[]'::jsonb),
       'of_consigneurs', coalesce(v_of_cons, '[]'::jsonb),
       'transferts', coalesce(v_transferts, '[]'::jsonb),
+      'descendants', coalesce(v_desc, '[]'::jsonb),
+      'ventes_descendants', coalesce(v_desc_ventes, '[]'::jsonb));
+  end;
+end;
+$$;
+revoke execute on function public.rappel_lot(uuid) from public, anon;
+grant execute on function public.rappel_lot(uuid) to authenticated, service_role;
+
+-- ===== 14-cake-edition-cgv-ticket.sql =====
+-- =====================================================================
+-- Migration 14 — Cake Design complet : édition, preuve CGV, TVA, ticket.
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+--   * cakes.tva_pct / cgv_accepted_at / cgv_version : TVA configurable et
+--     preuve d'acceptation des CGV horodatée + version
+--   * editer_cake  : édition d'un devis (statut 'devis' uniquement —
+--                    verrouillé ensuite), régénère le rétroplanning
+--   * accepter_cgv : enregistre l'acceptation (tous les rôles, comme
+--                    creer_cake)
+--   * Paiements/transitions : déjà couverts par evoluer_cake (09).
+--   * Ticket imprimable : UI (cake-ticket.tsx, format80 mm).
+-- Rejouable.
+-- =====================================================================
+
+alter table public.cakes add column if not exists tva_pct numeric not null default 0;
+alter table public.cakes add column if not exists cgv_accepted_at timestamptz;
+alter table public.cakes add column if not exists cgv_version text;
+
+create or replace function public.editer_cake(
+  p_id uuid,
+  p_client_nom text,
+  p_telephone text,
+  p_date_event date,
+  p_nb_parts int,
+  p_prix_ht numeric,
+  p_tva_pct numeric,
+  p_notes text,
+  p_options jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  c record;
+  v_opts jsonb := '[]'::jsonb;
+  o jsonb;
+  v_nom text;
+  v_cout numeric;
+  v_min int;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
+  if p_client_nom is null or length(trim(p_client_nom)) < 1 or length(trim(p_client_nom)) > 100 then
+    raise exception 'Nom du client requis (1 a 100 caracteres).';
+  end if;
+  if p_telephone is not null and length(p_telephone) > 40 then
+    raise exception 'Telephone trop long (40 max).';
+  end if;
+  if p_date_event is null or p_date_event < DATE '2000-01-04' then
+    raise exception 'Date d''evenement invalide.';
+  end if;
+  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
+    raise exception 'Nombre de parts invalide (1 a 10000).';
+  end if;
+  if p_prix_ht is null or p_prix_ht <= 0 or p_prix_ht > 100000000000 then
+    raise exception 'Prix HT invalide.';
+  end if;
+  if p_tva_pct is null or p_tva_pct < 0 or p_tva_pct > 100 then
+    raise exception 'TVA invalide (0 a 100).';
+  end if;
+  if coalesce(p_notes, '') <> '' and length(p_notes) > 500 then
+    raise exception 'Notes trop longues (500 max).';
+  end if;
+  if p_options is not null and jsonb_typeof(p_options) = 'array' then
+    if jsonb_array_length(p_options) > 50 then
+      raise exception 'Trop d''options (50 max).';
+    end if;
+    for o in select value from jsonb_array_elements(p_options) loop
+      v_nom := trim(coalesce(o->>'name', ''));
+      v_cout := (o->>'cout')::numeric;
+      v_min := (o->>'minutes')::integer;
+      if v_nom = '' or length(v_nom) > 100 then raise exception 'Option : nom requis (100 max).'; end if;
+      if v_cout is null or v_cout < 0 or v_cout > 1000000000 then

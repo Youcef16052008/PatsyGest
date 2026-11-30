@@ -32,3 +32,19 @@ test('Boutons et surfaces : styles chargés après la feuille de travail et éta
   assert.match(refinement, /prefers-reduced-motion: reduce/);
   assert.match(refinement, /\.pg-card \{ box-shadow: var\(--pg-surface-shadow\)/);
 });
+
+test('Palettes pâtissières : métadonnées, aperçus et studio restent synchronisés',()=>{
+ const workspace=readFileSync(new URL('../src/app/workspace.css',import.meta.url),'utf8');
+ const studio=readFileSync(new URL('../../design-studio/public/app.css',import.meta.url),'utf8');
+ for(const d of DESIGNS){
+  assert.ok(d.paletteLabel);assert.equal(d.swatches.length,3);
+  const theme=appearance.match(new RegExp(`:root\\[data-design='${d.id}'\\] \\{([^}]+)\\}`))[1];
+  assert.ok(theme.includes(`--pg-accent: ${d.swatches[2]}`));
+  if(['fabrication','comptoir'].includes(d.id))assert.ok(studio.includes(`--accent: ${d.swatches[2]}`));
+ }
+ assert.match(appearance,/--pg-border: var\(--pg-line\)/);
+ assert.match(appearance,/--pg-border: var\(--pg-dark-line\)/);
+ assert.match(workspace,/height:116px/);
+ assert.match(workspace,/minmax\(185px,1fr\)/);
+ assert.match(workspace,/\.pg-tour-fab \{[^}]*background: var\(--pg-accent\)/);
+});

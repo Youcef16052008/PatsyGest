@@ -59,7 +59,7 @@ test('H18-01/H20-02 : le manifeste 01→58 a un test actif, sans todo 01→43', 
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  assert.equal(chaine.length, 57);
+  assert.equal(chaine.length, 59);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '58-durcissement-forensique-prod.sql');
+  assert.equal(chaine.at(-1), '60-recettes-couts-sans-stock.sql');
 });

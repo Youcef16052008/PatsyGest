@@ -37,7 +37,7 @@ const nextConfig: NextConfig = {
     serverActions: { bodySizeLimit: "4.25mb" },
   },
   // Allow sandbox and AI Studio preview hosts to reach development resources.
-  allowedDevOrigins: ["*.run.app", ...allowedDevOrigins],
+  allowedDevOrigins: ["localhost", "127.0.0.1", "*.run.app", "*.e2b.app", ...allowedDevOrigins],
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
     const securityHeaders = [

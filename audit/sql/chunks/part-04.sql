@@ -1,93 +1,3 @@
-      'descendants', coalesce(v_desc, '[]'::jsonb),
-      'ventes_descendants', coalesce(v_desc_ventes, '[]'::jsonb));
-  end;
-end;
-$$;
-revoke execute on function public.rappel_lot(uuid) from public, anon;
-grant execute on function public.rappel_lot(uuid) to authenticated, service_role;
-
--- ===== 14-cake-edition-cgv-ticket.sql =====
--- =====================================================================
--- Migration 14 — Cake Design complet : édition, preuve CGV, TVA, ticket.
--- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
---   * cakes.tva_pct / cgv_accepted_at / cgv_version : TVA configurable et
---     preuve d'acceptation des CGV horodatée + version
---   * editer_cake  : édition d'un devis (statut 'devis' uniquement —
---                    verrouillé ensuite), régénère le rétroplanning
---   * accepter_cgv : enregistre l'acceptation (tous les rôles, comme
---                    creer_cake)
---   * Paiements/transitions : déjà couverts par evoluer_cake (09).
---   * Ticket imprimable : UI (cake-ticket.tsx, format80 mm).
--- Rejouable.
--- =====================================================================
-
-alter table public.cakes add column if not exists tva_pct numeric not null default 0;
-alter table public.cakes add column if not exists cgv_accepted_at timestamptz;
-alter table public.cakes add column if not exists cgv_version text;
-
-create or replace function public.editer_cake(
-  p_id uuid,
-  p_client_nom text,
-  p_telephone text,
-  p_date_event date,
-  p_nb_parts int,
-  p_prix_ht numeric,
-  p_tva_pct numeric,
-  p_notes text,
-  p_options jsonb
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  c record;
-  v_opts jsonb := '[]'::jsonb;
-  o jsonb;
-  v_nom text;
-  v_cout numeric;
-  v_min int;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  if p_client_nom is null or length(trim(p_client_nom)) < 1 or length(trim(p_client_nom)) > 100 then
-    raise exception 'Nom du client requis (1 a 100 caracteres).';
-  end if;
-  if p_telephone is not null and length(p_telephone) > 40 then
-    raise exception 'Telephone trop long (40 max).';
-  end if;
-  if p_date_event is null or p_date_event < DATE '2000-01-04' then
-    raise exception 'Date d''evenement invalide.';
-  end if;
-  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
-    raise exception 'Nombre de parts invalide (1 a 10000).';
-  end if;
-  if p_prix_ht is null or p_prix_ht <= 0 or p_prix_ht > 100000000000 then
-    raise exception 'Prix HT invalide.';
-  end if;
-  if p_tva_pct is null or p_tva_pct < 0 or p_tva_pct > 100 then
-    raise exception 'TVA invalide (0 a 100).';
-  end if;
-  if coalesce(p_notes, '') <> '' and length(p_notes) > 500 then
-    raise exception 'Notes trop longues (500 max).';
-  end if;
-  if p_options is not null and jsonb_typeof(p_options) = 'array' then
-    if jsonb_array_length(p_options) > 50 then
-      raise exception 'Trop d''options (50 max).';
-    end if;
-    for o in select value from jsonb_array_elements(p_options) loop
-      v_nom := trim(coalesce(o->>'name', ''));
-      v_cout := (o->>'cout')::numeric;
-      v_min := (o->>'minutes')::integer;
-      if v_nom = '' or length(v_nom) > 100 then raise exception 'Option : nom requis (100 max).'; end if;
-      if v_cout is null or v_cout < 0 or v_cout > 1000000000 then
         raise exception 'Option : cout invalide.';
       end if;
       if v_min is null or v_min < 0 or v_min > 100000 then
@@ -873,3 +783,134 @@ create or replace function public.receptionner_lot(
   p_ref text default null
 )
 returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_lot uuid;
+  v_numero text := trim(coalesce(p_numero, ''));
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise a receptionner.';
+  end if;
+
+  if p_article_id is null or p_site_id is null then
+    raise exception 'Article et site sont obligatoires.';
+  end if;
+  if length(v_numero) < 1 or length(v_numero) > 80 then
+    raise exception 'Numéro de lot invalide (1 à 80 caractères).';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantité invalide.';
+  end if;
+  if p_pu is null or p_pu < 0 or p_pu > 100000000 then
+    raise exception 'Prix unitaire invalide.';
+  end if;
+  if p_ref is not null and length(trim(p_ref)) > 80 then
+    raise exception 'Référence trop longue.';
+  end if;
+
+  if not exists (select 1 from public.articles a where a.id = p_article_id and a.client_id = v_client) then
+    raise exception 'Article introuvable ou hors perimetre.';
+  end if;
+  if not exists (select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client) then
+    raise exception 'Site introuvable ou hors perimetre.';
+  end if;
+  if p_fournisseur_id is not null and not exists (
+    select 1 from public.fournisseurs f where f.id = p_fournisseur_id and f.client_id = v_client
+  ) then
+    raise exception 'Fournisseur introuvable ou hors perimetre.';
+  end if;
+
+  insert into public.lots (client_id, article_id, site_id, fournisseur_id, numero, qte_init, qte_rest, pu, dlc, ref)
+  values (v_client, p_article_id, p_site_id, p_fournisseur_id, v_numero, p_qte, p_qte, p_pu, p_dlc, nullif(trim(coalesce(p_ref, '')), ''))
+  returning id into v_lot;
+
+  insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+  values (v_client, p_article_id, v_lot, p_site_id, 'reception', p_qte, p_pu, v_numero, 'Réception');
+
+  if p_pu > 0 then
+    insert into public.historique_prix (client_id, article_id, fournisseur_id, date_prix, pu)
+    values (v_client, p_article_id, p_fournisseur_id, current_date, p_pu);
+  end if;
+
+  return v_lot;
+end;
+$$;
+
+revoke all on function public.receptionner_lot(uuid, uuid, text, numeric, numeric, date, uuid, text) from public, anon, authenticated;
+grant execute on function public.receptionner_lot(uuid, uuid, text, numeric, numeric, date, uuid, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------
+-- 5. Panier caisse multiproduit atomique & FEFO éligible (`vendre_panier`)
+-- ---------------------------------------------------------------------
+create or replace function public.vendre_panier(
+  p_site_id uuid,
+  p_lignes jsonb,
+  p_ticket text,
+  p_mode_paiement text default 'especes'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_ticket text := trim(coalesce(p_ticket, ''));
+  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
+  v_existing record;
+  v_sale_id uuid;
+  v_numero text;
+  v_item record;
+  v_art record;
+  v_remaining numeric;
+  v_line_missing numeric;
+  v_missing_total numeric := 0;
+  v_take numeric;
+  v_line_ht numeric;
+  v_line_ttc numeric;
+  v_total_ht numeric := 0;
+  v_total_ttc numeric := 0;
+  v_consumed jsonb;
+  v_all_lots jsonb := '[]'::jsonb;
+  v_lignes_out jsonb := '[]'::jsonb;
+  v_manquants jsonb := '[]'::jsonb;
+  r record;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if length(v_ticket) < 1 or length(v_ticket) > 80 then
+    raise exception 'Ticket invalide.';
+  end if;
+  if v_mode not in ('especes', 'carte', 'cheque_virement') then
+    raise exception 'Mode de reglement invalide.';
+  end if;
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
+     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
+    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then
+    raise exception 'Role non autorise a vendre.';
+  end if;
+
+  -- Idempotence : le rejeu d'un ticket déjà enregistré ne déduit jamais deux fois le stock.
+  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement
+    into v_existing
+    from public.ventes v
+   where v.client_id = v_client and v.ticket = v_ticket

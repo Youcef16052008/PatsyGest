@@ -7,11 +7,11 @@
   --pg-action-lift: -2px;
   --pg-surface-shadow: 0 2px 5px #16251b09, 0 10px 26px #16251b0a;
 }
-:root[data-design='atelier'] { --pg-action-radius: 12px; --pg-surface-shadow: 0 2px 5px #3a332008, 0 10px 26px #3a33200b; }
-:root[data-design='pilotage'] { --pg-action-radius: 9px; --pg-action-lift: -1px; --pg-surface-shadow: 0 2px 6px #2338580b, 0 10px 25px #2338580b; }
-:root[data-design='fabrication'] { --pg-action-radius: 10px; --pg-action-lift: -1px; --pg-surface-shadow: 0 2px 5px #183d3409, 0 8px 18px #183d340b; }
-:root[data-design='comptoir'] { --pg-action-radius: 14px; --pg-surface-shadow: 0 2px 5px #153b2d0a, 0 10px 22px #153b2d0c; }
-:root[data-design='essentiel'] { --pg-action-radius: 16px; --pg-surface-shadow: 0 2px 6px #49305a09, 0 12px 26px #49305a0b; }
+:root[data-design='atelier'] { --pg-action-radius: 12px; --pg-surface-shadow: 0 2px 5px #22352809, 0 10px 26px #2235280c; }
+:root[data-design='pilotage'] { --pg-action-radius: 9px; --pg-action-lift: -1px; --pg-surface-shadow: 0 2px 6px #182d520b, 0 10px 25px #182d520b; }
+:root[data-design='fabrication'] { --pg-action-radius: 10px; --pg-action-lift: -1px; --pg-surface-shadow: 0 2px 5px #4520090a, 0 8px 18px #4520090d; }
+:root[data-design='comptoir'] { --pg-action-radius: 14px; --pg-surface-shadow: 0 2px 5px #450d230a, 0 10px 22px #450d230d; }
+:root[data-design='essentiel'] { --pg-action-radius: 16px; --pg-surface-shadow: 0 2px 6px #492a6e09, 0 12px 26px #492a6e0c; }
 :root[data-mode='dark'] { --pg-surface-shadow: 0 3px 8px #00000024, 0 12px 26px #00000017; }
 
 /* Feedback cohérent pour les boutons de l'application, sans modifier leurs

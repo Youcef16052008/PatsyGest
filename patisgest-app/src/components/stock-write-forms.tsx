@@ -188,7 +188,7 @@ export default function StockWriteForms({
             <label className={label}>
               C’est…
               <select name="niveau" defaultValue="produit" className={field}>
-                <option value="produit">Un gâteau à vendre</option>
+                <option value="produit">Achat-revente (produit reçu prêt à vendre)</option>
                 <option value="matiere">Un ingrédient</option>
               </select>
             </label>

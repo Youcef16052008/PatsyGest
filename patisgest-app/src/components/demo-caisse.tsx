@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { DEMO_CREDITS_KEY_PREFIX, starterDemoCredits, type CreditAccountType, type CreditEntry } from "@/lib/credits";
 import { DEMO_SITES, demoLots, demoProducts, demoSales } from "@/lib/demo-workspace";
+import { isSellableInCashier } from "@/lib/recipe-linkage";
 import { sellCart } from "@/lib/patisgest-store";
 import { isPaymentMode, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
 import { jourLocal, quantite, stockParSite, stockPerimeParSite } from "@/lib/workspace-data";
@@ -76,10 +77,11 @@ export default function DemoCaisse({
   const stockBySite = stockParSite(lots, today);
   const boutiqueStock = stockBySite["Boutique"] ?? {};
   const recipeProductIds = new Set(data.recipes.map((r) => r.productId));
-  // Seuls les gâteaux issus des recettes et réellement produits (ou restants non retirés) apparaissent en caisse.
+  // Caisse : produits maison issus des recettes + achats-revente (ex : Baklawa en boîte de 20 kg),
+  // dès qu'ils sont en stock boutique. Les produits maison sans recette restent masqués.
   const articles = demoProducts(data).filter(
     (a) =>
-      (recipeProductIds.size === 0 || recipeProductIds.has(a.id)) &&
+      isSellableInCashier({ ...a, niveau: "produit" }, recipeProductIds, boutiqueStock[a.id] ?? 0) &&
       (boutiqueStock[a.id] ?? 0) > 0,
   );
 

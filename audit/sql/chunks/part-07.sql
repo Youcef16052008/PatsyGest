@@ -1,175 +1,3 @@
---
--- Les 2 sites existants restent à publication = 'aucune' : aucune vitrine
--- n'est ouverte par cette migration.
-
--- ===== 26-vitrine-publique.sql =====
--- =====================================================================
--- Migration 26 — Vitrine publique par boutique (schéma)
---                                    (la RPC de commande est en 27)
---
--- Objectif produit : chaque site (boutique) peut publier sa vitrine. Elle
--- montre les recettes du catalogue de l'établissement, avec photos, et
--- permet au visiteur de déposer une demande de commande. Les demandes
--- arrivent dans `cakes` et le vendeur peut seulement les accepter ou les
--- refuser.
---
--- ⚠️ Ce fichier a été corrigé après lecture du schéma RÉEL de la base
---    pilote (2026-11-19). Trois erreurs du premier jet sont corrigées ici :
---
---  1. `cakes.statut` a une contrainte `cakes_statut_valid` limitée à
---     devis/acompte/confirme/produit/livre/annule. Écrire « demande »
---     aurait fait échouer toute commande de visiteur. La contrainte est
---     donc élargie explicitement, en dernier recours dans cette migration.
---
---  2. Le dédoublonnage se fait sur le NOM DE LA RECETTE (`recette_familles.nom`),
---     pas sur le produit lié. Relevé sur la base : la famille « Cake » pointe
---     sur l'article « Pâte feuilletée » et la famille « Croissant Pur Beurre »
---     sur « Croissant au beurre » — les noms divergent. Dédoublonner sur
---     l'article aurait fusionné ou scindé les mauvaises recettes.
---
---  3. « Cake » pointe sur un article à `pv_ht = 0.00`. Afficher « 0 DA » sur
---     une vitrine est un mensonge commercial : la vue publie `null` et la
---     page écrit « prix sur demande ». Aucune recette à 0 n'est publiée à 0.
---
--- Une vitrine ne doit JAMAIS exposer les coûts : les tables de coût
--- (recette_versions, parametres_couts) restent illisibles par `anon`, et la
--- vue ne sélectionne que des colonnes de vente, une par une.
---
--- Idempotent : rejouable.
--- =====================================================================
-
--- --------------------------------------------- 1. clé de nom normalisée
--- Supprime accents, casse, espaces et ponctuation : « Éclair au chocolat »
--- et « eclair  au  chocolat » donnent « eclair au chocolat ».
---
--- On n'utilise PAS `unaccent()` : cette fonction est STABLE et non
--- IMMUTABLE ; l'appeler depuis une fonction déclarée IMMUTABLE donnerait un
--- index silencieusement faux. `translate()` est déterministe, 1 caractère
--- vers 1 caractère, et ne demande aucune extension. Les ligatures (œ, æ)
--- sont traitées à part car elles se dédoublent en deux lettres.
-create or replace function public.patisgest_cle_nom(p_nom text)
-returns text
-language sql
-immutable
-set search_path = ''
-as $$
-  select nullif(
-    trim(regexp_replace(
-      replace(replace(
-        translate(
-          lower(coalesce(p_nom, '')),
-          'àáâãäåāăąçćĉċčèéêëēĕėęěìíîïĩīĭįıñńņňòóôõöøōŏőùúûüũūŭůűųýÿŷžźżšśșşțţ',
-          'aaaaaaaaaccccceeeeeeeeeiiiiiiiiinnnnooooooooouuuuuuuuuuyyyzzzsssstt'
-        ),
-        'œ', 'oe'
-      ), 'æ', 'ae'),
-      '[^a-z0-9]+', ' ', 'g'
-    )),
-    ''
-  );
-$$;
-
-comment on function public.patisgest_cle_nom(text) is
-  'Clé de dédoublonnage des noms de recettes : accents, casse et ponctuation ignorés.';
-
--- ------------------------------------------------ 2. champs vitrine
--- `nom` reste le nom technique utilisé par la production ; `nom_vitrine`
--- est ce que le client final lit. Les deux peuvent différer.
-alter table public.recette_familles
-  add column if not exists cle_nom text,
-  add column if not exists nom_vitrine text,
-  add column if not exists description_vitrine text,
-  add column if not exists photo_vitrine text,
-  -- Par défaut NON publiée : aucune recette existante ne part en ligne
-  -- par accident le jour de l'exécution de cette migration.
-  add column if not exists visible_vitrine boolean not null default false,
-  add column if not exists ordre_vitrine integer not null default 100;
-
--- `cle_nom` est maintenue par trigger : l'application n'a pas à y penser,
--- et une correction de nom ne peut pas laisser une clé périmée derrière elle.
-create or replace function public.patisgest_maj_cle_nom()
-returns trigger
-language plpgsql
-set search_path = ''
-as $$
-begin
-  new.cle_nom := public.patisgest_cle_nom(new.nom);
-  return new;
-end;
-$$;
-
-drop trigger if exists recette_familles_cle_nom_trg on public.recette_familles;
-create trigger recette_familles_cle_nom_trg
-  before insert or update of nom on public.recette_familles
-  for each row execute function public.patisgest_maj_cle_nom();
-
--- Remplissage initial des familles existantes.
-update public.recette_familles
-   set cle_nom = public.patisgest_cle_nom(nom)
- where cle_nom is null;
-
--- Recherche du dédoublonnage (`distinct on (client_id, cle_nom)`).
--- Non unique à dessein : deux recettes homonymes peuvent exister côté
--- production ; c'est la VUE qui n'en publie qu'une.
-create index if not exists recette_familles_cle_nom_idx
-  on public.recette_familles (client_id, cle_nom);
-
--- ------------------------------------------------ 3. photos vitrine
--- Table dédiée plutôt qu'une colonne par recette : un gâteau a plusieurs
--- photos et la vitrine n'a besoin de rien d'autre.
-create table if not exists public.vitrine_photos (
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients (id) on delete cascade,
-  famille_id uuid not null references public.recette_familles (id) on delete cascade,
-  chemin text not null,
-  legende text,
-  position integer not null default 100,
-  created_at timestamptz not null default now()
-);
-
-create index if not exists vitrine_photos_famille_idx
-  on public.vitrine_photos (client_id, famille_id, position);
-
-alter table public.vitrine_photos enable row level security;
-
--- Écriture des photos : propriétaire ET laboratoire (règle métier).
-drop policy if exists vitrine_photos_ecriture on public.vitrine_photos;
-create policy vitrine_photos_ecriture on public.vitrine_photos
-  for all to authenticated
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  )
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  );
-
--- Lecture interne : tout le personnel (le vendeur doit voir la photo en
--- caisse). La lecture PUBLIQUE passe par la vue, jamais par cette table.
-drop policy if exists vitrine_photos_lecture on public.vitrine_photos;
-create policy vitrine_photos_lecture on public.vitrine_photos
-  for select to authenticated
-  using (client_id = public.patisgest_mon_client());
-
--- ------------------------------------------- 4. demandes de visiteurs
--- Une demande n'est PAS un devis : elle n'a ni prix ni acompte, et le
--- vendeur n'a pas le droit de la modifier — seulement de l'accepter
--- (elle devient un devis à chiffrer) ou de la refuser.
-alter table public.cakes
-  add column if not exists origine text not null default 'interne',
-  add column if not exists cle_vitrine text,
-  add column if not exists statut_note text;
-
-do $$
-begin
-  if not exists (select 1 from pg_constraint where conname = 'cakes_origine_valeurs') then
-    alter table public.cakes add constraint cakes_origine_valeurs
-      check (origine in ('interne', 'vitrine'));
-  end if;
-end $$;
-
--- Le statut « demande » n'existait pas. On remplace la contrainte en
 -- conservant l'ordre logique du cycle de vie ; « demande » est en tête.
 do $$
 begin
@@ -987,3 +815,199 @@ begin
 
   -- ---- F-18 : patisgest_demander_commande lit subdomain -----------------
   if to_regprocedure('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)') is not null then
+    select pg_get_functiondef('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)'::regprocedure)
+      into definition;
+    if position('select s.id, s.client_id, s.nom' in definition) > 0 then
+      n := (length(definition) - length(replace(definition,
+             'select s.id, s.client_id, s.nom', ''))) / length('select s.id, s.client_id, s.nom');
+      if n <> 1 then
+        raise exception 'Sélection vitrine ambiguë : audit manuel requis.';
+      end if;
+      corrigee := replace(definition,
+        'select s.id, s.client_id, s.nom',
+        'select s.id, s.client_id, s.subdomain');
+      execute corrigee;
+    elsif position('select s.id, s.client_id, s.subdomain' in definition) = 0 then
+      raise exception 'Définition vitrine inattendue : audit manuel requis.';
+    end if;
+  end if;
+end
+$migration$;
+
+-- ===== 33-restauration-sans-perte.sql =====
+-- =====================================================================
+-- 33 — Restauration sans perte silencieuse (revue F-02, F-05).
+--
+-- Avant : chaque table était insérée en un seul ordre ; un seul doublon
+-- (unique_violation) faisait sauter TOUTE la table, lignes valides comprises,
+-- tout en annonçant un succès. Aucun contrôle de version côté SQL.
+--
+-- Après :
+--  - insertion par `on conflict do nothing` : une ligne déjà présente n'annule
+--    plus les autres ; le nombre de lignes réellement insérées et ignorées est
+--    rapporté table par table (`insere` / `ignore` = nb de lignes, plus table);
+--  - les erreurs réelles (clé étrangère, not-null, check) remontent toujours :
+--    la transaction échoue en bloc, rien n'est partiellement restauré ;
+--  - version de format contrôlée (1), comme validerSauvegarde côté application.
+--
+-- Architecture (migration 23) : la logique vit dans patisgest_restaurer_sauvegarde_interne ;
+-- restaurer_sauvegarde est une enveloppe qui exige les modules actifs puis l'appelle.
+-- Cette migration redéfinit SEULEMENT l'interne : l'enveloppe, donc le contrôle des
+-- modules, reste intacte.
+--
+-- Le contrôle inter-établissements des clés étrangères (rapport externe B-002)
+-- n'est PAS traité ici : il demande des clés composites, traitées à part.
+-- =====================================================================
+
+create or replace function public.patisgest_restaurer_sauvegarde_interne(p_dump jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth   uuid := auth.uid();
+  v_client uuid;
+  v_role   text;
+  v_tbl    text;
+  v_lignes jsonb;
+  v_lu     int;
+  v_n      int;
+  v_insere jsonb := '{}'::jsonb;
+  v_ignore jsonb := '{}'::jsonb;
+  -- Liste fermée : v_tbl ne vient jamais de l'entrée utilisateur, donc %I est sûr.
+  v_ordre  text[] := array[
+    'sites','fournisseurs','articles','conversions','parametres_couts',
+    'recette_familles','recette_versions','lots','mouvements','historique_prix',
+    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
+    'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
+    'non_conformites','taches_planning'
+  ];
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role is distinct from 'proprietaire' then
+    raise exception 'Role non autorise : restauration reservee au proprietaire.';
+  end if;
+  if p_dump is null or jsonb_typeof(p_dump) <> 'object' then
+    raise exception 'Sauvegarde illisible.';
+  end if;
+  if p_dump->>'version' is distinct from '1' then
+    raise exception 'Version de sauvegarde non prise en charge (attendue : 1).';
+  end if;
+  if p_dump->>'client_id' is distinct from v_client::text then
+    raise exception 'Cette sauvegarde appartient a un autre etablissement.';
+  end if;
+  if jsonb_typeof(p_dump->'tables') <> 'array' then
+    raise exception 'Sauvegarde sans tables.';
+  end if;
+  if not exists (select 1 from public.clients where id = v_client) then
+    raise exception 'Etablissement introuvable : creez la fiche client avant de restaurer.';
+  end if;
+
+  foreach v_tbl in array v_ordre loop
+    select t->'lignes' into v_lignes
+      from jsonb_array_elements(p_dump->'tables') t
+     where t->>'table' = v_tbl;
+    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
+      continue;
+    end if;
+
+    if exists (
+      select 1 from jsonb_array_elements(v_lignes) l
+       where l ? 'client_id' and l->>'client_id' is distinct from v_client::text
+    ) then
+      raise exception 'Ligne etrangere detectee dans la table % : restauration refusee.', v_tbl;
+    end if;
+
+    v_lu := jsonb_array_length(v_lignes);
+    execute format(
+      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
+      v_tbl, v_tbl
+    ) using v_lignes;
+    get diagnostics v_n = row_count;
+
+    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
+    if v_lu - v_n > 0 then
+      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
+    end if;
+  end loop;
+
+  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
+end;
+$fn$;
+
+-- Droits inchangés : l'interne n'est appelable que par l'enveloppe (définie en 23).
+revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
+
+-- ===== 34-cout-of-partiel.sql =====
+-- =====================================================================
+-- 34 — Coût des OF partiellement produits (revue F-20, rapport externe B-004).
+--
+-- Bug : terminer_of calcule le coût unitaire avec `v_known / p_qte`, où p_qte
+-- est la quantité du lot partiel. Or les consommations (v_known) sont
+-- enregistrées UNE fois, au lancement, pour toute la quantité prévue. Chaque
+-- lot partiel réimpute donc la totalité : 1 000 DA de matières, lots 50 + 50
+-- => 2 000 DA comptés au lieu de 1 000.
+--
+-- Correction : diviser par la quantité PRÉVUE de l'OF, la même pour tous les lots.
+--
+-- Portée : seules les NOUVELLES clôtures de lots sont corrigées. Les coûts
+-- déjà enregistrés ne sont pas modifiés ; leur revue est une décision séparée.
+-- Garde stricte : la migration refuse de s'appliquer si le corps installé n'est
+-- pas exactement celui attendu (une seule occurrence de la formule).
+-- =====================================================================
+
+do $migration$
+declare
+  definition text;
+  corrigee   text;
+  n          integer;
+  ancien     constant text := 'v_known / p_qte + v_overhead_unit';
+  nouveau    constant text := 'v_known / nullif(v_of.qte_prevue, 0) + v_overhead_unit';
+begin
+  select pg_get_functiondef(p.oid) into definition
+    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public'
+     and p.oid = to_regprocedure('public.terminer_of(uuid,numeric,text,date)');
+  if definition is null then
+    raise exception 'RPC terminer_of absente : appliquer 07 avant 34.';
+  end if;
+
+  n := (length(definition) - length(replace(definition, ancien, ''))) / length(ancien);
+  if n = 1 then
+    corrigee := replace(definition, ancien, nouveau);
+    execute corrigee;
+  elsif n = 0 and position(nouveau in definition) > 0 then
+    null; -- déjà corrigée : migration rejouable sans effet
+  else
+    raise exception 'Formule de coût de terminer_of inattendue (occurrences : %) : audit manuel requis.', n;
+  end if;
+end
+$migration$;
+
+-- ===== 35-version-schema-app.sql =====
+-- =====================================================================
+-- 35 — Version de schéma vérifiée par l'application (revue F-19).
+--
+-- Problème : l'application lit des vues et des colonnes qui peuvent être
+-- absentes d'une base déployée à une autre version. Sans marqueur, l'erreur
+-- remonte en « relation does not exist » au milieu d'un écran.
+--
+-- Correction : une table à une seule ligne donne la version du schéma.
+-- L'application la lit au chargement de l'espace et refuse de fonctionner si
+-- elle est absente ou inférieure à la version qu'elle attend (src/lib/schema-version.ts).
+--
+-- Rejouable : création idempotente, la version n'est jamais abaissée.
+-- Lecture réservée aux utilisateurs authentifiés ; aucune écriture côté client.
+-- =====================================================================
+
+create table if not exists public.app_schema_version (
+  id          smallint primary key default 1 check (id = 1),
+  version     integer not null check (version > 0),
+  applique_le timestamptz not null default now()
+);
+
+insert into public.app_schema_version (id, version)

@@ -28,3 +28,6 @@ Thumbs.db
 
 # Vercel
 .vercel
+
+# Local validation browser binaries and screenshots
+.cache/

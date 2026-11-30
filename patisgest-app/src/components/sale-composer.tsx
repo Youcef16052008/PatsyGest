@@ -19,6 +19,7 @@ import {
 import { defaultPastryVisual, PRODUCT_PHOTOS_KEY_PREFIX, sanitizeProductPhotosSnapshot } from "@/lib/pastry-visuals";
 import { sanitizePhotoSource } from "@/lib/recipe-photo";
 import { correspond, dinars, quantite, siteCaisse, type CatalogProduct, type SiteStock, type WorkspaceSite } from "@/lib/workspace-data";
+import { isSellableInCashier } from "@/lib/recipe-linkage";
 import { EmptyState } from "./workspace-ui";
 import { Icon } from "./workspace-icons";
 import { useLocale } from "./locale-provider";
@@ -112,7 +113,9 @@ export default function SaleComposer({
     [cart, site, stock, expiredStock],
   );
 
-  const rows = articles.filter((p) => correspond(`${p.label} ${p.code ?? ""}`, search));
+  const rows = articles.filter(
+    (p) => p.recetteActive !== false || p.origine === "revente" ? isSellableInCashier({ ...p, niveau: "produit" }, new Set(articles.filter(a => a.origine !== "revente").map(a => a.id)), currentStock(p) ?? 0) && correspond(`${p.label} ${p.code ?? ""}`, search) : false,
+  );
   const canSell = Boolean(site && totals.valide) && !busy && (!isCredit || creditNom.trim().length > 0);
 
   const serializedLines = useMemo(
@@ -299,7 +302,18 @@ export default function SaleComposer({
           <EmptyState
             icon="cake"
             title={articles.length ? "Aucun produit trouvé" : "Aucun produit à vendre"}
-            text={articles.length ? "Essayez un autre nom." : "Créez un produit fini dans Mes stocks."}
+            text={
+              articles.length
+                ? "Essayez un autre nom."
+                : "Créez une recette dans « Mes recettes & mes prix » (produits maison) ou ajoutez un produit d’achat-revente dans « Mes stocks »."
+            }
+            action={
+              articles.length === 0 ? (
+                <Link href="/recettes" className="pg-button">
+                  Créer une recette <Icon name="arrow" size={16} />
+                </Link>
+              ) : undefined
+            }
           />
         )}
         {rows.length > limit && (

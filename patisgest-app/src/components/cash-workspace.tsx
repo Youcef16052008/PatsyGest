@@ -29,8 +29,8 @@ export function CashPanel({ articles, sites, lots, identite, queueIdentity, clie
   // Seuls les gâteaux produits (ou restants non retirés) apparaissent dans la caisse rapide.
   const produits = articles
     .filter((a) => {
-      if (a.niveau !== "produit") return false;
-      if (!stockMap) return true;
+      if (a.niveau !== "produit" || (a.origine === "recette" && !a.recetteActive)) return false;
+      if (!stockMap) return false;
       const totalDispo = Object.values(stockMap).reduce((sum, byArt) => sum + (byArt[a.id] ?? 0), 0);
       return totalDispo > 0;
     })

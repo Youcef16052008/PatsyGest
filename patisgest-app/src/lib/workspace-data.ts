@@ -1,8 +1,8 @@
 /** Modèles d’affichage communs aux données Supabase et à la démo. */
 export type WorkspaceSite = { id: string; label: string; type?: string };
-export type StockArticle = { id: string; nom: string; code: string; niveau: string; unite: string; seuil: number; alerteJours?: number };
+export type StockArticle = { id: string; nom: string; code: string; niveau: string; unite: string; seuil: number; alerteJours?: number; origine?: "recette" | "revente"; recetteActive?: boolean };
 export type StockLot = { id: string; articleId: string; siteId: string; numero: string; qte: number; dlc: string | null; bloque: boolean; congele: boolean; recu: string };
-export type CatalogProduct = { id: string; label: string; code?: string; unit?: string; prixHT?: number; tva?: number; photo?: string };
+export type CatalogProduct = { id: string; label: string; code?: string; unit?: string; prixHT?: number; tva?: number; photo?: string; origine?: "recette" | "revente"; recetteActive?: boolean };
 export type SaleSummary = { id: string; numero?: string; date: string; site: string; items: { name: string; quantity: number; unit?: string }[]; totalTTC: number; source?: string; modePaiement?: string | null };
 export type ProductionItem = { id: string; numero: string; title: string; statut: string; planned: number; done: number; date: string; site: string; devis?: string | null; version?: number | null };
 export type BadgeTone = "danger" | "warning" | "success" | "planned";

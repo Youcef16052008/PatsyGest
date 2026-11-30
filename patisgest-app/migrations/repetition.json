@@ -455,6 +455,18 @@
       "sha256": "47583d1e7001065240ecaf888e93a014ac9a266c9b67bd7ecaa914933308461b",
       "hors_fixture_pilote": true,
       "note": "Durcissement forensique prod : verrou FOR UPDATE sur avoirs + multi-articles + TTC aligné, verrou advisory + avoirs espèces sur valider_tiroir_jour, gardes modules caisse/cloture, intégrité/audit/Loi 18-07 credits_clients & transferts, RPCs atomiques provisionnement/master et version 58."
+    },
+    {
+      "file": "59-recettes-catalogue-liaison.sql",
+      "sha256": "c6b524db375c48c89ef8b2adfc480c1cad58e8d010aae186df93905373aa17bb",
+      "hors_fixture_pilote": true,
+      "note": "Liaison atomique recettes libres, origine catalogue, conservation historique et gardes metier."
+    },
+    {
+      "file": "60-recettes-couts-sans-stock.sql",
+      "sha256": "0376d763f8dc28640bea2fa13fd94782d321221613cdf6f44922d5e819e34a90",
+      "hors_fixture_pilote": true,
+      "note": "Recettes cout seul sans inventaire fictif, options commandes et verrou suppression."
     }
   ],
   "exclus": [

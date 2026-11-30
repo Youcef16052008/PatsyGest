@@ -29,13 +29,13 @@ test('VAGUE 6 : la chaîne SQL et ses 12 fragments sont déterministes et sûrs'
     encoding: 'utf8',
   });
   assert.match(sortie, /CHECK OK/u);
-  assert.equal(meta.fichiers, 57);
-  assert.equal(meta.marqueurs, 57);
+  assert.equal(meta.fichiers, 59);
+  assert.equal(meta.marqueurs, 59);
   assert.equal(meta.parts, 12);
   assert.equal(meta.bytes, chaine.length);
   assert.equal(meta.sha256, sha256(chaine));
   const texteChaine = chaine.toString('utf8');
-  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 57);
+  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 59);
   assert.match(texteChaine, /values \(1, 58\)/u);
   assert.equal(meta.replay_patches, 5, 'correctifs de rejouabilité absents du manifeste');
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1/u);

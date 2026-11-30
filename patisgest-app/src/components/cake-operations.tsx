@@ -29,6 +29,7 @@ export function CakeOperations(props:Props) {
   const [priceVal,setPriceVal]=useState('');
   const [notesVal,setNotesVal]=useState('');
   const [payId,setPayId]=useState('');
+  const [cancelId,setCancelId]=useState<string|null>(null);
 
   function applyDraft(){
     if(!draft) return;
@@ -91,12 +92,12 @@ export function CakeOperations(props:Props) {
         <summary><Tr fr="Plus" ar="زيادة"/></summary>
         <div className="pg-cake-details-body">
           {canCreateOrEditQuotes && !['livre','annule'].includes(c.status) && (
-            <button className="pg-button pg-button-secondary pg-danger" onClick={()=>{if(window.confirm('Annuler cette commande ? Aucun remboursement automatique.')) act(()=>advanceCake(data,c.id,'annule'),props,'Commande annulée.');}}><Tr fr="Annuler la commande" ar="ألغي الطلبية"/></button>
+            cancelId === c.id ? <span><span>Aucun remboursement automatique. </span><button className="pg-button pg-danger" onClick={()=>{act(()=>advanceCake(data,c.id,'annule'),props,'Commande annulée.');setCancelId(null);}}>Confirmer</button><button className="pg-button pg-button-secondary" onClick={()=>setCancelId(null)}>Annuler</button></span> : <button className="pg-button pg-button-secondary pg-danger" onClick={()=>setCancelId(c.id)}><Tr fr="Annuler la commande" ar="ألغي الطلبية"/></button>
           )}
           {!c.recipeId && canCreateOrEditQuotes && ['devis','acompte'].includes(c.status) && (
             <form onSubmit={e=>assign(e,c.id)} className="pg-cake-assign">
               <p className="pg-help"><Tr fr="Ancienne commande : choisissez la recette avant de confirmer." ar="طلبية قديمة : اختر الوصفة قبل التأكيد."/></p>
-              <label className="pg-field"><Tr fr="Quel gâteau ?" ar="أشمن حلوة ؟"/><select name="recipeId" required defaultValue="" className="pg-input"><option value="">Choisir</option>{data.recipes.filter(r=>r.versions.length).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+              <label className="pg-field"><Tr fr="Quel gâteau ?" ar="أشمن حلوة ؟"/><select name="recipeId" required defaultValue="" className="pg-input"><option value="">Choisir</option>{data.recipes.filter(r=>r.versions.length && data.articles.some(a=>a.id===r.productId && a.niveau==="produit" && a.origine!=="revente")).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
               <label className="pg-field"><Tr fr="Combien ?" ar="قداش ؟"/><input name="productionQty" type="number" min="0.001" max="100000000" step="0.001" required className="pg-input"/></label>
               <button className="pg-button"><Tr fr="Associer" ar="اربط"/></button>
             </form>
@@ -121,6 +122,7 @@ export function CakeOperations(props:Props) {
   const termines=tries.filter(c=>['livre','annule'].includes(c.status));
 
   return <div className="pg-stack">
+    {canCreateOrEditQuotes && !data.recipes.some(r => r.versions.length && data.articles.some(a => a.id === r.productId && a.niveau === "produit" && a.origine !== "revente")) && <section className="pg-card pg-card-pad"><h2>Aucune recette — commandes maison en pause</h2><p>Créez une recette avant de préparer un nouveau gâteau.</p><Link href="/recettes" className="pg-button">Créer une recette</Link></section>}
     {draft && canCreateOrEditQuotes && (
       <div className="pg-cake-draft">
         <span><b><Tr fr="Un calcul vous attend :" ar="عندك حساب واجد :"/></b> {draft.modeleNom} · {draft.parts} <Tr fr="parts" ar="حصة"/> · {draft.formatLabel}{!draft.coutIncomplet&&draft.prixHtPropose!=null?` · ${draft.prixHtPropose.toLocaleString('fr-DZ')} DA`:' · coût partiel'}</span>
@@ -131,7 +133,7 @@ export function CakeOperations(props:Props) {
       </div>
     )}
 
-    {canCreateOrEditQuotes ? (
+    {canCreateOrEditQuotes && data.recipes.some(r => r.versions.length && data.articles.some(a => a.id === r.productId && a.niveau === "produit" && a.origine !== "revente")) ? (
       <section className="pg-card pg-card-pad">
         <div className="pg-card-head">
           <div>
@@ -148,7 +150,7 @@ export function CakeOperations(props:Props) {
             <label className="pg-field"><Tr fr="Date de retrait" ar="تاريخ السحب"/><input name="eventDate" type="date" min="2000-01-04" required className="pg-input"/></label>
             <label className="pg-field"><Tr fr="Nombre de parts" ar="عدد الحصص"/><input name="portions" type="number" min="1" max="10000" step="1" value={portionsVal} onChange={e=>setPortionsVal(e.target.value)} required className="pg-input"/></label>
             <label className="pg-field"><Tr fr="Prix total (DA)" ar="السعر الكلي (دج)"/><input name="price" type="number" min="0.01" max="1000000000" step="0.01" value={priceVal} onChange={e=>setPriceVal(e.target.value)} required className="pg-input" placeholder="4500"/></label>
-            <label className="pg-field"><Tr fr="Quel gâteau ?" ar="أشمن حلوة ؟"/><select name="recipeId" required className="pg-input" defaultValue=""><option value="">Choisir</option>{data.recipes.filter(r=>r.versions.length>0).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+            <label className="pg-field"><Tr fr="Quel gâteau ?" ar="أشمن حلوة ؟"/><select name="recipeId" required className="pg-input" defaultValue=""><option value="">Choisir</option>{data.recipes.filter(r=>r.versions.length>0 && data.articles.some(a=>a.id===r.productId && a.niveau==="produit" && a.origine!=="revente")).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
             <label className="pg-field"><Tr fr="Combien ?" ar="قداش ؟"/><input name="productionQty" type="number" min="0.001" max="100000000" step="0.001" defaultValue="1" required className="pg-input"/></label>
             <label className="pg-field pg-cake-wide"><Tr fr="Heure de retrait, inscription, thème…" ar="وقت السحب، الكتابة، الثيم…"/><input name="notes" placeholder="Ex : retrait 15h · Joyeux anniversaire" maxLength={500} value={notesVal} onChange={e=>setNotesVal(e.target.value)} className="pg-input"/></label>
             <details className="pg-cake-more pg-cake-wide">

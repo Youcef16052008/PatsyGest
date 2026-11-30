@@ -2,6 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { createDemoWorkspace, DEMO_STORAGE_KEY } from "@/lib/demo-workspace";
+import { FREE_RECIPES_KEY_PREFIX, type FreeRecipe } from "@/lib/free-recipes";
+import { reconcileFreeRecipeSnapshot } from "@/lib/recipe-linkage";
 import { upgradeState, type State } from "@/lib/patisgest-store";
 
 const DemoContext = createContext<{ data: State | null; save: (next: State) => boolean } | null>(null);
@@ -12,7 +14,18 @@ export function DemoWorkspaceProvider({ children }: { children: ReactNode }) {
     /* eslint-disable react-hooks/set-state-in-effect -- lecture du stockage uniquement dans le navigateur */
     try {
       const saved = localStorage.getItem(DEMO_STORAGE_KEY);
-      setData(saved ? upgradeState(JSON.parse(saved) as State) : createDemoWorkspace());
+      let initial = saved ? upgradeState(JSON.parse(saved) as State) : createDemoWorkspace();
+      const rawRecipes = localStorage.getItem(`${FREE_RECIPES_KEY_PREFIX}demo`);
+      if (rawRecipes !== null) {
+        const parsed: unknown = JSON.parse(rawRecipes);
+        if (Array.isArray(parsed)) {
+          const synced = reconcileFreeRecipeSnapshot(initial, parsed as FreeRecipe[]);
+          initial = synced.state;
+          localStorage.setItem(DEMO_STORAGE_KEY,JSON.stringify(initial));
+          localStorage.setItem(`${FREE_RECIPES_KEY_PREFIX}demo`,JSON.stringify(synced.recipes));
+        }
+      }
+      setData(initial);
     } catch { setData(createDemoWorkspace()); }
     /* eslint-enable react-hooks/set-state-in-effect */
     function syncLocal() {

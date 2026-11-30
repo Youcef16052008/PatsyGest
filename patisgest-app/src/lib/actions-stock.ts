@@ -41,6 +41,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
         code: input.code,
         nom: input.nom,
         niveau: input.niveau,
+        ...(input.niveau === "produit" ? { origine: "revente" } : {}),
         unite: input.unite,
         seuil: input.seuil,
         pv_ht: isOwner ? input.pv_ht : 0,

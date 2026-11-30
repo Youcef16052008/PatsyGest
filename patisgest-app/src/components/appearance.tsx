@@ -109,13 +109,13 @@ export function DesignPicker() {
               onClick={() => selectDesign(d.id)}
             >
               <span className="pg-design-shot" aria-hidden="true">
-                <span className="pg-design-shot-bar" />
+                <span className="pg-design-shot-bar"><em /><em /><em /></span>
                 <span className="pg-design-shot-body">
-                  <span className="pg-design-shot-side" />
+                  <span className="pg-design-shot-side"><span /><span /><span /></span>
                   <span className="pg-design-shot-main">
                     <i />
                     <i />
-                    <i />
+                    <i /><i />
                   </span>
                 </span>
               </span>
@@ -123,11 +123,12 @@ export function DesignPicker() {
                 <span className="pg-design-title">
                   <b>{d.name}</b>
                   {active ? (
-                    <span className="pg-badge" data-tone="success"><Icon name="check" size={13} /> Actif</span>
+                    <span className="pg-design-active-label"><Icon name="check" size={13} /> Actif</span>
                   ) : (
-                    <span className="pg-badge">{modes[d.id] === "dark" ? "Sombre" : "Clair"}</span>
+                    <span className="pg-design-mode-label">{modes[d.id] === "dark" ? "Sombre" : "Clair"}</span>
                   )}
                 </span>
+                <span className="pg-design-palette-row"><span className="pg-design-swatches" aria-hidden="true">{d.swatches.map(hex => <span key={hex} style={{backgroundColor:hex}} />)}</span><span className="pg-design-palette-name">{d.paletteLabel}</span></span>
                 <small>{d.description}</small>
               </span>
             </button>
@@ -162,9 +163,9 @@ export function QuickDesignMenu() {
             data-active={d.id === design ? "true" : "false"}
             onClick={() => selectDesign(d.id)}
           >
-            <Icon name={d.icon} size={17} />
+            <span className="pg-appearance-swatch" aria-hidden="true" style={{backgroundColor:d.swatches[2]}} />
             <span>{d.name}</span>
-            <small>{modes[d.id] === "dark" ? "sombre" : "clair"}</small>
+            <small>{d.paletteLabel} · {modes[d.id] === "dark" ? "sombre" : "clair"}</small>
           </button>
         ))}
       </div>

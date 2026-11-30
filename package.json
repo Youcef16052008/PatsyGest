@@ -3,11 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "postinstall": "test -d patisgest-app/node_modules/next || npm --prefix patisgest-app install --no-audit --no-fund",
+    "predev": "test -d patisgest-app/node_modules/next || npm --prefix patisgest-app install --no-audit --no-fund",
     "dev": "npm --prefix patisgest-app run dev",
+    "prebuild": "test -d patisgest-app/node_modules/next || npm --prefix patisgest-app install --no-audit --no-fund",
     "build": "npm --prefix patisgest-app run build",
     "start": "npm --prefix patisgest-app run start",
+    "prelint": "test -d patisgest-app/node_modules/eslint || npm --prefix patisgest-app install --no-audit --no-fund",
     "lint": "npm --prefix patisgest-app run lint",
     "typecheck": "npm --prefix patisgest-app run typecheck",
-    "test": "npm --prefix patisgest-app run test"
+    "test": "npm --prefix patisgest-app run test",
+    "pretypecheck": "test -d patisgest-app/node_modules/typescript || npm --prefix patisgest-app install --no-audit --no-fund"
   }
 }

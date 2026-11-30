@@ -28,6 +28,9 @@ export type FreeRecipe = {
   ingredients: FreeIngredientLine[];
   statutPrix?: "valide" | "a_verifier_patron" | "bloque";
   saisiPar?: string;
+  /** Lien automatique vers l'article et la recette active du catalogue (Production, Caisse, Commandes). */
+  linkedArticleId?: string | null;
+  linkedRecipeId?: string | null;
   updatedAt: string;
 };
 

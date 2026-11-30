@@ -1,0 +1,29 @@
+{
+  "date": "2026-11-30",
+  "branch": "arena/9d064db1-patsygest",
+  "automatedChecks": {
+    "fullSuite": {"tests": 955, "passed": 949, "failed": 0, "skipped": 3, "todo": 3, "durationMs": 428027, "note": "Suite globale après migrations 59/60. Les derniers ajustements UI et le test de migration localStorage sont ensuite couverts par les contrôles ciblés et navigateur."},
+    "focusedSuite": {"tests": 35, "passed": 35, "failed": 0},
+    "browserSuite": {"tests": 2, "passed": 2, "failed": 0, "engine": "Chromium headless", "environment": "Démo locale explicitement activée, sans données réelles"}
+  },
+  "browserViewports": [
+    {"width": 1440, "height": 900, "consoleErrors": 0, "horizontalOverflowPx": 0},
+    {"width": 390, "height": 844, "consoleErrors": 0, "horizontalOverflowPx": 0}
+  ],
+  "browserRoutes": ["/tableau-de-bord", "/recettes", "/production", "/caisse", "/stocks", "/cake-design"],
+  "browserJourney": ["Créer Fraisier maison", "Production +6", "Caisse : Fraisier 6 pcs et Baklawa achat-revente", "Filtre Stocks Achat-revente", "Supprimer toutes les recettes maison", "Production et nouvelles commandes maison bloquées", "Caisse : Fraisier absent, Baklawa conservée"],
+  "supabase": {
+    "project": "PatsyGest Test",
+    "projectRef": "gmmjrzyhvihxvaqvuoxy",
+    "appliedMigrations": ["recettes_catalogue_liaison_59", "recettes_couts_sans_stock_60"],
+    "schemaVersionVerified": 60,
+    "transactionalProbe": "PASS: liaison, coût, prix, suppression et historique. Données temporaires annulées par ROLLBACK.",
+    "catalogueRpcPresent": true,
+    "deletionLockPresent": true,
+    "anonymousCatalogueDenied": true,
+    "anonymousTriggerExecutionDenied": true,
+    "labArticleViewHasNoPrice": true
+  },
+  "vercel": {"project": "patsy-gest", "rootDirectoryVerified": "patisgest-app", "productionDatabaseIsSeparate": true, "productionDeploymentModified": false},
+  "limitations": ["Pas de promotion Vercel ni de migration de la base de production.", "Le scénario navigateur connecté Auth/PostgREST n'est pas certifié : le navigateur teste la démo, les mutations hébergées sont vérifiées séparément via le connecteur SQL.", "La concurrence multi-session PostgreSQL n'est pas certifiée par les tests PGlite."]
+}
