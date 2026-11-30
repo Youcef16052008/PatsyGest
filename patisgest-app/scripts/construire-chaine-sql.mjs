@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reconstruit de façon déterministe la chaîne SQL 01→57 appliquée au pilote et
+ * Reconstruit de façon déterministe la chaîne SQL 01→59 appliquée au pilote et
  * ses 12 fragments. Aucun seed 02, aucun BEGIN/COMMIT : les fichiers sont
  * exécutés par un EXECUTE PL/pgSQL unique côté Supabase.
  *
@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 const APP_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SQL_DIR = new URL("../supabase/", import.meta.url);
 const AUDIT_SQL = new URL("../../audit/sql/", import.meta.url);
-const CHAINE = new URL("chain-01-57.sql", AUDIT_SQL);
-const META = new URL("chain-01-57.meta.json", AUDIT_SQL);
+const CHAINE = new URL("chain-01-59.sql", AUDIT_SQL);
+const META = new URL("chain-01-59.meta.json", AUDIT_SQL);
 const CHUNKS = new URL("chunks/", AUDIT_SQL);
 const VERIFICATION = process.argv.includes("--check");
 
@@ -41,7 +41,7 @@ let chaine = `${morceaux.join("\n")}\n`;
  * Correctifs de REJOUABILITÉ constatés sur le pilote vierge. Les fichiers
  * historiques supposent une base qui avait déjà vécu des migrations anciennes :
  * ACL d'une surcharge 4 args absente du code actuel, et colonnes `clotures`
- * ajoutées jadis hors de la chaîne. Ces remplacements rendent 01→57 exécutable
+ * ajoutées jadis hors de la chaîne. Ces remplacements rendent 01→59 exécutable
  * depuis un schéma public vide sans réécrire l'historique SQL.
  */
 const CORRECTIONS_REJOUABILITE = [
@@ -121,9 +121,9 @@ const metaTexte = `${JSON.stringify(meta, null, 2)}\n`;
 
 if (VERIFICATION) {
   const chaineExistante = readFileSync(CHAINE);
-  if (!chaineExistante.equals(octets)) throw new Error("audit/sql/chain-01-57.sql divergente");
+  if (!chaineExistante.equals(octets)) throw new Error("audit/sql/chain-01-59.sql divergente");
   const metaExistante = readFileSync(META, "utf8");
-  if (metaExistante !== metaTexte) throw new Error("audit/sql/chain-01-57.meta.json divergent");
+  if (metaExistante !== metaTexte) throw new Error("audit/sql/chain-01-59.meta.json divergent");
   for (let i = 0; i < 12; i++) {
     const nom = `part-${String(i + 1).padStart(2, "0")}.sql`;
     if (!readFileSync(new URL(nom, CHUNKS)).equals(fragments[i])) {

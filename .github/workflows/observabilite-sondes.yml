@@ -30,7 +30,7 @@ jobs:
     env:
       APP_URL: ${{ inputs.base_url || vars.PATISGEST_APP_URL || 'https://patsy-gest.vercel.app' }}
       CRON_SECRET: ${{ secrets.CRON_SECRET }}
-      CERT_EXPECTED_SCHEMA_VERSION: '57'
+      CERT_EXPECTED_SCHEMA_VERSION: '59'
       OBS_WARN_MS: '3000'
       PATISGEST_ALERT_WEBHOOK_URL: ${{ secrets.PATISGEST_ALERT_WEBHOOK_URL || secrets.PATISGEST_WHATSAPP_WEBHOOK_URL }}
       PATISGEST_WEBHOOK_SECRET: ${{ secrets.PATISGEST_WEBHOOK_SECRET }}

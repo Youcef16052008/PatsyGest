@@ -3,8 +3,14 @@
  * que celui qu'elle attend. Pur (sans Supabase) pour être testable.
  */
 
-/** Version de schéma attendue par ce build (migrations 35, 36, 37 et suivantes). */
-export const VERSION_SCHEMA_REQUISE = 37;
+/**
+ * Version de schéma attendue par ce build.
+ *
+ * Source de vérité unique : la dernière migration de la chaîne active. Le test
+ * `schema-version-db.test.mjs` vérifie que cette constante ne prend pas de
+ * retard sur `supabase/` (dérive 37/57/58 relevée par l'audit S18-F003).
+ */
+export const VERSION_SCHEMA_REQUISE = 59;
 
 export type VerificationSchema =
   | { ok: true; version: number }

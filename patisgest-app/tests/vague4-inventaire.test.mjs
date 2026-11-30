@@ -54,12 +54,12 @@ test('H20-10 : CHAINE-NON-REJOUABLE.md est explicitement archivé', async () => 
   assert.match(doc, /01→57/);
 });
 
-test('H18-01/H20-02 : le manifeste 01→58 a un test actif, sans todo 01→43', async () => {
+test('H18-01/H20-02 : le manifeste 01→59 a un test actif, sans todo 01→43', async () => {
   const source = await lire('./chaine-rejouable.test.mjs');
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  assert.equal(chaine.length, 57);
+  assert.equal(chaine.length, 58);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '58-durcissement-forensique-prod.sql');
+  assert.equal(chaine.at(-1), '59-correctifs-audit-forensique.sql');
 });

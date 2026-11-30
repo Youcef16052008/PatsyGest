@@ -1,83 +1,3 @@
-      elsif v_tbl = 'recette_versions' then
-        insert into public.recette_versions select r.* from jsonb_populate_recordset(null::public.recette_versions, v_lignes) r;
-      elsif v_tbl = 'lots' then
-        insert into public.lots select r.* from jsonb_populate_recordset(null::public.lots, v_lignes) r;
-      elsif v_tbl = 'mouvements' then
-        insert into public.mouvements select r.* from jsonb_populate_recordset(null::public.mouvements, v_lignes) r;
-      elsif v_tbl = 'historique_prix' then
-        insert into public.historique_prix select r.* from jsonb_populate_recordset(null::public.historique_prix, v_lignes) r;
-      elsif v_tbl = 'bons_commande' then
-        insert into public.bons_commande select r.* from jsonb_populate_recordset(null::public.bons_commande, v_lignes) r;
-      elsif v_tbl = 'ordres_fabrication' then
-        insert into public.ordres_fabrication select r.* from jsonb_populate_recordset(null::public.ordres_fabrication, v_lignes) r;
-      elsif v_tbl = 'ventes' then
-        insert into public.ventes select r.* from jsonb_populate_recordset(null::public.ventes, v_lignes) r;
-      elsif v_tbl = 'z_imports' then
-        insert into public.z_imports select r.* from jsonb_populate_recordset(null::public.z_imports, v_lignes) r;
-      elsif v_tbl = 'clotures' then
-        insert into public.clotures select r.* from jsonb_populate_recordset(null::public.clotures, v_lignes) r;
-      elsif v_tbl = 'transferts' then
-        insert into public.transferts select r.* from jsonb_populate_recordset(null::public.transferts, v_lignes) r;
-      elsif v_tbl = 'demandes_reassort' then
-        insert into public.demandes_reassort select r.* from jsonb_populate_recordset(null::public.demandes_reassort, v_lignes) r;
-      elsif v_tbl = 'cakes' then
-        insert into public.cakes select r.* from jsonb_populate_recordset(null::public.cakes, v_lignes) r;
-      elsif v_tbl = 'releve_temperatures' then
-        insert into public.releve_temperatures select r.* from jsonb_populate_recordset(null::public.releve_temperatures, v_lignes) r;
-      elsif v_tbl = 'nettoyages' then
-        insert into public.nettoyages select r.* from jsonb_populate_recordset(null::public.nettoyages, v_lignes) r;
-      elsif v_tbl = 'non_conformites' then
-        insert into public.non_conformites select r.* from jsonb_populate_recordset(null::public.non_conformites, v_lignes) r;
-      elsif v_tbl = 'taches_planning' then
-        insert into public.taches_planning select r.* from jsonb_populate_recordset(null::public.taches_planning, v_lignes) r;
-      end if;
-      get diagnostics v_n = row_count;
-      v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
-    exception
-      when unique_violation then
-        v_ignore := v_ignore || jsonb_build_object(v_tbl, jsonb_array_length(v_lignes));
-    end;
-  end loop;
-
-  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
-end;
-$fn$;
-
-revoke all on function public.restaurer_sauvegarde(jsonb) from public, anon, authenticated;
-grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated, service_role;
-
--- ===== 22-cake-production.sql =====
--- Dossier gâteau : association explicite et création atomique d'un OF.
--- Les anciennes commandes ne sont pas modifiées automatiquement.
-
-alter table public.cakes add column if not exists version_id uuid references public.recette_versions(id);
-alter table public.cakes add column if not exists site_id uuid references public.sites(id);
-alter table public.cakes add column if not exists qte_fabrication numeric(12,3);
-alter table public.cakes add column if not exists of_id uuid references public.ordres_fabrication(id);
--- Empêche les références inter-établissements, y compris lors d'une restauration.
-create unique index if not exists cake_version_tenant_unique on public.recette_versions(client_id,id);
-create unique index if not exists cake_site_tenant_unique on public.sites(client_id,id);
-create unique index if not exists cake_of_tenant_unique on public.ordres_fabrication(client_id,id);
-do $$ begin
-  if not exists(select 1 from pg_constraint where conname='cakes_version_tenant_fk' and conrelid='public.cakes'::regclass) then
-    alter table public.cakes add constraint cakes_version_tenant_fk foreign key(client_id,version_id) references public.recette_versions(client_id,id);
-    alter table public.cakes add constraint cakes_site_tenant_fk foreign key(client_id,site_id) references public.sites(client_id,id);
-    alter table public.cakes add constraint cakes_of_tenant_fk foreign key(client_id,of_id) references public.ordres_fabrication(client_id,id);
-  end if;
-end $$;
-create unique index if not exists cakes_of_id_unique on public.cakes(of_id) where of_id is not null;
-
--- Liste minimale sans ingrédients ni coûts, accessible également au vendeur.
-create or replace function public.cake_options_production()
-returns table(version_id uuid, nom text, version integer, rendement_qte numeric, rendement_unite text)
-language plpgsql security definer set search_path = '' as $$
-declare v_client uuid; v_role text;
-begin
-  select u.client_id, u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
-  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  return query select rv.id, rf.nom::text, rv.version, rv.rendement_qte::numeric, rv.rendement_unite::text
-    from public.recette_versions rv join public.recette_familles rf on rf.id=rv.famille_id and rf.client_id=v_client
-    where rv.client_id=v_client and rv.active and rf.produit_id is not null
       and case when jsonb_typeof(rv.ingredients)='array' then jsonb_array_length(rv.ingredients)>0 else false end
     order by rf.nom, rv.version desc;
 end; $$;
@@ -697,3 +617,156 @@ grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to 
 --
 --   select conname from pg_constraint
 --    where conrelid = 'public.sites'::regclass and conname like 'sites_%';
+--
+-- Les 2 sites existants restent à publication = 'aucune' : aucune vitrine
+-- n'est ouverte par cette migration.
+
+-- ===== 26-vitrine-publique.sql =====
+-- =====================================================================
+-- Migration 26 — Vitrine publique par boutique (schéma)
+--                                    (la RPC de commande est en 27)
+--
+-- Objectif produit : chaque site (boutique) peut publier sa vitrine. Elle
+-- montre les recettes du catalogue de l'établissement, avec photos, et
+-- permet au visiteur de déposer une demande de commande. Les demandes
+-- arrivent dans `cakes` et le vendeur peut seulement les accepter ou les
+-- refuser.
+--
+-- ⚠️ Ce fichier a été corrigé après lecture du schéma RÉEL de la base
+--    pilote (2026-11-19). Trois erreurs du premier jet sont corrigées ici :
+--
+--  1. `cakes.statut` a une contrainte `cakes_statut_valid` limitée à
+--     devis/acompte/confirme/produit/livre/annule. Écrire « demande »
+--     aurait fait échouer toute commande de visiteur. La contrainte est
+--     donc élargie explicitement, en dernier recours dans cette migration.
+--
+--  2. Le dédoublonnage se fait sur le NOM DE LA RECETTE (`recette_familles.nom`),
+--     pas sur le produit lié. Relevé sur la base : la famille « Cake » pointe
+--     sur l'article « Pâte feuilletée » et la famille « Croissant Pur Beurre »
+--     sur « Croissant au beurre » — les noms divergent. Dédoublonner sur
+--     l'article aurait fusionné ou scindé les mauvaises recettes.
+--
+--  3. « Cake » pointe sur un article à `pv_ht = 0.00`. Afficher « 0 DA » sur
+--     une vitrine est un mensonge commercial : la vue publie `null` et la
+--     page écrit « prix sur demande ». Aucune recette à 0 n'est publiée à 0.
+--
+-- Une vitrine ne doit JAMAIS exposer les coûts : les tables de coût
+-- (recette_versions, parametres_couts) restent illisibles par `anon`, et la
+-- vue ne sélectionne que des colonnes de vente, une par une.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- --------------------------------------------- 1. clé de nom normalisée
+-- Supprime accents, casse, espaces et ponctuation : « Éclair au chocolat »
+-- et « eclair  au  chocolat » donnent « eclair au chocolat ».
+--
+-- On n'utilise PAS `unaccent()` : cette fonction est STABLE et non
+-- IMMUTABLE ; l'appeler depuis une fonction déclarée IMMUTABLE donnerait un
+-- index silencieusement faux. `translate()` est déterministe, 1 caractère
+-- vers 1 caractère, et ne demande aucune extension. Les ligatures (œ, æ)
+-- sont traitées à part car elles se dédoublent en deux lettres.
+create or replace function public.patisgest_cle_nom(p_nom text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select nullif(
+    trim(regexp_replace(
+      replace(replace(
+        translate(
+          lower(coalesce(p_nom, '')),
+          'àáâãäåāăąçćĉċčèéêëēĕėęěìíîïĩīĭįıñńņňòóôõöøōŏőùúûüũūŭůűųýÿŷžźżšśșşțţ',
+          'aaaaaaaaaccccceeeeeeeeeiiiiiiiiinnnnooooooooouuuuuuuuuuyyyzzzsssstt'
+        ),
+        'œ', 'oe'
+      ), 'æ', 'ae'),
+      '[^a-z0-9]+', ' ', 'g'
+    )),
+    ''
+  );
+$$;
+
+comment on function public.patisgest_cle_nom(text) is
+  'Clé de dédoublonnage des noms de recettes : accents, casse et ponctuation ignorés.';
+
+-- ------------------------------------------------ 2. champs vitrine
+-- `nom` reste le nom technique utilisé par la production ; `nom_vitrine`
+-- est ce que le client final lit. Les deux peuvent différer.
+alter table public.recette_familles
+  add column if not exists cle_nom text,
+  add column if not exists nom_vitrine text,
+  add column if not exists description_vitrine text,
+  add column if not exists photo_vitrine text,
+  -- Par défaut NON publiée : aucune recette existante ne part en ligne
+  -- par accident le jour de l'exécution de cette migration.
+  add column if not exists visible_vitrine boolean not null default false,
+  add column if not exists ordre_vitrine integer not null default 100;
+
+-- `cle_nom` est maintenue par trigger : l'application n'a pas à y penser,
+-- et une correction de nom ne peut pas laisser une clé périmée derrière elle.
+create or replace function public.patisgest_maj_cle_nom()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.cle_nom := public.patisgest_cle_nom(new.nom);
+  return new;
+end;
+$$;
+
+drop trigger if exists recette_familles_cle_nom_trg on public.recette_familles;
+create trigger recette_familles_cle_nom_trg
+  before insert or update of nom on public.recette_familles
+  for each row execute function public.patisgest_maj_cle_nom();
+
+-- Remplissage initial des familles existantes.
+update public.recette_familles
+   set cle_nom = public.patisgest_cle_nom(nom)
+ where cle_nom is null;
+
+-- Recherche du dédoublonnage (`distinct on (client_id, cle_nom)`).
+-- Non unique à dessein : deux recettes homonymes peuvent exister côté
+-- production ; c'est la VUE qui n'en publie qu'une.
+create index if not exists recette_familles_cle_nom_idx
+  on public.recette_familles (client_id, cle_nom);
+
+-- ------------------------------------------------ 3. photos vitrine
+-- Table dédiée plutôt qu'une colonne par recette : un gâteau a plusieurs
+-- photos et la vitrine n'a besoin de rien d'autre.
+create table if not exists public.vitrine_photos (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients (id) on delete cascade,
+  famille_id uuid not null references public.recette_familles (id) on delete cascade,
+  chemin text not null,
+  legende text,
+  position integer not null default 100,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists vitrine_photos_famille_idx
+  on public.vitrine_photos (client_id, famille_id, position);
+
+alter table public.vitrine_photos enable row level security;
+
+-- Écriture des photos : propriétaire ET laboratoire (règle métier).
+drop policy if exists vitrine_photos_ecriture on public.vitrine_photos;
+create policy vitrine_photos_ecriture on public.vitrine_photos
+  for all to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- Lecture interne : tout le personnel (le vendeur doit voir la photo en
+-- caisse). La lecture PUBLIQUE passe par la vue, jamais par cette table.
+drop policy if exists vitrine_photos_lecture on public.vitrine_photos;
+create policy vitrine_photos_lecture on public.vitrine_photos
+  for select to authenticated
+  using (client_id = public.patisgest_mon_client());

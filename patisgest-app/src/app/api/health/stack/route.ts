@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
+import { VERSION_SCHEMA_REQUISE } from "@/lib/schema-version";
 
 /**
  * Sonde de certification de la pile HÉBERGÉE. Protégée par le secret CRON déjà
@@ -75,36 +76,36 @@ async function handle(request: Request) {
     );
   }
 
-  const auth = await sonder(`${base}/auth/v1/health`, {
-    apikey: anon,
-    Authorization: `Bearer ${anon}`,
-    Accept: "application/json",
-  });
-
-  const postgrest = await sonder(
-    `${base}/rest/v1/app_schema_version?select=version&id=eq.1`,
-    {
+  // Trois appels indépendants : en série, trois délais de 6 s donnaient une
+  // latence pire cas de 18 s, au-delà du plafond serverless — un 504 opaque
+  // au lieu du diagnostic JSON. (Audit S19-F004.)
+  const [auth, postgrest, storage] = await Promise.all([
+    sonder(`${base}/auth/v1/health`, {
+      apikey: anon,
+      Authorization: `Bearer ${anon}`,
+      Accept: "application/json",
+    }),
+    sonder(`${base}/rest/v1/app_schema_version?select=version&id=eq.1`, {
       apikey: service,
       Authorization: `Bearer ${service}`,
       Accept: "application/json",
-    },
-  );
+    }),
+    sonder(`${base}/storage/v1/bucket/patsygest-ocr`, {
+      apikey: service,
+      Authorization: `Bearer ${service}`,
+      Accept: "application/json",
+    }),
+  ]);
   const lignesPostgrest = Array.isArray(postgrest.json) ? postgrest.json : [];
   const premiereLigne = objet(lignesPostgrest[0]);
   const version = Number(premiereLigne.version);
-
-  const storage = await sonder(`${base}/storage/v1/bucket/patsygest-ocr`, {
-    apikey: service,
-    Authorization: `Bearer ${service}`,
-    Accept: "application/json",
-  });
   const bucket = objet(storage.json);
 
   const checks: Record<string, Controle> = {
     application: { ok: true, status: 200 },
     auth: { ok: auth.status === 200, status: auth.status },
     postgrest: {
-      ok: postgrest.status === 200 && Number.isFinite(version) && version >= 57,
+      ok: postgrest.status === 200 && Number.isFinite(version) && version >= VERSION_SCHEMA_REQUISE,
       status: postgrest.status,
       detail: Number.isFinite(version) ? version : "version-inconnue",
     },

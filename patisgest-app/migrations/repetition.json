@@ -455,6 +455,12 @@
       "sha256": "47583d1e7001065240ecaf888e93a014ac9a266c9b67bd7ecaa914933308461b",
       "hors_fixture_pilote": true,
       "note": "Durcissement forensique prod : verrou FOR UPDATE sur avoirs + multi-articles + TTC aligné, verrou advisory + avoirs espèces sur valider_tiroir_jour, gardes modules caisse/cloture, intégrité/audit/Loi 18-07 credits_clients & transferts, RPCs atomiques provisionnement/master et version 58."
+    },
+    {
+      "file": "59-correctifs-audit-forensique.sql",
+      "sha256": "cd1a9c8468c1f77dba68f1f67f62bea32ee5e7e0c52d763d8bffcaffdcdbabd8",
+      "hors_fixture_pilote": true,
+      "note": "P0-A audit S01-S20 : policies RESTRICTIVE vendeur (couts/recettes/clotures), labo_sans_finance sur avoirs, trigger articles preservant pv_ht/tva sur UPDATE, RPC patisgest_maj_seuil_article (seuil seul, le labo n'ecrit pas les prix), garde multi-sites en trigger sur ventes/avoirs, durcissement notifications_patron, contrainte photo_url, unicite lot insensible a la casse, search_path helpers, version 59."
     }
   ],
   "exclus": [

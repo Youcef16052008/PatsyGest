@@ -1,181 +1,3 @@
-    select pg_get_functiondef('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)'::regprocedure)
-      into definition;
-    if position('select s.id, s.client_id, s.nom' in definition) > 0 then
-      n := (length(definition) - length(replace(definition,
-             'select s.id, s.client_id, s.nom', ''))) / length('select s.id, s.client_id, s.nom');
-      if n <> 1 then
-        raise exception 'Sélection vitrine ambiguë : audit manuel requis.';
-      end if;
-      corrigee := replace(definition,
-        'select s.id, s.client_id, s.nom',
-        'select s.id, s.client_id, s.subdomain');
-      execute corrigee;
-    elsif position('select s.id, s.client_id, s.subdomain' in definition) = 0 then
-      raise exception 'Définition vitrine inattendue : audit manuel requis.';
-    end if;
-  end if;
-end
-$migration$;
-
--- ===== 33-restauration-sans-perte.sql =====
--- =====================================================================
--- 33 — Restauration sans perte silencieuse (revue F-02, F-05).
---
--- Avant : chaque table était insérée en un seul ordre ; un seul doublon
--- (unique_violation) faisait sauter TOUTE la table, lignes valides comprises,
--- tout en annonçant un succès. Aucun contrôle de version côté SQL.
---
--- Après :
---  - insertion par `on conflict do nothing` : une ligne déjà présente n'annule
---    plus les autres ; le nombre de lignes réellement insérées et ignorées est
---    rapporté table par table (`insere` / `ignore` = nb de lignes, plus table);
---  - les erreurs réelles (clé étrangère, not-null, check) remontent toujours :
---    la transaction échoue en bloc, rien n'est partiellement restauré ;
---  - version de format contrôlée (1), comme validerSauvegarde côté application.
---
--- Architecture (migration 23) : la logique vit dans patisgest_restaurer_sauvegarde_interne ;
--- restaurer_sauvegarde est une enveloppe qui exige les modules actifs puis l'appelle.
--- Cette migration redéfinit SEULEMENT l'interne : l'enveloppe, donc le contrôle des
--- modules, reste intacte.
---
--- Le contrôle inter-établissements des clés étrangères (rapport externe B-002)
--- n'est PAS traité ici : il demande des clés composites, traitées à part.
--- =====================================================================
-
-create or replace function public.patisgest_restaurer_sauvegarde_interne(p_dump jsonb)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth   uuid := auth.uid();
-  v_client uuid;
-  v_role   text;
-  v_tbl    text;
-  v_lignes jsonb;
-  v_lu     int;
-  v_n      int;
-  v_insere jsonb := '{}'::jsonb;
-  v_ignore jsonb := '{}'::jsonb;
-  -- Liste fermée : v_tbl ne vient jamais de l'entrée utilisateur, donc %I est sûr.
-  v_ordre  text[] := array[
-    'sites','fournisseurs','articles','conversions','parametres_couts',
-    'recette_familles','recette_versions','lots','mouvements','historique_prix',
-    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
-    'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
-    'non_conformites','taches_planning'
-  ];
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role is distinct from 'proprietaire' then
-    raise exception 'Role non autorise : restauration reservee au proprietaire.';
-  end if;
-  if p_dump is null or jsonb_typeof(p_dump) <> 'object' then
-    raise exception 'Sauvegarde illisible.';
-  end if;
-  if p_dump->>'version' is distinct from '1' then
-    raise exception 'Version de sauvegarde non prise en charge (attendue : 1).';
-  end if;
-  if p_dump->>'client_id' is distinct from v_client::text then
-    raise exception 'Cette sauvegarde appartient a un autre etablissement.';
-  end if;
-  if jsonb_typeof(p_dump->'tables') <> 'array' then
-    raise exception 'Sauvegarde sans tables.';
-  end if;
-  if not exists (select 1 from public.clients where id = v_client) then
-    raise exception 'Etablissement introuvable : creez la fiche client avant de restaurer.';
-  end if;
-
-  foreach v_tbl in array v_ordre loop
-    select t->'lignes' into v_lignes
-      from jsonb_array_elements(p_dump->'tables') t
-     where t->>'table' = v_tbl;
-    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
-      continue;
-    end if;
-
-    if exists (
-      select 1 from jsonb_array_elements(v_lignes) l
-       where l ? 'client_id' and l->>'client_id' is distinct from v_client::text
-    ) then
-      raise exception 'Ligne etrangere detectee dans la table % : restauration refusee.', v_tbl;
-    end if;
-
-    v_lu := jsonb_array_length(v_lignes);
-    execute format(
-      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
-      v_tbl, v_tbl
-    ) using v_lignes;
-    get diagnostics v_n = row_count;
-
-    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
-    if v_lu - v_n > 0 then
-      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
-    end if;
-  end loop;
-
-  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
-end;
-$fn$;
-
--- Droits inchangés : l'interne n'est appelable que par l'enveloppe (définie en 23).
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
-
--- ===== 34-cout-of-partiel.sql =====
--- =====================================================================
--- 34 — Coût des OF partiellement produits (revue F-20, rapport externe B-004).
---
--- Bug : terminer_of calcule le coût unitaire avec `v_known / p_qte`, où p_qte
--- est la quantité du lot partiel. Or les consommations (v_known) sont
--- enregistrées UNE fois, au lancement, pour toute la quantité prévue. Chaque
--- lot partiel réimpute donc la totalité : 1 000 DA de matières, lots 50 + 50
--- => 2 000 DA comptés au lieu de 1 000.
---
--- Correction : diviser par la quantité PRÉVUE de l'OF, la même pour tous les lots.
---
--- Portée : seules les NOUVELLES clôtures de lots sont corrigées. Les coûts
--- déjà enregistrés ne sont pas modifiés ; leur revue est une décision séparée.
--- Garde stricte : la migration refuse de s'appliquer si le corps installé n'est
--- pas exactement celui attendu (une seule occurrence de la formule).
--- =====================================================================
-
-do $migration$
-declare
-  definition text;
-  corrigee   text;
-  n          integer;
-  ancien     constant text := 'v_known / p_qte + v_overhead_unit';
-  nouveau    constant text := 'v_known / nullif(v_of.qte_prevue, 0) + v_overhead_unit';
-begin
-  select pg_get_functiondef(p.oid) into definition
-    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-   where ns.nspname = 'public'
-     and p.oid = to_regprocedure('public.terminer_of(uuid,numeric,text,date)');
-  if definition is null then
-    raise exception 'RPC terminer_of absente : appliquer 07 avant 34.';
-  end if;
-
-  n := (length(definition) - length(replace(definition, ancien, ''))) / length(ancien);
-  if n = 1 then
-    corrigee := replace(definition, ancien, nouveau);
-    execute corrigee;
-  elsif n = 0 and position(nouveau in definition) > 0 then
-    null; -- déjà corrigée : migration rejouable sans effet
-  else
-    raise exception 'Formule de coût de terminer_of inattendue (occurrences : %) : audit manuel requis.', n;
-  end if;
-end
-$migration$;
-
--- ===== 35-version-schema-app.sql =====
--- =====================================================================
--- 35 — Version de schéma vérifiée par l'application (revue F-19).
---
--- Problème : l'application lit des vues et des colonnes qui peuvent être
 -- absentes d'une base déployée à une autre version. Sans marqueur, l'erreur
 -- remonte en « relation does not exist » au milieu d'un écran.
 --
@@ -899,3 +721,217 @@ set search_path = ''
 as $$
 declare
   v_recent boolean;
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'Journal d''audit immuable : la ligne % ne peut pas être modifiée.', old.id
+      using errcode = 'insufficient_privilege';
+  end if;
+  -- DELETE : refusé dans tous les cas sur une ligne de moins de 10 ans (RI-06).
+  -- Au-delà, seul un rôle de confiance (service_role / propriétaire) peut agir ;
+  -- les rôles applicatifs n'ont de toute façon pas le privilège DELETE.
+  select exists (
+    select 1 from public.journal_audit j
+     where j.id = old.id and j.cree_le > now() - interval '10 years'
+  ) into v_recent;
+  if v_recent then
+    raise exception 'Journal d''audit immuable : purge interdite avant 10 ans (RI-06), ligne %.', old.id
+      using errcode = 'insufficient_privilege';
+  end if;
+  return old;
+end
+$$;
+
+drop trigger if exists journal_audit_immuable on public.journal_audit;
+create trigger journal_audit_immuable
+  before update or delete on public.journal_audit
+  for each row execute function public.patisgest_journal_audit_immuable();
+
+-- Une fonction de déclencheur n'a aucune raison d'être appelable en RPC.
+-- Sans ces révocations, `anon` peut l'invoquer via PostgREST (test droits-execution).
+revoke all on function public.patisgest_journal_audit_immuable() from public, anon, authenticated;
+
+-- ---------- RLS ----------
+alter table public.journal_audit enable row level security;
+
+revoke all on public.journal_audit from public, anon, authenticated;
+-- Insertion réservée aux déclencheurs (SECURITY DEFINER). Aucun droit
+-- d'écriture directe : sinon l'acteur pourrait fabriquer un faux événement.
+-- Lecture : le propriétaire de son tenant, plus la service_role d'exploitation.
+grant select on public.journal_audit to authenticated;
+
+drop policy if exists journal_audit_lecture_proprietaire on public.journal_audit;
+create policy journal_audit_lecture_proprietaire on public.journal_audit
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
+
+-- ---------- Écriture par déclencheur ----------
+-- Une seule fonction d'enregistrement, appelée par les déclencheurs cibles.
+-- Elle impose l'identité depuis la session et ignore toute valeur fournie.
+create or replace function public.patisgest_journaliser(
+  p_client_id uuid,
+  p_action text,
+  p_table text,
+  p_ligne_id uuid default null,
+  p_details jsonb default '{}'::jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_email text := 'inconnu';
+  v_uid   uuid := auth.uid();
+begin
+  if p_client_id is null then
+    return; -- rien à rattacher (contexte de service) : on n'écrit pas de ligne orpheline
+  end if;
+  if v_uid is not null then
+    select u.email into v_email from public.utilisateurs u where u.auth_user_id = v_uid limit 1;
+  end if;
+  insert into public.journal_audit (client_id, acteur_id, acteur_email, action, table_cible, ligne_id, details)
+  values (p_client_id, v_uid, coalesce(v_email, 'inconnu'), p_action, p_table, p_ligne_id, coalesce(p_details, '{}'::jsonb));
+exception
+  when others then
+    -- Invariant produit « alerte, jamais blocage » (RG-01.1) : une panne du
+    -- journal ne doit pas annuler une vente. On journalise l'échec dans les
+    -- journaux PostgreSQL pour qu'il soit visible à l'exploitation.
+    raise warning 'journal_audit : écriture impossible pour %.% (action %) : %',
+      p_table, coalesce(p_ligne_id::text, '-'), p_action, sqlerrm;
+end
+$$;
+
+revoke all on function public.patisgest_journaliser(uuid, text, text, uuid, jsonb) from public, anon, authenticated;
+
+-- ---------- Déclencheurs métier ----------
+-- NF-10 nomme explicitement ventes, stocks, clôtures et connexions.
+
+create or replace function public.patisgest_audit_ligne()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ligne record;
+  v_client uuid;
+  v_details jsonb := '{}'::jsonb;
+begin
+  if tg_op = 'DELETE' then
+    v_ligne := old;
+  else
+    v_ligne := new;
+  end if;
+  -- `client_id` est présent sur toutes les tables auditées (RI-01).
+  execute format('select ($1).client_id') into v_client using v_ligne;
+  -- On ne conserve pas les montants ni les coûts dans `details` : le journal
+  -- ne doit pas devenir une seconde base de données financière lisible.
+  if tg_op = 'INSERT' then
+    v_details := jsonb_build_object('operation', 'INSERT');
+  elsif tg_op = 'UPDATE' then
+    v_details := jsonb_build_object('operation', 'UPDATE');
+  else
+    v_details := jsonb_build_object('operation', 'DELETE');
+  end if;
+  perform public.patisgest_journaliser(
+    v_client,
+    lower(tg_table_name) || '.' || lower(tg_op),
+    tg_table_name,
+    v_ligne.id,
+    v_details
+  );
+  return coalesce(new, old);
+end
+$$;
+
+-- Idem pour la fonction de déclencheur métier : elle ne doit pas être exposée
+-- comme RPC. `postgres` conserve EXECUTE, donc les déclencheurs fonctionnent.
+revoke all on function public.patisgest_audit_ligne() from public, anon, authenticated;
+
+do $declencheurs$
+declare
+  v_table text;
+begin
+  foreach v_table in array array['ventes', 'mouvements', 'clotures', 'ordres_fabrication', 'articles', 'lots'] loop
+    if to_regclass('public.' || v_table) is null then
+      continue; -- tableau absent sur une base partielle : ne pas bloquer la migration
+    end if;
+    execute format('drop trigger if exists audit_%1$s on public.%1$I;', v_table);
+    execute format(
+      'create trigger audit_%1$s after insert or update or delete on public.%1$I
+         for each row execute function public.patisgest_audit_ligne();',
+      v_table
+    );
+  end loop;
+end
+$declencheurs$;
+
+-- Connexions / changements de rôle : la table utilisateurs porte l'arrivée d'un
+-- compte et les changements de rôle (c'est là qu'un droit est accordé). Les
+-- vraies connexions Auth vivent chez Supabase ; on trace ce qui est auditable
+-- depuis le schéma public, et on ne prétend pas faire plus.
+drop trigger if exists audit_utilisateurs on public.utilisateurs;
+create trigger audit_utilisateurs
+  after insert or update of role on public.utilisateurs
+  for each row execute function public.patisgest_audit_ligne();
+
+-- ---------- Version de schéma ----------
+insert into public.app_schema_version (id, version)
+values (1, 40)
+on conflict (id) do update
+  set version = excluded.version,
+      applique_le = now()
+  where public.app_schema_version.version < excluded.version;
+
+-- ------------------------------------------------ vérification (lecture seule)
+--   select tgname, c.relname from pg_trigger t join pg_class c on c.oid = t.tgrelid
+--    where not t.tgisinternal and t.tgname like 'audit_%' order by 2;
+--   select count(*) from public.journal_audit;           -- doit croître après une vente
+--   update public.journal_audit set action = 'x';        -- doit échouer (immuable)
+
+-- ===== 41-avoirs-retours.sql =====
+-- Migration 41 — Retours et avoirs (MOD-06 / US-06.4).
+--
+-- « En tant que vendeur, je fais un retour/avoir (motif, remise en stock ou
+--   destruction tracée). »  — Cahier des charges v4.0, US-06.4
+--
+-- Décisions, et pourquoi :
+--
+-- 1. Deux devenirs seulement : `remise_en_stock` ou `destruction`. Pas de
+--    troisième voie implicite, pas de « on verra plus tard ». Un retour dont
+--    le devenir est flou est un risque sanitaire et un écart de stock garanti.
+--
+-- 2. La quantité rendue ne peut jamais dépasser la quantité vendue, avoirs
+--    successifs inclus. Un avoir est une correction, pas une source de stock :
+--    sans ce plafond, un vendeur peut fabriquer de la marchandise avec des
+--    retours fictifs.
+--
+-- 3. Le stock n'est jamais rendu « en vrac » : il retourne dans le lot
+--    d'origine quand il existe encore, sinon dans un lot de retour dédié
+--    traçable. On ne mélange pas la marchandise rendue avec la production du
+--    jour.
+--
+-- 4. La destruction produit un mouvement négatif à hauteur de la quantité
+--    rendue : les pertes restent mesurables (MOD-07, anti-gaspi).
+--
+-- 5. Tout est journalisé par la migration 40 : la table `avoirs` est ajoutée
+--    à la liste des tables auditées, sans code dédié dans cette migration.
+
+-- ---------------------------------------------------------------- table
+create table if not exists public.avoirs (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients (id) on delete cascade,
+  vente_id uuid not null references public.ventes (id) on delete restrict,
+  site_id uuid not null references public.sites (id) on delete restrict,
+  article_id uuid not null references public.articles (id) on delete restrict,
+  numero text not null,
+  qte numeric(12,4) not null check (qte > 0),
+  -- Montants figés au moment de l'avoir : le prix de vente peut changer
+  -- demain, l'avoir déjà émis ne doit pas changer avec lui.
+  pu_ht numeric(12,2) not null default 0,
+  tva_pct numeric(5,2) not null default 0,
+  total_ht numeric(12,2) not null default 0,
+  total_ttc numeric(12,2) not null default 0,

@@ -1050,3 +1050,41 @@ declare
   v_numero text;
   v_rest numeric;
   v_known numeric := 0;
+  v_pu_estime boolean := false;
+  v_overhead_unit numeric := 0;
+  v_per_unit numeric;
+  v_lot_id uuid;
+  v_block boolean := false;
+  v_cout_estime boolean := false;
+  v_new_statut text;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  if p_of_id is null then
+    raise exception 'OF obligatoire.';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantite realisee invalide.';
+  end if;
+  v_numero := trim(coalesce(p_numero_lot, ''));
+  if length(v_numero) < 1 or length(v_numero) > 80 then
+    raise exception 'Numero de lot invalide.';
+  end if;
+  if p_dlc is null or p_dlc < current_date then
+    raise exception 'DLC invalide (doit etre au moins au jour).';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise.';
+  end if;
+
+  select o.* into v_of from public.ordres_fabrication o
+   where o.id = p_of_id

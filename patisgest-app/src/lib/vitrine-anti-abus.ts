@@ -1,4 +1,10 @@
 import { createHmac } from "node:crypto";
+import {
+  extraireIpCliente,
+  optionsConfianceDepuisEnv,
+  type EntetesRequete,
+  type OptionsConfiance,
+} from "./client-ip";
 
 /**
  * Revue B-008 : identifiant de source pour l'anti-abus de la vitrine.
@@ -23,11 +29,14 @@ export function productionSansSecretAntiAbus(secret: string | undefined): boolea
 }
 
 export function sourceVisiteur(
-  enTetes: { get(nom: string): string | null },
+  enTetes: EntetesRequete,
   secret: string | undefined,
+  options: OptionsConfiance = optionsConfianceDepuisEnv(),
 ): string | null {
   if (!secretAntiAbusValide(secret)) return null;
-  const premiere = enTetes.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const brut = premiere || enTetes.get("x-real-ip")?.trim() || "inconnu";
+  // Même politique de confiance que le limiteur de débit (constat H04-02) :
+  // une valeur d'en-tête écrite par le client ne doit jamais devenir une clé.
+  const ip = extraireIpCliente(enTetes, options);
+  const brut = ip === "unknown" ? "inconnu" : ip;
   return createHmac("sha256", secret).update(brut).digest("hex");
 }

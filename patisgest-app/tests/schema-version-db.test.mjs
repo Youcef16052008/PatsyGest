@@ -45,14 +45,21 @@ test('F-19 migration 35 : lecture réservée aux authentifiés, pas d’écritur
 });
 
 test('F-19 vérification application : absent, ancien, à jour', () => {
-  assert.equal(VERSION_SCHEMA_REQUISE, 37);
+  assert.ok(VERSION_SCHEMA_REQUISE >= 59, 'la constante ne doit pas prendre de retard sur les migrations');
   assert.equal(verifierVersionSchema(null, { code: '42P01' }).ok, false);
   assert.equal(verifierVersionSchema(null, null).ok, false);
-  const ancien = verifierVersionSchema({ version: 35 }, null);
+  const ancien = verifierVersionSchema({ version: VERSION_SCHEMA_REQUISE - 1 }, null);
   assert.equal(ancien.ok, false);
   assert.equal(ancien.raison, 'ancien');
-  assert.match(ancien.message, /35.*37/);
-  assert.deepEqual(verifierVersionSchema({ version: 37 }, null), { ok: true, version: 37 });
-  assert.equal(verifierVersionSchema({ version: 36 }, null).ok, false, '36 seul ne suffit plus');
-  assert.equal(verifierVersionSchema({ version: 38 }, null).ok, true);
+  assert.match(ancien.message, new RegExp(`${VERSION_SCHEMA_REQUISE - 1}.*${VERSION_SCHEMA_REQUISE}`));
+  assert.deepEqual(
+    verifierVersionSchema({ version: VERSION_SCHEMA_REQUISE }, null),
+    { ok: true, version: VERSION_SCHEMA_REQUISE },
+  );
+  assert.equal(
+    verifierVersionSchema({ version: VERSION_SCHEMA_REQUISE - 1 }, null).ok,
+    false,
+    'une version antérieure ne suffit plus',
+  );
+  assert.equal(verifierVersionSchema({ version: VERSION_SCHEMA_REQUISE + 1 }, null).ok, true);
 });

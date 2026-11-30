@@ -10,7 +10,7 @@ const BASE = (process.env.CERT_BASE_URL ?? "https://patsy-gest.vercel.app").repl
 const SECRET = process.env.CRON_SECRET ?? "";
 const SUPABASE_URL = (process.env.SUPABASE_URL ?? "").replace(/\/$/, "");
 const ANON = process.env.SUPABASE_ANON_KEY ?? "";
-const VERSION_ATTENDUE = Number(process.env.CERT_EXPECTED_SCHEMA_VERSION ?? "57");
+const VERSION_ATTENDUE = Number(process.env.CERT_EXPECTED_SCHEMA_VERSION ?? "59");
 
 async function sonder(url, headers = {}) {
   const reponse = await fetch(url, {

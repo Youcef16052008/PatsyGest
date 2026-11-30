@@ -64,11 +64,11 @@ after(async () => {
   if (etat?.db) await etat.db.close();
 });
 
-test('profil langue 56 : version 58, défaut FR et contrainte stricte', async () => {
+test('profil langue 56 : version 59, défaut FR et contrainte stricte', async () => {
   const { db, version, fichiers } = etat;
-  assert.equal(version, 58);
-  assert.equal(fichiers.length, 57);
-  assert.equal(fichiers.at(-1), '58-durcissement-forensique-prod.sql');
+  assert.equal(version, 59);
+  assert.equal(fichiers.length, 58);
+  assert.equal(fichiers.at(-1), '59-correctifs-audit-forensique.sql');
 
   await superutilisateur(db);
   const colonne = await db.query(`select data_type, column_default, is_nullable
@@ -164,9 +164,11 @@ test('RLS A/B : recettes, crédits et alertes prix ne traversent jamais le tenan
     values ('${C1}', 'Recette A', '[]'::jsonb);
     insert into public.credits_clients (client_id, nom_debiteur, montant_total_da)
     values ('${C1}', 'Café A', 1000);
+    -- Depuis la migration 59, l'auteur d'une alerte est forcément l'appelant :
+    -- une alerte anonyme ou attribuée à un tiers est refusée (S19-F002).
     insert into public.notifications_patron
-      (client_id, type, cible_type, cible_id, nom_produit, prix_saisi_da, message)
-    values ('${C1}', 'nouveau_prix_employe', 'nouveau_produit', '', 'Cake A', 100, 'Alerte A');
+      (client_id, type, cible_type, cible_id, nom_produit, prix_saisi_da, auteur_id, auteur_nom, message)
+    values ('${C1}', 'nouveau_prix_employe', 'nouveau_produit', '', 'Cake A', 100, '${A1}', 'Patron A', 'Alerte A');
   `);
   assert.equal(await compte(db, 'select count(*)::int as n from public.recettes_libres'), 1);
   assert.equal(await compte(db, 'select count(*)::int as n from public.credits_clients'), 1);

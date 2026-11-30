@@ -1,41 +1,3 @@
-  v_pu_estime boolean := false;
-  v_overhead_unit numeric := 0;
-  v_per_unit numeric;
-  v_lot_id uuid;
-  v_block boolean := false;
-  v_cout_estime boolean := false;
-  v_new_statut text;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.';
-  end if;
-  if p_of_id is null then
-    raise exception 'OF obligatoire.';
-  end if;
-  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
-    raise exception 'Quantite realisee invalide.';
-  end if;
-  v_numero := trim(coalesce(p_numero_lot, ''));
-  if length(v_numero) < 1 or length(v_numero) > 80 then
-    raise exception 'Numero de lot invalide.';
-  end if;
-  if p_dlc is null or p_dlc < current_date then
-    raise exception 'DLC invalide (doit etre au moins au jour).';
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u
-   where u.auth_user_id = v_auth
-   limit 1;
-  if v_client is null then
-    raise exception 'Compte introuvable.';
-  end if;
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Role non autorise.';
-  end if;
-
-  select o.* into v_of from public.ordres_fabrication o
-   where o.id = p_of_id
      for update;
   if not found then
     raise exception 'OF introuvable.';
@@ -962,3 +924,70 @@ create policy select_z_imports on public.z_imports
 
 -- =====================================================================
 -- RPC : importer_z — aperçu revérifié, résolution des codes, FEFO,
+-- idempotence (date + caisse + n° Z), total similaire → confirmation.
+-- =====================================================================
+create or replace function public.importer_z(
+  p_date date,
+  p_site_id uuid,
+  p_caisse text,
+  p_numero_z text,
+  p_csv text,
+  p_confirm boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_caisse text;
+  v_numero text;
+  v_rows text[];
+  v_row text;
+  v_parts text[];
+  v_idx int := 0;
+  v_code text;
+  v_qty numeric;
+  v_pu numeric;
+  v_tva numeric;
+  v_cnt int;
+  v_article record;
+  v_line_ht numeric;
+  v_line_ttc numeric;
+  v_total_ht numeric := 0;
+  v_total_ttc numeric := 0;
+  v_lines jsonb := '[]'::jsonb;
+  v_z_id uuid;
+  v_similar int;
+  v_ticket text;
+  v_numero_vente text;
+  v_sale_id uuid;
+  v_lignes_out jsonb := '[]'::jsonb;
+  v_manquants jsonb := '[]'::jsonb;
+  v_missing_total numeric := 0;
+  v_remaining numeric;
+  v_take numeric;
+  v_consumed jsonb;
+  v_line_missing numeric;
+  r record;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+
+  if p_date is null or p_date > current_date then raise exception 'Date de Z invalide.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+  v_caisse := upper(trim(coalesce(p_caisse, '')));
+  v_numero := upper(trim(coalesce(p_numero_z, '')));
+  if length(v_caisse) < 1 or length(v_caisse) > 80 then raise exception 'Caisse requise (80 max).'; end if;
+  if length(v_numero) < 1 or length(v_numero) > 80 then raise exception 'Numero Z requis (80 max).'; end if;
+  if p_csv is null or length(trim(p_csv)) < 1 or length(p_csv) > 50000 then

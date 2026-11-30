@@ -1,3 +1,10 @@
+import {
+  extraireIpCliente,
+  optionsConfianceDepuisEnv,
+  type EntetesRequete,
+  type OptionsConfiance,
+} from "./client-ip";
+
 /**
  * Limiteur de débit en mémoire bornée (fenêtre glissante) et sémaphore de
  * concurrence pour protéger les surfaces sensibles (`/master`, inscription
@@ -114,13 +121,17 @@ export function createConcurrencySemaphore(maxConcurrent: number) {
   };
 }
 
-export function extractClientIpFromHeaders(headersLike: { get(name: string): string | null }): string {
-  const forwarded = headersLike.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
-  }
-  const realIp = headersLike.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 64);
-  return "unknown";
+/**
+ * IP cliente utilisée comme clé de plafond par source.
+ *
+ * L'ancienne version prenait la première valeur de `x-forwarded-for`, que le
+ * client peut écrire : changer l'en-tête suffisait à changer de bac. La
+ * décision de confiance est désormais centralisée dans `client-ip.ts`
+ * (plateforme Vercel, proxy déclaré, ou bac commun) — constat H04-02.
+ */
+export function extractClientIpFromHeaders(
+  headersLike: EntetesRequete,
+  options: OptionsConfiance = optionsConfianceDepuisEnv(),
+): string {
+  return extraireIpCliente(headersLike, options).slice(0, 64);
 }

@@ -75,7 +75,7 @@ after(async () => {
 
 test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et déduction tiroir vendeur', async () => {
   const { db, version } = etat;
-  assert.equal(version, 58);
+  assert.ok(version >= 58, `chaîne attendue au moins en 58, reçu ${version}`);
 
   // Vérifier la présence structurelle du verrou FOR UPDATE et pg_advisory_xact_lock dans les définitions compilées
   const defs = await db.query(`
@@ -346,10 +346,14 @@ test('Unit : rate-limiter, sémaphore de concurrence et extraction IP', () => {
   r2();
   assert.equal(sem.inFlight(), 0);
 
-  const ip = extractClientIpFromHeaders({
-    get: (k) => (k === 'x-forwarded-for' ? '197.200.1.5, 10.0.0.1' : null),
-  });
-  assert.equal(ip, '197.200.1.5');
+  // H04-02 : l'en-tête n'est cru que sur une plateforme de confiance.
+  const enTetesIp = { get: (k) => (k === 'x-forwarded-for' ? '197.200.1.5, 10.0.0.1' : null) };
+  assert.equal(extractClientIpFromHeaders(enTetesIp, { vercel: true }), '197.200.1.5');
+  assert.equal(
+    extractClientIpFromHeaders(enTetesIp, {}),
+    'unknown',
+    'une IP fournie par le client ne doit pas devenir la clé de plafond',
+  );
 });
 
 test('Unit : validation des magic bytes OCR (PNG/JPEG/WebP vs contenu falsifié)', () => {

@@ -260,11 +260,14 @@ export async function updateArticleAlertAction(
   }
   try {
     const supabase = await createClient();
-    const { error } = await supabase
-      .from("articles")
-      .update({ seuil: Math.round(seuil * 10000) / 10000 })
-      .eq("client_id", ctx.clientId)
-      .eq("id", articleId);
+    // RPC dédiée : un UPDATE direct sur `articles` est filtré à 0 ligne pour
+    // le laboratoire (politique restrictive `labo_sans_finance`), donc
+    // silencieusement sans effet. La RPC vérifie rôle et tenant et ne touche
+    // qu'au seuil — jamais au prix de vente. (Audit S03-F002 / S06-F002.)
+    const { error } = await supabase.rpc("patisgest_maj_seuil_article", {
+      p_article: articleId,
+      p_seuil: Math.round(seuil * 10000) / 10000,
+    });
     if (error) return { erreur: message(error) };
   } catch {
     return { erreur: "Supabase est inaccessible depuis ce serveur." };
