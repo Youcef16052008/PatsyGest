@@ -54,7 +54,16 @@ export function messageUtilisateur(e: ErreurBase, contexte: string): string {
   if (code === "42501" || code === "42P01" || code === "42703") {
     return `${contexte} : accès refusé ou configuration incomplète. Contactez l'administrateur.`;
   }
-  if (code === "PGRST301" || code === "PGRST116" || code === "") {
+  // S13-F001 : trois situations très différentes étaient fusionnées dans le
+  // même message « impossible de joindre la base », y compris une session
+  // expirée (l'utilisateur cherchait alors un problème réseau inexistant).
+  if (code === "PGRST301") {
+    return `${contexte} : votre session a expiré. Reconnectez-vous puis réessayez.`;
+  }
+  if (code === "PGRST116") {
+    return `${contexte} : la donnée demandée est introuvable ou ambiguë. Rechargez la page puis réessayez.`;
+  }
+  if (code === "" || code === "PGRST000" || code === "PGRST001" || code === "08006" || code === "57014") {
     return `${contexte} : impossible de joindre la base. Vérifiez la connexion puis réessayez.`;
   }
   return `${contexte} : opération impossible pour le moment. Réessayez ; si le problème persiste, notez l'heure et contactez le support.`;
@@ -67,5 +76,8 @@ export function detailTechnique(e: ErreurBase): string {
 
 /** Garder l’opération en file quand le résultat de l’écriture reste inconnu. */
 export function echecHttpReessayable(status: number): boolean {
-  return status === 0 || status === 401 || status === 429 || status >= 500;
+  // 408 = le serveur a renoncé avant la réponse : l'ordre d'écriture reste
+  // inconnu, exactement comme un 0 (réseau coupé). Le sortir de la file
+  // reviendrait à perdre silencieusement une vente (S13-F001).
+  return status === 0 || status === 401 || status === 408 || status === 429 || status >= 500;
 }

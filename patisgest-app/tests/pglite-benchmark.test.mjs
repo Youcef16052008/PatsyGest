@@ -7,7 +7,7 @@ import { creerChaineActive } from './support/chaine-active.mjs';
  * H13-H20 / VAGUE 5 — benchmark LOCAL reproductible sur PGlite.
  *
  * Ce test est une preuve de plan d'exécution et de garde-fou d'index sur la
- * chaîne 01→57. Il ne certifie ni PostgreSQL/Supabase en production, ni la
+ * chaîne 01→59. Il ne certifie ni PostgreSQL/Supabase en production, ni la
  * concurrence réelle, ni Auth/PostgREST/Storage, ni un déploiement.
  */
 
@@ -21,12 +21,12 @@ function duree(depart) {
   return Number(process.hrtime.bigint() - depart) / 1_000_000;
 }
 
-test('PGlite 100 000 ventes : chaîne 58, index couvrant et EXPLAIN local', { timeout: 180_000 }, async () => {
+test('PGlite 100 000 ventes : chaîne 59, index couvrant et EXPLAIN local', { timeout: 180_000 }, async () => {
   const { db, fichiers, version } = await creerChaineActive();
   try {
-    assert.equal(version, 58, 'version de chaîne attendue');
-    assert.equal(fichiers.length, 57, 'nombre de fichiers de la chaîne active');
-    assert.equal(fichiers.at(-1), '58-durcissement-forensique-prod.sql');
+    assert.equal(version, 59, 'version de chaîne attendue');
+    assert.equal(fichiers.length, 58, 'nombre de fichiers de la chaîne active');
+    assert.equal(fichiers.at(-1), '59-correctifs-audit-forensique.sql');
 
     const index = await db.query(
       "select indexname from pg_indexes where schemaname='public' and tablename='ventes' and indexname in ('ventes_client_date_idx','ventes_client_created_idx')",

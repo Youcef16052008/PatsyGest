@@ -10,8 +10,6 @@ export type StaffAccount = {
   id: string;
   nom: string;
   email: string;
-  /** En mode démo/local ou référence initiale créée par le propriétaire */
-  passwordInitial?: string;
   role: StaffRole;
   boutiqueId: string;
   boutiqueNom: string;
@@ -24,6 +22,29 @@ export type StaffAccount = {
 };
 
 export type AccessRequestReason = "first_login" | "off_hours";
+
+/**
+ * Verdict d'accès calculé par le serveur (migration 59).
+ *
+ * Les types vivent ici, dans un module sans dépendance, pour que le composant
+ * client puisse les importer sans tirer `server-only`.
+ */
+export type RaisonAccesEquipe =
+  | "patron"
+  | "anonyme"
+  | "non_configure"
+  | "inactif"
+  | "premiere_connexion"
+  | "hors_horaires"
+  | "temporaire"
+  | "ok"
+  | "indisponible";
+
+export type VerdictAccesEquipe = {
+  autorise: boolean;
+  raison: RaisonAccesEquipe;
+  message: string;
+};
 
 export type AccessRequest = {
   id: string;

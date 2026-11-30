@@ -1,3 +1,7 @@
+import "server-only";
+
+import { createHash } from "node:crypto";
+import { cookies } from "next/headers";
 import { cache } from "react";
 import { createClient } from "./supabase/server";
 import {
@@ -39,22 +43,49 @@ export interface ClientTrialStatus {
  *  • `cache()` de React — vrai périmètre « requête » sous Next (RSC, actions,
  *    routes). Hors rendu React, la fonction s'exécute simplement sans cache :
  *    jamais d'erreur, seulement moins d'économies.
- *  • déduplication en vol — deux appels simultanés dans le même tick
- *    partagent la même promesse, cache React ou pas (utile en test et dans
- *    les cas hors rendu).
+ *  • déduplication en vol PAR ÉTABLISSEMENT — deux appels simultanés du même
+ *    compte dans le même tick partagent la même promesse, cache React ou pas
+ *    (utile en test et hors rendu). Deux comptes ne se partagent jamais.
  *
  * Sur l'échec : une lecture ratée produit `null`, donc « non verrouillé ».
  * Au sein d'une même requête c'est cohérent (la garde et le layout voient la
  * même réponse) ; la requête suivante refait une lecture fraîche.
  */
-let statutEnVol: Promise<ClientTrialStatus | null> | null = null;
 const DELAI_RPC_ESSAI_MS = 5_000;
 let delaiRpcMs = DELAI_RPC_ESSAI_MS;
 
 /**
+ * S16-F002 : la déduplication en vol était UNE variable de module, donc
+ * partagée par tous les établissements. Deux requêtes simultanées de deux
+ * comptes distincts hors rendu React (route handler, action, test) recevaient
+ * la même promesse : le second client lisait le statut du premier.
+ *
+ * La clé est le condensat du cookie de session Supabase : deux comptes ne
+ * partagent jamais une lecture, un même compte n'en fait qu'une.
+ */
+const essaisEnVol = new Map<string, Promise<ClientTrialStatus | null>>();
+
+async function cleDeRequete(): Promise<string> {
+  try {
+    const store = await cookies();
+    const jeton = store
+      .getAll()
+      .filter((cookie) => /^sb-.*-auth-token/.test(cookie.name))
+      .map((cookie) => `${cookie.name}=${cookie.value}`)
+      .join("|");
+    if (!jeton) return "anonyme";
+    return createHash("sha256").update(jeton).digest("hex").slice(0, 32);
+  } catch {
+    // Hors contexte Next (test, script) : une clé unique suffit.
+    return "anonyme";
+  }
+}
+
+/**
  * Une promesse RPC sans réponse ne doit pas rester partagée par tous les rendus
  * de la requête. Après la borne, on rend `null` (échec ouvert, comme toute
- * panne de licence) et on libère `statutEnVol` pour la requête suivante.
+ * panne de licence) et on libère la place dans `essaisEnVol` pour l'appel
+ * suivant.
  */
 function lireStatutEssaiBorne(): Promise<ClientTrialStatus | null> {
   let minuteur: ReturnType<typeof setTimeout> | undefined;
@@ -69,11 +100,13 @@ function lireStatutEssaiBorne(): Promise<ClientTrialStatus | null> {
   });
 }
 
-function lireStatutEssaiMemoise(): Promise<ClientTrialStatus | null> {
-  if (!statutEnVol) {
-    statutEnVol = lireStatutEssaiBorne().finally(() => { statutEnVol = null; });
-  }
-  return statutEnVol;
+async function lireStatutEssaiMemoise(): Promise<ClientTrialStatus | null> {
+  const cle = await cleDeRequete();
+  const dejaEnVol = essaisEnVol.get(cle);
+  if (dejaEnVol) return dejaEnVol;
+  const promesse = lireStatutEssaiBorne().finally(() => { essaisEnVol.delete(cle); });
+  essaisEnVol.set(cle, promesse);
+  return promesse;
 }
 
 /** Statut d'essai partagé pour la requête courante (un seul RPC). */
@@ -85,7 +118,7 @@ export const lireStatutEssaiPartage: () => Promise<ClientTrialStatus | null> =
  * réduit pour prouver la borne sans attendre cinq secondes en CI.
  */
 export function reinitialiserStatutEssaiPartage(delaiTestMs?: number): void {
-  statutEnVol = null;
+  essaisEnVol.clear();
   delaiRpcMs = Number.isFinite(delaiTestMs) && (delaiTestMs ?? 0) > 0
     ? Math.floor(delaiTestMs!)
     : DELAI_RPC_ESSAI_MS;

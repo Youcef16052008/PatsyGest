@@ -69,6 +69,9 @@
       "anonymiserCommande",
       "exporterDonnees"
     ],
+    "src/lib/actions-equipe-acces.ts": [
+      "enregistrerAccesEquipe"
+    ],
     "src/lib/actions-equipe.ts": [
       "afficherCodeEquipe",
       "annulerInvitationEquipe",

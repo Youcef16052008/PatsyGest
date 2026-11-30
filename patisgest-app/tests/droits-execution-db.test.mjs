@@ -6,8 +6,11 @@ import { PGlite } from '@electric-sql/pglite';
 
 // Remplace les tests textuels de `grant` (securite.test.mjs, vitrine.test.mjs) :
 // on applique les migrations et on lit les droits réellement obtenus dans la base.
-// 38 : la vérification par source est appelée par le serveur avant la demande.
-const FONCTIONS_ANON_AUTORISEES = ['patisgest_demander_commande', 'patisgest_verifier_source_vitrine'];
+// Migration 59 (S04-F001) : PLUS AUCUNE fonction n'est ouverte à `anon`.
+// Les deux RPC de la vitrine étaient les dernières ; l'action serveur les
+// appelle désormais avec la clé service_role, ce qui rend obligatoire le
+// passage par le contrôle de source et la validation côté Next.
+const FONCTIONS_ANON_AUTORISEES = [];
 
 test('droits : après toutes les migrations, aucune fonction publique n’est exécutable par PUBLIC', async () => {
   const db = await migrer();
