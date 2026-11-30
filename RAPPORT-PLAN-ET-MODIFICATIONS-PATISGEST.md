@@ -197,3 +197,11 @@ La vue `recettes_libres_visibles` est enrichie avec les liens et un coût réser
 Aucune migration de base hébergée supplémentaire n'a été exécutée pour cette réconciliation. Une base Test ayant reçu les anciennes migrations 59/60 doit être réconciliée selon son historique réel avant d'appliquer cette chaîne ; ne pas déduire son état du seul numéro de version.
 
 Validation de la chaîne réconciliée : **970 tests, 964 réussis, 0 échec, 3 ignorés et 3 TODO**. Typecheck/lint/build réussis ; trois scénarios Chromium réussis après intégration. Le minimum de schéma exigé par l'application est désormais 61 pour refuser explicitement une base non migrée. Les répliques historiques Auth reçoivent uniquement le contrat catalogue nécessaire à leur rendu ; elles ne sont pas présentées comme un rejeu complet de 60/61.
+
+## 11. Autorisation et migration production
+
+L'utilisateur a explicitement choisi « Migrer puis merger ». Le connecteur Supabase a appliqué les migrations réconciliées 60/61 en une seule transaction, sous le nom hébergé `recettes_catalogue_et_couts_60_61`, sur la production `evepzygucfxarpdnflzv`.
+
+Contrôle distant après application : schéma 61 ; RPC catalogue présente ; zéro recette libre sans lien ; verrou de suppression actif ; anon ne peut pas appeler la RPC ; SELECT global de recettes_libres toujours révoqué à authenticated ; vue labo sans prix. Ces résultats remplacent les mentions antérieures « production non migrée », qui décrivent l'état avant autorisation.
+
+La première tentative de merge a été refusée car main avait entre-temps reçu la PR #35 (CSP à nonce et horaires facultatifs). Ces changements ont été intégrés sans conflit sur cette même branche, sans contournement des règles GitHub. Les contrôles obligatoires sont relancés sur la tête finale avant une nouvelle tentative de fusion.
