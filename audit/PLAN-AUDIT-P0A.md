@@ -126,8 +126,9 @@ Nouveau fichier **`tests/correctifs-audit-59.test.mjs`** (9 cas, chacun échoue 
 
 1. **Deux modèles d'équipe coexistent.** `acces_equipe` (production) et le module expérimental `equipe_*` (actif uniquement en `NODE_ENV=development` + Supabase local). Fusion à planifier ; en attendant, `acces_equipe` est la seule autorité de connexion.
 2. **Le propriétaire garde un cache `localStorage`** de l'écran Équipe (confort d'affichage). Il n'accorde plus aucun droit, mais une divergence (hors-ligne) affiche un état périmé : l'écran signale désormais explicitement un échec d'enregistrement serveur.
-3. **CSP sans nonce.** `script-src 'self' 'unsafe-inline'` bloque les origines externes mais pas un XSS inline. Le nonce demande un middleware + propagation aux scripts Next → P1 (S17).
-4. **La vitrine exige désormais `SUPABASE_SERVICE_ROLE_KEY`** en production. Son absence donne un message neutre au visiteur (« réessayez ») ; à vérifier dans la checklist de déploiement.
+3. **Horaires d'équipe : la valeur par défaut ferme (08:00–19:00, actif).** Un compte enregistré sans toucher aux horaires est refusé hors de cette plage — conforme à l'intention (« le patron décide »), mais surprenant si le fournil travaille la nuit. Aucune ligne n'existe aujourd'hui en production : le réglage reste à faire au premier enregistrement. À trancher en P1 (défaut 24 h ou saisie obligatoire).
+4. **CSP sans nonce.** `script-src 'self' 'unsafe-inline'` bloque les origines externes mais pas un XSS inline. Le nonce demande un middleware + propagation aux scripts Next → P1 (S17).
+5. **La vitrine exige désormais `SUPABASE_SERVICE_ROLE_KEY`** en production. Son absence donne un message neutre au visiteur (« réessayez ») ; à vérifier dans la checklist de déploiement.
 
 ### Ordre de déploiement impératif
 

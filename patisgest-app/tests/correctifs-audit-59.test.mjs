@@ -196,12 +196,36 @@ test('S04-F001 : anon n’exécute plus aucune RPC de la vitrine', async () => {
 
 test('S02-F001 : l’accès de l’équipe est décidé par la base, pas par le navigateur', async () => {
   const db = await base();
+  // Fenêtre large assumée : le verdict « ouvert » ne doit pas dépendre de
+  // l'heure à laquelle la suite tourne. Les horaires sont éprouvés juste
+  // après, avec une fenêtre calculée à partir de l'heure courante d'Alger.
   await db.exec(`
-    insert into public.acces_equipe (client_id, email, nom, role, actif, premiere_connexion_approuvee)
-    values ('${CLIENT}', 'vendeur@test.dz', 'Vendeur', 'vendeur', true, true)`);
+    insert into public.acces_equipe (client_id, email, nom, role, actif, premiere_connexion_approuvee,
+                                     horaire_actif, horaire_debut, horaire_fin)
+    values ('${CLIENT}', 'vendeur@test.dz', 'Vendeur', 'vendeur', true, true, true, '00:00', '23:59')`);
   const ouvert = await comme(db, VENDEUR_AUTH, () =>
     db.query('select public.patisgest_verifier_acces_equipe() as v'));
   assert.equal(ouvert.rows[0].v.autorise, true);
+
+  // Horaire hors fenêtre : la décision reste celle de la base. La fenêtre est
+  // construite à partir de l'heure d'Alger pour être déterministe.
+  const heureAlger = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Algiers' }));
+  const minutes = heureAlger.getHours() * 60 + heureAlger.getMinutes();
+  const hhmm = (valeur) => {
+    const m = ((valeur % 1440) + 1440) % 1440;
+    return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  };
+  await db.exec(`
+    update public.acces_equipe
+       set horaire_debut = '${hhmm(minutes + 120)}', horaire_fin = '${hhmm(minutes + 180)}'
+     where email = 'vendeur@test.dz'`);
+  const horsPlage = await comme(db, VENDEUR_AUTH, () =>
+    db.query('select public.patisgest_verifier_acces_equipe() as v'));
+  assert.equal(horsPlage.rows[0].v.autorise, false);
+  assert.equal(horsPlage.rows[0].v.raison, 'hors_horaires');
+  await db.exec(`
+    update public.acces_equipe set horaire_debut = '00:00', horaire_fin = '23:59'
+     where email = 'vendeur@test.dz'`);
 
   // Le propriétaire suspend le compte : le verdict change sans que le poste
   // de travail ait quoi que ce soit à modifier.
