@@ -11,6 +11,7 @@ import {
   type StaffAccount,
   type StaffRole,
 } from "@/lib/staff-access";
+import { enregistrerAccesEquipe } from "@/lib/actions-equipe-acces";
 import { Notice } from "./workspace-ui";
 
 export type BoutiqueOption = {
@@ -45,7 +46,6 @@ export default function BoutiqueStaffManager({
   const [role, setRole] = useState<StaffRole>("vendeur");
   const [nom, setNom] = useState("");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [scheduleEnabled, setScheduleEnabled] = useState(true);
   const [startTime, setStartTime] = useState(DEFAULT_SCHEDULE.startTime);
   const [endTime, setEndTime] = useState(DEFAULT_SCHEDULE.endTime);
@@ -70,9 +70,37 @@ export default function BoutiqueStaffManager({
     };
   }, [scopeKey, defaultOwnerPhone]);
 
+  /**
+   * Enregistre localement (cache d'affichage) PUIS côté base.
+   *
+   * Le localStorage ne décide plus rien : `patisgest_verifier_acces_equipe()`
+   * (migration 59) est la seule autorité. Sans cet envoi, le propriétaire
+   * croirait avoir suspendu un compte que le serveur continue d'autoriser.
+   */
   function persist(next: StaffAccessState, msg?: string) {
     setState(next);
     saveStaffAccessState(scopeKey, next);
+    void enregistrerAccesEquipe(
+      next.accounts.map((a) => ({
+        email: a.email,
+        nom: a.nom,
+        role: a.role,
+        site_id: a.boutiqueId,
+        boutique_nom: a.boutiqueNom,
+        actif: a.active,
+        premiere_connexion_approuvee: a.firstLoginApproved,
+        horaire_actif: a.schedule.enabled,
+        horaire_debut: a.schedule.startTime,
+        horaire_fin: a.schedule.endTime,
+        acces_temporaire_jusqu: a.tempAccessUntil ?? null,
+      })),
+    ).then((res) => {
+      if (!res.ok) {
+        setFeedback(
+          `Enregistrement serveur impossible (${res.erreur ?? "erreur inconnue"}) : la modification n’est PAS appliquée à l’accès réel.`,
+        );
+      }
+    });
     if (msg) setFeedback(msg);
   }
 
@@ -88,9 +116,11 @@ export default function BoutiqueStaffManager({
     e.preventDefault();
     const cleanNom = nom.trim();
     const cleanEmail = email.trim().toLowerCase();
-    const cleanPassword = password.trim();
-    if (!cleanNom || !cleanEmail || cleanPassword.length < 4) {
-      setFeedback("Nom, email et mot de passe (min. 4 caractères) requis.");
+    // S02-F001 : plus aucun mot de passe n'est saisi ni conservé ici. Le
+    // compte est créé par le circuit d'invitation ; l'écran ne fait
+    // qu'accorder ou retirer l'accès (actif, horaires, première connexion).
+    if (!cleanNom || !cleanEmail) {
+      setFeedback("Nom et email requis.");
       return;
     }
     if (state.accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
@@ -103,7 +133,6 @@ export default function BoutiqueStaffManager({
       id: crypto.randomUUID(),
       nom: cleanNom,
       email: cleanEmail,
-      passwordInitial: cleanPassword,
       role,
       boutiqueId: targetBoutique?.id ?? "boutique-1",
       boutiqueNom: targetBoutique?.nom ?? "Boutique principale",
@@ -123,7 +152,6 @@ export default function BoutiqueStaffManager({
     );
     setNom("");
     setEmail("");
-    setPassword("");
   }
 
   function updateAccount(id: string, patch: Partial<StaffAccount>, msg: string) {
@@ -433,18 +461,10 @@ export default function BoutiqueStaffManager({
               className="pg-input"
             />
           </label>
-          <label className="pg-field">
-            Mot de passe
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 4 caractères"
-              minLength={4}
-              required
-              className="pg-input"
-            />
-          </label>
+          <p className="pg-muted text-xs">
+            Aucun mot de passe n’est saisi ni stocké ici : le compte est créé par
+            l’invitation, cet écran ne gère que l’autorisation d’accès.
+          </p>
           <div className="grid grid-cols-2 gap-2">
             <label className="pg-field">
               Accès dès

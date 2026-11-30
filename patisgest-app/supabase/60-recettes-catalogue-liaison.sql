@@ -128,5 +128,28 @@ language sql stable security definer set search_path='' as $$
 $$;
 revoke all on function public.catalogue_liaison() from public,anon;
 grant execute on function public.catalogue_liaison() to authenticated;
-insert into public.app_schema_version(id,version) values(1,59) on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version);
+create or replace view public.recettes_libres_visibles as
+select
+  r.id,
+  r.client_id,
+  r.nom,
+  r.categorie,
+  r.parts,
+  case when public.patisgest_mon_role() = 'labo' then null else r.frais_fixes_da end as frais_fixes_da,
+  case when public.patisgest_mon_role() = 'labo' then null else r.prix_vente_da end as prix_vente_da,
+  r.ingredients,
+  r.statut_prix,
+  r.cree_par,
+  r.modifie_par,
+  r.created_at,
+  r.updated_at,
+  r.photo_url,
+  r.linked_article_id, r.linked_recipe_id,
+  case when public.patisgest_mon_role() = 'proprietaire' then r.cout_unitaire_da else null end as cout_unitaire_da
+from public.recettes_libres r
+where r.client_id = public.patisgest_mon_client()
+  and public.patisgest_mon_role() in ('proprietaire', 'labo', 'vendeur');
+
+
+insert into public.app_schema_version(id,version) values(1,60) on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version);
 commit;

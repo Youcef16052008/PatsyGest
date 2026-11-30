@@ -1,6 +1,7 @@
 "use client";
 
-import { returnToOwnerAccount, switchOwnerToAccount } from "@/lib/actions-auth";
+import { switchOwnerToAccount } from "@/lib/actions-auth";
+import RetourProprietaireForm from "./retour-proprietaire-form";
 import type { Role } from "@/lib/permissions";
 import { Icon } from "./workspace-icons";
 
@@ -63,11 +64,7 @@ export default function OwnerAccountSwitcher({
           <div className="text-sm">
             <b>Vous utilisez actuellement un compte employé.</b> Cliquez pour reprendre immédiatement vos droits complets de propriétaire ({actingAsOwner.ownerNom}).
           </div>
-          <form action={returnToOwnerAccount}>
-            <button type="submit" className="pg-button">
-              Revenir au compte Propriétaire
-            </button>
-          </form>
+          <RetourProprietaireForm nomProprietaire={actingAsOwner.ownerNom} />
         </div>
       )}
 

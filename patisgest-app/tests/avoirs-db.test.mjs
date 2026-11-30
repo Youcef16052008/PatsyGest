@@ -49,6 +49,10 @@ async function tenant(db) {
       values ('${ARTICLE}', '${CLIENT}', 'GATEAU', 'Gâteau', 'produit', 'piece', 1000, 19);
     insert into public.utilisateurs(id, client_id, auth_user_id, email, role)
       values ('${USER}', '${CLIENT}', '${AUTH}', 'vendeur@test.dz', 'vendeur');
+    -- Migration 59 : vendre et rendre exigent une affectation de site
+    -- (patisgest_site_autorise). Le vendeur est ici affecté à sa boutique.
+    insert into public.equipe_sites(utilisateur_id, site_id)
+      values ('${USER}', '${SITE}');
   `);
 }
 

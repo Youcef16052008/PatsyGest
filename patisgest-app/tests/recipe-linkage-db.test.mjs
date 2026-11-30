@@ -7,7 +7,7 @@ const OTHER='22222222-2222-4222-8222-222222222222';
 const U='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const R='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
 
-test('59: liaison transactionnelle, version, suppression historique, RLS et rollback', async () => {
+test('60/61: liaison transactionnelle, version, suppression historique, RLS et rollback', async () => {
  const {db}=await creerChaineActive();
  try {
   await db.exec(`insert into auth.users(id,email) values('${U}','liaison@example.test');
@@ -16,7 +16,7 @@ test('59: liaison transactionnelle, version, suppression historique, RLS et roll
   await db.query("select set_config('test.uid',$1,false)",[U]);
   await db.exec('set role authenticated');
   await db.query(`insert into public.recettes_libres(id,client_id,nom,parts,prix_vente_da,ingredients) values($1,$2,'Fraisier',10,300,$3)`,[R,C,JSON.stringify([{nom:'Fraise',qty:500,unite:'g',prix:1000,basePrix:'par_kg'}])]);
-  let row=(await db.query('select * from public.recettes_libres where id=$1',[R])).rows[0];
+  let row=(await db.query('select * from public.recettes_libres_visibles where id=$1',[R])).rows[0];
   assert.ok(row.linked_article_id);assert.ok(row.linked_recipe_id);assert.equal(Number(row.cout_unitaire_da),50);
   const art=(await db.query('select * from public.articles where id=$1',[row.linked_article_id])).rows[0];
   assert.equal(art.origine,'recette');assert.equal(Number(art.pv_ht),300);
@@ -24,7 +24,7 @@ test('59: liaison transactionnelle, version, suppression historique, RLS et roll
   assert.equal(Number((await db.query('select count(*) n from public.recette_versions where famille_id=$1',[row.linked_recipe_id])).rows[0].n),2);
   await assert.rejects(db.query(`insert into public.recettes_libres(client_id,nom) values($1,'Intrusion')`,[OTHER]));
   await assert.rejects(db.query(`update public.recettes_libres set ingredients=$1 where id=$2`,[JSON.stringify([{stockArticleId:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',qty:1,prix:1}]),R]));
-  assert.equal((await db.query('select prix_vente_da from public.recettes_libres where id=$1',[R])).rows[0].prix_vente_da,'350.00');
+  assert.equal((await db.query('select prix_vente_da from public.recettes_libres_visibles where id=$1',[R])).rows[0].prix_vente_da,'350.00');
   const site=(await db.query("insert into public.sites(client_id,nom) values($1,'Labo') returning id",[C])).rows[0].id;
   const version=(await db.query('select id from public.recette_versions where famille_id=$1 and active',[row.linked_recipe_id])).rows[0].id;
   const options=await db.query('select * from public.cake_options_production()');

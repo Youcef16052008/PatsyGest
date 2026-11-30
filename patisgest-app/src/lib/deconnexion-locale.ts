@@ -11,10 +11,50 @@
  * serveur efface bien les cookies, mais le navigateur conserve la coquille et
  * le catalogue du compte précédent. `oublierCetAppareil` existait… sans
  * aucun appelant (revue 11/01, W1-C).
+ *
+ * S11-F001/F002 : au-delà de ces deux clés, l'application en écrit une
+ * vingtaine d'autres (`patisgest.ofQueue.v1`, `patisgest.saleQueue.v2.<client>`,
+ * `patisgest_staff_access_v1:<client>`, photos produits, brouillons…). Elles
+ * contiennent des ventes, des crédits et des noms de clients. On balaie donc
+ * tout préfixe `patisgest`, en ne conservant QUE les préférences d'affichage,
+ * qui n'appartiennent à personne.
  */
 import { oublierCetAppareil } from "./catalogue-cache";
 
-/** Efface catalogue + identité locale. N'échoue jamais (déconnexion = priorité). */
+/** Préférences d'affichage : elles ne révèlent rien du compte précédent. */
+const PREFERENCES_CONSERVEES = new Set(["patisgest.lang", "patisgest.theme"]);
+
+type StockageMinimal = {
+  length?: number;
+  key?: (index: number) => string | null;
+  getItem?: (k: string) => string | null;
+  setItem?: (k: string, v: string) => void;
+  removeItem?: (k: string) => void;
+};
+
+function listerCles(st: StockageMinimal): string[] {
+  const cles = new Set<string>();
+  try {
+    if (typeof st.key === "function" && typeof st.length === "number") {
+      for (let i = 0; i < st.length; i += 1) {
+        const cle = st.key(i);
+        if (cle) cles.add(cle);
+      }
+    }
+  } catch {
+    /* stockage capricieux : on continue avec l'énumération d'objet */
+  }
+  if (cles.size === 0) {
+    try {
+      for (const cle of Object.keys(st)) cles.add(cle);
+    } catch {
+      /* rien d'énumérable */
+    }
+  }
+  return [...cles];
+}
+
+/** Efface catalogue + identité locale + toute trace métier `patisgest*`. */
 export function oublierDonneesLocalesDeSession(
   storage?: Parameters<typeof oublierCetAppareil>[0],
 ): void {
@@ -22,5 +62,29 @@ export function oublierDonneesLocalesDeSession(
     oublierCetAppareil(storage);
   } catch {
     // Un stockage indisponible ne doit jamais empêcher de se déconnecter.
+  }
+
+  let st = storage as StockageMinimal | undefined;
+  if (!st) {
+    try {
+      st =
+        typeof window !== "undefined" && window.localStorage
+          ? (window.localStorage as unknown as StockageMinimal)
+          : undefined;
+    } catch {
+      st = undefined;
+    }
+  }
+  if (!st) return;
+
+  for (const cle of listerCles(st)) {
+    if (!/^patisgest/i.test(cle)) continue;
+    if (PREFERENCES_CONSERVEES.has(cle)) continue;
+    try {
+      if (typeof st.removeItem === "function") st.removeItem(cle);
+      else if (typeof st.setItem === "function") st.setItem(cle, "");
+    } catch {
+      /* une clé récalcitrante ne bloque pas la déconnexion */
+    }
   }
 }

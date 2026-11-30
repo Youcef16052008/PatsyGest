@@ -2,7 +2,7 @@
 
 import { headers } from "next/headers";
 import { messageUtilisateur } from "@/lib/erreurs-db";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { dateCommandeVitrineValide } from "@/lib/workspace-data";
 import { productionSansSecretAntiAbus, sourceVisiteur } from "@/lib/vitrine-anti-abus";
 
@@ -77,7 +77,18 @@ export async function demanderCommande(
   }
 
   try {
-    const supabase = await createClient();
+    // S04-F001 : la migration 59 retire `execute` sur les RPC de commande aux
+    // rôles `anon` et `authenticated`. Sans cela, un script pouvait appeler
+    // `patisgest_demander_commande` en boucle sans passer par cette action —
+    // donc sans le contrôle de source (migration 38) et sans les bornes de
+    // validation ci-dessus. La clé service_role reste côté serveur.
+    const supabase = createAdminClient();
+    if (!supabase) {
+      return {
+        erreur:
+          "Envoi impossible pour le moment. Réessayez dans un instant ou appelez la boutique.",
+      };
+    }
     // B-008 : plafond par source (migration 38). Hors production, un secret
     // absent laisse encore le plafond global seul ; en production c'est refusé
     // plus haut. Une vérification absente ou en erreur n'est JAMAIS ignorée :

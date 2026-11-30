@@ -1093,3 +1093,143 @@ begin
     raise exception 'OF introuvable.';
   end if;
   if v_of.client_id <> v_client then
+    raise exception 'OF hors perimetre.';
+  end if;
+  if v_of.statut not in ('encours', 'partiel') then
+    raise exception 'OF non lance.';
+  end if;
+
+  v_rest := v_of.qte_prevue - v_of.qte_realisee;
+  if p_qte > v_rest then
+    raise exception 'Quantite superieure au reste a produire.';
+  end if;
+
+  select rf.produit_id, rv.rendement_qte, rv.energie, rv.emballage, rv.frais_generaux
+    into v_produit, v_rendement, v_energie, v_emballage, v_frais
+    from public.recette_familles rf
+    join public.recette_versions rv on rv.id = v_of.version_id
+   where rf.id = v_of.famille_id
+     and rf.client_id = v_client;
+  if not found or v_produit is null then
+    raise exception 'Recette introuvable.';
+  end if;
+
+  select coalesce(sum((t.val->>'qty')::numeric * coalesce((t.val->>'pu')::numeric, 0)), 0),
+         coalesce(bool_or(coalesce((t.val->>'pu')::numeric, 0) <= 0), false)
+    into v_known, v_pu_estime
+    from jsonb_array_elements(coalesce(v_of.consommations, '[]'::jsonb)) as t(val);
+
+  v_overhead_unit := case when coalesce(v_rendement, 0) > 0
+    then (coalesce(v_energie, 0) + coalesce(v_emballage, 0) + coalesce(v_frais, 0)) / v_rendement
+    else 0 end;
+  v_per_unit := round(v_known / p_qte + v_overhead_unit, 2);
+  if v_per_unit < 0 then
+    v_per_unit := 0;
+  end if;
+
+  select exists(
+    select 1
+      from jsonb_array_elements(coalesce(v_of.consommations, '[]'::jsonb)) as t(val)
+      join public.lots l on l.id = (t.val->>'lotId')::uuid
+     where l.bloque
+  ) into v_block;
+
+  v_cout_estime := jsonb_array_length(coalesce(v_of.manquants, '[]'::jsonb)) > 0 or v_pu_estime;
+
+  insert into public.lots (client_id, article_id, site_id, numero, qte_init, qte_rest, pu, dlc, date_reception, ref, bloque)
+  values (v_client, v_produit, v_of.site_id, v_numero, p_qte, p_qte, v_per_unit, p_dlc, current_date, v_of.numero, v_block)
+  returning id into v_lot_id;
+
+  insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+  values (v_client, v_produit, v_lot_id, v_of.site_id, 'production', p_qte, v_per_unit, v_of.numero, 'Production');
+
+  v_new_statut := case when v_of.qte_realisee + p_qte >= v_of.qte_prevue
+    then 'termine' else 'partiel' end;
+
+  update public.ordres_fabrication o
+     set qte_realisee = o.qte_realisee + p_qte,
+         statut = v_new_statut,
+         lots_produits = o.lots_produits || jsonb_build_object(
+           'lotId', v_lot_id, 'numero', v_numero, 'qty', p_qte),
+         cout_reel = o.cout_reel + round(v_per_unit * p_qte, 2)
+   where o.id = p_of_id;
+
+  return jsonb_build_object(
+    'of_id', p_of_id,
+    'numero', v_of.numero,
+    'lot_id', v_lot_id,
+    'qte', p_qte,
+    'cout_unitaire', v_per_unit,
+    'cout_estime', v_cout_estime,
+    'statut', v_new_statut,
+    'lot_bloque', v_block
+  );
+end;
+$$;
+
+-- Frontiere d'autorisation : execution uniquement roles applicatifs.
+-- rejeu: surcharge 4 args absente
+-- rejeu: droits portes par la signature 5 args
+revoke execute on function public.demarrer_of(uuid) from public, anon;
+grant execute on function public.demarrer_of(uuid) to authenticated, service_role;
+revoke execute on function public.terminer_of(uuid, numeric, text, date) from public, anon;
+grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
+
+-- ===== 08-transferts.sql =====
+-- =====================================================================
+-- PatisGest - Sprint 2 : transferts de stock entre sites
+--   * transferer_article : consomme en FEFO sur le site de depart et
+--     recree les lots miroirs (meme numero, DLC, PU, congele) sur le
+--     site d'arrivee, avec les deux mouvements, en UNE transaction.
+-- Contrairement aux ventes et aux OF, un transfert ne peut PAS creer
+-- de manque : le stock disponible (hors lots bloques) doit couvrir la
+-- quantite. Toutes les ecritures passent par la fonction (SECURITY
+-- DEFINER, frontiere d'autorisation testee) : aucune politique
+-- INSERT/UPDATE sur transferts. Rejouable (idempotent au niveau DDL).
+-- =====================================================================
+
+create or replace function public.transferer_article(
+  p_article_id uuid,
+  p_from_site_id uuid,
+  p_to_site_id uuid,
+  p_qte numeric,
+  p_motif text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_article_client uuid;
+  v_from_client uuid;
+  v_to_client uuid;
+  v_available numeric;
+  v_remaining numeric;
+  v_take numeric;
+  v_transfert_id uuid;
+  v_ref text;
+  v_lignes jsonb := '[]'::jsonb;
+  v_ligne jsonb;
+  v_lot record;
+  v_dest_id uuid;
+  v_motif text;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  if p_article_id is null or p_from_site_id is null or p_to_site_id is null then
+    raise exception 'Article et sites obligatoires.';
+  end if;
+  if p_from_site_id = p_to_site_id then
+    raise exception 'Sites de depart et d arrivee distincts requis.';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantite invalide.';
+  end if;
+  v_motif := nullif(trim(coalesce(p_motif, '')), '');
+  if v_motif is not null and length(v_motif) > 120 then
+    raise exception 'Motif trop long (120 caractères maximum).';

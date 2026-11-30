@@ -139,11 +139,58 @@ export async function switchOwnerToAccount(formData: FormData): Promise<void> {
   redirect(resolved.role === "vendeur" ? "/caisse" : "/production");
 }
 
-/** Revient immédiatement sur le compte Propriétaire. */
-export async function returnToOwnerAccount(): Promise<void> {
+export interface RetourProprietaireState { erreur: string }
+
+/**
+ * Revient sur le compte Propriétaire — APRÈS ré-authentification.
+ *
+ * S01-F001 : l'action supprimait le cookie d'emprunt et redirigeait, sans
+ * redemander quoi que ce soit. Un vendeur à qui le propriétaire avait prêté
+ * son compte quelques minutes (pour une clôture, par exemple) pouvait donc
+ * « revenir au compte Propriétaire » depuis la tablette de la boutique et
+ * garder un accès illimité aux coûts, aux marges et aux paramètres.
+ *
+ * Le mot de passe du propriétaire est revérifié contre Supabase : la même
+ * preuve que la connexion initiale.
+ */
+export async function returnToOwnerAccount(
+  _prev: RetourProprietaireState,
+  formData: FormData,
+): Promise<RetourProprietaireState> {
   const realOwner = await getRealSessionContext();
+  const password = String(formData.get("motdepasse") ?? "");
+
+  if (!realOwner) {
+    // Session de démonstration : aucune frontière de sécurité réelle (le
+    // cookie de démo n'ouvre que des données locales). On garde le confort.
+    if (demoEnabled()) {
+      (await cookies()).delete(OWNER_SWITCH_COOKIE);
+      redirect("/tableau-de-bord");
+    }
+    return { erreur: "Session propriétaire introuvable : reconnectez-vous." };
+  }
+  if (realOwner.role !== "proprietaire") {
+    return { erreur: "Seul le compte Propriétaire peut revenir à lui-même." };
+  }
+  if (!password) {
+    return { erreur: "Saisissez le mot de passe du compte Propriétaire." };
+  }
+
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.auth.signInWithPassword({
+      email: realOwner.email,
+      password,
+    });
+    if (error) {
+      return { erreur: "Mot de passe incorrect : retour au compte Propriétaire refusé." };
+    }
+  } catch {
+    return { erreur: "Vérification impossible (base injoignable). Réessayez dans un instant." };
+  }
+
   (await cookies()).delete(OWNER_SWITCH_COOKIE);
-  redirect(realOwner?.role === "proprietaire" ? "/parametres" : "/tableau-de-bord");
+  redirect("/parametres");
 }
 
 export async function logout(): Promise<void> {

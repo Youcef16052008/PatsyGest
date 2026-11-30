@@ -44,5 +44,5 @@ begin
 end $$;
 revoke all on function public.cake_options_production() from public,anon;
 grant execute on function public.cake_options_production() to authenticated,service_role;
-insert into public.app_schema_version(id,version) values(1,60) on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version);
+insert into public.app_schema_version(id,version) values(1,61) on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version);
 commit;

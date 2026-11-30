@@ -187,3 +187,11 @@ Le harnais existant accepte `PATISGEST_CHROMIUM_PATH` et `PATISGEST_CHROMIUM_LIB
 **Non revendiqué :** parcours navigateur connecté avec de vrais comptes Auth/PostgREST, concurrence PostgreSQL multi-session, promotion Vercel ou application de migrations sur la base de production.
 
 Avant une mise en production : réconcilier les migrations concurrentes de l’autre branche, valider la chaîne résultante sur une base isolée puis effectuer une recette connectée. Aucun secret Vercel n’a été demandé, déchiffré ou copié dans le dépôt. Aucun changement de branche, merge ou déploiement de production n’a été effectué.
+
+## 10. Réconciliation avant merge
+
+Les correctifs d'audit forensique de la PR #33 ont été intégrés depuis `main` sur cette branche. Leur migration 59 est conservée sans réécriture. Les nouvelles migrations de liaison deviennent **60-recettes-catalogue-liaison.sql** et **61-recettes-couts-sans-stock.sql**, soit 60 fichiers actifs et un schéma final 61. Les anciens numéros mentionnés plus haut décrivent l'application historique à la base Test ; ils ne sont plus les noms à déployer depuis cette branche.
+
+La vue `recettes_libres_visibles` est enrichie avec les liens et un coût réservé au propriétaire, sans rétablir le SELECT direct révoqué par l'audit. Le test de liaison utilise cette vue. Les tests des correctifs d'audit et de la liaison passent ensemble. La chaîne d'audit est régénérée dans `audit/sql/chain-01-58.sql` (nom historique adopté par main).
+
+Aucune migration de base hébergée supplémentaire n'a été exécutée pour cette réconciliation. Une base Test ayant reçu les anciennes migrations 59/60 doit être réconciliée selon son historique réel avant d'appliquer cette chaîne ; ne pas déduire son état du seul numéro de version.

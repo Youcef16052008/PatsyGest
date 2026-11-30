@@ -86,7 +86,8 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
     try { await sql.unsafe(await readFile(new URL(`../../supabase/${cheminMigration(file)}`, import.meta.url), 'utf8')); }
     catch (e) { throw new Error(`Migration ${file}: ${e.message}`, { cause: e }); }
   }
-  // F-19 : le layout (app) refuse de servir les pages si app_schema_version < 37.
+  // F-19 : le layout (app) refuse de servir les pages si app_schema_version est
+  // inférieur à la version exigée par le build.
   // La chaîne ci-dessus n'applique pas la série main 24–39 ; on applique donc
   // explicitement le marqueur de version (35), son relèvement (36) puis la RPC
   // de transfert idempotent (37).
@@ -94,6 +95,90 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
     try { await sql.unsafe(await readFile(new URL(`../../supabase/${file}`, import.meta.url), 'utf8')); }
     catch (e) { throw new Error(`Migration ${file}: ${e.message}`, { cause: e }); }
   }
+  // S02-F001 : le layout appelle `patisgest_verifier_acces_equipe()` et lit
+  // `acces_equipe`, ajoutées par la migration 59. La reconstruction historique
+  // s'arrête avant la série main 24–57 et ne peut donc pas rejouer la 59 ; on
+  // recrée ici le strict nécessaire pour que les pages de l'application soient
+  // servies. La chaîne réelle reste vérifiée par `schema-complet` et
+  // `migrations-repetition`, pas par ce test.
+  await sql.unsafe(`
+    create table if not exists public.acces_equipe (
+      id uuid primary key default gen_random_uuid(),
+      client_id uuid not null references public.clients(id) on delete cascade,
+      email text not null,
+      nom text not null default '',
+      role text not null,
+      site_id uuid references public.sites(id) on delete set null,
+      boutique_nom text not null default '',
+      actif boolean not null default false,
+      premiere_connexion_approuvee boolean not null default false,
+      horaire_actif boolean not null default true,
+      horaire_debut text not null default '08:00',
+      horaire_fin text not null default '19:00',
+      acces_temporaire_jusqu timestamptz,
+      cree_le timestamptz not null default now(),
+      maj_le timestamptz not null default now()
+    );
+    alter table public.acces_equipe enable row level security;
+    revoke all on public.acces_equipe from anon, authenticated;
+    grant select, insert, update, delete on public.acces_equipe to authenticated;
+
+    create or replace function public.patisgest_verifier_acces_equipe()
+    returns jsonb language plpgsql stable security definer set search_path = ''
+    as $fn$
+    declare
+      v_role text := public.patisgest_mon_role();
+      v_client uuid := public.patisgest_mon_client();
+      v_email text;
+      v_ligne public.acces_equipe;
+      v_min int; v_debut int; v_fin int;
+    begin
+      if auth.uid() is null then
+        return jsonb_build_object('autorise', false, 'raison', 'anonyme', 'message', 'Session absente.');
+      end if;
+      if v_role = 'proprietaire' then
+        return jsonb_build_object('autorise', true, 'raison', 'patron', 'message', '');
+      end if;
+      select lower(u.email) into v_email from public.utilisateurs u where u.auth_user_id = auth.uid() limit 1;
+      select a.* into v_ligne from public.acces_equipe a
+       where a.client_id = v_client and lower(btrim(a.email)) = v_email limit 1;
+      if v_ligne.id is null then
+        return jsonb_build_object('autorise', true, 'raison', 'non_configure',
+          'message', 'Aucune restriction d''équipe enregistrée pour ce compte.');
+      end if;
+      if not v_ligne.actif then
+        return jsonb_build_object('autorise', false, 'raison', 'inactif',
+          'message', 'Ce compte a été désactivé par le propriétaire.');
+      end if;
+      if not v_ligne.premiere_connexion_approuvee then
+        return jsonb_build_object('autorise', false, 'raison', 'premiere_connexion',
+          'message', 'Première connexion : votre accès doit être approuvé par le propriétaire avant d''utiliser l''application.');
+      end if;
+      if v_ligne.horaire_actif then
+        v_min := extract(hour from (now() at time zone 'Africa/Algiers'))::int * 60
+               + extract(minute from (now() at time zone 'Africa/Algiers'))::int;
+        v_debut := split_part(v_ligne.horaire_debut, ':', 1)::int * 60 + split_part(v_ligne.horaire_debut, ':', 2)::int;
+        v_fin := split_part(v_ligne.horaire_fin, ':', 1)::int * 60 + split_part(v_ligne.horaire_fin, ':', 2)::int;
+        if v_debut <> v_fin and not (
+          case when v_debut < v_fin then v_min >= v_debut and v_min <= v_fin
+               else v_min >= v_debut or v_min <= v_fin end
+        ) then
+          return jsonb_build_object('autorise', false, 'raison', 'hors_horaires',
+            'message', format('Accès interdit hors horaires autorisés (%s – %s).', v_ligne.horaire_debut, v_ligne.horaire_fin));
+        end if;
+      end if;
+      return jsonb_build_object('autorise', true, 'raison', 'ok', 'message', '');
+    end
+    $fn$;
+    revoke all on function public.patisgest_verifier_acces_equipe() from public, anon;
+    grant execute on function public.patisgest_verifier_acces_equipe() to authenticated, service_role;
+  `);
+  // Le marqueur est relevé au niveau EXIGÉ PAR LE BUILD, lu dans la source :
+  // aucun nombre en dur ici, le test suit la version livrée.
+  const sourceVersion = await readFile(new URL('../../src/lib/schema-version.ts', import.meta.url), 'utf8');
+  const versionRequise = Number(sourceVersion.match(/VERSION_SCHEMA_REQUISE\s*=\s*(\d+)/)?.[1]);
+  assert.ok(Number.isInteger(versionRequise) && versionRequise > 0, 'VERSION_SCHEMA_REQUISE introuvable dans la source');
+  await sql.unsafe(`update public.app_schema_version set version = ${versionRequise}, applique_le = now()`);
   const emails = ['owner@example.test', 'labo@example.test', 'vendeur@example.test', 'autre@example.test'];
   const roles = ['proprietaire', 'labo', 'vendeur', 'proprietaire'];
   const password = 'Test-only-password-12345!';

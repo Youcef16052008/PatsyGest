@@ -1,143 +1,3 @@
-    raise exception 'OF hors perimetre.';
-  end if;
-  if v_of.statut not in ('encours', 'partiel') then
-    raise exception 'OF non lance.';
-  end if;
-
-  v_rest := v_of.qte_prevue - v_of.qte_realisee;
-  if p_qte > v_rest then
-    raise exception 'Quantite superieure au reste a produire.';
-  end if;
-
-  select rf.produit_id, rv.rendement_qte, rv.energie, rv.emballage, rv.frais_generaux
-    into v_produit, v_rendement, v_energie, v_emballage, v_frais
-    from public.recette_familles rf
-    join public.recette_versions rv on rv.id = v_of.version_id
-   where rf.id = v_of.famille_id
-     and rf.client_id = v_client;
-  if not found or v_produit is null then
-    raise exception 'Recette introuvable.';
-  end if;
-
-  select coalesce(sum((t.val->>'qty')::numeric * coalesce((t.val->>'pu')::numeric, 0)), 0),
-         coalesce(bool_or(coalesce((t.val->>'pu')::numeric, 0) <= 0), false)
-    into v_known, v_pu_estime
-    from jsonb_array_elements(coalesce(v_of.consommations, '[]'::jsonb)) as t(val);
-
-  v_overhead_unit := case when coalesce(v_rendement, 0) > 0
-    then (coalesce(v_energie, 0) + coalesce(v_emballage, 0) + coalesce(v_frais, 0)) / v_rendement
-    else 0 end;
-  v_per_unit := round(v_known / p_qte + v_overhead_unit, 2);
-  if v_per_unit < 0 then
-    v_per_unit := 0;
-  end if;
-
-  select exists(
-    select 1
-      from jsonb_array_elements(coalesce(v_of.consommations, '[]'::jsonb)) as t(val)
-      join public.lots l on l.id = (t.val->>'lotId')::uuid
-     where l.bloque
-  ) into v_block;
-
-  v_cout_estime := jsonb_array_length(coalesce(v_of.manquants, '[]'::jsonb)) > 0 or v_pu_estime;
-
-  insert into public.lots (client_id, article_id, site_id, numero, qte_init, qte_rest, pu, dlc, date_reception, ref, bloque)
-  values (v_client, v_produit, v_of.site_id, v_numero, p_qte, p_qte, v_per_unit, p_dlc, current_date, v_of.numero, v_block)
-  returning id into v_lot_id;
-
-  insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-  values (v_client, v_produit, v_lot_id, v_of.site_id, 'production', p_qte, v_per_unit, v_of.numero, 'Production');
-
-  v_new_statut := case when v_of.qte_realisee + p_qte >= v_of.qte_prevue
-    then 'termine' else 'partiel' end;
-
-  update public.ordres_fabrication o
-     set qte_realisee = o.qte_realisee + p_qte,
-         statut = v_new_statut,
-         lots_produits = o.lots_produits || jsonb_build_object(
-           'lotId', v_lot_id, 'numero', v_numero, 'qty', p_qte),
-         cout_reel = o.cout_reel + round(v_per_unit * p_qte, 2)
-   where o.id = p_of_id;
-
-  return jsonb_build_object(
-    'of_id', p_of_id,
-    'numero', v_of.numero,
-    'lot_id', v_lot_id,
-    'qte', p_qte,
-    'cout_unitaire', v_per_unit,
-    'cout_estime', v_cout_estime,
-    'statut', v_new_statut,
-    'lot_bloque', v_block
-  );
-end;
-$$;
-
--- Frontiere d'autorisation : execution uniquement roles applicatifs.
--- rejeu: surcharge 4 args absente
--- rejeu: droits portes par la signature 5 args
-revoke execute on function public.demarrer_of(uuid) from public, anon;
-grant execute on function public.demarrer_of(uuid) to authenticated, service_role;
-revoke execute on function public.terminer_of(uuid, numeric, text, date) from public, anon;
-grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
-
--- ===== 08-transferts.sql =====
--- =====================================================================
--- PatisGest - Sprint 2 : transferts de stock entre sites
---   * transferer_article : consomme en FEFO sur le site de depart et
---     recree les lots miroirs (meme numero, DLC, PU, congele) sur le
---     site d'arrivee, avec les deux mouvements, en UNE transaction.
--- Contrairement aux ventes et aux OF, un transfert ne peut PAS creer
--- de manque : le stock disponible (hors lots bloques) doit couvrir la
--- quantite. Toutes les ecritures passent par la fonction (SECURITY
--- DEFINER, frontiere d'autorisation testee) : aucune politique
--- INSERT/UPDATE sur transferts. Rejouable (idempotent au niveau DDL).
--- =====================================================================
-
-create or replace function public.transferer_article(
-  p_article_id uuid,
-  p_from_site_id uuid,
-  p_to_site_id uuid,
-  p_qte numeric,
-  p_motif text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_article_client uuid;
-  v_from_client uuid;
-  v_to_client uuid;
-  v_available numeric;
-  v_remaining numeric;
-  v_take numeric;
-  v_transfert_id uuid;
-  v_ref text;
-  v_lignes jsonb := '[]'::jsonb;
-  v_ligne jsonb;
-  v_lot record;
-  v_dest_id uuid;
-  v_motif text;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.';
-  end if;
-  if p_article_id is null or p_from_site_id is null or p_to_site_id is null then
-    raise exception 'Article et sites obligatoires.';
-  end if;
-  if p_from_site_id = p_to_site_id then
-    raise exception 'Sites de depart et d arrivee distincts requis.';
-  end if;
-  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
-    raise exception 'Quantite invalide.';
-  end if;
-  v_motif := nullif(trim(coalesce(p_motif, '')), '');
-  if v_motif is not null and length(v_motif) > 120 then
-    raise exception 'Motif trop long (120 caractères maximum).';
   end if;
 
   select u.client_id, u.role::text into v_client, v_role
@@ -993,3 +853,213 @@ begin
   foreach v_row in array v_rows loop
     v_row := trim(v_row);
     if v_row = '' then continue; end if;
+    v_idx := v_idx + 1;
+    if v_idx > 100 then raise exception 'Trop de lignes (100 maximum).'; end if;
+    v_parts := regexp_split_to_array(v_row, ';');
+    if coalesce(array_length(v_parts, 1), 0) <> 3 then
+      raise exception '%', 'Ligne ' || v_idx || ' invalide : utilisez code;quantite;prix HT (sans en-tete).';
+    end if;
+    v_code := trim(v_parts[1]);
+    if v_code = '' or v_code !~ '^[0-9A-Za-z._-]+$' then
+      raise exception '%', 'Ligne ' || v_idx || ' invalide : code produit.';
+    end if;
+    if v_parts[2] !~ '^[0-9]+([.,][0-9]{1,4})?$' or v_parts[3] !~ '^[0-9]+([.,][0-9]{1,2})?$' then
+      raise exception '%', 'Ligne ' || v_idx || ' invalide : utilisez code;quantite;prix HT (sans en-tete).';
+    end if;
+    v_qty := replace(v_parts[2], ',', '.')::numeric;
+    v_pu := replace(v_parts[3], ',', '.')::numeric;
+    if v_qty is null or v_qty <= 0 or v_qty > 1000000
+       or v_pu is null or v_pu < 0 or v_pu > 1000000000 then
+      raise exception '%', 'Quantite ou prix invalide a la ligne ' || v_idx || '.';
+    end if;
+
+    select count(*) into v_cnt from public.articles a
+     where a.client_id = v_client and upper(a.code) = upper(v_code) and a.niveau = 'produit';
+    if v_cnt = 0 then
+      raise exception '%', 'Code produit inconnu a la ligne ' || v_idx || ' : ' || v_code || '. Aucun import n''a ete effectue.';
+    end if;
+    if v_cnt > 1 then
+      raise exception '%', 'Code produit ambigu a la ligne ' || v_idx || ' : ' || v_code || '.';
+    end if;
+    select a.id, a.code, a.tva into v_article from public.articles a
+     where a.client_id = v_client and upper(a.code) = upper(v_code) and a.niveau = 'produit';
+    if v_article.tva is null or v_article.tva < 0 or v_article.tva > 100 then
+      raise exception '%', 'TVA invalide pour ' || v_article.code || '.';
+    end if;
+
+    v_line_ht := round(v_qty * v_pu, 2);
+    v_line_ttc := round(v_qty * v_pu * (1 + v_article.tva / 100), 2);
+    v_total_ht := v_total_ht + v_line_ht;
+    v_total_ttc := v_total_ttc + v_line_ttc;
+    v_lines := v_lines || jsonb_build_object(
+      'articleId', v_article.id, 'code', v_article.code, 'qty', v_qty, 'pu', v_pu,
+      'tva', v_article.tva, 'totalHT', v_line_ht, 'totalTTC', v_line_ttc);
+  end loop;
+  if v_idx < 1 then raise exception 'Ajoutez entre 1 et 100 lignes.'; end if;
+
+  begin
+    insert into public.z_imports (client_id, site_id, date_z, caisse, numero_z, lignes, total_ht, total_ttc, imported_by)
+    values (v_client, p_site_id, p_date, v_caisse, v_numero, v_lines, v_total_ht, v_total_ttc, v_auth)
+    returning id into v_z_id;
+  exception when unique_violation then
+    select z.id into v_z_id from public.z_imports z
+     where z.client_id = v_client and z.date_z = p_date and z.site_id = p_site_id
+       and z.caisse = v_caisse and z.numero_z = v_numero;
+    return jsonb_build_object('z_import_id', v_z_id, 'sale_id', null, 'duplicate', true,
+      'lines', jsonb_array_length(v_lines), 'totalHT', v_total_ht, 'totalTTC', v_total_ttc, 'missing', 0);
+  end;
+
+  select count(*) into v_similar from public.z_imports z
+   where z.client_id = v_client and z.date_z = p_date and z.site_id = p_site_id
+     and z.id <> v_z_id and abs(z.total_ht - v_total_ht) < 0.005;
+  if v_similar > 0 and not coalesce(p_confirm, false) then
+    raise exception 'Un autre Z du meme jour a le meme total HT. Verifiez et confirmez cet import distinct.';
+  end if;
+
+  v_ticket := 'Z-' || v_numero || '-' || to_char(p_date, 'YYMMDD') || '-' || substr(md5(v_caisse), 1, 4);
+  v_numero_vente := 'Z-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
+  insert into public.ventes (client_id, site_id, numero, ticket, date_vente, source, lignes, manquants, total_ht, total_ttc)
+  values (v_client, p_site_id, v_numero_vente, v_ticket, p_date, 'z-import', '[]'::jsonb, '[]'::jsonb, 0, 0)
+  returning id into v_sale_id;
+
+  for i in 0 .. jsonb_array_length(v_lines) - 1 loop
+    v_remaining := (v_lines->i->>'qty')::numeric;
+    v_consumed := '[]'::jsonb;
+    v_line_missing := 0;
+    for r in
+      select l.id, l.qte_rest, l.numero from public.lots l
+       where l.client_id = v_client
+         and l.article_id = (v_lines->i->>'articleId')::uuid
+         and l.site_id = p_site_id
+         and not l.bloque
+         and l.qte_rest > 0
+       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
+         for update
+    loop
+      exit when v_remaining <= 0;
+      v_take := least(r.qte_rest, v_remaining);
+      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
+      v_remaining := round(v_remaining - v_take, 4);
+      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, (v_lines->i->>'articleId')::uuid, r.id, p_site_id, 'vente', -v_take,
+              (v_lines->i->>'pu')::numeric, v_ticket, 'Vente Z');
+    end loop;
+    if v_remaining > 0 then
+      v_line_missing := v_remaining;
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, (v_lines->i->>'articleId')::uuid, null, p_site_id, 'vente', -v_remaining,
+              (v_lines->i->>'pu')::numeric, v_ticket, 'Vente Z sans stock');
+      v_manquants := v_manquants || jsonb_build_object('articleId', (v_lines->i->>'articleId')::uuid, 'qty', v_remaining);
+      v_missing_total := v_missing_total + v_remaining;
+    end if;
+    v_lignes_out := v_lignes_out || (v_lines->i) || jsonb_build_object('lots', v_consumed, 'missing', v_line_missing);
+  end loop;
+
+  update public.ventes v
+     set lignes = v_lignes_out, manquants = v_manquants,
+         total_ht = v_total_ht, total_ttc = v_total_ttc
+   where v.id = v_sale_id;
+  update public.z_imports z set vente_id = v_sale_id where z.id = v_z_id;
+
+  return jsonb_build_object(
+    'z_import_id', v_z_id, 'sale_id', v_sale_id, 'duplicate', false,
+    'lines', jsonb_array_length(v_lines), 'totalHT', v_total_ht,
+    'totalTTC', v_total_ttc, 'missing', v_missing_total);
+end;
+$$;
+
+revoke execute on function public.importer_z(date, uuid, text, text, text, boolean) from public, anon;
+grant execute on function public.importer_z(date, uuid, text, text, text, boolean) to authenticated, service_role;
+
+-- ===== 12-sous-recettes-conversions.sql =====
+-- =====================================================================
+-- Migration 12 — Sous-recettes & conversions d'unités (MOD-04 / D2).
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+--   * conversions     : facteurs par tenant (RLS complet, rôles labo)
+--   * creer_famille   : famille liée à un article (produit/semifini)
+--   * creer_version   : version immuable — lignes article OU sous-recette
+--                       (pointeur vers version figée, anti-cycle BFS
+--                       max3, conversions exigées à la création)
+--   * activer_version : une seule active par famille
+--   * creer_of        : besoins via patisgest_besoins_de_version
+--                       (expansion récursive + parage + conversions,
+--                       doublons fusionnés)
+-- Rejouable (idempotent au niveau DDL sauf insertions de données).
+-- =====================================================================
+
+-- ------------------------------------------------------------ conversions
+create table if not exists public.conversions (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  unite_from text not null,
+  unite_to text not null,
+  facteur numeric not null,
+  created_at timestamptz not null default now(),
+  constraint conversions_paires_differentes check (unite_from <> unite_to),
+  constraint conversions_facteur_positif check (facteur > 0 and facteur <= 1000000000),
+  constraint conversions_unites_len check (length(unite_from) between 1 and 10 and length(unite_to) between 1 and 10),
+  constraint conversions_unique unique (client_id, unite_from, unite_to)
+);
+alter table public.conversions enable row level security;
+create policy select_conversions on public.conversions
+  for select using (client_id = public.patisgest_mon_client());
+create policy insert_conversions on public.conversions
+  for insert to authenticated with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire','labo'));
+create policy update_conversions on public.conversions
+  for update to authenticated using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire','labo'))
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire','labo'));
+create policy delete_conversions on public.conversions
+  for delete to authenticated using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire','labo'));
+
+-- Convertit qte de p_from vers p_to : identité, facteur direct ou inverse.
+-- Interne uniquement (aucun grant) : appelé par les RPC SECURITY DEFINER.
+create or replace function public.patisgest_convertir(
+  p_client uuid, p_qte numeric, p_from text, p_to text
+)
+returns numeric
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_f numeric;
+begin
+  if p_from = p_to then return p_qte; end if;
+  select c.facteur into v_f from public.conversions c
+   where c.client_id = p_client and c.unite_from = p_from and c.unite_to = p_to;
+  if v_f is not null then return round(p_qte * v_f, 6); end if;
+  select c.facteur into v_f from public.conversions c
+   where c.client_id = p_client and c.unite_from = p_to and c.unite_to = p_from;
+  if v_f is not null and v_f <> 0 then return round(p_qte / v_f, 6); end if;
+  return null;
+end;
+$fn$;
+revoke execute on function public.patisgest_convertir(uuid, numeric, text, text) from public, anon, authenticated;
+-- ------------------------------------------------------------ creer_famille
+create or replace function public.creer_famille(p_code text, p_nom text, p_produit_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_prod record;
+  v_id uuid;
+  v_code text;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
