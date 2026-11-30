@@ -819,8 +819,9 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    // onglet lié à un autre compte ne doit jamais créer la vente.
    const cashPage=await fetch('http://127.0.0.1:3414/caisse',{headers:{cookie:renewed},redirect:'manual'});
    assert.equal(cashPage.status,200);
+   await cashPage.text(); // consommer le rendu avant de lire le manifeste généré
    const manifest=JSON.parse(await readFile(path.join(root,'.next/dev/server/app/(app)/[module]/page/server-reference-manifest.json'),'utf8'));
-   const saleAction=Object.entries(manifest.node).find(([,v])=>v.filename==='src/lib/actions-caisse.ts' && v.exportedName==='sellCart')?.[0];
+   const saleAction=Object.entries(manifest.node).find(([,v])=>v.filename?.replaceAll('\\','/').endsWith('src/lib/actions-caisse.ts') && v.exportedName==='sellCart')?.[0];
    assert.ok(saleAction,'Action caisse introuvable dans le manifeste Next');
    const saleTicket='cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
    async function envoyerVente(expectedUser, ticket=saleTicket, qte=1) {
