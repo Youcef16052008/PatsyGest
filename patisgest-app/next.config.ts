@@ -48,35 +48,6 @@ const nextConfig: NextConfig = {
         ? [
             { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
             { key: "X-Frame-Options", value: "DENY" },
-            {
-              key: "Content-Security-Policy",
-              // S17-F002 : la politique ne couvrait que le cadrage et les
-              // formulaires — `script-src` absent signifie « aucune
-              // restriction » pour les navigateurs, donc un XSS pouvait charger
-              // n'importe quel script distant.
-              //
-              // `'unsafe-inline'` reste nécessaire pour l'amorçage RSC de Next
-              // (aucun nonce n'est injecté par `next.config.ts`). Le gain réel
-              // est le blocage des origines externes : plus de `<script
-              // src="https://evil…">`, plus de formulaire vers un tiers.
-              value: [
-                "default-src 'self'",
-                "script-src 'self' 'unsafe-inline'",
-                "style-src 'self' 'unsafe-inline'",
-                "img-src 'self' data: blob:",
-                "font-src 'self' data:",
-                "media-src 'self' blob:",
-                "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
-                "worker-src 'self' blob:",
-                "manifest-src 'self'",
-                "frame-src 'none'",
-                "frame-ancestors 'none'",
-                "base-uri 'self'",
-                "object-src 'none'",
-                "form-action 'self'",
-                "upgrade-insecure-requests",
-              ].join("; "),
-            },
           ]
         : []),
     ];

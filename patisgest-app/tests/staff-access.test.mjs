@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_SCHEDULE,
   buildOwnerApprovalSmsUrl,
   buildOwnerApprovalWhatsAppUrl,
   evaluateStaffAccess,
@@ -70,4 +71,21 @@ test('staff-access : génère les liens WhatsApp et SMS pour prévenir le propri
     timeStr: '09:00',
   });
   assert.ok(sms && sms.startsWith('sms:0550123456?body='));
+});
+
+test('staff-access : un membre créé sans réglage d’horaires n’est pas enfermé dans 08:00–19:00', () => {
+  // Avant : le défaut était `enabled: true, 08:00–19:00`. Un vendeur du soir
+  // était refusé sans que le propriétaire ait rien demandé.
+  const nouveau = { ...baseAccount, schedule: DEFAULT_SCHEDULE };
+  const troisHeures = evaluateStaffAccess(nouveau, new Date('2026-11-28T03:00:00+01:00'));
+  assert.equal(troisHeures.allowed, true);
+  const vingtDeuxHeures = evaluateStaffAccess(nouveau, new Date('2026-11-28T22:00:00+01:00'));
+  assert.equal(vingtDeuxHeures.allowed, true);
+
+  // La restriction reste disponible : dès que le propriétaire l'active, elle
+  // s'applique sans qu'on ait touché au code.
+  const restreint = { ...baseAccount, schedule: { ...DEFAULT_SCHEDULE, enabled: true } };
+  const horsPlage = evaluateStaffAccess(restreint, new Date('2026-11-28T22:00:00+01:00'));
+  assert.equal(horsPlage.allowed, false);
+  if (!horsPlage.allowed) assert.equal(horsPlage.reason, 'off_hours');
 });

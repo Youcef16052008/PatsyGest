@@ -30,7 +30,8 @@
 | S12-F004 | `recettes_libres.photo_url` n'était borné qu'en longueur. | Contrainte : chemin livré `^/(recettes|apparence)/…` **ou** data-URL `jpeg|png|webp` bornée ; `data:image/svg+xml` et URL externes refusés. |
 | S13-F001 | `PGRST301` (session expirée) et `PGRST116` étaient fusionnés avec « impossible de joindre la base » ; `408` sortait la vente de la file. | Messages distincts et `408` rejouable dans `erreurs-db.ts`. |
 | S13-F002 | Aucun `global-error.tsx`, `error.digest` ignoré « une erreur est survenue » sans référence exploitable. | `src/app/global-error.tsx` créé ; `src/app/error.tsx` affiche la référence `digest` sans jamais exposer le message brut. |
-| S17-F002 | La CSP ne contenait ni `default-src` ni `script-src` : aucune origine de script n'était restreinte. | CSP complète dans `next.config.ts` (production uniquement). |
+| S17-F002 | La CSP ne contenait ni `default-src` ni `script-src` : aucune origine de script n'était restreinte. | CSP complète, d'abord statique dans `next.config.ts`. |
+| S17-F003 | `script-src 'self' 'unsafe-inline'` bloquait les origines externes mais laissait passer **n'importe quel script inséré dans la page** : un XSS passait. | Nonce par réponse généré dans `proxy.ts` (`src/lib/csp.ts`), `'strict-dynamic'`, en-tête posé sur la requête (Next reporte le nonce sur ses scripts) et sur la réponse ; la CSP quitte `next.config.ts` — deux politiques s'intersecteraient. Vérifié sur un build de production : **14 scripts sur 14 portent le nonce, dont les 3 scripts d'amorçage RSC**. |
 | S19-F002 | `notifications_patron_insert` acceptait n'importe quel `auteur_id` et un statut déjà traité ; `DELETE` était accordé. | Insertion limitée à `auteur_id = auth.uid()`, `traite_statut = 'en_attente'`, `traite_par/traite_at/prix_final_da IS NULL`, et `DELETE` révoqué. Les deux insertions de l'application fournissent déjà `auteur_id`. |
 | S19-F003 (anonymisation) | Comparaison des téléphones au format brut : `0550…` et `+213550…` ne correspondaient pas, le crédit restait nominatif. | Comparaison sur les 9 derniers chiffres dans `anonymiser_client`. |
 | S18-F001 | 6 tables métier absentes de la restauration et `client_id` facultatif sur les lignes importées. | `avoirs`, `credits_clients`, `recettes_libres`, `notifications_patron`, `demandes_donnees`, `connectivite_alertes` réintégrées ; `client_id` **obligatoire** sur toute table cloisonnée. `journal_audit` reste volontairement exclu (piste d'audit non restaurable) — commenté dans le SQL. |
@@ -108,7 +109,7 @@ Nouveau fichier **`tests/correctifs-audit-59.test.mjs`** (9 cas, chacun échoue 
 | `roadmap-vague4-db.test.mjs` | alerte insérée sans auteur | auteur = utilisateur connecté |
 | `schema-version-db.test.mjs` | version requise = 37 | 59 |
 
-`npm test` : **959 tests, 953 passés, 0 échec**. `typecheck` et `lint` propres.
+`npm test` : **964 tests, 958 passés, 0 échec**. `typecheck` et `lint` propres.
 
 ---
 
@@ -118,16 +119,14 @@ Nouveau fichier **`tests/correctifs-audit-59.test.mjs`** (9 cas, chacun échoue 
 
 | Réf. | Pourquoi | Suite |
 |---|---|---|
-| CSP sans nonce (`script-src 'unsafe-inline'` conservé) | Next.js injecte des scripts inline à l'hydratation ; passer au nonce exige de propager l'en-tête jusqu'au rendu (`middleware` → `headers()` → `next/script`). Non bloquant ici : `default-src 'self'` et `object-src 'none'` sont déjà posés. | P1 — durcissement CSP. |
 | Deux modèles d'équipe (`acces_equipe` / `equipe_*`) | Coexistence assumée le temps de la fusion ; `acces_equipe` est la seule autorité de connexion. | P1 — consolidation. |
 | Vitrine : `SUPABASE_SERVICE_ROLE_KEY` obligatoire | `commander`/le catalogue public passent désormais par `service_role` (les RPC ne sont plus exécutables par `anon`). La variable existe déjà en production sur Vercel. | Vérifier les environnements de prévisualisation. |
 
 ### Dette introduite ou révélée, à traiter en P1
 
-1. **Deux modèles d'équipe coexistent.** `acces_equipe` (production) et le module expérimental `equipe_*` (actif uniquement en `NODE_ENV=development` + Supabase local). Fusion à planifier ; en attendant, `acces_equipe` est la seule autorité de connexion.
+1. **Deux modèles d'équipe coexistent, et c'est verrouillé.** `acces_equipe` est la seule autorité de connexion en production ; le module expérimental `equipe_*` n'est atteignable qu'en `NODE_ENV=development`, hors Vercel, avec `PATSYGEST_EQUIPE_EXPERIMENTAL=true` et une API Supabase **locale** (`http://127.0.0.1:54321`). `tests/equipe-experimental.test.mjs` éprouve chacune de ces quatre conditions : la production Vercel reste exclue même quand tout le reste est activé. La fusion des deux modèles reste un chantier de conception (P1), mais aucune des deux implémentations ne peut usurper l'autre en production.
 2. **Le propriétaire garde un cache `localStorage`** de l'écran Équipe (confort d'affichage). Il n'accorde plus aucun droit, mais une divergence (hors-ligne) affiche un état périmé : l'écran signale désormais explicitement un échec d'enregistrement serveur.
-3. **Horaires d'équipe : la valeur par défaut ferme (08:00–19:00, actif).** Un compte enregistré sans toucher aux horaires est refusé hors de cette plage — conforme à l'intention (« le patron décide »), mais surprenant si le fournil travaille la nuit. Aucune ligne n'existe aujourd'hui en production : le réglage reste à faire au premier enregistrement. À trancher en P1 (défaut 24 h ou saisie obligatoire).
-4. **CSP sans nonce.** `script-src 'self' 'unsafe-inline'` bloque les origines externes mais pas un XSS inline. Le nonce demande un middleware + propagation aux scripts Next → P1 (S17).
+3. **Horaires d'équipe — tranché.** Le défaut restreignant (08:00–19:00 actif) refusait un vendeur du soir sans que personne l'ait demandé. `DEFAULT_SCHEDULE.enabled` passe à `false` et le formulaire Équipe suit cette constante : la restriction devient facultative, à activer explicitement. La colonne `acces_equipe.horaire_actif` garde son défaut SQL `true`, mais toutes les écritures passent par `patisgest_enregistrer_acces_equipe`, qui reçoit la valeur du formulaire — l'aligner demanderait une migration 60, sans effet sur les données actuelles (0 ligne).
 5. **La vitrine exige désormais `SUPABASE_SERVICE_ROLE_KEY`** en production. Son absence donne un message neutre au visiteur (« réessayez ») ; à vérifier dans la checklist de déploiement.
 
 ### Ordre de déploiement impératif
