@@ -46,7 +46,7 @@ export default function BoutiqueStaffManager({
   const [role, setRole] = useState<StaffRole>("vendeur");
   const [nom, setNom] = useState("");
   const [email, setEmail] = useState("");
-  const [scheduleEnabled, setScheduleEnabled] = useState(true);
+  const [scheduleEnabled, setScheduleEnabled] = useState(DEFAULT_SCHEDULE.enabled);
   const [startTime, setStartTime] = useState(DEFAULT_SCHEDULE.startTime);
   const [endTime, setEndTime] = useState(DEFAULT_SCHEDULE.endTime);
   const [requireFirstApproval, setRequireFirstApproval] = useState(true);
