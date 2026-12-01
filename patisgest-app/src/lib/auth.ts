@@ -28,6 +28,7 @@ import {
 import { OWNER_SWITCH_COOKIE, verifyOwnerSwitchToken } from "./owner-switch";
 import { comptePilotePropre } from "./pilot-account";
 import { PILOT_ACCOUNTS } from "./pilot-accounts";
+import { findDemoStaffByEmail } from "./demo-staff-store";
 export { PILOT_ACCOUNTS } from "./pilot-accounts";
 
 export {
@@ -158,8 +159,25 @@ export async function getRealSessionContext(): Promise<SessionContext | null> {
       if (a.length === b.length && timingSafeEqual(a, b)) {
         try {
           const { email, expires } = JSON.parse(Buffer.from(payload, "base64url").toString());
-          const account = typeof email === "string" ? comptePilotePropre(PILOT_ACCOUNTS, email) : null;
-          if (account && typeof expires === "number" && expires > Date.now()) return { ...account, mode: "pilote-local" };
+          const valid = typeof email === "string" && typeof expires === "number" && expires > Date.now();
+          if (valid) {
+            const account = comptePilotePropre(PILOT_ACCOUNTS, email);
+            if (account) return { ...account, mode: "pilote-local" };
+            // Compte employé créé depuis /parametres en mode démo locale.
+            const staff = findDemoStaffByEmail(email);
+            if (staff) {
+              return {
+                authUserId: staff.authUserId,
+                email: staff.email,
+                nom: staff.nom,
+                utilisateurId: staff.id,
+                clientId: "11111111-1111-4111-8111-111111111111",
+                clientNom: "Maison Amande",
+                role: staff.role,
+                mode: "pilote-local",
+              };
+            }
+          }
         } catch { /* invalid cookie */ }
       }
     }

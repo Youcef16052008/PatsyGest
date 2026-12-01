@@ -1,4 +1,5 @@
 import {
+  addDailyClosing,
   addRestockRequest,
   advanceCake,
   completeProduction,
@@ -11,6 +12,7 @@ import {
   sell,
   sellCart,
   startProduction,
+  DEMO_SITES_SEED,
   type State,
 } from "./patisgest-store.ts";
 import {
@@ -23,13 +25,27 @@ import {
 } from "./ingredient-impact.ts";
 import type { FefoLot } from "./fefo-cost.ts";
 import { computeTomorrowLabPlan, type TomorrowLabPlan } from "./tomorrow-lab.ts";
-import { jourLocal, plusJours, type CatalogProduct, type ProductionItem, type SaleSummary, type StockLot, type WorkspaceSite } from "./workspace-data.ts";
+import {
+  jourLocal,
+  plusJours,
+  type CatalogProduct,
+  type ProductionItem,
+  type SaleSummary,
+  type StockLot,
+  type WorkspaceSite,
+} from "./workspace-data.ts";
 
 export const DEMO_STORAGE_KEY = "patisgest-demo-v1";
-export const DEMO_SITES: WorkspaceSite[] = [
-  { id: "Boutique", label: "Boutique", type: "boutique" },
-  { id: "Labo", label: "Laboratoire", type: "laboratoire" },
-];
+/**
+ * Sites de démonstration : 3 boutiques + 1 laboratoire central.
+ * Les identifiants restent stables ("Boutique", "Labo", "Boutique-2", "Boutique-3")
+ * pour ne pas casser les données déjà enregistrées dans le navigateur.
+ */
+export const DEMO_SITES: WorkspaceSite[] = DEMO_SITES_SEED.map((s) => ({
+  id: s.id,
+  label: s.nom,
+  type: s.type,
+}));
 const photos: Record<string, string> = {
   eclair: "/appearance/eclair.webp",
   "demo-croissant": "/appearance/croissant.webp",
@@ -37,6 +53,14 @@ const photos: Record<string, string> = {
   "demo-tarte": "/appearance/tarte.webp",
   "demo-baklawa-revente": "/recettes/baklawa.webp",
 };
+
+/** Sites de l'état de démonstration, y compris ceux ajoutés par le propriétaire. */
+export function demoSitesList(state: State): WorkspaceSite[] {
+  const declared = state.sites && state.sites.length > 0 ? state.sites : DEMO_SITES_SEED;
+  return declared.map((s) => ({ id: s.id, label: s.nom, type: s.type }));
+}
+const siteLabel = (state: State, siteId: string): string =>
+  (state.sites ?? DEMO_SITES_SEED).find((s) => s.id === siteId)?.nom ?? siteId;
 
 export const demoProducts = (state: State): CatalogProduct[] =>
   state.articles
@@ -74,13 +98,13 @@ export const demoOrders = (state: State): ProductionItem[] =>
     id: p.id,
     numero: p.numero,
     title: p.snapshot.name,
-    version: p.snapshot.version,
-    devis: state.cakes.find(c => c.ofId === p.id)?.numero ?? null,
     statut: p.status,
     planned: p.planned,
     done: p.completed,
     date: p.plannedDate ?? p.date,
-    site: "Laboratoire",
+    site: siteLabel(state, "Labo"),
+    devis: state.cakes.find((c) => c.ofId === p.id)?.numero ?? null,
+    version: p.snapshot.version,
   }));
 
 export function demoSales(state: State): SaleSummary[] {
@@ -104,7 +128,7 @@ export function demoSales(state: State): SaleSummary[] {
       id: s.id,
       numero: s.numero,
       date: s.date,
-      site: "Boutique",
+      site: siteLabel(state, s.site ?? "Boutique"),
       items,
       totalTTC: s.totalTTC,
       source: s.source,
@@ -269,7 +293,7 @@ export function demoTomorrowPlan(state: State, targetDate: string): TomorrowLabP
 
   const sales = state.sales.map((s) => ({
     date: s.date,
-    siteId: "Boutique",
+    siteId: s.site ?? "Boutique",
     source: s.source ?? "caisse",
     lignes:
       s.lines && s.lines.length > 0
@@ -281,7 +305,7 @@ export function demoTomorrowPlan(state: State, targetDate: string): TomorrowLabP
     id: r.id,
     targetDate: r.targetDate,
     siteId: r.site,
-    siteLabel: r.site,
+    siteLabel: siteLabel(state, r.site),
     articleId: r.articleId,
     qty: r.qty,
     motif: r.motif,
@@ -344,9 +368,7 @@ export function demoTomorrowPlan(state: State, targetDate: string): TomorrowLabP
 /** Cas illustratif initial uniquement. N’écrase jamais la démo déjà saisie. */
 export function createDemoWorkspace(today = jourLocal()): State {
   let state = structuredClone(seed);
-  state.articles = state.articles.map((a) =>
-    a.id === "eclair" ? { ...a, origine: "recette", photo: "/appearance/eclair.webp" } : a,
-  );
+  state.sites = structuredClone(DEMO_SITES_SEED);
   // Sous-recette de démonstration pour illustrer la propagation d'une hausse matière (beurre en g → kg).
   state.articles.push({
     id: "demo-creme",
@@ -470,18 +492,45 @@ export function createDemoWorkspace(today = jourLocal()): State {
       origine: "recette",
       photo: photos[produit.id] ?? null,
     });
-    state.lots.push({
-      id: `lot-${produit.id}`,
-      articleId: produit.id,
-      site: "Boutique",
-      numero: `${produit.code}-A`,
-      qte: 72,
-      pu: produit.prix * 0.41,
-      dlc: plusJours(today, 10),
-      date: plusJours(today, -15),
-      bloque: false,
-      congele: false,
-    });
+    // Stock initial réparti sur les 3 boutiques pour un pilotage multi-boutiques réaliste.
+    state.lots.push(
+      {
+        id: `lot-${produit.id}`,
+        articleId: produit.id,
+        site: "Boutique",
+        numero: `${produit.code}-CV`,
+        qte: produit.id === "demo-tarte" ? 185 : 220,
+        pu: produit.prix * 0.41,
+        dlc: plusJours(today, 9),
+        date: plusJours(today, -28),
+        bloque: false,
+        congele: false,
+      },
+      {
+        id: `lot-${produit.id}-b2`,
+        articleId: produit.id,
+        site: "Boutique-2",
+        numero: `${produit.code}-CAN`,
+        qte: produit.id === "demo-croissant" ? 155 : 190,
+        pu: produit.prix * 0.41,
+        dlc: plusJours(today, 8),
+        date: plusJours(today, -28),
+        bloque: false,
+        congele: false,
+      },
+      {
+        id: `lot-${produit.id}-b3`,
+        articleId: produit.id,
+        site: "Boutique-3",
+        numero: `${produit.code}-ES`,
+        qte: produit.id === "demo-croissant" ? 195 : 165,
+        pu: produit.prix * 0.41,
+        dlc: plusJours(today, produit.id === "demo-tarte" ? 2 : 10),
+        date: plusJours(today, -28),
+        bloque: false,
+        congele: false,
+      },
+    );
     state = createRecipe(state, produit.nom, produit.id, produit.recette);
   }
   // Produit d'achat-revente (hors recette maison) : boîte de Baklawa 20 kg achetée prête à revendre en boutique.
@@ -511,34 +560,214 @@ export function createDemoWorkspace(today = jourLocal()): State {
     congele: false,
     origin: { type: "purchase", purchaseId: "demo-bkl", supplier: "Maison Orientale (Grossiste)" },
   });
-  // Ventes fictives sur 14 jours (dont tickets multiproduits et modes de règlement distincts).
-  for (let i = 13; i >= 0; i--) {
-    const produitsBoutique = ["eclair", ...produits.map((p) => p.id)];
+  // Ajustement stock Éclair sur les 3 boutiques
+  state.lots = state.lots.map((l) =>
+    l.id === "l5" ? { ...l, qte: 230, date: plusJours(today, -28), dlc: plusJours(today, 9) } : l,
+  );
+  state.lots.push(
+    {
+      id: "l5-b2",
+      articleId: "eclair",
+      site: "Boutique-2",
+      numero: "ECL-CAN",
+      qte: 185,
+      pu: 100,
+      dlc: plusJours(today, 8),
+      date: plusJours(today, -28),
+      bloque: false,
+      congele: false,
+    },
+    {
+      id: "l5-b3",
+      articleId: "eclair",
+      site: "Boutique-3",
+      numero: "ECL-ES",
+      qte: 150,
+      pu: 100,
+      dlc: plusJours(today, 7),
+      date: plusJours(today, -28),
+      bloque: false,
+      congele: false,
+    },
+  );
+
+  // Ventes réalistes sur 28 jours réparties sur les 3 boutiques (croissances, paniers et mix produits distincts).
+  const produitsBoutique = ["eclair", ...produits.map((p) => p.id)];
+  const shopProfiles = [
+    {
+      site: "Boutique",
+      ticketsBase: 4,
+      recentBoost: 1.22,
+      fav: ["eclair", "demo-tarte", "demo-croissant", "demo-pain"],
+      virementMod: 3,
+    },
+    {
+      site: "Boutique-2",
+      ticketsBase: 3,
+      recentBoost: 1.15,
+      fav: ["demo-croissant", "demo-pain", "eclair", "demo-tarte"],
+      virementMod: 4,
+    },
+    {
+      site: "Boutique-3",
+      ticketsBase: 2,
+      recentBoost: 0.84,
+      fav: ["demo-pain", "demo-croissant", "eclair", "demo-tarte"],
+      virementMod: 5,
+    },
+  ] as const;
+
+  for (let i = 27; i >= 0; i--) {
     const date = plusJours(today, -i);
-    for (let j = 0; j < 2 + (i % 3); j++) {
-      const taille = 2 + ((i + j * 3) % 5);
-      const avant = state.movements.length;
-      const mode = (i + j) % 3 === 0 ? "cheque_virement" : "especes";
-      if (i === 0 && j === 0) {
-        state = sellCart(
-          state,
-          [
-            { articleId: "eclair", qty: 3 },
-            { articleId: "demo-croissant", qty: 4 },
-            { articleId: "demo-tarte", qty: 2 },
-          ],
-          { modePaiement: "especes", date },
-        );
-      } else {
-        state = sell(state, produitsBoutique[(i + j) % 4], taille, mode);
-        state.sales[0] = { ...state.sales[0], date };
-        state.movements = state.movements.map((m, index) => (index >= avant ? { ...m, date } : m));
+    const isRecent = i <= 6;
+    for (let sIdx = 0; sIdx < shopProfiles.length; sIdx++) {
+      const prof = shopProfiles[sIdx];
+      const ticketCount = Math.max(1, Math.round((prof.ticketsBase + ((i + sIdx) % 2)) * (isRecent ? prof.recentBoost : 1)));
+      for (let j = 0; j < ticketCount; j++) {
+        const mode = (i + j + sIdx) % prof.virementMod === 0 ? "cheque_virement" : "especes";
+        if (j === 0) {
+          const pA = prof.fav[(i + sIdx) % 4];
+          const pB = prof.fav[(i + sIdx + 1) % 4];
+          const qA = sIdx === 0 ? 4 + (i % 3) : sIdx === 1 ? 3 + (i % 3) : 2 + (i % 2);
+          const qB = sIdx === 0 ? 3 + (j % 2) : 2 + ((i + j) % 2);
+          state = sellCart(
+            state,
+            [
+              { articleId: pA, qty: qA },
+              { articleId: pB, qty: qB },
+            ],
+            { modePaiement: mode, date, site: prof.site },
+          );
+        } else {
+          const prodId = prof.fav[(i + j + sIdx) % 4];
+          const qty = sIdx === 0 ? 3 + ((i + j) % 4) : sIdx === 1 ? 2 + ((i + j) % 4) : 2 + ((i + j) % 2);
+          state = sellCart(state, [{ articleId: prodId, qty }], { modePaiement: mode, date, site: prof.site });
+        }
       }
     }
   }
+
+  // Calibrer les niveaux finaux en vitrine pour illustrer un déséquilibre réaliste
+  // (Canastel bas en croissants vs Es-Sénia en surplus) et rester cohérent avec le stock restant.
+  const targetStock: Record<string, number> = {
+    "lot-demo-croissant": 26,
+    "lot-demo-croissant-b2": 4,
+    "lot-demo-croissant-b3": 44,
+    "lot-demo-tarte": 22,
+    "lot-demo-tarte-b2": 18,
+    "lot-demo-tarte-b3": 11,
+    "lot-demo-pain": 28,
+    "lot-demo-pain-b2": 20,
+    "lot-demo-pain-b3": 24,
+    l5: 25,
+    "l5-b2": 19,
+    "l5-b3": 14,
+    "lot-demo-baklawa-revente": 20,
+  };
+  state.lots = state.lots.map((l) => {
+    const target = targetStock[l.id];
+    if (target === undefined) return l;
+    // Ne jamais augmenter un stock par rapport aux ventes réellement passées :
+    // on plafonne à la quantité disponible issue du FEFO.
+    return { ...l, qte: Math.min(target, l.qte) };
+  });
+
+  // Clôtures quotidiennes des 5 derniers jours sur les 3 boutiques
+  // (pertes maîtrisées à Centre-Ville/Canastel, perte & écart caisse à Es-Sénia).
+  const closingSeeds: { site: string; dayOffset: number; wasteFactor: number; variance: number }[] = [
+    { site: "Boutique", dayOffset: -3, wasteFactor: 0.03, variance: 0 },
+    { site: "Boutique", dayOffset: -2, wasteFactor: 0.04, variance: 50 },
+    { site: "Boutique", dayOffset: -1, wasteFactor: 0.03, variance: 0 },
+    { site: "Boutique", dayOffset: 0, wasteFactor: 0.03, variance: 0 },
+    { site: "Boutique-2", dayOffset: -3, wasteFactor: 0.05, variance: 0 },
+    { site: "Boutique-2", dayOffset: -2, wasteFactor: 0.04, variance: -50 },
+    { site: "Boutique-2", dayOffset: -1, wasteFactor: 0.05, variance: 0 },
+    { site: "Boutique-3", dayOffset: -3, wasteFactor: 0.11, variance: -150 },
+    { site: "Boutique-3", dayOffset: -2, wasteFactor: 0.10, variance: -200 },
+    { site: "Boutique-3", dayOffset: -1, wasteFactor: 0.12, variance: -100 },
+    { site: "Boutique-3", dayOffset: 0, wasteFactor: 0.11, variance: -450 },
+  ];
+  for (const cs of closingSeeds) {
+    const cDate = plusJours(today, cs.dayOffset);
+    const baseProd = cs.site === "Boutique" ? 42 : cs.site === "Boutique-2" ? 32 : 24;
+    const jete = Math.max(1, Math.round(baseProd * cs.wasteFactor));
+    const vendu = Math.max(1, baseProd - jete - 2);
+    const cashSalesDay = state.sales
+      .filter((s) => (s.site ?? "Boutique") === cs.site && s.date.slice(0, 10) === cDate && s.modePaiement !== "cheque_virement")
+      .reduce((acc, s) => acc + s.totalTTC, 0);
+    const expectedCash = Math.round((5000 + cashSalesDay) * 100) / 100;
+    state = addDailyClosing(
+      state,
+      cDate,
+      cs.site,
+      produitsBoutique.map((artId) => {
+        const art = state.articles.find((a) => a.id === artId)!;
+        return {
+          articleId: art.id,
+          produit: baseProd,
+          vendu,
+          reporte: 2,
+          jete,
+          casse: cs.site === "Boutique-3" ? 1 : 0,
+          offert: 0,
+        };
+      }),
+      true,
+      {
+        fondInitial: 5000,
+        sortiesEspeces: 0,
+        especesComptees: expectedCash + cs.variance,
+        motifSortie: cs.variance !== 0 ? "Écart constaté au comptage" : "RAS",
+      },
+    );
+  }
+
+  // Transferts récents depuis le Laboratoire Central vers les 3 boutiques
+  state.transfers.push(
+    {
+      id: "tr-demo-1",
+      ref: "TR-CV01",
+      date: plusJours(today, -1),
+      articleId: "eclair",
+      qty: 40,
+      from: "Labo",
+      to: "Boutique",
+      lotIds: ["l5"],
+      lotNumbers: ["ECL-01"],
+      responsable: "Chef Labo",
+      motif: "Livraison vitrine matin",
+    },
+    {
+      id: "tr-demo-2",
+      ref: "TR-CAN01",
+      date: plusJours(today, -1),
+      articleId: "demo-croissant",
+      qty: 36,
+      from: "Labo",
+      to: "Boutique-2",
+      lotIds: ["lot-demo-croissant-b2"],
+      lotNumbers: ["PF-002-CAN"],
+      responsable: "Chef Labo",
+      motif: "Livraison vitrine matin",
+    },
+    {
+      id: "tr-demo-3",
+      ref: "TR-ES01",
+      date: today,
+      articleId: "demo-pain",
+      qty: 28,
+      from: "Labo",
+      to: "Boutique-3",
+      lotIds: ["lot-demo-pain-b3"],
+      lotNumbers: ["PF-003-ES"],
+      responsable: "Chef Labo",
+      motif: "Réassort midi",
+    },
+  );
+
   // Hausse matière illustrative (+15 % sur le beurre au prochain bon de commande).
   state = createPurchase(state, state.suppliers[1], "beurre", 12, 805);
-  // Demande boutique + commande Cake Design confirmée pour illustrer « Demain au labo ».
+  // Demande boutique + commandes Cake Design réparties sur les boutiques.
   const tomorrow = plusJours(today, 1);
   state = addRestockRequest(state, {
     targetDate: tomorrow,
@@ -546,7 +775,7 @@ export function createDemoWorkspace(today = jourLocal()): State {
     articleId: "demo-croissant",
     qty: 36,
     motif: "Vitrine du matin + plateau entreprise",
-    demandeur: "Boutique",
+    demandeur: "Boutique Centre-Ville",
   });
   state = createCake(state, {
     client: "Famille Benali (démo)",
@@ -559,9 +788,39 @@ export function createDemoWorkspace(today = jourLocal()): State {
     options: [{ name: "Fleurs sucre & cake topper", costCents: 180000, minutes: 45 }],
     notes: "Entremets vanille-citron Ø28 cm · retrait 15h",
   });
+  state.cakes[0] = { ...state.cakes[0], site: "Boutique" };
   const demoCakeId = state.cakes[0].id;
   state = payCake(state, demoCakeId, 600000);
   state = advanceCake(state, demoCakeId, "confirme");
+
+  state = createCake(state, {
+    client: "Maison Khelifi (Canastel)",
+    telephone: "0551 22 33 44",
+    eventDate: plusJours(today, 1),
+    portions: 30,
+    recipeId: "recette-eclair",
+    productionQty: 30,
+    priceCents: 2400000,
+    options: [{ name: "Pièce montée 2 étages", costCents: 350000, minutes: 60 }],
+    notes: "Retrait Boutique Canastel · 17h",
+  });
+  const cake2Id = state.cakes[1].id;
+  state.cakes[1] = { ...state.cakes[1], site: "Boutique-2" };
+  state = payCake(state, cake2Id, 900000);
+
+  state = createCake(state, {
+    client: "Club Étudiants Es-Sénia",
+    telephone: "0552 88 99 00",
+    eventDate: plusJours(today, 3),
+    portions: 18,
+    recipeId: "recette-eclair",
+    productionQty: 18,
+    priceCents: 1250000,
+    options: [],
+    notes: "Retrait Boutique Es-Sénia · 11h",
+  });
+  state.cakes[2] = { ...state.cakes[2], site: "Boutique-3" };
+  state = payCake(state, state.cakes[2].id, 450000);
 
   const recCroissant = state.recipes.find((r) => r.productId === "demo-croissant")!.id;
   const recPain = state.recipes.find((r) => r.productId === "demo-pain")!.id;

@@ -20,7 +20,7 @@ function SiteForm({ site }: { site?: SiteCompte }) {
 }
 export default function SitesSettings({ sites, error }: { sites: SiteCompte[]; error: boolean }) {
   return <section className="pg-card pg-card-pad mt-6"><h2>Boutiques et laboratoires</h2>
-    <p>Ajoutez et gérez vos boutiques et laboratoires.</p>
+    <p>Ajoutez et gérez autant de boutiques et laboratoires que nécessaire. Chaque nouvelle boutique apparaît automatiquement dans votre tableau de bord multi-boutiques et peut être attribuée à vos vendeurs ci-dessous.</p>
     {error ? <p role="alert">Liste indisponible : réessayez.</p> : <>
       {sites.length === 0 && <p>Aucun site configuré.</p>}
       {sites.map(site => <details key={site.id} className="mt-3"><summary>{site.nom} · {site.type}</summary><SiteForm site={site}/></details>)}
