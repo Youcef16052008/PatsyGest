@@ -410,12 +410,6 @@ export default async function Parametres() {
               mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
             />
             <SitesSettings sites={sites} error={sitesError}/>
-            <EquipeComptesPanel
-              accounts={staffAccounts}
-              sites={sites}
-              mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
-              serviceRoleConfigured={serviceRoleConfigured}
-            />
             <BoutiqueStaffManager
               scopeKey={ctx.mode === "supabase" ? ctx.clientId : "demo"}
               boutiques={
@@ -426,6 +420,12 @@ export default async function Parametres() {
               defaultOwnerPhone={essaiStatut?.utilisateurTelephone ?? etablissement.telephone ?? ""}
             />
             {ctx.mode === 'supabase' && equipeExperimentale && <EquipeSettings data={equipe} sites={sites} error={equipeError}/>}
+            <EquipeComptesPanel
+              accounts={staffAccounts}
+              sites={sites}
+              mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+              serviceRoleConfigured={serviceRoleConfigured}
+            />
             {ctx.mode === "supabase" ? (
               <SauvegardePanel />
             ) : (
