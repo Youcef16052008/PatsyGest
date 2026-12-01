@@ -181,7 +181,12 @@ export type VenteRapprochementRow = {
   totalTTC: number;
   source: string | null;
   modePaiement: string | null;
-  lignes: { articleId: string; qty: number }[];
+  /**
+   * `totalTTC` est le montant réellement encaissé pour la ligne au moment de la
+   * vente : sans lui, le CA par produit était recalculé avec le prix catalogue
+   * *actuel* dès qu'un tarif changeait, réécrivant l'historique.
+   */
+  lignes: { articleId: string; qty: number; totalTTC?: number }[];
 };
 
 /**
@@ -229,9 +234,18 @@ export async function lireVentesPeriode(
         source: v.source ?? null,
         modePaiement: v.mode_paiement ?? null,
         lignes: Array.isArray(v.lignes)
-          ? (v.lignes as { articleId?: string; qty?: number }[]).flatMap((l) =>
-              l?.articleId && Number(l.qty) > 0 ? [{ articleId: String(l.articleId), qty: Number(l.qty) }] : [],
-            )
+          ? (v.lignes as { articleId?: string; qty?: number; totalTTC?: number; total_ttc?: number }[]).flatMap((l) => {
+              const qty = Number(l?.qty);
+              if (!l?.articleId || !Number.isFinite(qty) || qty <= 0) return [];
+              // Prix historique de la ligne : la source de vérité reste le montant encaissé.
+              const rawLineTtc = l.totalTTC ?? l.total_ttc;
+              const parsedTtc = rawLineTtc != null ? Number(rawLineTtc) : undefined;
+              return [
+                parsedTtc != null && Number.isFinite(parsedTtc)
+                  ? { articleId: String(l.articleId), qty, totalTTC: parsedTtc }
+                  : { articleId: String(l.articleId), qty },
+              ];
+            })
           : [],
       });
     }

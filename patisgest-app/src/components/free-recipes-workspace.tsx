@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import {
   deleteFreeRecipeCloud,
@@ -8,6 +8,12 @@ import {
   syncLocalRecipesToCloud,
 } from "@/lib/actions-free-recipes";
 import { submitEmployeePriceProposalCloud } from "@/lib/actions-price-alerts";
+import {
+  computeRecipeNetAnalysis,
+  MONTHLY_FINANCE_BRIDGE_EVENT,
+  MONTHLY_FINANCE_BRIDGE_PREFIX,
+  type SigOverheadBridge,
+} from "@/lib/monthly-finance";
 import {
   DEMO_OWNER_ALERTS_KEY_PREFIX,
   evaluateEmployeePriceSubmission,
@@ -129,6 +135,57 @@ export default function FreeRecipesWorkspace({
   const [syncPending, startSyncTransition] = useTransition();
   const [showExtra, setShowExtra] = useState(false);
   const [search, setSearch] = useState("");
+  /** Passerelle SIG : appliquer ou non la quote-part réelle de charges fixes. */
+  const [applySigOverhead, setApplySigOverhead] = useState(true);
+
+  /**
+   * Le pont SIG n'est lu et exploité que par le propriétaire : un vendeur ou un
+   * laborantin ne doit jamais déduire la structure de coûts de l'établissement
+   * depuis l'écran Recettes.
+   */
+  const isOwnerCosts = canReadCosts && userRole === "proprietaire";
+  const sigBridgeKey = `${MONTHLY_FINANCE_BRIDGE_PREFIX}${scopeKey}`;
+  const rawSigBridge = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("storage", cb);
+      window.addEventListener(MONTHLY_FINANCE_BRIDGE_EVENT, cb);
+      return () => {
+        window.removeEventListener("storage", cb);
+        window.removeEventListener(MONTHLY_FINANCE_BRIDGE_EVENT, cb);
+      };
+    },
+    () => {
+      try {
+        return window.localStorage.getItem(sigBridgeKey);
+      } catch {
+        return null;
+      }
+    },
+    () => null,
+  );
+
+  const sigBridge = useMemo<SigOverheadBridge | null>(() => {
+    if (!isOwnerCosts || !rawSigBridge) return null;
+    try {
+      const parsed = JSON.parse(rawSigBridge) as Partial<SigOverheadBridge>;
+      if (typeof parsed.overheadRatePct !== "number" || !Number.isFinite(parsed.overheadRatePct)) return null;
+      return {
+        overheadRatePct: parsed.overheadRatePct,
+        externalRatePct: Number(parsed.externalRatePct) || 0,
+        payrollRatePct: Number(parsed.payrollRatePct) || 0,
+        grossMarginPct: Number(parsed.grossMarginPct) || 0,
+        updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+      };
+    } catch {
+      return null;
+    }
+  }, [isOwnerCosts, rawSigBridge]);
+
+  /** Taux de charges de structure réellement appliqué aux fiches recette. */
+  const effectiveOverheadPct =
+    isOwnerCosts && applySigOverhead && sigBridge && sigBridge.overheadRatePct > 0
+      ? sigBridge.overheadRatePct
+      : 0;
 
   useEffect(() => {
     /* eslint-disable react-hooks/set-state-in-effect */
@@ -476,6 +533,64 @@ export default function FreeRecipesWorkspace({
 
       {tab === "libre" && (
         <>
+          {/* Passerelle Rentabilité & SIG → coût complet réel (propriétaire uniquement) */}
+          {isOwnerCosts && (
+            <div
+              className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+              style={{ borderColor: "var(--pg-border)", background: "var(--pg-surface)" }}
+            >
+              {sigBridge && sigBridge.overheadRatePct > 0 ? (
+                <>
+                  <div className="space-y-0.5 tabular-nums">
+                    <div className="font-bold text-[var(--pg-ink)]">
+                      Passerelle Rentabilité &amp; SIG · Charges de structure :{" "}
+                      <span style={{ color: "var(--pg-accent)" }}>
+                        {sigBridge.overheadRatePct.toFixed(1).replace(".", ",")} % du CA
+                      </span>
+                    </div>
+                    <p className="text-[var(--pg-muted)]">
+                      Frais fixes ({sigBridge.externalRatePct.toFixed(1).replace(".", ",")} %) + salaires (
+                      {sigBridge.payrollRatePct.toFixed(1).replace(".", ",")} %) issus de votre bilan mensuel.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 font-semibold cursor-pointer text-[var(--pg-ink)]">
+                      <input
+                        type="checkbox"
+                        checked={applySigOverhead}
+                        onChange={(e) => setApplySigOverhead(e.target.checked)}
+                      />
+                      <span>Intégrer dans mes coûts &amp; paliers DA</span>
+                    </label>
+                    <Link
+                      href="/tableau-de-bord#rentabilite-sig"
+                      className="font-semibold underline whitespace-nowrap"
+                      style={{ color: "var(--pg-link)" }}
+                    >
+                      Ajuster mes charges →
+                    </Link>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <strong className="block text-[var(--pg-ink)]">Passerelle Rentabilité &amp; SIG</strong>
+                    <span className="text-[var(--pg-muted)]">
+                      Renseignez vos charges mensuelles (loyer, Sonelgaz, salaires) pour calculer automatiquement votre
+                      coût complet réel par part et vos paliers de prix en DA.
+                    </span>
+                  </div>
+                  <Link
+                    href="/tableau-de-bord#rentabilite-sig"
+                    className="pg-button pg-button-secondary text-xs whitespace-nowrap shrink-0"
+                  >
+                    Ouvrir Rentabilité &amp; SIG →
+                  </Link>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Bandeau de liaison multi-modules Recettes ↔ Production ↔ Caisse ↔ Commandes + Stock revente */}
           <section
             aria-label="Liaison des recettes aux modules"
@@ -673,46 +788,123 @@ export default function FreeRecipesWorkspace({
                 </div>
               </div>
 
-              {/* 3 — Le résultat, en clair : coût, prix conseillé, marge. */}
-              {canReadCosts && (
-                <div className="pg-recipe-resume">
-                  <div>
-                    <span>Coût des ingrédients</span>
-                    <b>{money(activeSummary.coutTotal)}</b>
-                    <small>
-                      soit {money(activeSummary.coutParPart)} / {unitsLabel(editing.unitePortion)}
-                    </small>
-                  </div>
-                  <div>
-                    <span>Prix conseillé</span>
-                    <div className="pg-recipe-suggestions">
-                      {activeSummary.conseils.map((c) => (
-                        <button
-                          key={c.coef}
-                          type="button"
-                          className="pg-filter"
-                          aria-pressed={editing.prixVenteDa === c.prix}
-                          onClick={() => setEditing({ ...editing, prixVenteDa: c.prix })}
+              {/* 3 — Le résultat, en clair : coût complet réel, paliers de prix en DA, marge nette. */}
+              {canReadCosts && (() => {
+                const netAnalysis =
+                  effectiveOverheadPct > 0
+                    ? computeRecipeNetAnalysis({
+                        directCostPerPortionDa: activeSummary.coutParPart,
+                        sellingPriceDa: activeSummary.prixVente,
+                        overheadRatePct: effectiveOverheadPct,
+                      })
+                    : null;
+                return (
+                  <div className="space-y-2">
+                    {editing.cuissonMoDa <= 0 && (
+                      <p
+                        role="status"
+                        className="rounded-lg border px-3 py-2 text-xs"
+                        style={{
+                          borderColor: "var(--pg-warn-line)",
+                          background: "var(--pg-warn-bg)",
+                          color: "var(--pg-warn-ink)",
+                        }}
+                      >
+                        <strong>Point de vigilance :</strong> « Cuisson / Gaz / Main-d’œuvre » est à 0 DA.
+                        {netAnalysis
+                          ? ` La quote-part globale SIG (${netAnalysis.overheadRatePct.toFixed(1).replace(".", ",")} %) est appliquée ci-dessous pour estimer le coût complet réel.`
+                          : " Pensez à estimer le temps et la cuisson ou à activer vos charges fixes depuis Rentabilité & SIG."}
+                      </p>
+                    )}
+                    <div className="pg-recipe-resume">
+                      <div>
+                        <span>Coût des ingrédients</span>
+                        <b>{money(activeSummary.coutTotal)}</b>
+                        <small>
+                          soit {money(activeSummary.coutParPart)} / {unitsLabel(editing.unitePortion)}
+                        </small>
+                      </div>
+                      <div>
+                        <span>{netAnalysis ? "Coût complet réel / part" : "Prix conseillé"}</span>
+                        {netAnalysis ? (
+                          <>
+                            <b>{money(netAnalysis.fullCostPerPortionDa)}</b>
+                            <small>
+                              dont +{money(netAnalysis.overheadShareDa)} de charges de structure
+                            </small>
+                          </>
+                        ) : (
+                          <>
+                            <div className="pg-recipe-suggestions">
+                              {activeSummary.conseils.map((c) => (
+                                <button
+                                  key={c.coef}
+                                  type="button"
+                                  className="pg-filter"
+                                  aria-pressed={editing.prixVenteDa === c.prix}
+                                  onClick={() => setEditing({ ...editing, prixVenteDa: c.prix })}
+                                >
+                                  {money(c.prix)}
+                                </button>
+                              ))}
+                            </div>
+                            <small>Touchez un prix pour le garder.</small>
+                          </>
+                        )}
+                      </div>
+                      <div>
+                        <span>{netAnalysis ? "Paliers de prix (DA)" : "Ce que vous gagnez"}</span>
+                        {netAnalysis ? (
+                          <>
+                            <div className="pg-recipe-suggestions">
+                              {netAnalysis.tiers.map((t) => (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  className="pg-filter"
+                                  title={`Marge nette réelle : ${money(t.netMarginDa)} (${t.netMarginPct} %)`}
+                                  aria-pressed={editing.prixVenteDa === t.priceDa}
+                                  onClick={() => setEditing({ ...editing, prixVenteDa: t.priceDa })}
+                                >
+                                  {t.label} · {t.priceDa.toLocaleString("fr-FR")} DA
+                                </button>
+                              ))}
+                            </div>
+                            <small>Touchez un palier pour le garder.</small>
+                          </>
+                        ) : (
+                          <b className={activeSummary.beneficeParPart >= 0 ? "pg-money-ok" : "pg-money-bad"}>
+                            {activeSummary.prixVente > 0 ? money(activeSummary.beneficeParPart) : "—"}
+                          </b>
+                        )}
+                      </div>
+                      <div>
+                        <span>{netAnalysis ? "Marge nette réelle" : "Marge"}</span>
+                        <b
+                          className={
+                            (netAnalysis ? netAnalysis.netMarginDa : activeSummary.beneficeParPart) >= 0
+                              ? "pg-money-ok"
+                              : "pg-money-bad"
+                          }
                         >
-                          {money(c.prix)}
-                        </button>
-                      ))}
+                          {activeSummary.prixVente <= 0
+                            ? "—"
+                            : netAnalysis
+                              ? `${money(netAnalysis.netMarginDa)} (${netAnalysis.netMarginPct ?? 0} %)`
+                              : money(activeSummary.beneficeParPart)}
+                        </b>
+                        <small>
+                          {activeSummary.prixVente <= 0
+                            ? "Entrez le prix de vente"
+                            : netAnalysis
+                              ? "après charges fixes réelles"
+                              : `par ${unitsLabel(editing.unitePortion)} · marge ${activeSummary.margePct ?? 0} %`}
+                        </small>
+                      </div>
                     </div>
-                    <small>Touchez un prix pour le garder.</small>
                   </div>
-                  <div>
-                    <span>Ce que vous gagnez</span>
-                    <b className={activeSummary.beneficeParPart >= 0 ? "pg-money-ok" : "pg-money-bad"}>
-                      {activeSummary.prixVente > 0 ? money(activeSummary.beneficeParPart) : "—"}
-                    </b>
-                    <small>
-                      {activeSummary.prixVente > 0
-                        ? `par ${unitsLabel(editing.unitePortion)} · marge ${activeSummary.margePct ?? 0} %`
-                        : "Entrez le prix de vente"}
-                    </small>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* 4 — Le reste, replié : utile une fois par mois, pas tous les jours. */}
               <div className="pg-recipe-more">
@@ -952,36 +1144,70 @@ export default function FreeRecipesWorkspace({
                           </div>
                         </div>
 
-                        {canReadCosts && (
-                          <div className="pg-recipe-figs">
-                            <div>
-                              <span>Coût / {unitsLabel(r.unitePortion)}</span>
-                              <b className="tabular-nums">{money(s.coutParPart)}</b>
+                        {canReadCosts && (() => {
+                          const cardNet =
+                            effectiveOverheadPct > 0
+                              ? computeRecipeNetAnalysis({
+                                  directCostPerPortionDa: s.coutParPart,
+                                  sellingPriceDa: s.prixVente,
+                                  overheadRatePct: effectiveOverheadPct,
+                                })
+                              : null;
+                          const displayedMarginDa = cardNet ? cardNet.netMarginDa : s.beneficeParPart;
+                          const displayedMarginPct = cardNet ? cardNet.netMarginPct : s.margePct;
+                          return (
+                            <div className="space-y-1.5">
+                              <div className="pg-recipe-figs">
+                                <div>
+                                  <span>{cardNet ? "Coût complet / part" : `Coût / ${unitsLabel(r.unitePortion)}`}</span>
+                                  <b className="tabular-nums">
+                                    {money(cardNet ? cardNet.fullCostPerPortionDa : s.coutParPart)}
+                                  </b>
+                                </div>
+                                <div>
+                                  <span>{cardNet ? "Palier conseillé" : "Votre prix"}</span>
+                                  <b className="tabular-nums">
+                                    {cardNet
+                                      ? `${cardNet.tiers[1].priceDa.toLocaleString("fr-FR")} DA`
+                                      : s.prixVente > 0
+                                        ? money(s.prixVente)
+                                        : "—"}
+                                  </b>
+                                </div>
+                                <div>
+                                  <span>{cardNet ? "Marge nette réelle" : "Marge"}</span>
+                                  <b
+                                    className="tabular-nums"
+                                    style={{
+                                      color:
+                                        displayedMarginPct == null
+                                          ? "var(--pg-muted)"
+                                          : displayedMarginPct >= 55
+                                            ? "#16a34a"
+                                            : displayedMarginPct >= 40
+                                              ? "#d97706"
+                                              : "#dc2626",
+                                    }}
+                                  >
+                                    {s.prixVente <= 0
+                                      ? "—"
+                                      : cardNet
+                                        ? `${money(displayedMarginDa)} (${displayedMarginPct ?? 0} %)`
+                                        : displayedMarginPct !== null
+                                          ? `${displayedMarginPct.toFixed(1)} %`
+                                          : "—"}
+                                  </b>
+                                </div>
+                              </div>
+                              {cardNet && r.cuissonMoDa <= 0 && (
+                                <p className="text-[11px] font-semibold" style={{ color: "var(--pg-warn-ink)" }}>
+                                  Cuisson / main-d’œuvre à 0 DA · charges SIG (
+                                  {cardNet.overheadRatePct.toFixed(1).replace(".", ",")} %) incluses
+                                </p>
+                              )}
                             </div>
-                            <div>
-                              <span>Votre prix</span>
-                              <b className="tabular-nums">{s.prixVente > 0 ? money(s.prixVente) : "—"}</b>
-                            </div>
-                            <div>
-                              <span>Marge</span>
-                              <b
-                                className="tabular-nums"
-                                style={{
-                                  color:
-                                    s.margePct == null
-                                      ? "var(--pg-muted)"
-                                      : s.margePct >= 55
-                                        ? "#16a34a"
-                                        : s.margePct >= 40
-                                          ? "#d97706"
-                                          : "#dc2626",
-                                }}
-                              >
-                                {s.margePct !== null ? `${s.margePct.toFixed(1)} %` : "—"}
-                              </b>
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--pg-muted)]">
                           <span>{sessionMode === "demo" ? "Reliée : Production · Caisse · Commandes" : "Fiche recette enregistrée"}</span>

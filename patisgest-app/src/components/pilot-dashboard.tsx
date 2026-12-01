@@ -15,7 +15,14 @@ import {
   type StockArticle,
   type StockLot,
   type VentesJour,
+  type WorkspaceSite,
 } from "@/lib/workspace-data";
+import type {
+  MultiShopCake,
+  MultiShopClosing,
+  MultiShopSale,
+  MultiShopTransfer,
+} from "@/lib/multi-boutique-analytics";
 import { whatsappOrderUrl } from "@/lib/whatsapp";
 import { sumOpenCreditsDa, type CreditEntry } from "@/lib/credits";
 import type { OwnerPriceAlert } from "@/lib/owner-price-guard";
@@ -39,10 +46,13 @@ import { Tr } from "./locale-provider";
 import { Icon } from "./workspace-icons";
 import { Notice } from "./workspace-ui";
 import OwnerDayOverview from "./owner-day-overview";
+import MultiBoutiqueHub from "./multi-boutique-hub";
 
 export type DashboardUpcomingCake = {
   id: string;
   numero: string;
+  /** Rattachée à une boutique : indispensable au pilotage multi-boutiques. */
+  siteId?: string | null;
   client: string;
   telephone: string | null;
   eventDate: string;
@@ -82,6 +92,11 @@ export default function PilotDashboard({
   initialOwnerAlerts = [],
   dailyEntries = [],
   progression = null,
+  sites = null,
+  multiShopSales = null,
+  multiShopClosings = [],
+  multiShopTransfers = [],
+  salesTruncated = false,
   onDemoImportPack,
 }: {
   nom: string;
@@ -109,6 +124,13 @@ export default function PilotDashboard({
   initialOwnerAlerts?: OwnerPriceAlert[];
   dailyEntries?: DailyProductionEntry[];
   progression?: ProgressionOnboarding | null;
+  /** Sites du réseau (boutiques + laboratoire) pour le pilotage multi-boutiques. */
+  sites?: WorkspaceSite[] | null;
+  multiShopSales?: MultiShopSale[] | null;
+  multiShopClosings?: MultiShopClosing[];
+  multiShopTransfers?: MultiShopTransfer[];
+  /** Plus de 20 000 tickets sur 60 jours : les agrégats sont suspendus, on le dit. */
+  salesTruncated?: boolean;
   onDemoImportPack?: (
     activity: import("@/lib/pack-patisserie-dz").StarterDzActivity,
     tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime,
@@ -245,6 +267,22 @@ export default function PilotDashboard({
             scopeKey={scopeKey}
             initialAlerts={initialOwnerAlerts}
           />
+
+          {/* Pilotage multi-boutiques + onglet « Rentabilité & SIG » (propriétaire seul) */}
+          {sites && sites.length > 0 && articles && lots && (
+            <MultiBoutiqueHub
+              sites={sites}
+              sales={multiShopSales ?? []}
+              articles={articles}
+              lots={lots}
+              closings={multiShopClosings}
+              transfers={multiShopTransfers}
+              cakes={upcomingCakes}
+              today={today}
+              scopeKey={scopeKey}
+              salesTruncated={salesTruncated}
+            />
+          )}
 
           {showExpressOnboarding && (
             <ExpressOnboarding
