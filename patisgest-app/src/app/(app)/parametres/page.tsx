@@ -26,6 +26,10 @@ import type { LigneAudit } from "@/lib/journal-audit";
 import type { Etablissement } from "@/lib/etablissement";
 import { equipeExperimentaleActive } from "@/lib/equipe-experimental";
 import { DOMAINE_SERVICE_PAR_DEFAUT } from "@/lib/domaines";
+import EquipeComptesPanel from "@/components/equipe-comptes-panel";
+import type { StaffAccountSummary } from "@/lib/actions-equipe-comptes";
+import { listDemoSites, listDemoStaff } from "@/lib/demo-staff-store";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Paramètres — PâtisGest" };
@@ -118,9 +122,28 @@ export default async function Parametres() {
   const equipeExperimentale = equipeExperimentaleActive();
   let equipe: EquipeDonnees = { demandes: [], approbations: [], invitations: [], membres: [] };
   let equipeError = true;
-  if(ctx.role==='proprietaire' && ctx.mode==='supabase') {
+  let staffAccounts: StaffAccountSummary[] = [];
+  let serviceRoleConfigured = false;
+  /**
+   * Mode démo locale : les sites et les comptes employés vivent dans le
+   * répertoire temporaire `/tmp/patisgest-demo-directory.json`, pas dans Supabase.
+   */
+  if (ctx.role === "proprietaire" && ctx.mode === "pilote-local") {
+    sites = listDemoSites().map((s) => ({ id: s.id, nom: s.nom, type: s.type, adresse: s.adresse }));
+    staffAccounts = listDemoStaff().map((s) => ({
+      id: s.id,
+      nom: s.nom,
+      email: s.email,
+      role: s.role,
+      telephone: s.telephone,
+      siteIds: s.siteIds,
+      createdAt: s.createdAt,
+    }));
+  } else if(ctx.role==='proprietaire' && ctx.mode==='supabase') {
     try {
       const db=await createClient();
+      const admin = createAdminClient();
+      serviceRoleConfigured = Boolean(admin);
       const [modulesResult, sitesResult] = await Promise.all([
         db.rpc('lister_acces_modules'),
         db.from('sites').select('id, nom, type, adresse', { count: 'exact' }).eq('client_id',ctx.clientId).order('nom').limit(1000),
@@ -129,6 +152,48 @@ export default async function Parametres() {
       accounts=(modulesResult.data??[]) as ModulesCompte[];
       sitesError=!!sitesResult.error || sitesResult.count === null || sitesResult.count > 1000;
       sites=(sitesResult.data??[]) as SiteCompte[];
+      if (admin) {
+        const { data: utilRows } = await admin
+          .from("utilisateurs")
+          .select("id, nom, email, role, telephone, created_at")
+          .eq("client_id", ctx.clientId)
+          .in("role", ["labo", "vendeur"])
+          .order("nom")
+          .limit(500);
+        const utilList = (utilRows ?? []) as {
+          id: string;
+          nom: string;
+          email: string;
+          role: "labo" | "vendeur";
+          telephone: string | null;
+          created_at?: string | null;
+        }[];
+        const siteMap = new Map<string, string[]>();
+        const utilIds = utilList.map((u) => u.id);
+        if (utilIds.length > 0) {
+          // `equipe_sites` n'existe que sur les bases où le brouillon 104 a été appliqué :
+          // une erreur ici ne doit pas casser la page, seuls les sites manquent.
+          const { data: links } = await admin
+            .from("equipe_sites")
+            .select("utilisateur_id, site_id")
+            .in("utilisateur_id", utilIds)
+            .limit(2000);
+          for (const l of (links ?? []) as { utilisateur_id: string; site_id: string }[]) {
+            const arr = siteMap.get(l.utilisateur_id) ?? [];
+            arr.push(l.site_id);
+            siteMap.set(l.utilisateur_id, arr);
+          }
+        }
+        staffAccounts = utilList.map((u) => ({
+          id: u.id,
+          nom: u.nom,
+          email: u.email,
+          role: u.role,
+          telephone: u.telephone ?? null,
+          siteIds: siteMap.get(u.id) ?? [],
+          createdAt: u.created_at ?? "",
+        }));
+      }
       if (equipeExperimentale && !sitesError) {
         const [demandes, approbations, invitations, membres] = await Promise.all([
           db.rpc('equipe_lister_demandes'), db.rpc('equipe_lister_approbations'), db.rpc('equipe_lister_invitations'), db.rpc('equipe_lister_membres'),
@@ -344,7 +409,7 @@ export default async function Parametres() {
               etablissement={etablissement}
               mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
             />
-            {ctx.mode === 'supabase' && <SitesSettings sites={sites} error={sitesError}/>}
+            <SitesSettings sites={sites} error={sitesError}/>
             <BoutiqueStaffManager
               scopeKey={ctx.mode === "supabase" ? ctx.clientId : "demo"}
               boutiques={
@@ -355,6 +420,12 @@ export default async function Parametres() {
               defaultOwnerPhone={essaiStatut?.utilisateurTelephone ?? etablissement.telephone ?? ""}
             />
             {ctx.mode === 'supabase' && equipeExperimentale && <EquipeSettings data={equipe} sites={sites} error={equipeError}/>}
+            <EquipeComptesPanel
+              accounts={staffAccounts}
+              sites={sites}
+              mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+              serviceRoleConfigured={serviceRoleConfigured}
+            />
             {ctx.mode === "supabase" ? (
               <SauvegardePanel />
             ) : (

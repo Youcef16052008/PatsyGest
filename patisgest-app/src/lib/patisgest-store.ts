@@ -8,9 +8,11 @@ export type Lot = { id: string; articleId: string; site: string; numero: string;
 export type LotOrigin = {type:'purchase'; purchaseId:string; supplier:string} | {type:'production'; productionId:string} | {type:'transfer'; fromLotId:string; transferId:string};
 export type Movement = { id: string; lotId: string; articleId: string; qte: number; reference: string; date: string };
 export type SaleCartLine = { articleId: string; qty: number; unitPriceHT: number; vatPercent: number; totalHT: number; totalTTC: number; missing: number; lots: string[]; lotDetails: {lotId:string; qty:number}[] };
-export type Sale = { id: string; numero?: string; articleId: string; qty: number; totalHT: number; totalTTC: number; missing: number; lots: string[]; lotDetails?: {lotId:string; qty:number}[]; lines?: SaleCartLine[]; modePaiement?: PaymentMode; date: string; source?: 'caisse'|'z-import'; unitPriceHT?:number; vatPercent?:number };
+export type Sale = { id: string; numero?: string; site?: string; articleId: string; qty: number; totalHT: number; totalTTC: number; missing: number; lots: string[]; lotDetails?: {lotId:string; qty:number}[]; lines?: SaleCartLine[]; modePaiement?: PaymentMode; date: string; source?: 'caisse'|'z-import'; unitPriceHT?:number; vatPercent?:number };
 export type RestockRequest = { id: string; targetDate: string; site: string; articleId: string; qty: number; motif: string; demandeur: string; status: 'ouverte'|'planifiee'|'transferee'|'annulee'; ofId?: string; transferId?: string; createdAt: string };
-export type State = { articles: Article[]; lots: Lot[]; movements: Movement[]; sales: Sale[]; suppliers: string[]; purchases: PurchaseOrder[]; productions: ProductionOrder[]; transfers: Transfer[]; recipes: Recipe[]; closings: DailyClosing[]; temperatures: TemperatureReading[]; cleanings: CleaningRecord[]; incidents: QualityIncident[]; cakes: CakeOrder[]; lotEvents: LotEvent[]; planningTasks: PlanningTask[]; dailyCapacity:number; zImports: ZImport[]; restockRequests?: RestockRequest[]; dailyProductions?: DailyProductionEntry[] };
+/** Site déclaré dans la démo locale : le propriétaire peut en ajouter autant qu'il veut. */
+export type DemoSite = { id: string; nom: string; type: 'boutique' | 'laboratoire'; adresse: string | null };
+export type State = { articles: Article[]; lots: Lot[]; movements: Movement[]; sales: Sale[]; suppliers: string[]; purchases: PurchaseOrder[]; productions: ProductionOrder[]; transfers: Transfer[]; recipes: Recipe[]; closings: DailyClosing[]; temperatures: TemperatureReading[]; cleanings: CleaningRecord[]; incidents: QualityIncident[]; cakes: CakeOrder[]; lotEvents: LotEvent[]; planningTasks: PlanningTask[]; dailyCapacity:number; zImports: ZImport[]; restockRequests?: RestockRequest[]; dailyProductions?: DailyProductionEntry[]; sites?: DemoSite[] };
 const today = () =>
   new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Algiers',
@@ -19,6 +21,30 @@ const today = () =>
     day: '2-digit',
   }).format(new Date());
 const id = () => crypto.randomUUID();
+/** Sites créés par défaut : conserve les identifiants historiques « Labo » / « Boutique ». */
+export const DEMO_SITES_SEED: DemoSite[] = [
+  { id: "Boutique", nom: "Boutique Centre-Ville", type: "boutique", adresse: "Rue Larbi Ben M’hidi, Oran" },
+  { id: "Boutique-2", nom: "Boutique Canastel", type: "boutique", adresse: "Boulevard Millénium, Canastel" },
+  { id: "Boutique-3", nom: "Boutique Es-Sénia", type: "boutique", adresse: "Avenue de l’Université, Es-Sénia" },
+  { id: "Labo", nom: "Laboratoire Central", type: "laboratoire", adresse: "Zone artisanale, Oran" },
+];
+/**
+ * Un identifiant de site est valide s'il est déclaré dans `state.sites`, ou s'il
+ * suit la forme historique `Labo` / `Boutique` / `Boutique-2` etc. La seconde
+ * règle garde la compatibilité avec les états et les tests existants, qui
+ * n'embarquent pas encore la liste des sites.
+ */
+const isValidDemoSite = (site: string, state?: State): boolean => {
+  if (typeof site !== "string" || site.length === 0) return false;
+  if (state?.sites?.some((s) => s.id === site)) return true;
+  return /^(Labo|Boutique)(-[A-Za-z0-9]+)*$/.test(site);
+};
+const isValidBoutiqueSite = (site: string, state?: State): boolean => {
+  if (!isValidDemoSite(site, state)) return false;
+  const declared = state?.sites?.find((s) => s.id === site);
+  if (declared) return declared.type === "boutique";
+  return /^Boutique(-[A-Za-z0-9]+)*$/.test(site);
+};
 /** Arrondi monétaire au centime, calculé en centimes entiers : le total d'un ticket Z ou panier est toujours la somme exacte de ses lignes. */
 const moneyCents = (n: number) => Math.round((n + Number.EPSILON) * 100);
 const roundMoney = (n: number) => moneyCents(n) / 100;
@@ -35,7 +61,7 @@ export const seed: State = {
     { id:'l3',articleId:'beurre',site:'Labo',numero:'BEU-01',qte:8,pu:700,dlc:'2027-01-01',date:'2026-11-01',bloque:false,congele:false },
     { id:'l4',articleId:'sucre',site:'Labo',numero:'SUC-01',qte:30,pu:120,dlc:'2027-06-01',date:'2026-11-01',bloque:false,congele:false },
     { id:'l5',articleId:'eclair',site:'Boutique',numero:'ECL-01',qte:20,pu:100,dlc:'2027-01-02',date:'2026-11-01',bloque:false,congele:false },
-  ], movements: [], sales: [], suppliers: ['Moulins d’Oran', 'Laiterie El Bahdja', 'Épicerie Pro'], purchases:[], productions:[], transfers:[], recipes:[defaultRecipe()], closings:[], temperatures:[], cleanings:[], incidents:[], cakes:[], lotEvents:[], planningTasks:[], dailyCapacity:480, zImports:[], restockRequests:[], dailyProductions:[]
+  ], movements: [], sales: [], suppliers: ['Moulins d’Oran', 'Laiterie El Bahdja', 'Épicerie Pro'], purchases:[], productions:[], transfers:[], recipes:[defaultRecipe()], closings:[], temperatures:[], cleanings:[], incidents:[], cakes:[], lotEvents:[], planningTasks:[], dailyCapacity:480, zImports:[], restockRequests:[], dailyProductions:[], sites:structuredClone(DEMO_SITES_SEED)
 };
 /** Lots éligibles FEFO : exclut toujours les bloqués, et exclut les lots périmés (dlc < asOf) dès qu'une date de référence est fournie. */
 export function fefo(lots: Lot[], articleId: string, site?: string, asOf?: string): Lot[] {
@@ -129,6 +155,7 @@ export function sellCart(
   const sale: Sale = {
     id: ticketId,
     numero,
+    site,
     articleId: first.articleId,
     qty: saleLines.length === 1 ? first.qty : sumQty,
     totalHT: sumHT / 100,
@@ -233,7 +260,7 @@ export type Transfer = { id:string; ref?:string; date:string; articleId:string; 
 
 // Existing browser data from the first iteration can be opened without losing edits.
 export function upgradeState(raw: State): State {
-  return {...raw, purchases:raw.purchases ?? [], productions:raw.productions ?? [], transfers:raw.transfers ?? [], recipes:raw.recipes ?? [defaultRecipe()], closings:raw.closings ?? [], temperatures:raw.temperatures ?? [], cleanings:raw.cleanings ?? [], incidents:raw.incidents ?? [], cakes:raw.cakes ?? [], lotEvents:raw.lotEvents ?? [], planningTasks:raw.planningTasks ?? [], dailyCapacity:raw.dailyCapacity ?? 480, zImports:raw.zImports ?? [], restockRequests:raw.restockRequests ?? [], dailyProductions:raw.dailyProductions ?? []};
+  return {...raw, purchases:raw.purchases ?? [], productions:raw.productions ?? [], transfers:raw.transfers ?? [], recipes:raw.recipes ?? [defaultRecipe()], closings:raw.closings ?? [], temperatures:raw.temperatures ?? [], cleanings:raw.cleanings ?? [], incidents:raw.incidents ?? [], cakes:raw.cakes ?? [], lotEvents:raw.lotEvents ?? [], planningTasks:raw.planningTasks ?? [], dailyCapacity:raw.dailyCapacity ?? 480, zImports:raw.zImports ?? [], restockRequests:raw.restockRequests ?? [], dailyProductions:raw.dailyProductions ?? [], sites:raw.sites && raw.sites.length > 0 ? raw.sites : structuredClone(DEMO_SITES_SEED)};
 }
 const round4 = (n:number) => Math.round(n*10000)/10000;
 const positive = (n:number) => Number.isFinite(n) && n >= 0.0001 && Math.abs(round4(n)-n)<1e-9;
@@ -244,7 +271,7 @@ export function createPurchase(state:State, supplier:string, articleId:string, q
 }
 export function receivePurchase(state:State, orderId:string, qty:number, numero:string, dlc:string, site:string):State {
   const order=(state.purchases ?? []).find(o=>o.id===orderId);
-  if (!order || order.status==='recu' || !positive(qty) || qty > round4(order.qty-order.received) || !['Labo','Boutique'].includes(site)) throw new Error('Quantité supérieure au reste à recevoir ou commande invalide.');
+  if (!order || order.status==='recu' || !positive(qty) || qty > round4(order.qty-order.received) || !isValidDemoSite(site, state)) throw new Error('Quantité supérieure au reste à recevoir ou commande invalide.');
   const next=receive(state,{articleId:order.articleId,site,numero:numero.trim(),qte:qty,pu:order.pu,dlc});
   const received=round4(order.received+qty);
   const receivedLotId=next.lots[next.lots.length-1].id;
@@ -313,7 +340,7 @@ export function transferStock(
   to:string,
   meta: { responsable?: string; motif?: string; asOf?: string } = {},
 ):State {
-  if (!state.articles.some(a=>a.id===articleId) || !positive(qty) || !['Labo','Boutique'].includes(from) || !['Labo','Boutique'].includes(to) || from===to) throw new Error('Transfert invalide.');
+  if (!state.articles.some(a=>a.id===articleId) || !positive(qty) || !isValidDemoSite(from, state) || !isValidDemoSite(to, state) || from===to) throw new Error('Transfert invalide.');
   const refDate = meta.asOf && isValidDate(meta.asOf) ? meta.asOf : today();
   const available=fefo(state.lots,articleId,from,refDate).reduce((n,l)=>n+l.qte,0);
   // Transfers cannot fabricate inventory nor move blocked/expired stock.
@@ -339,7 +366,7 @@ export function addRestockRequest(
   input: { targetDate: string; site?: string; articleId: string; qty: number; motif?: string; demandeur?: string },
 ): State {
   const site = input.site ?? 'Boutique';
-  if (!isValidDate(input.targetDate) || site !== 'Boutique') throw new Error('Date cible ou boutique invalide.');
+  if (!isValidDate(input.targetDate) || !isValidBoutiqueSite(site, state)) throw new Error('Date cible ou boutique invalide.');
   if (!state.articles.some(a => a.id === input.articleId && a.niveau === 'produit') || !positive(input.qty) || input.qty > 1e8) {
     throw new Error('Produit ou quantité demandée invalide.');
   }
@@ -380,7 +407,7 @@ export type ClosingLine = ClosingInputLine & { name:string; unit:string; priceHT
 export type DailyClosing = { id:string; date:string; site:string; revision:number; lines:ClosingLine[]; caisseBilan?:CashDrawerDeclaration | null };
 /** Les six flux produits et le comptage espèces facultatif sont saisis séparément : ils ne modifient ni stocks ni ventes. */
 export function addDailyClosing(state:State, date:string, site:string, lines:ClosingInputLine[], revise=false, caisseBilan:CashDrawerDeclaration | null = null):State {
-  if (!isValidDate(date) || !['Labo','Boutique'].includes(site)) throw new Error('Date ou site invalide.');
+  if (!isValidDate(date) || !isValidDemoSite(site, state)) throw new Error('Date ou site invalide.');
   const previous=state.closings.filter(c=>c.date===date&&c.site===site);
   if (previous.length && !revise) throw new Error('Une clôture existe déjà pour ce site et cette date. Cochez la case de correction pour créer une nouvelle révision.');
   if (!lines.length || lines.length>100) throw new Error('Ajoutez au moins un produit (100 maximum).');
@@ -438,7 +465,7 @@ export type CakeStatus = 'devis'|'acompte'|'confirme'|'produit'|'livre'|'annule'
 export type CakeOption = {name:string; costCents:number; minutes:number};
 export type CakeTask = {name:string; offset:number; dueDate:string; done:boolean};
 export type CakePayment = {id:string; at:string; type:'acompte'|'solde'; cents:number};
-export type CakeOrder = {id:string; numero:string; client:string; telephone:string; eventDate:string; portions:number; priceCents:number; options:CakeOption[]; notes:string; status:CakeStatus; payments:CakePayment[]; tasks:CakeTask[]; history:{at:string;status:CakeStatus}[]; recipeId?:string; recipeVersion?:number; productionQty?:number; ofId?:string};
+export type CakeOrder = {id:string; numero:string; site?:string; client:string; telephone:string; eventDate:string; portions:number; priceCents:number; options:CakeOption[]; notes:string; status:CakeStatus; payments:CakePayment[]; tasks:CakeTask[]; history:{at:string;status:CakeStatus}[]; recipeId?:string; recipeVersion?:number; productionQty?:number; ofId?:string};
 export type CakeInput = Pick<CakeOrder,'client'|'telephone'|'eventDate'|'portions'|'priceCents'|'options'|'notes'> & {recipeId:string; productionQty:number};
 const validCents=(n:number)=>Number.isSafeInteger(n) && n>=0 && n<=100_000_000_000;
 /** Utilisez des centimes entiers pour ne pas franchir le seuil de 30 % par erreur d'arrondi. */
@@ -683,6 +710,8 @@ export function recordDailyProduction(
     recordedBy?: string;
     dlcDays?: number;
     note?: string;
+    /** Boutique cible ; par défaut la première boutique déclarée. */
+    site?: string;
   },
 ): State {
   const article = state.articles.find(
@@ -709,10 +738,14 @@ export function recordDailyProduction(
   const existingLot = state.lots.find((l) => l.articleId === article.id && l.pu > 0);
   const unitCost = existingLot ? existingLot.pu : Math.round(article.prix * 0.4 * 100) / 100;
 
+  const targetSite =
+    input.site && isValidBoutiqueSite(input.site, state)
+      ? input.site
+      : (state.sites ?? DEMO_SITES_SEED).find((s) => s.type === "boutique")?.id ?? "Boutique";
   const lot: Lot = {
     id: id(),
     articleId: article.id,
-    site: "Boutique",
+    site: targetSite,
     numero,
     qte: input.qty,
     pu: unitCost,
@@ -757,11 +790,16 @@ export function discardBoutiqueStock(
   state: State,
   articleId: string,
   reason = "Retrait / invendus comptoir",
+  /** Boutiques ciblées ; par défaut toutes les boutiques déclarées. */
+  siteIds?: readonly string[],
 ): State {
   const now = today();
+  const targeted = siteIds && siteIds.length > 0
+    ? new Set(siteIds)
+    : new Set((state.sites ?? DEMO_SITES_SEED).filter((s) => s.type === "boutique").map((s) => s.id));
   const movementsToAdd: Movement[] = [];
   const nextLots = state.lots.map((l) => {
-    if (l.articleId === articleId && l.site === "Boutique" && l.qte > 0) {
+    if (l.articleId === articleId && targeted.has(l.site) && l.qte > 0) {
       movementsToAdd.push({
         id: id(),
         lotId: l.id,

@@ -262,6 +262,34 @@ export default function PilotDashboard({
             section="header"
           />
 
+          {/* Tableau de bord exécutif multi-boutiques (consolidé / détail / comparaison) */}
+          {sites && sites.length > 0 && articles && lots && (
+            <MultiBoutiqueHub
+              sites={sites}
+              sales={multiShopSales ?? []}
+              articles={articles}
+              lots={lots}
+              closings={multiShopClosings}
+              transfers={multiShopTransfers}
+              cakes={upcomingCakes.map(
+                (c): MultiShopCake => ({
+                  id: c.id,
+                  numero: c.numero,
+                  siteId: c.siteId ?? null,
+                  client: c.client,
+                  eventDate: c.eventDate,
+                  portions: c.portions,
+                  prixTotalDa: c.prixTotalDa,
+                  acompteDa: c.acompteDa,
+                  resteDa: c.resteDa,
+                  statut: c.statut,
+                }),
+              )}
+              today={today}
+              scopeKey={scopeKey}
+            />
+          )}
+
           <OwnerPriceAlerts
             mode={mode}
             scopeKey={scopeKey}
