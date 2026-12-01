@@ -8,23 +8,93 @@ import { OWNER_SWITCH_COOKIE, signOwnerSwitchToken } from "./owner-switch";
 import { comptePilotePropre } from "./pilot-account";
 import { equipeExperimentaleActive } from "./equipe-experimental";
 import { createClient } from "./supabase/server";
+import { authenticateDemoStaff } from "./demo-staff-store";
 
 export interface LoginState { erreur: string }
+
+/** Pose le cookie de session démo signé (comptes pilote ET comptes employés créés). */
+async function setSignedPilotCookie(email: string): Promise<void> {
+  const payload = Buffer.from(JSON.stringify({ email, expires: Date.now() + 8 * 3600_000 })).toString("base64url");
+  const signature = createHmac("sha256", process.env.PATISGEST_DEMO_SECRET!).update(payload).digest("hex");
+  (await cookies()).set(PILOT_COOKIE_NAME, `${payload}.${signature}`, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 8 * 3600,
+    secure: process.env.NODE_ENV === "production",
+  });
+}
 
 export async function login(_prev: LoginState, formData: FormData): Promise<LoginState> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("motdepasse") ?? "");
   if (!email || !password) return { erreur: "E-mail et mot de passe obligatoires." };
+
+  const supabaseConfigured = Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim(),
+  );
+
+  /**
+   * Démo locale sans Supabase : seuls les comptes employés créés depuis
+   * /parametres peuvent se connecter ici. Le `redirect` est placé HORS du
+   * try/catch — Next.js lève NEXT_REDIRECT, qui serait avalé par un catch.
+   */
+  if (demoEnabled() && !supabaseConfigured) {
+    const staff = authenticateDemoStaff(email, password);
+    if (staff) {
+      await setSignedPilotCookie(staff.email);
+      redirect("/tableau-de-bord");
+    }
+    return {
+      erreur:
+        "Identifiants incorrects. Vérifiez l’e-mail et le mot de passe créés dans Paramètres > Équipe, ou utilisez les boutons de démo ci-dessous.",
+    };
+  }
+
+  let demoStaffAuthenticated = false;
+  let loginError: string | null = null;
+
   try {
     const supabase = await createClient();
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) return { erreur: "Connexion impossible : vérifiez vos identifiants ou la disponibilité de Supabase." };
-    const store = await cookies();
-    store.delete(PILOT_COOKIE_NAME);
-    store.delete(OWNER_SWITCH_COOKIE);
+    if (error) {
+      if (demoEnabled()) {
+        const staff = authenticateDemoStaff(email, password);
+        if (staff) {
+          await setSignedPilotCookie(staff.email);
+          demoStaffAuthenticated = true;
+        }
+      }
+      if (!demoStaffAuthenticated) {
+        loginError = "Connexion impossible : vérifiez votre e-mail et votre mot de passe.";
+      }
+    } else {
+      const store = await cookies();
+      store.delete(PILOT_COOKIE_NAME);
+      store.delete(OWNER_SWITCH_COOKIE);
+    }
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur. Utilisez la démo locale si elle est activée." };
+    if (demoEnabled()) {
+      const staff = authenticateDemoStaff(email, password);
+      if (staff) {
+        await setSignedPilotCookie(staff.email);
+        demoStaffAuthenticated = true;
+      }
+    }
+    if (!demoStaffAuthenticated) {
+      loginError =
+        "Supabase est inaccessible depuis ce serveur. Utilisez la démo locale si elle est activée.";
+    }
   }
+
+  // `redirect` hors du try/catch : NEXT_REDIRECT ne doit jamais être capturé.
+  if (demoStaffAuthenticated) {
+    redirect("/tableau-de-bord");
+  }
+  if (loginError) {
+    return { erreur: loginError };
+  }
+
   if (equipeExperimentaleActive() && !(await getSessionContext())) redirect("/rejoindre");
   redirect("/tableau-de-bord");
 }

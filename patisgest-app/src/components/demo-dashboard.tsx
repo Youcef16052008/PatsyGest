@@ -2,9 +2,10 @@
 import { useSyncExternalStore } from "react";
 import { DEMO_CREDITS_KEY_PREFIX, starterDemoCredits, type CreditEntry } from "@/lib/credits";
 import { DEMO_OWNER_ALERTS_KEY_PREFIX, type OwnerPriceAlert } from "@/lib/owner-price-guard";
-import { demoLots, demoOrders, DEMO_SITES } from "@/lib/demo-workspace";
+import { demoLots, demoOrders, demoSitesList } from "@/lib/demo-workspace";
+import type { MultiShopClosing, MultiShopSale, MultiShopTransfer } from "@/lib/multi-boutique-analytics";
 import { cakeTotals, recipeCost } from "@/lib/patisgest-store";
-import { serieVentes } from "@/lib/workspace-data";
+import { serieVentes, type WorkspaceSite } from "@/lib/workspace-data";
 import PilotDashboard, { type DashboardUpcomingCake } from "./pilot-dashboard";
 import {
   filterPackByActivityAndVat,
@@ -28,10 +29,17 @@ function readDemoFreeRecipesSnapshot(): string {
   }
 }
 
-export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: string; role: Role }) {
+export default function DemoDashboard({ nom, shop, role, demoSites }: { nom: string; shop: string; role: Role; demoSites?: WorkspaceSite[] }) {
   const { data, save } = useDemoWorkspace();
   const tx = useTranslator();
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Algiers", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  /**
+   * Sites de l'état démo (3 boutiques + labo, plus ceux ajoutés par le
+   * propriétaire). Le répertoire serveur fait foi quand il est fourni, sinon on
+   * retombe sur l'état localStorage pour rester utilisable hors serveur.
+   */
+  const activeSites: WorkspaceSite[] =
+    demoSites && demoSites.length > 0 ? demoSites : demoSitesList(data ?? ({} as Parameters<typeof demoSitesList>[0]));
 
   const demoCreditsSnapshot = useSyncExternalStore(
     (cb) => {
@@ -137,7 +145,7 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
     const owner = role === "proprietaire";
     const closing =
       owner && data
-        ? DEMO_SITES.filter((s) => s.type === "boutique").map((s) => {
+        ? activeSites.filter((s) => s.type === "boutique").map((s) => {
             const items = data.closings
               .filter((c) => c.date === today && c.site === s.id)
               .sort((a, b) => b.revision - a.revision);
@@ -234,6 +242,80 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
           }))
         : null;
 
+    // Vue exécutive multi-boutiques : ventes, clôtures (avec écart caisse calculé)
+    // et transferts convertis depuis l'état de démonstration.
+    const multiShopSales: MultiShopSale[] =
+      owner && data
+        ? data.sales.map((s) => ({
+            siteId: s.site ?? "Boutique",
+            date: s.date,
+            totalTTC: s.totalTTC,
+            modePaiement: s.modePaiement ?? "especes",
+            lignes:
+              s.lines?.map((l) => ({
+                articleId: l.articleId,
+                qty: l.qty,
+                totalTTC: l.totalTTC,
+              })) ?? [{ articleId: s.articleId, qty: s.qty, totalTTC: s.totalTTC }],
+          }))
+        : [];
+
+    const cashBySiteDay = new Map<string, number>();
+    for (const s of multiShopSales) {
+      if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte") continue;
+      const key = `${s.siteId}::${s.date.slice(0, 10)}`;
+      cashBySiteDay.set(key, (cashBySiteDay.get(key) ?? 0) + s.totalTTC);
+    }
+
+    const multiShopClosings: MultiShopClosing[] =
+      owner && data
+        ? data.closings.map((c) => {
+            const cb = c.caisseBilan;
+            let ecart: number | undefined;
+            if (cb) {
+              const expected =
+                (cb.fondInitial ?? 0) +
+                (cashBySiteDay.get(`${c.site}::${c.date.slice(0, 10)}`) ?? 0) -
+                (cb.sortiesEspeces ?? 0);
+              ecart = Math.round(((cb.especesComptees ?? 0) - expected) * 100) / 100;
+            }
+            return {
+              siteId: c.site,
+              date: c.date,
+              revision: c.revision,
+              caisseBilan: cb
+                ? {
+                    fond_ouverture: cb.fondInitial,
+                    especes_comptees: cb.especesComptees,
+                    ecart,
+                  }
+                : null,
+              lignes: c.lines.map((l) => ({
+                articleId: l.articleId,
+                produit: l.produit,
+                vendu: l.vendu,
+                reporte: l.reporte,
+                jete: l.jete,
+                casse: l.casse,
+                offert: l.offert,
+                priceHT: l.priceHT,
+              })),
+            };
+          })
+        : [];
+
+    const multiShopTransfers: MultiShopTransfer[] =
+      owner && data
+        ? data.transfers.map((t) => ({
+            id: t.id,
+            date: t.date,
+            fromSiteId: t.from,
+            toSiteId: t.to,
+            articleId: t.articleId,
+            qty: t.qty,
+          }))
+        : [];
+
     return (
       <PilotDashboard
         nom={nom}
@@ -256,7 +338,11 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
         orders={data ? demoOrders(data) : null}
         series={owner && data ? serieVentes(data.sales, today, 30) : null}
         sales={mappedSales}
-        shopIds={DEMO_SITES.filter((s) => s.type === "boutique").map((s) => s.id)}
+        shopIds={activeSites.filter((s) => s.type === "boutique").map((s) => s.id)}
+        sites={activeSites}
+        multiShopSales={multiShopSales}
+        multiShopClosings={multiShopClosings}
+        multiShopTransfers={multiShopTransfers}
         closing={closing}
         estimatedMarginDa={estimatedMarginDa}
         estimatedMarginPct={estimatedMarginPct}

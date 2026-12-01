@@ -39,10 +39,19 @@ import { Tr } from "./locale-provider";
 import { Icon } from "./workspace-icons";
 import { Notice } from "./workspace-ui";
 import OwnerDayOverview from "./owner-day-overview";
+import MultiBoutiqueHub from "./multi-boutique-hub";
+import type {
+  MultiShopCake,
+  MultiShopClosing,
+  MultiShopSale,
+  MultiShopTransfer,
+} from "@/lib/multi-boutique-analytics";
+import type { WorkspaceSite } from "@/lib/workspace-data";
 
 export type DashboardUpcomingCake = {
   id: string;
   numero: string;
+  siteId?: string | null;
   client: string;
   telephone: string | null;
   eventDate: string;
@@ -82,6 +91,10 @@ export default function PilotDashboard({
   initialOwnerAlerts = [],
   dailyEntries = [],
   progression = null,
+  sites = null,
+  multiShopSales = null,
+  multiShopClosings = [],
+  multiShopTransfers = [],
   onDemoImportPack,
 }: {
   nom: string;
@@ -109,6 +122,10 @@ export default function PilotDashboard({
   initialOwnerAlerts?: OwnerPriceAlert[];
   dailyEntries?: DailyProductionEntry[];
   progression?: ProgressionOnboarding | null;
+  sites?: WorkspaceSite[] | null;
+  multiShopSales?: MultiShopSale[] | null;
+  multiShopClosings?: MultiShopClosing[];
+  multiShopTransfers?: MultiShopTransfer[];
   onDemoImportPack?: (
     activity: import("@/lib/pack-patisserie-dz").StarterDzActivity,
     tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime,
@@ -239,6 +256,34 @@ export default function PilotDashboard({
             creditsAvailable={mode === "demo" || creditsTableAvailable}
             section="header"
           />
+
+          {/* Tableau de bord exécutif multi-boutiques (consolidé / détail / comparaison) */}
+          {sites && sites.length > 0 && articles && lots && (
+            <MultiBoutiqueHub
+              sites={sites}
+              sales={multiShopSales ?? []}
+              articles={articles}
+              lots={lots}
+              closings={multiShopClosings}
+              transfers={multiShopTransfers}
+              cakes={upcomingCakes.map(
+                (c): MultiShopCake => ({
+                  id: c.id,
+                  numero: c.numero,
+                  siteId: c.siteId ?? null,
+                  client: c.client,
+                  eventDate: c.eventDate,
+                  portions: c.portions,
+                  prixTotalDa: c.prixTotalDa,
+                  acompteDa: c.acompteDa,
+                  resteDa: c.resteDa,
+                  statut: c.statut,
+                }),
+              )}
+              today={today}
+              scopeKey={scopeKey}
+            />
+          )}
 
           <OwnerPriceAlerts
             mode={mode}
