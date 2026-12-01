@@ -1816,3 +1816,14 @@ details.pg-recipe-more[open] > summary.pg-stock-plus { text-decoration: underlin
  .pg-owner-heading-compact .pg-owner-hero-copy > div { justify-content:flex-start; margin-top:8px; }
  .pg-owner-heading-compact .pg-button { width:auto; font-size:.7rem; }
 }
+
+/* Suite Pro : grandes cibles tactiles, sans compresser les quantités décimales. */
+.pg-pos-rush .pg-product-grid { grid-template-columns: minmax(0,1fr); gap: 14px; }
+.pg-pos-rush .pg-product { min-height: 174px; flex: 1; }
+.pg-pos-rush .pg-product-copy strong { font-size: 1.3rem; }
+.pg-pos-rush .pg-product-price { font-size: 1.15rem; }
+.pg-pos-rush .pg-stepper button { min-width: 52px; min-height: 52px; }
+.pg-pos-rush .pg-sale-submit { min-height: 68px; font-size: 1.3rem; }
+.pg-pos-rush .pg-pay-chip { min-height: 54px; }
+.pg-product-grid > div > .pg-product { flex: 1; }
+@media (min-width: 640px) { .pg-pos-rush .pg-product-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }

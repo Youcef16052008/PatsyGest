@@ -15,6 +15,8 @@ export type QueuedSaleLine = {
   qte: number;
 };
 
+export type QueuedSaleCredit = { nomDebiteur: string; telephone: string; typeCompte: "particulier" | "cafe_entreprise" };
+
 export type QueuedSale = {
   /** UUID de ticket — identifiant d'idempotence côté serveur (conservé à la reprise). */
   ticket: string;
@@ -28,6 +30,8 @@ export type QueuedSale = {
   lignes?: QueuedSaleLine[];
   /** Mode de règlement enregistré pour le rapprochement tiroir. */
   modePaiement?: PaymentMode;
+  loyaltyTelephone?: string;
+  credit?: QueuedSaleCredit;
   queuedAt: string;
 };
 
@@ -84,6 +88,8 @@ export function createQueuedCartSale(params: {
   siteLabel: string;
   lignes: QueuedSaleLine[];
   modePaiement?: PaymentMode;
+  loyaltyTelephone?: string;
+  credit?: QueuedSaleCredit;
   queuedAt?: string;
 }): QueuedSale {
   const { ticket, siteId, siteLabel, lignes, modePaiement = "especes" } = params;
@@ -114,6 +120,8 @@ export function createQueuedCartSale(params: {
     qte: clean.length === 1 ? clean[0].qte : totalQte,
     lignes: clean,
     modePaiement: isPaymentMode(modePaiement) ? modePaiement : "especes",
+    ...(params.loyaltyTelephone ? { loyaltyTelephone: params.loyaltyTelephone } : {}),
+    ...(params.credit ? { credit: {...params.credit} } : {}),
     queuedAt: params.queuedAt ?? new Date().toISOString(),
   };
 }
@@ -133,7 +141,7 @@ export function enqueueSale(queue: QueuedSale[], sale: QueuedSale): QueuedSale[]
   const existing = queue.find((q) => q.ticket === sale.ticket);
   if (existing) {
     const signature = (s: QueuedSale) => JSON.stringify({
-      siteId: s.siteId, mode: s.modePaiement ?? "especes",
+      siteId: s.siteId, mode: s.modePaiement ?? "especes", credit:s.credit ?? null, loyaltyTelephone: s.loyaltyTelephone ?? null,
       lignes: queuedSaleLines(s).map(({ articleId, qte }) => ({ articleId, qte })),
     });
     if (signature(existing) !== signature(sale)) throw new Error("Référence de ticket déjà utilisée pour une autre vente.");
@@ -183,6 +191,8 @@ function isValidStoredSale(q: unknown): q is QueuedSale {
   ) {
     return false;
   }
+  if (s.credit !== undefined && (!s.credit || typeof s.credit !== "object" || typeof s.credit.nomDebiteur !== "string" || !s.credit.nomDebiteur.trim() || s.credit.nomDebiteur.length > 140 || typeof s.credit.telephone !== "string" || s.credit.telephone.length > 40 || !["particulier","cafe_entreprise"].includes(s.credit.typeCompte) || s.modePaiement !== "cheque_virement")) return false;
+  if (s.loyaltyTelephone !== undefined && (typeof s.loyaltyTelephone !== "string" || !/^213[567]\d{8}$/.test(s.loyaltyTelephone))) return false;
   if (s.lignes !== undefined) {
     if (!Array.isArray(s.lignes) || s.lignes.length < 1 || s.lignes.length > MAX_CART_LINES) return false;
     if (!s.lignes.every(isValidStoredLine)) return false;

@@ -16,6 +16,20 @@ Application Next.js 16 pour pâtisseries artisanales : connexion Supabase à tro
 > production utilisent les écritures et les contrôles de rôle existants. Les changements de cette branche nécessitent une réconciliation des migrations. Respecter la procédure
 > du [guide pilote](../GUIDE-PILOTE.md) avant d’utiliser des données réelles.
 
+## Suite Pro DZ
+
+La suite ajoute SIG cloud et historique mensuel, achats réels, pointage/avances,
+trésorerie, caisse Rush et ESC/POS, sous-recettes, pesée/minuteries, transferts
+signés, prévisions, fidélité, suivi public minimal et file hors ligne unifiée.
+
+Voir **[SUITE-PRO-DZ.md](SUITE-PRO-DZ.md)** pour les points d’entrée, les règles
+anti-double comptage, les résultats de tests et les limites matérielles/cloud.
+La migration additive est **`supabase/62-suite-pro-dz.sql`** : la 59 existante
+reste intacte. Après confirmation explicite de la cible, elle a été appliquée
+à la base de production le **1er décembre 2026** ; le code reste à livrer via
+la PR. Voir les contrôles et réserves dans le guide, et ne pas migrer une autre
+base sans validation de sa cible et de ses prérequis.
+
 ## Interface
 
 Cinq designs sont livrés. Ils se changent depuis le bouton **Apparence** de
@@ -45,9 +59,10 @@ avec `PATISGEST_MODE_GRATUIT=0` (voir `src/lib/licence-mode.ts`).
 
 ### Photos de recettes
 
-Sept photos de recettes sont livrées dans `public/recettes/` (WebP compressés,
-41–72 Ko chacune, soit ~400 Ko au total) : baklawa, mille-feuille, layer cake,
-croissant, pain au chocolat, éclair et tartelette citron. Elles illustrent les
+Huit photos de recettes sont livrées dans `public/recettes/` (WebP compressés,
+~430 Ko au total) : baklawa, mille-feuille, layer cake, croissant, pain au
+chocolat, éclair, tartelette citron et crème pâtissière (illustration générée).
+Elles illustrent les
 recettes de départ, sont déduites du nom pour les recettes saisies librement, et
 peuvent être remplacées par une photo de l’atelier : celle-ci est alors réduite
 et compressée **sur l’appareil** (520 px, JPEG ~0,72) avant l’envoi, et

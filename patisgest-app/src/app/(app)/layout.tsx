@@ -9,7 +9,6 @@ import { ADVANCED_MODE_COOKIE, readAdvancedMode } from "@/lib/appearance";
 import { lireModulesDesactives } from "@/lib/modules-access";
 import WorkspaceNav from "@/components/workspace-nav";
 import NetworkStatusPill from "@/components/network-status-pill";
-import { DemoWorkspaceProvider } from "@/components/demo-workspace";
 import TrialGuardClient from "@/components/trial-guard-client";
 import StaffAccessGuard from "@/components/staff-access-guard";
 import RetourProprietaireForm from "@/components/retour-proprietaire-form";
@@ -18,7 +17,8 @@ import ClientLogout from "@/components/client-logout";
 import GuidedTourOverlay from "@/components/guided-tour-overlay";
 import { Icon } from "@/components/workspace-icons";
 import { createClient } from "@/lib/supabase/server";
-import { verifierVersionSchema } from "@/lib/schema-version";
+import { verifierVersionSchema, VERSION_SCHEMA_MINIMALE } from "@/lib/schema-version";
+import { SuiteProProvider } from "@/components/suite-pro-provider";
 import { lireStatutEssaiPartage } from "@/lib/trial-server";
 import { essaiActif } from "@/lib/licence-mode";
 import type { ServerLicenseBundle } from "@/lib/trial-lock-client";
@@ -39,7 +39,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   if (ctx.mode === "supabase") {
     const db = await createClient();
     const { data, error } = await db.from("app_schema_version").select("version").maybeSingle();
-    const verif = verifierVersionSchema(data as { version: unknown } | null, error);
+    // La 62 est additive : le socle sécurisé 61 reste utilisable en repli local.
+    const verif = verifierVersionSchema(data as { version: unknown } | null, error, VERSION_SCHEMA_MINIMALE);
     if (!verif.ok) {
       return <div className="pg-shell"><main id="contenu" className="pg-content"><p role="alert">{verif.message}</p><ClientLogout ariaLabel="Déconnexion" className="pg-button">Déconnexion</ClientLogout></main></div>;
     }
@@ -86,6 +87,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           onLogoutAction={logout}
         />
       )}
+      <SuiteProProvider key={`${ctx.clientId}:${ctx.authUserId}:${ctx.role}`} identity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} mode={demo ? "demo" : "supabase"} role={ctx.role} userName={ctx.nom.split(" (")[0]}>
       <NetworkStatusPill />
       {ctx.actingAsOwner && (
         <div
@@ -107,9 +109,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           role={ctx.role}
           boutiqueNom={ctx.clientNom ?? "Boutique"}
         >
-          {demo ? <DemoWorkspaceProvider>{children}</DemoWorkspaceProvider> : children}
+          {children}
         </StaffAccessGuard>
       )}
+      </SuiteProProvider>
     </main>
     <GuidedTourOverlay role={ctx.role} />
     <footer className="pg-footer"><Link href="/mentions-legales">Mentions légales &amp; CGU</Link><span>PâtisGest · Espace de gestion</span></footer>

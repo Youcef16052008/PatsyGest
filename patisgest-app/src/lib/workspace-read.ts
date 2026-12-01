@@ -141,6 +141,7 @@ export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, ar
     numero?: string | null;
     source: string;
     mode_paiement?: string | null;
+    vente_a_credit?: boolean;
     site_id: string;
     date_vente: string | null;
     created_at: string;
@@ -148,8 +149,12 @@ export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, ar
     lignes: unknown;
   };
   let rows: VenteHistRow[] | null = null;
-  const full = await db.from("ventes").select("id, numero, source, mode_paiement, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id", clientId)
-    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50);
+  let full = await db.from("ventes").select("id, numero, source, mode_paiement, vente_a_credit, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id", clientId)
+    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50).overrideTypes<VenteHistRow[], {merge:false}>();
+  if (full.error && ["42703","PGRST204"].includes(full.error.code)) {
+    full = await db.from("ventes").select("id, numero, source, mode_paiement, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id",clientId)
+      .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(50).overrideTypes<VenteHistRow[], {merge:false}>();
+  }
   if (!full.error) {
     rows = (full.data ?? []) as VenteHistRow[];
   } else {
@@ -163,7 +168,7 @@ export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, ar
   const lieux = new Map(sites.map(s => [s.id, s.label]));
   return rows.map(v => ({
     id: String(v.id), numero: v.numero ?? undefined, date: String(v.date_vente ?? v.created_at), site: lieux.get(v.site_id) ?? "",
-    totalTTC: Number(v.total_ttc), source: v.source, modePaiement: v.mode_paiement ?? null,
+    totalTTC: Number(v.total_ttc), source: v.source, modePaiement: v.vente_a_credit ? "credit" : v.mode_paiement ?? null,
     items: (Array.isArray(v.lignes) ? v.lignes : []).flatMap(l => {
       if (!l || typeof l !== "object") return [];
       const row = l as { articleId?: string; nom?: string; qty?: number };
@@ -176,6 +181,8 @@ export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, ar
 }
 
 export type VenteRapprochementRow = {
+  ticketCount?: number;
+  shift?: "matin" | "soir" | null;
   siteId: string;
   date: string;
   totalTTC: number;
@@ -206,19 +213,23 @@ export async function lireVentesPeriode(
     total_ttc: number;
     source?: string | null;
     mode_paiement?: string | null;
+    vente_a_credit?: boolean;
     lignes: unknown;
   };
-  let withMode = true;
+  let withMode = true, withCredit = true;
   const out: VenteRapprochementRow[] = [];
   for (let offset = 0; offset < 20_000; offset += PAGE_SIZE) {
     const cols = withMode
-      ? "site_id, date_vente, total_ttc, source, mode_paiement, lignes"
+      ? `site_id, date_vente, total_ttc, source, mode_paiement, ${withCredit ? "vente_a_credit, " : ""}lignes`
       : "site_id, date_vente, total_ttc, source, lignes";
     let q = db.from("ventes").select(cols).eq("client_id", clientId).gte("date_vente", depuis);
     if (jusqua) q = q.lte("date_vente", jusqua);
     const res = await q.order("date_vente", { ascending: false }).order("id").range(offset, offset + PAGE_SIZE - 1).overrideTypes<Raw[], { merge: false }>();
     if (res.error) {
-      if (withMode && offset === 0) {
+      if (withCredit && offset === 0 && ["42703","PGRST204"].includes(res.error.code)) {
+        withCredit = false; offset -= PAGE_SIZE; continue;
+      }
+      if (withMode && offset === 0 && ["42703","PGRST204"].includes(res.error.code)) {
         withMode = false;
         offset -= PAGE_SIZE;
         continue;
@@ -232,7 +243,7 @@ export async function lireVentesPeriode(
         date: v.date_vente,
         totalTTC: Number(v.total_ttc ?? 0),
         source: v.source ?? null,
-        modePaiement: v.mode_paiement ?? null,
+        modePaiement: v.vente_a_credit ? "credit" : v.mode_paiement ?? null,
         lignes: Array.isArray(v.lignes)
           ? (v.lignes as { articleId?: string; qty?: number; totalTTC?: number; total_ttc?: number }[]).flatMap((l) => {
               const qty = Number(l?.qty);
@@ -252,4 +263,16 @@ export async function lireVentesPeriode(
     if (batch.length < PAGE_SIZE) return { rows: out, truncated: false };
   }
   return { rows: out, truncated: true };
+}
+
+/** Le dashboard agrège côté PostgreSQL ; le repli 61 reste explicite et signale sa limite. */
+export async function lireVentesDashboard(db: WorkspaceDB, clientId: string, depuis: string, jusqua: string): Promise<{ rows: VenteRapprochementRow[]; truncated: boolean } | null> {
+  const { parseDashboardAggregate } = await import("./dashboard-aggregate");
+  const { data, error } = await db.rpc("dashboard_multi_boutiques_resume", { p_depuis: depuis, p_jusqua: jusqua });
+  if (!error) {
+    const parsed = parseDashboardAggregate(data);
+    return parsed ? { rows: parsed.rows.map(r => ({ ...r, modePaiement: r.modePaiement ?? null, source: "agregat" })), truncated: false } : null;
+  }
+  if (["PGRST202", "42883"].includes(error.code)) return lireVentesPeriode(db, clientId, depuis, jusqua);
+  return null;
 }

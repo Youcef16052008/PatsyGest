@@ -11,6 +11,9 @@ const allowedDevOrigins = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Les scripts du dépôt lancent Next depuis patisgest-app (deux lockfiles).
+  // process.cwd() fonctionne aussi lors de l'import ESM des tests Node.
+  turbopack: { root: process.cwd() },
   // L'Edge local n'expose pas forcément VERCEL_ENV à l'exécution : figer ce
   // booléen non secret à la compilation, en plus du contrôle côté serveur.
   env: {
@@ -55,6 +58,14 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: securityHeaders,
+      },
+      {
+        source: "/vitrine/suivi/:path*",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "private, no-store, max-age=0" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
       },
     ];
   },

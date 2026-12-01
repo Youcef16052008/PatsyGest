@@ -18,7 +18,7 @@
  * rendu.
  */
 
-import { categorieCleFileVente, PREFIXE_FILE_V1 } from "./sale-queue";
+import { categorieCleFileVente, PREFIXE_FILE_V1, scopedQueueKey, type QueueIdentity } from "./sale-queue";
 
 /** Ancien préfixe conservé pour les tests et les files non migrées. */
 export const PREFIXE_FILE = PREFIXE_FILE_V1;
@@ -40,7 +40,7 @@ export const ATTENTE_ILLISIBLE: AttenteCloture = Object.freeze({ tickets: 0, ill
  * Compte les ventes en attente dans un `Storage` donné.
  * Toute erreur de lecture/parse rend `illisible: true` au lieu de lever.
  */
-export function compterVentesEnAttente(storage: StockageFile): AttenteCloture {
+export function compterVentesEnAttente(storage: StockageFile, identity?: QueueIdentity): AttenteCloture {
   let tickets = 0;
   let illisible = false;
   try {
@@ -48,7 +48,7 @@ export function compterVentesEnAttente(storage: StockageFile): AttenteCloture {
       const cle = storage.key(i);
       if (!cle) continue;
       const categorie = categorieCleFileVente(cle);
-      if (categorie === null) continue;
+      if (categorie === null || (identity && categorie === "v2" && cle !== scopedQueueKey(identity))) continue;
       if (categorie === "inconnue") {
         illisible = true;
         continue;
@@ -76,26 +76,29 @@ export function compterVentesEnAttente(storage: StockageFile): AttenteCloture {
 }
 
 /** Empreinte des seules clés de file : sert à mettre le snapshot en cache. */
-function signatureFile(storage: StockageFile): string {
+function signatureFile(storage: StockageFile, identity?: QueueIdentity): string {
   const parties: string[] = [];
   for (let i = 0; i < storage.length; i++) {
     const cle = storage.key(i);
     if (!cle || categorieCleFileVente(cle) === null) continue;
+    if (identity && categorieCleFileVente(cle) === "v2" && cle !== scopedQueueKey(identity)) continue;
     parties.push(JSON.stringify([cle, storage.getItem(cle)]));
   }
   return parties.join("|");
 }
 
-const snapshots = new WeakMap<StockageFile, { signature: string; valeur: AttenteCloture }>();
+const snapshots = new WeakMap<StockageFile, Map<string, { signature: string; valeur: AttenteCloture }>>();
 
-/** Snapshot stable pour `useSyncExternalStore` sur un stockage donné. */
-export function snapshotAttenteCloture(storage: StockageFile): AttenteCloture {
+/** Snapshot stable par identité : les files préservées d'un autre compte ne bloquent pas sa caisse. */
+export function snapshotAttenteCloture(storage: StockageFile, identity?: QueueIdentity): AttenteCloture {
   try {
-    const signature = signatureFile(storage);
-    const precedent = snapshots.get(storage);
+    const key = identity ? scopedQueueKey(identity) : "*";
+    const signature = signatureFile(storage, identity);
+    const cache = snapshots.get(storage) ?? new Map();
+    const precedent = cache.get(key);
     if (precedent?.signature === signature) return precedent.valeur;
-    const valeur = compterVentesEnAttente(storage);
-    snapshots.set(storage, { signature, valeur });
+    const valeur = compterVentesEnAttente(storage, identity);
+    cache.set(key, { signature, valeur }); snapshots.set(storage, cache);
     return valeur;
   } catch {
     return ATTENTE_ILLISIBLE;
@@ -103,10 +106,10 @@ export function snapshotAttenteCloture(storage: StockageFile): AttenteCloture {
 }
 
 /** Adaptateur navigateur : un localStorage inaccessible n'est PAS une file vide. */
-export function snapshotAttenteClotureNavigateur(): AttenteCloture {
+export function snapshotAttenteClotureNavigateur(identity?: QueueIdentity): AttenteCloture {
   try {
     if (typeof window === "undefined" || !window.localStorage) return ATTENTE_ILLISIBLE;
-    return snapshotAttenteCloture(window.localStorage);
+    return snapshotAttenteCloture(window.localStorage, identity);
   } catch {
     return ATTENTE_ILLISIBLE;
   }

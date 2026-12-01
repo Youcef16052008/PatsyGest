@@ -4,8 +4,11 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { BoutiqueSnapshot } from "@/lib/multi-boutique-analytics";
 import type { WorkspaceSite } from "@/lib/workspace-data";
+import { computePurchasesVsTheoreticalVariance, computeStaffAttendanceSummary, rollingSigHistory, starterDemoSigHistory, type SigMonthlySnapshot } from "@/lib/suite-pro-dz";
+import { useSuitePro, useSuiteLocal } from "./suite-pro-provider";
 import {
   buildMonthlySigReport,
+  injectActualPurchases30Days,
   estSiteLabo,
   buildSigCsv,
   computeSiteExternalDa,
@@ -13,6 +16,7 @@ import {
   createDefaultMonthlyFinanceConfig,
   DEFAULT_WHAT_IF,
   emptySiteMonthlyCharges,
+  LEGACY_MONTHLY_FINANCE_BRIDGE_PREFIX,
   MONTHLY_FINANCE_BRIDGE_EVENT,
   MONTHLY_FINANCE_BRIDGE_PREFIX,
   MONTHLY_FINANCE_EVENT,
@@ -74,6 +78,7 @@ function ebeStatus(
 
 function writeFinanceConfig(storageKey: string, config: MonthlyFinanceConfig) {
   try {
+    window.localStorage.setItem(`${storageKey}.dirty`, "true");
     window.localStorage.setItem(storageKey, JSON.stringify(config));
     window.dispatchEvent(new Event(MONTHLY_FINANCE_EVENT));
   } catch {
@@ -88,6 +93,8 @@ function writeOverheadBridge(scopeKey: string, bridge: SigOverheadBridge) {
     // Déduplication : ne pas réécrire ni réémettre d'événement si rien n'a changé.
     if (window.localStorage.getItem(key) === serialized) return;
     window.localStorage.setItem(key, serialized);
+    window.localStorage.setItem(`${LEGACY_MONTHLY_FINANCE_BRIDGE_PREFIX}${scopeKey}`, serialized);
+    window.dispatchEvent(new Event("patisgest-sig-bridge-updated"));
     window.dispatchEvent(new Event(MONTHLY_FINANCE_BRIDGE_EVENT));
   } catch {
     /* stockage navigateur indisponible */
@@ -101,6 +108,7 @@ export default function MonthlyFinancePanel({
   periodDays,
   scopeKey,
   onSelectSingleBoutique,
+  today, purchasesBySite, theoreticalMaterialsBySite, unknownMaterialsBySite, revenue30BySite,
 }: {
   sites: readonly WorkspaceSite[];
   allSnapshots: readonly BoutiqueSnapshot[];
@@ -108,9 +116,14 @@ export default function MonthlyFinancePanel({
   periodDays: number;
   scopeKey: string;
   onSelectSingleBoutique: (siteId: string) => void;
+  today: string; purchasesBySite?: Record<string, number> | null; theoreticalMaterialsBySite: Record<string, number>; unknownMaterialsBySite: Record<string, number>; revenue30BySite: Record<string, number>;
 }) {
+  const suite = useSuitePro();
+  const [cloudNote, setCloudNote] = useState("");
+
   const isDemo = scopeKey === "demo";
   const storageKey = `${MONTHLY_FINANCE_STORAGE_PREFIX}${scopeKey}`;
+  const unsaved = useSuiteLocal(`${storageKey}.dirty`, MONTHLY_FINANCE_EVENT, false);
 
   const rawStored = useSyncExternalStore(
     (cb) => {
@@ -131,10 +144,8 @@ export default function MonthlyFinancePanel({
     () => null,
   );
 
-  const config = useMemo(
-    () => parseMonthlyFinanceConfig(rawStored, sites, isDemo),
-    [rawStored, sites, isDemo],
-  );
+  const storedConfig = useMemo(() => parseMonthlyFinanceConfig(rawStored, sites, isDemo), [rawStored, sites, isDemo]);
+  const config = useMemo(() => ({ ...storedConfig, bySite: Object.fromEntries(Object.entries(storedConfig.bySite).map(([id, charges]) => [id, charges.payrollSource === "attendance" ? { ...charges, actualPayrollDa: computeStaffAttendanceSummary(suite.attendance, today, id).totalBrutDa } : charges])) }), [storedConfig, suite.attendance, today]);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingSiteId, setEditingSiteId] = useState<string>(() => sites[0]?.id ?? "");
@@ -200,13 +211,13 @@ export default function MonthlyFinancePanel({
 
   // Synchronise le pont vers /recettes (taux réel de charges de structure, sans simulation temporaire)
   useEffect(() => {
-    if (!baseReport.hasConfiguredCharges || baseReport.consolidated.monthlyRevenueDa <= 0) return;
     writeOverheadBridge(scopeKey, {
       overheadRatePct: baseReport.overheadRatePct,
       externalRatePct: baseReport.externalRatePct,
       payrollRatePct: baseReport.payrollRatePct,
       grossMarginPct: baseReport.consolidated.grossMarginPct,
-      updatedAt: new Date().toISOString().slice(0, 10),
+      updatedAt: today,
+      breakEvenDailyDa: baseReport.consolidated.breakEvenDailyDa, siteIds: selectedSnapshots.map(s => s.siteId),
     });
   }, [
     scopeKey,
@@ -215,12 +226,13 @@ export default function MonthlyFinancePanel({
     baseReport.overheadRatePct,
     baseReport.externalRatePct,
     baseReport.payrollRatePct,
-    baseReport.consolidated.grossMarginPct,
+    baseReport.consolidated.grossMarginPct, baseReport.consolidated.breakEvenDailyDa, selectedSnapshots, today,
   ]);
 
   function updateConfig(updater: (prev: MonthlyFinanceConfig) => MonthlyFinanceConfig) {
     const next = updater(config);
     writeFinanceConfig(storageKey, next);
+
   }
 
   function updateSiteField<K extends keyof SiteMonthlyCharges>(
@@ -243,6 +255,7 @@ export default function MonthlyFinancePanel({
   function resetCharges() {
     const fresh = createDefaultMonthlyFinanceConfig(sites, isDemo);
     writeFinanceConfig(storageKey, fresh);
+
   }
 
   function exportSigCsv() {
@@ -262,11 +275,33 @@ export default function MonthlyFinancePanel({
       externalRatePct: baseReport.externalRatePct,
       payrollRatePct: baseReport.payrollRatePct,
       grossMarginPct: baseReport.consolidated.grossMarginPct,
-      updatedAt: new Date().toISOString().slice(0, 10),
+      updatedAt: today,
+      breakEvenDailyDa: baseReport.consolidated.breakEvenDailyDa, siteIds: selectedSnapshots.map(s => s.siteId),
     });
     setBridgeSavedNote(true);
     setTimeout(() => setBridgeSavedNote(false), 2400);
   }
+
+  async function saveCloudConfig(next = storedConfig) {
+    const res = await suite.save("sig_config", { config: next }, "Réglages SIG");
+    setCloudNote(res.ok ? res.queued ? "Réglages conservés ; synchronisation en attente." : "Réglages sauvegardés ✓" : res.erreur ?? "Échec de sauvegarde");
+
+  }
+  async function freezeMonth() {
+    const c = baseReport.consolidated;
+    const snapshot: SigMonthlySnapshot = { id: crypto.randomUUID(), moisIso: today.slice(0, 7), label: today.slice(0, 7), caMensuelDa: c.monthlyRevenueDa, matieresDa: c.materialsCostDa, margeBruteDa: c.grossMarginDa, margeBrutePct: c.grossMarginPct, fraisExternesDa: c.externalChargesDa, masseSalarialeDa: c.payrollDa, ebeDa: c.ebeDa, ebePct: c.ebePct, pointMortJourDa: c.breakEvenDailyDa, frozenAt: new Date().toISOString() };
+    const res = await suite.save("sig_snapshot", { ...snapshot }, `SIG figé ${snapshot.moisIso}`);
+    setCloudNote(res.ok ? res.queued ? "Mois figé localement ; à synchroniser." : "Mois figé ✓ (remplace le même mois, sans simulation)" : res.erreur ?? "Impossible de figer");
+  }
+  async function injectPurchases() {
+    if (!purchasesBySite) return;
+    const next = injectActualPurchases30Days(storedConfig, sites, purchasesBySite, revenue30BySite);
+    writeFinanceConfig(storageKey, next); await saveCloudConfig(next);
+  }
+  const history = rollingSigHistory(suite.history.length ? suite.history : isDemo ? starterDemoSigHistory(today) : [], today);
+  const unknownMaterialCount = selectedSnapshots.reduce((sum,b) => sum+(unknownMaterialsBySite[b.siteId] ?? 0),0);
+  const purchasesReport = useMemo(() => purchasesBySite ? buildMonthlySigReport({ sites, allSnapshots: financeInputs, selectedSnapshots: financeSelection, periodDays: 30, config: injectActualPurchases30Days(storedConfig, sites, purchasesBySite, revenue30BySite) }) : null, [sites, financeInputs, financeSelection, storedConfig, purchasesBySite, revenue30BySite]);
+  const purchasesVariance = computePurchasesVsTheoreticalVariance({ realPurchasesDa: purchasesReport?.consolidated.materialsCostDa ?? 0, theoreticalMaterialsDa: selectedSnapshots.reduce((s, b) => s + (theoreticalMaterialsBySite[b.siteId] ?? 0), 0) });
 
   const c = report.consolidated;
   const mbStatus = grossMarginStatus(c.grossMarginPct, c.monthlyRevenueDa);
@@ -295,7 +330,7 @@ export default function MonthlyFinancePanel({
     {
       id: "mp",
       label: "− Matières premières & emballages",
-      sub: "Ingrédients, farines, beurre, chocolat, boîtes",
+      sub: c.labMaterialsShareDa > 0 ? `Ingrédients & emballages (dont ${da(c.labMaterialsShareDa)} part achats Labo)` : "Ingrédients, farines, beurre, chocolat, boîtes",
       amount: -c.materialsCostDa,
       pct: c.materialsRatePct,
       barColor: "#b45309",
@@ -363,6 +398,25 @@ export default function MonthlyFinancePanel({
 
   return (
     <div id="rentabilite-sig" className="space-y-4">
+      <div className="pg-notice flex flex-wrap items-center justify-between gap-3" data-kind={unsaved ? "warning" : "info"}>
+        <span className="text-sm">{cloudNote || suite.status}{unsaved ? " · Réglages modifiés sur cet appareil" : ""}</span>
+        <div className="flex flex-wrap gap-2"><button type="button" className="pg-button pg-button-secondary text-xs" disabled={suite.syncing} onClick={() => void saveCloudConfig()}>Enregistrer les réglages {isDemo ? "localement" : "en ligne"}</button><button type="button" className="pg-button text-xs" onClick={() => void freezeMonth()}>Figer ce mois</button></div>
+      </div>
+      <details className="rounded-xl border p-4" open><summary className="font-bold cursor-pointer">Achats réels · 30 jours / écart au théorique</summary>
+        {purchasesBySite ? <>
+          <div className="my-3 grid gap-3 sm:grid-cols-3">
+            <p>Réceptions valorisées · sélection<b className="block">{da(purchasesVariance.realPurchasesDa)}</b><small className="pg-muted">Dont {da(purchasesReport?.consolidated.labMaterialsShareDa ?? 0)} quote-part labo</small></p>
+            <p>Matières théoriques vendues<b className="block">{unknownMaterialCount ? "Incomplet" : da(purchasesVariance.theoreticalMaterialsDa)}</b></p>
+            <p>Écart achats / théorique<b className="block" style={{ color: unknownMaterialCount ? undefined : severityColor(purchasesVariance.severity) }}>{unknownMaterialCount ? "Suspendu" : `${signedDa(purchasesVariance.varianceDa)} (${purchasesVariance.variancePct ?? "—"} %)`}</b></p>
+          </div>
+          <p className="pg-help">{unknownMaterialCount ? `${unknownMaterialCount} coût(s) produit/boutique manquant(s). Complétez les prix et recettes avant de conclure à une perte ; aucun coût inconnu n’est assimilé à zéro.` : purchasesVariance.diagnosis}</p>
+          <p className="pg-help">Théorique aux recettes et prix actuels, hors emballage, cuisson, main-d’œuvre et frais fixes. Il ne reconstitue pas un coût matière historique certifié.</p>
+          <button type="button" className="pg-button pg-button-secondary text-xs mt-3" disabled={suite.syncing} onClick={() => void injectPurchases()}>Injecter achats + CA des 30 jours (réseau)</button>
+          <p className="pg-help mt-2">Remplace les montants du réseau sur la même période, sans addition aux anciennes saisies. Achats directs par boutique ; achats labo conservés à la source puis ventilés {config.labAllocationMode === "equal" ? "à parts égales" : "au prorata du CA des 30 jours"} selon la clé du SIG, hors transferts internes. Le filtre limite l’affichage, pas cette injection réseau. Consommation ≠ achats ; le stock peut expliquer l’écart.</p>
+        </> : <p className="pg-help mt-2">Achats réels indisponibles : appliquez la migration 62 et autorisez le module Achats. Aucune valeur partielle injectée.</p>}
+      </details>
+      <details className="rounded-xl border p-4"><summary className="font-bold cursor-pointer">Historique SIG · douze mois glissants ({history.length})</summary><p className="pg-help my-2">Photographies du modèle mensuel, sans scénario temporaire. « Figer » remplace le même mois. Ce n’est pas un compte de résultat comptable certifié.{isDemo && !suite.history.length ? " Exemples fictifs de démonstration." : ""}</p><div className="overflow-x-auto"><table className="pg-table w-full"><thead><tr><th>Mois</th><th>CA</th><th>Matières</th><th>Salaires acquis/forfait</th><th>EBE</th></tr></thead><tbody>{history.map(h => <tr key={h.moisIso}><td>{h.label}</td><td>{da(h.caMensuelDa)}</td><td>{da(h.matieresDa)}</td><td>{da(h.masseSalarialeDa)}</td><td>{da(h.ebeDa)}</td></tr>)}</tbody></table></div></details>
+      {Object.values(config.bySite).some(c => c.payrollSource === "attendance") && <p className="pg-notice" data-kind="info">Source paie : salaires acquis au pointage pour les sites activés, sans multiplication par 26 et sans retrancher les avances de la charge.</p>}
       {/* Barre de commandes Rentabilité & SIG */}
       <div
         className="rounded-xl border p-4 space-y-3"
@@ -658,6 +712,13 @@ export default function MonthlyFinancePanel({
                     />
                   </label>
 
+                  {estSiteLabo(currentEditSite) && (
+                    <label className="pg-field">
+                      <span className="text-xs font-semibold">Achats matières du labo à ventiler (DA)</span>
+                      <input type="number" min={0} step={1000} className="pg-input tabular-nums" value={currentEditCharges.materialsMode === "manual" ? currentEditCharges.manualMaterialsDa : 0} onChange={e => updateConfig(prev => ({ ...prev, bySite: { ...prev.bySite, [validEditingSiteId]: { ...(prev.bySite[validEditingSiteId] ?? emptySiteMonthlyCharges()), materialsMode: "manual", manualMaterialsDa: Math.max(0, Math.round(Number(e.target.value) || 0)) } } }))} />
+                      <span className="pg-help">Injecté depuis les réceptions ou saisi ici une seule fois. Répartition selon la clé labo ; ne pas ressaisir ses quotes-parts dans les achats directs des boutiques.</span>
+                    </label>
+                  )}
                   {!estSiteLabo(currentEditSite) && (
                     <div className="pg-field">
                       <span className="text-xs font-semibold">Matières &amp; emballages</span>

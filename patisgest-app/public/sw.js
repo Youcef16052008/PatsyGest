@@ -68,6 +68,8 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
+  // Un lien public de suivi ne doit jamais retomber sur une caisse personnalisée.
+  if (url.pathname.startsWith("/vitrine/")) return;
 
   // --- navigation : uniquement la coquille, jamais une autre page.
   if (request.mode === "navigate") {

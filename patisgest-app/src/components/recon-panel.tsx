@@ -128,6 +128,8 @@ export default function ReconPanel({
                       <div className="rounded bg-white p-2">
                         <span className="text-slate-500">Sorties espèces</span>
                         <div className="font-bold">−{dinars(cb.sortiesEspeces)}</div>
+                        {cb.avancesSalarialesDa > 0 && <small className="block">Avances distinctes : −{dinars(cb.avancesSalarialesDa)}</small>}
+                        {cb.remboursementsEspecesDa > 0 && <small className="block">Avoirs espèces : −{dinars(cb.remboursementsEspecesDa)}</small>}
                       </div>
                       <div className="rounded bg-white p-2">
                         <span className="text-slate-500">Attendu tiroir</span>

@@ -1,341 +1,3 @@
-    end if;
-
-    v_line_ht := round(v_qty * v_pu, 2);
-    v_line_ttc := round(v_qty * v_pu * (1 + v_article.tva / 100), 2);
-    v_total_ht := v_total_ht + v_line_ht;
-    v_total_ttc := v_total_ttc + v_line_ttc;
-    v_lines := v_lines || jsonb_build_object(
-      'articleId', v_article.id, 'code', v_article.code, 'qty', v_qty, 'pu', v_pu,
-      'tva', v_article.tva, 'totalHT', v_line_ht, 'totalTTC', v_line_ttc);
-  end loop;
-  if v_idx < 1 then raise exception 'Ajoutez entre 1 et 100 lignes.'; end if;
-
-  begin
-    insert into public.z_imports (client_id, site_id, date_z, caisse, numero_z, lignes, total_ht, total_ttc, imported_by)
-    values (v_client, p_site_id, p_date, v_caisse, v_numero, v_lines, v_total_ht, v_total_ttc, v_auth)
-    returning id into v_z_id;
-  exception when unique_violation then
-    select z.id into v_z_id from public.z_imports z
-     where z.client_id = v_client and z.date_z = p_date and z.site_id = p_site_id
-       and z.caisse = v_caisse and z.numero_z = v_numero;
-    return jsonb_build_object('z_import_id', v_z_id, 'sale_id', null, 'duplicate', true,
-      'lines', jsonb_array_length(v_lines), 'totalHT', v_total_ht, 'totalTTC', v_total_ttc, 'missing', 0);
-  end;
-
-  select count(*) into v_similar from public.z_imports z
-   where z.client_id = v_client and z.date_z = p_date and z.site_id = p_site_id
-     and z.id <> v_z_id and abs(z.total_ht - v_total_ht) < 0.005;
-  if v_similar > 0 and not coalesce(p_confirm, false) then
-    raise exception 'Un autre Z du meme jour a le meme total HT. Verifiez et confirmez cet import distinct.';
-  end if;
-
-  v_ticket := 'Z-' || v_numero || '-' || to_char(p_date, 'YYMMDD') || '-' || substr(md5(v_caisse), 1, 4);
-  v_numero_vente := 'Z-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
-  insert into public.ventes (client_id, site_id, numero, ticket, date_vente, source, lignes, manquants, total_ht, total_ttc)
-  values (v_client, p_site_id, v_numero_vente, v_ticket, p_date, 'z-import', '[]'::jsonb, '[]'::jsonb, 0, 0)
-  returning id into v_sale_id;
-
-  for i in 0 .. jsonb_array_length(v_lines) - 1 loop
-    v_remaining := (v_lines->i->>'qty')::numeric;
-    v_consumed := '[]'::jsonb;
-    v_line_missing := 0;
-    for r in
-      select l.id, l.qte_rest, l.numero from public.lots l
-       where l.client_id = v_client
-         and l.article_id = (v_lines->i->>'articleId')::uuid
-         and l.site_id = p_site_id
-         and not l.bloque
-         and l.qte_rest > 0
-         and (l.dlc is null or l.dlc >= p_date)
-       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
-         for update
-    loop
-      exit when v_remaining <= 0;
-      v_take := least(r.qte_rest, v_remaining);
-      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
-      v_remaining := round(v_remaining - v_take, 4);
-      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, (v_lines->i->>'articleId')::uuid, r.id, p_site_id, 'vente', -v_take,
-              (v_lines->i->>'pu')::numeric, v_ticket, 'Vente Z');
-    end loop;
-    if v_remaining > 0 then
-      v_line_missing := v_remaining;
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, (v_lines->i->>'articleId')::uuid, null, p_site_id, 'vente', -v_remaining,
-              (v_lines->i->>'pu')::numeric, v_ticket, 'Vente Z sans stock');
-      v_manquants := v_manquants || jsonb_build_object('articleId', (v_lines->i->>'articleId')::uuid, 'qty', v_remaining);
-      v_missing_total := v_missing_total + v_remaining;
-    end if;
-    v_lignes_out := v_lignes_out || ((v_lines->i) || jsonb_build_object('lots', v_consumed, 'missing', v_line_missing));
-  end loop;
-
-  update public.ventes v
-     set lignes = v_lignes_out, manquants = v_manquants,
-         total_ht = v_total_ht, total_ttc = v_total_ttc
-   where v.id = v_sale_id;
-  update public.z_imports z set vente_id = v_sale_id where z.id = v_z_id;
-
-  return jsonb_build_object(
-    'z_import_id', v_z_id, 'sale_id', v_sale_id, 'duplicate', false,
-    'lines', jsonb_array_length(v_lines), 'totalHT', v_total_ht,
-    'totalTTC', v_total_ttc, 'missing', v_missing_total);
-end;
-$$;
-
-revoke all on function public.importer_z(date, uuid, text, text, text, boolean) from public, anon, authenticated;
-grant execute on function public.importer_z(date, uuid, text, text, text, boolean) to authenticated, service_role;
-
--- ---------------------------------------------------------------------
--- 7. Clôture : flux produits + bilan espèces facultatif séparé
--- ---------------------------------------------------------------------
-drop function if exists public.saisir_cloture(date, uuid, jsonb, boolean);
-
-create or replace function public.saisir_cloture(
-  p_date date,
-  p_site_id uuid,
-  p_lignes jsonb,
-  p_revise boolean default false,
-  p_caisse_bilan jsonb default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site_client uuid;
-  v_existing int;
-  v_revision int := 1;
-  l jsonb;
-  v_article uuid;
-  v_seen uuid[] := '{}';
-  v_enriched jsonb := '[]'::jsonb;
-  v_art record;
-  v_produit numeric;
-  v_vendu numeric;
-  v_reporte numeric;
-  v_jete numeric;
-  v_casse numeric;
-  v_offert numeric;
-  v_caisse jsonb := null;
-  v_fond numeric;
-  v_sorties numeric;
-  v_comptees numeric;
-  v_motif_s text;
-  v_id uuid;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'labo') then raise exception 'Role non autorise.'; end if;
-  if p_date is null or p_date > current_date then raise exception 'Date invalide.'; end if;
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is distinct from v_client then raise exception 'Site introuvable ou hors perimetre.'; end if;
-
-  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
-     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 100 then
-    raise exception 'Liste de produits invalide (1 a 100).';
-  end if;
-
-  select coalesce(max(c.revision), 0) into v_existing
-    from public.clotures c
-   where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
-  if v_existing > 0 and not coalesce(p_revise, false) then
-    raise exception 'Une cloture existe deja pour ce site et cette date. Cochez la correction pour creer une nouvelle revision.';
-  end if;
-  v_revision := v_existing + 1;
-
-  for l in select value from jsonb_array_elements(p_lignes) loop
-    v_article := (l->>'articleId')::uuid;
-    if v_article is null or v_article = any(v_seen) then
-      raise exception 'Produit invalide ou en double.';
-    end if;
-    v_seen := array_append(v_seen, v_article);
-
-    select a.id, a.code, a.nom, a.unite, a.pv_ht, a.niveau into v_art
-      from public.articles a where a.id = v_article and a.client_id = v_client;
-    if not found or v_art.niveau <> 'produit' then
-      raise exception 'Produit fini introuvable ou hors perimetre.';
-    end if;
-
-    v_produit := round(coalesce((l->>'produit')::numeric, 0), 4);
-    v_vendu   := round(coalesce((l->>'vendu')::numeric, 0), 4);
-    v_reporte := round(coalesce((l->>'reporte')::numeric, 0), 4);
-    v_jete    := round(coalesce((l->>'jete')::numeric, 0), 4);
-    v_casse   := round(coalesce((l->>'casse')::numeric, 0), 4);
-    v_offert  := round(coalesce((l->>'offert')::numeric, 0), 4);
-    if least(v_produit, v_vendu, v_reporte, v_jete, v_casse, v_offert) < 0 then
-      raise exception 'Quantite negative interdite en cloture.';
-    end if;
-
-    v_enriched := v_enriched || jsonb_build_object(
-      'articleId', v_art.id,
-      'code', v_art.code,
-      'name', v_art.nom,
-      'unit', v_art.unite,
-      'priceHT', coalesce(v_art.pv_ht, 0),
-      'produit', v_produit,
-      'vendu', v_vendu,
-      'reporte', v_reporte,
-      'jete', v_jete,
-      'casse', v_casse,
-      'offert', v_offert
-    );
-  end loop;
-
-  if p_caisse_bilan is not null and jsonb_typeof(p_caisse_bilan) = 'object'
-     and (p_caisse_bilan ? 'especesComptees') then
-    v_fond     := round(coalesce((p_caisse_bilan->>'fondInitial')::numeric, 0), 2);
-    v_sorties  := round(coalesce((p_caisse_bilan->>'sortiesEspeces')::numeric, 0), 2);
-    v_comptees := round((p_caisse_bilan->>'especesComptees')::numeric, 2);
-    v_motif_s  := trim(coalesce(p_caisse_bilan->>'motifSortie', ''));
-    if v_comptees is null or least(v_fond, v_sorties, v_comptees) < 0
-       or greatest(v_fond, v_sorties, v_comptees) > 1000000000 then
-      raise exception 'Bilan especes : montant invalide.';
-    end if;
-    if length(v_motif_s) > 160 then
-      raise exception 'Motif de sortie trop long (160 caracteres maximum).';
-    end if;
-    v_caisse := jsonb_build_object(
-      'fondInitial', v_fond,
-      'sortiesEspeces', v_sorties,
-      'especesComptees', v_comptees,
-      'motifSortie', v_motif_s
-    );
-  end if;
-
-  insert into public.clotures (client_id, site_id, date_cloture, revision, lignes, caisse_bilan)
-  values (v_client, p_site_id, p_date, v_revision, v_enriched, v_caisse)
-  returning id into v_id;
-
-  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_caisse is not null);
-end;
-$$;
-
-revoke all on function public.saisir_cloture(date, uuid, jsonb, boolean, jsonb) from public, anon, authenticated;
-grant execute on function public.saisir_cloture(date, uuid, jsonb, boolean, jsonb) to authenticated, service_role;
-
--- ---------------------------------------------------------------------
--- 8. Restauration de sauvegarde : inclut `demandes_reassort` (compatible v1)
--- ---------------------------------------------------------------------
-create or replace function public.restaurer_sauvegarde(p_dump jsonb)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth   uuid := auth.uid();
-  v_client uuid;
-  v_role   text;
-  v_tbl    text;
-  v_lignes jsonb;
-  v_n      int;
-  v_insere jsonb := '{}'::jsonb;
-  v_ignore jsonb := '{}'::jsonb;
-  v_ordre  text[] := array[
-    'sites','fournisseurs','articles','conversions','parametres_couts',
-    'recette_familles','recette_versions','lots','mouvements','historique_prix',
-    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
-    'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
-    'non_conformites','taches_planning'
-  ];
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role is distinct from 'proprietaire' then
-    raise exception 'Role non autorise : restauration reservee au proprietaire.';
-  end if;
-  if p_dump is null or jsonb_typeof(p_dump) <> 'object' then
-    raise exception 'Sauvegarde illisible.';
-  end if;
-  if p_dump->>'client_id' is distinct from v_client::text then
-    raise exception 'Cette sauvegarde appartient a un autre etablissement.';
-  end if;
-  if jsonb_typeof(p_dump->'tables') <> 'array' then
-    raise exception 'Sauvegarde sans tables.';
-  end if;
-  if not exists (select 1 from public.clients where id = v_client) then
-    raise exception 'Etablissement introuvable : creez la fiche client avant de restaurer.';
-  end if;
-
-  foreach v_tbl in array v_ordre loop
-    select t->'lignes' into v_lignes
-      from jsonb_array_elements(p_dump->'tables') t
-     where t->>'table' = v_tbl;
-    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
-      continue;
-    end if;
-
-    if exists (
-      select 1 from jsonb_array_elements(v_lignes) l
-       where l ? 'client_id' and l->>'client_id' is distinct from v_client::text
-    ) then
-      raise exception 'Ligne etrangere detectee dans la table % : restauration refusee.', v_tbl;
-    end if;
-
-    begin
-      if v_tbl = 'sites' then
-        insert into public.sites select r.* from jsonb_populate_recordset(null::public.sites, v_lignes) r;
-      elsif v_tbl = 'fournisseurs' then
-        insert into public.fournisseurs select r.* from jsonb_populate_recordset(null::public.fournisseurs, v_lignes) r;
-      elsif v_tbl = 'articles' then
-        insert into public.articles select r.* from jsonb_populate_recordset(null::public.articles, v_lignes) r;
-      elsif v_tbl = 'conversions' then
-        insert into public.conversions select r.* from jsonb_populate_recordset(null::public.conversions, v_lignes) r;
-      elsif v_tbl = 'parametres_couts' then
-        insert into public.parametres_couts select r.* from jsonb_populate_recordset(null::public.parametres_couts, v_lignes) r;
-      elsif v_tbl = 'recette_familles' then
-        insert into public.recette_familles select r.* from jsonb_populate_recordset(null::public.recette_familles, v_lignes) r;
-      elsif v_tbl = 'recette_versions' then
-        insert into public.recette_versions select r.* from jsonb_populate_recordset(null::public.recette_versions, v_lignes) r;
-      elsif v_tbl = 'lots' then
-        insert into public.lots select r.* from jsonb_populate_recordset(null::public.lots, v_lignes) r;
-      elsif v_tbl = 'mouvements' then
-        insert into public.mouvements select r.* from jsonb_populate_recordset(null::public.mouvements, v_lignes) r;
-      elsif v_tbl = 'historique_prix' then
-        insert into public.historique_prix select r.* from jsonb_populate_recordset(null::public.historique_prix, v_lignes) r;
-      elsif v_tbl = 'bons_commande' then
-        insert into public.bons_commande select r.* from jsonb_populate_recordset(null::public.bons_commande, v_lignes) r;
-      elsif v_tbl = 'ordres_fabrication' then
-        insert into public.ordres_fabrication select r.* from jsonb_populate_recordset(null::public.ordres_fabrication, v_lignes) r;
-      elsif v_tbl = 'ventes' then
-        insert into public.ventes select r.* from jsonb_populate_recordset(null::public.ventes, v_lignes) r;
-      elsif v_tbl = 'z_imports' then
-        insert into public.z_imports select r.* from jsonb_populate_recordset(null::public.z_imports, v_lignes) r;
-      elsif v_tbl = 'clotures' then
-        insert into public.clotures select r.* from jsonb_populate_recordset(null::public.clotures, v_lignes) r;
-      elsif v_tbl = 'transferts' then
-        insert into public.transferts select r.* from jsonb_populate_recordset(null::public.transferts, v_lignes) r;
-      elsif v_tbl = 'demandes_reassort' then
-        insert into public.demandes_reassort select r.* from jsonb_populate_recordset(null::public.demandes_reassort, v_lignes) r;
-      elsif v_tbl = 'cakes' then
-        insert into public.cakes select r.* from jsonb_populate_recordset(null::public.cakes, v_lignes) r;
-      elsif v_tbl = 'releve_temperatures' then
-        insert into public.releve_temperatures select r.* from jsonb_populate_recordset(null::public.releve_temperatures, v_lignes) r;
-      elsif v_tbl = 'nettoyages' then
-        insert into public.nettoyages select r.* from jsonb_populate_recordset(null::public.nettoyages, v_lignes) r;
-      elsif v_tbl = 'non_conformites' then
-        insert into public.non_conformites select r.* from jsonb_populate_recordset(null::public.non_conformites, v_lignes) r;
-      elsif v_tbl = 'taches_planning' then
-        insert into public.taches_planning select r.* from jsonb_populate_recordset(null::public.taches_planning, v_lignes) r;
-      end if;
-      get diagnostics v_n = row_count;
-      v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
-    exception
-      when unique_violation then
-        v_ignore := v_ignore || jsonb_build_object(v_tbl, jsonb_array_length(v_lignes));
-    end;
-  end loop;
 
   return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
 end;
@@ -825,3 +487,502 @@ create index if not exists sites_client_nom_idx
 --     Le format est donc verrouillé (minuscules, chiffres, tirets) pour
 --     qu'il soit aussi un nom DNS valide, et la réservation se fait via
 --     une RPC (migration suivante) et non par un UPDATE direct.
+--
+--  3. Pas de `UNIQUE` global sur `custom_domain` sans normalisation : la
+--     casse et le « www. » créeraient deux entrées pour le même site.
+--     On normalise en minuscules et on interdit le préfixe www. : le
+--     visiteur arrive sur le domaine nu, il n'y a rien à distinguer.
+--
+-- Rien n'est publié par cette migration : elle prépare le schéma. Le
+-- routage par hôte est un chantier distinct (voir NOTE-COUT-MINIMAL.md).
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- ------------------------------------------------------- sous-domaine
+alter table public.sites
+  add column if not exists subdomain text,
+  add column if not exists custom_domain text,
+  -- 'aucune' = pas de vitrine ; 'brouillon' = réservée, pas visible ;
+  -- 'publiee' = la vitrine répond. Le défaut protège les sites existants :
+  -- deux boutiques ne deviennent pas publiques par accident.
+  add column if not exists publication text not null default 'aucune',
+  add column if not exists vitrine_publiee_le timestamptz;
+
+-- Contraintes de forme, nommées pour être modifiables plus tard.
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'sites_subdomain_forme') then
+    alter table public.sites add constraint sites_subdomain_forme
+      check (subdomain is null or subdomain ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
+  end if;
+
+  if not exists (select 1 from pg_constraint where conname = 'sites_custom_domain_forme') then
+    alter table public.sites add constraint sites_custom_domain_forme
+      check (
+        custom_domain is null
+        or (
+          custom_domain = lower(custom_domain)
+          and custom_domain ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+          and custom_domain not like 'www.%'
+        )
+      );
+  end if;
+
+  if not exists (select 1 from pg_constraint where conname = 'sites_publication_valeurs') then
+    alter table public.sites add constraint sites_publication_valeurs
+      check (publication in ('aucune', 'brouillon', 'publiee'));
+  end if;
+
+  -- Une vitrine publiée DOIT avoir une adresse : sinon elle serait
+  -- inaccessible tout en apparaissant comme publiée dans l'interface.
+  if not exists (select 1 from pg_constraint where conname = 'sites_publiee_a_une_adresse') then
+    alter table public.sites add constraint sites_publiee_a_une_adresse
+      check (publication <> 'publiee' or subdomain is not null or custom_domain is not null);
+  end if;
+end $$;
+
+-- --------------------------------------------------------- unicité
+-- Un sous-domaine est unique dans TOUT le service, pas par client :
+-- il devient un nom DNS. Index partiels : les NULL restent autorisés.
+create unique index if not exists sites_subdomain_unique
+  on public.sites (lower(subdomain)) where subdomain is not null;
+
+create unique index if not exists sites_custom_domain_unique
+  on public.sites (lower(custom_domain)) where custom_domain is not null;
+
+-- Résolution `host → site` : c'est la requête faite à CHAQUE visite
+-- d'une vitrine. Sans cet index, chaque page vue balaie tous les sites.
+create index if not exists sites_publication_idx
+  on public.sites (publication) where publication = 'publiee';
+
+-- ------------------------------------------------- mots réservés
+-- Un client ne doit pas pouvoir prendre « app », « api », « www »… :
+-- ces noms portent l'application elle-même.
+create table if not exists public.sous_domaines_reserves (
+  nom text primary key,
+  raison text
+);
+
+insert into public.sous_domaines_reserves (nom, raison) values
+  ('www', 'site principal'),
+  ('app', 'application de gestion'),
+  ('api', 'API'),
+  ('admin', 'administration'),
+  ('mail', 'e-mail'),
+  ('smtp', 'e-mail'),
+  ('ftp', 'transfert de fichiers'),
+  ('cdn', 'assets'),
+  ('static', 'assets'),
+  ('assets', 'assets'),
+  ('status', 'page de statut'),
+  ('support', 'support'),
+  ('aide', 'support'),
+  ('blog', 'contenu'),
+  ('demo', 'démonstration'),
+  ('test', 'test'),
+  ('staging', 'recette'),
+  ('dev', 'développement'),
+  ('patisgest', 'marque')
+on conflict (nom) do nothing;
+
+-- Lecture publique nécessaire ? Non : cette table ne contient aucune
+-- donnée personnelle, mais elle est lue par la fonction de réservation
+-- (SECURITY DEFINER) et non par le client. RLS activée sans policy =
+-- invisible pour `anon` et `authenticated`, ce qui est le but.
+alter table public.sous_domaines_reserves enable row level security;
+
+-- ------------------------------------------------------ cohérence
+-- Le site doit appartenir au même client que le sous-domaine réservé :
+-- impossible de réserver pour un autre établissement.
+create or replace function public.patisgest_reserver_sous_domaine(
+  p_site_id uuid,
+  p_sous_domaine text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_client uuid;
+  v_nom text := lower(trim(coalesce(p_sous_domaine, '')));
+begin
+  if auth.uid() is null then
+    raise exception 'Non authentifié.';
+  end if;
+  if public.patisgest_mon_role() not in ('proprietaire') then
+    raise exception 'Réservé au propriétaire.';
+  end if;
+
+  select s.client_id into v_client
+    from public.sites s
+   where s.id = p_site_id
+     and s.client_id = public.patisgest_mon_client();
+  if v_client is null then
+    raise exception 'Site introuvable dans cet établissement.';
+  end if;
+
+  if v_nom !~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' then
+    raise exception 'Sous-domaine invalide : minuscules, chiffres et tirets uniquement.';
+  end if;
+  if length(v_nom) < 3 then
+    raise exception 'Sous-domaine trop court (3 caractères minimum).';
+  end if;
+  if exists (select 1 from public.sous_domaines_reserves r where r.nom = v_nom) then
+    raise exception 'Ce sous-domaine est réservé.';
+  end if;
+  if exists (
+    select 1 from public.sites s
+     where lower(s.subdomain) = v_nom and s.id <> p_site_id
+  ) then
+    raise exception 'Ce sous-domaine est déjà pris.';
+  end if;
+
+  update public.sites
+     set subdomain = v_nom
+   where id = p_site_id;
+end;
+$$;
+
+revoke all on function public.patisgest_reserver_sous_domaine(uuid, text) from public;
+grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to authenticated;
+
+-- ------------------------------------------------ vérification
+-- Doit renvoyer 4 colonnes et 5 contraintes (les 3 existantes + 3 ajoutées,
+-- moins celles déjà présentes) :
+--
+--   select column_name from information_schema.columns
+--    where table_name = 'sites'
+--      and column_name in ('subdomain','custom_domain','publication','vitrine_publiee_le');
+--
+--   select conname from pg_constraint
+--    where conrelid = 'public.sites'::regclass and conname like 'sites_%';
+--
+-- Les 2 sites existants restent à publication = 'aucune' : aucune vitrine
+-- n'est ouverte par cette migration.
+
+-- ===== 26-vitrine-publique.sql =====
+-- =====================================================================
+-- Migration 26 — Vitrine publique par boutique (schéma)
+--                                    (la RPC de commande est en 27)
+--
+-- Objectif produit : chaque site (boutique) peut publier sa vitrine. Elle
+-- montre les recettes du catalogue de l'établissement, avec photos, et
+-- permet au visiteur de déposer une demande de commande. Les demandes
+-- arrivent dans `cakes` et le vendeur peut seulement les accepter ou les
+-- refuser.
+--
+-- ⚠️ Ce fichier a été corrigé après lecture du schéma RÉEL de la base
+--    pilote (2026-11-19). Trois erreurs du premier jet sont corrigées ici :
+--
+--  1. `cakes.statut` a une contrainte `cakes_statut_valid` limitée à
+--     devis/acompte/confirme/produit/livre/annule. Écrire « demande »
+--     aurait fait échouer toute commande de visiteur. La contrainte est
+--     donc élargie explicitement, en dernier recours dans cette migration.
+--
+--  2. Le dédoublonnage se fait sur le NOM DE LA RECETTE (`recette_familles.nom`),
+--     pas sur le produit lié. Relevé sur la base : la famille « Cake » pointe
+--     sur l'article « Pâte feuilletée » et la famille « Croissant Pur Beurre »
+--     sur « Croissant au beurre » — les noms divergent. Dédoublonner sur
+--     l'article aurait fusionné ou scindé les mauvaises recettes.
+--
+--  3. « Cake » pointe sur un article à `pv_ht = 0.00`. Afficher « 0 DA » sur
+--     une vitrine est un mensonge commercial : la vue publie `null` et la
+--     page écrit « prix sur demande ». Aucune recette à 0 n'est publiée à 0.
+--
+-- Une vitrine ne doit JAMAIS exposer les coûts : les tables de coût
+-- (recette_versions, parametres_couts) restent illisibles par `anon`, et la
+-- vue ne sélectionne que des colonnes de vente, une par une.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- --------------------------------------------- 1. clé de nom normalisée
+-- Supprime accents, casse, espaces et ponctuation : « Éclair au chocolat »
+-- et « eclair  au  chocolat » donnent « eclair au chocolat ».
+--
+-- On n'utilise PAS `unaccent()` : cette fonction est STABLE et non
+-- IMMUTABLE ; l'appeler depuis une fonction déclarée IMMUTABLE donnerait un
+-- index silencieusement faux. `translate()` est déterministe, 1 caractère
+-- vers 1 caractère, et ne demande aucune extension. Les ligatures (œ, æ)
+-- sont traitées à part car elles se dédoublent en deux lettres.
+create or replace function public.patisgest_cle_nom(p_nom text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select nullif(
+    trim(regexp_replace(
+      replace(replace(
+        translate(
+          lower(coalesce(p_nom, '')),
+          'àáâãäåāăąçćĉċčèéêëēĕėęěìíîïĩīĭįıñńņňòóôõöøōŏőùúûüũūŭůűųýÿŷžźżšśșşțţ',
+          'aaaaaaaaaccccceeeeeeeeeiiiiiiiiinnnnooooooooouuuuuuuuuuyyyzzzsssstt'
+        ),
+        'œ', 'oe'
+      ), 'æ', 'ae'),
+      '[^a-z0-9]+', ' ', 'g'
+    )),
+    ''
+  );
+$$;
+
+comment on function public.patisgest_cle_nom(text) is
+  'Clé de dédoublonnage des noms de recettes : accents, casse et ponctuation ignorés.';
+
+-- ------------------------------------------------ 2. champs vitrine
+-- `nom` reste le nom technique utilisé par la production ; `nom_vitrine`
+-- est ce que le client final lit. Les deux peuvent différer.
+alter table public.recette_familles
+  add column if not exists cle_nom text,
+  add column if not exists nom_vitrine text,
+  add column if not exists description_vitrine text,
+  add column if not exists photo_vitrine text,
+  -- Par défaut NON publiée : aucune recette existante ne part en ligne
+  -- par accident le jour de l'exécution de cette migration.
+  add column if not exists visible_vitrine boolean not null default false,
+  add column if not exists ordre_vitrine integer not null default 100;
+
+-- `cle_nom` est maintenue par trigger : l'application n'a pas à y penser,
+-- et une correction de nom ne peut pas laisser une clé périmée derrière elle.
+create or replace function public.patisgest_maj_cle_nom()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.cle_nom := public.patisgest_cle_nom(new.nom);
+  return new;
+end;
+$$;
+
+drop trigger if exists recette_familles_cle_nom_trg on public.recette_familles;
+create trigger recette_familles_cle_nom_trg
+  before insert or update of nom on public.recette_familles
+  for each row execute function public.patisgest_maj_cle_nom();
+
+-- Remplissage initial des familles existantes.
+update public.recette_familles
+   set cle_nom = public.patisgest_cle_nom(nom)
+ where cle_nom is null;
+
+-- Recherche du dédoublonnage (`distinct on (client_id, cle_nom)`).
+-- Non unique à dessein : deux recettes homonymes peuvent exister côté
+-- production ; c'est la VUE qui n'en publie qu'une.
+create index if not exists recette_familles_cle_nom_idx
+  on public.recette_familles (client_id, cle_nom);
+
+-- ------------------------------------------------ 3. photos vitrine
+-- Table dédiée plutôt qu'une colonne par recette : un gâteau a plusieurs
+-- photos et la vitrine n'a besoin de rien d'autre.
+create table if not exists public.vitrine_photos (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients (id) on delete cascade,
+  famille_id uuid not null references public.recette_familles (id) on delete cascade,
+  chemin text not null,
+  legende text,
+  position integer not null default 100,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists vitrine_photos_famille_idx
+  on public.vitrine_photos (client_id, famille_id, position);
+
+alter table public.vitrine_photos enable row level security;
+
+-- Écriture des photos : propriétaire ET laboratoire (règle métier).
+drop policy if exists vitrine_photos_ecriture on public.vitrine_photos;
+create policy vitrine_photos_ecriture on public.vitrine_photos
+  for all to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- Lecture interne : tout le personnel (le vendeur doit voir la photo en
+-- caisse). La lecture PUBLIQUE passe par la vue, jamais par cette table.
+drop policy if exists vitrine_photos_lecture on public.vitrine_photos;
+create policy vitrine_photos_lecture on public.vitrine_photos
+  for select to authenticated
+  using (client_id = public.patisgest_mon_client());
+
+-- ------------------------------------------- 4. demandes de visiteurs
+-- Une demande n'est PAS un devis : elle n'a ni prix ni acompte, et le
+-- vendeur n'a pas le droit de la modifier — seulement de l'accepter
+-- (elle devient un devis à chiffrer) ou de la refuser.
+alter table public.cakes
+  add column if not exists origine text not null default 'interne',
+  add column if not exists cle_vitrine text,
+  add column if not exists statut_note text;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'cakes_origine_valeurs') then
+    alter table public.cakes add constraint cakes_origine_valeurs
+      check (origine in ('interne', 'vitrine'));
+  end if;
+end $$;
+
+-- Le statut « demande » n'existait pas. On remplace la contrainte en
+-- conservant l'ordre logique du cycle de vie ; « demande » est en tête.
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conrelid = 'public.cakes'::regclass
+       and conname = 'cakes_statut_valid'
+       and pg_get_constraintdef(oid) not like '%demande%'
+  ) then
+    alter table public.cakes drop constraint cakes_statut_valid;
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'public.cakes'::regclass
+       and conname = 'cakes_statut_valid'
+  ) then
+    alter table public.cakes add constraint cakes_statut_valid
+      check (statut in ('demande', 'devis', 'acompte', 'confirme', 'produit', 'livre', 'annule'));
+  end if;
+end $$;
+
+-- Deux envois identiques du même visiteur (double clic, réseau instable)
+-- = une seule demande. L'unicité porte sur une référence tirée par le
+-- navigateur, jamais sur l'IP ni sur le contenu (deux vraies commandes
+-- peuvent être identiques).
+create unique index if not exists cakes_cle_vitrine_unique
+  on public.cakes (client_id, cle_vitrine) where cle_vitrine is not null;
+
+-- ------------------------------------------------- 5. vue publique
+-- Seules les recettes VISIBLES d'un site PUBLIÉ sont exposées. Colonnes
+-- choisies une par une : aucun coût, aucun ingrédient, aucun identifiant
+-- interne n'est nécessaire au visiteur.
+--
+-- Dédoublonnage : une même `cle_nom` ne sort qu'UNE fois par établissement
+-- (exigence métier : « même nom de gâteau = même gâteau »). On garde la
+-- recette dont l'ordre d'affichage est le plus petit, puis le nom, puis
+-- l'id — donc de façon déterministe et testable.
+create or replace view public.vitrine_catalogue
+with (security_invoker = false)
+as
+with premiere as (
+  select distinct on (f.client_id, f.cle_nom)
+         f.client_id,
+         f.cle_nom,
+         coalesce(nullif(trim(f.nom_vitrine), ''), f.nom) as nom,
+         f.description_vitrine as description,
+         f.photo_vitrine,
+         f.ordre_vitrine,
+         f.produit_id
+    from public.recette_familles f
+   where f.visible_vitrine
+     and f.cle_nom is not null
+   order by f.client_id, f.cle_nom, f.ordre_vitrine, f.nom, f.id
+)
+select p.client_id,
+       p.cle_nom,
+       p.nom,
+       p.description,
+       p.photo_vitrine,
+       p.ordre_vitrine,
+       c.nom as etablissement,
+       s.nom as boutique,
+       s.subdomain,
+       s.custom_domain,
+       -- Prix de vente UNIQUEMENT, jamais le coût. 0 devient `null` :
+       -- « 0 DA » sur une vitrine serait un mensonge commercial.
+       nullif(a.pv_ht, 0) as prix_ht,
+       a.tva,
+       a.unite
+  from premiere p
+  join public.clients c on c.id = p.client_id
+  join public.sites s on s.client_id = p.client_id
+   and s.publication = 'publiee'
+  left join public.articles a on a.id = p.produit_id;
+
+-- La vue est en security_invoker = false : elle contourne la RLS et expose
+-- donc exactement les colonnes listées ci-dessus, pour tous les sites
+-- publiés. C'est le prix à payer pour qu'un visiteur anonyme voie une
+-- vitrine sans jamais lire `recette_familles` ou `articles` directement.
+comment on view public.vitrine_catalogue is
+  'Catalogue public des vitrines publiées. Aucune colonne de coût. Lecture anon admise.';
+
+revoke all on public.vitrine_catalogue from public, anon, authenticated;
+grant select on public.vitrine_catalogue to anon, authenticated;
+
+-- ------------------------------------------------ vérification
+--   -- toutes les familles ont une clé
+--   select count(*) from public.recette_familles where cle_nom is null;   -- 0
+--   -- aucune vitrine publiée par accident
+--   select count(*) from public.recette_familles where visible_vitrine;   -- 0
+--   -- anon ne voit aucune table interne
+--   begin; set local role anon;
+--     select count(*) from public.clients;       -- 0
+--     select count(*) from public.recette_familles; -- 0
+--   rollback;
+
+-- ===== 27-commandes-vitrine.sql =====
+-- =====================================================================
+-- Migration 27 — Commandes de vitrine : dépôt public et traitement vendeur
+--
+-- Deux RPC, et deux seulement :
+--
+--   1. `patisgest_demander_commande`  — appelée par un visiteur ANONYME
+--      depuis une vitrine publiée. Elle est la SEULE fonction exécutable
+--      par `anon` dans tout le schéma (voir tests/securite.test.mjs, qui
+--      exige une liste blanche explicite).
+--
+--   2. `patisgest_traiter_demande`    — appelée par le personnel, pour
+--      accepter (→ devis) ou refuser (→ annule) une demande.
+--
+-- Pourquoi une RPC et pas un `insert` direct : `anon` n'a aucun droit
+-- d'écriture sur `cakes` (migration 28), et il ne doit jamais en avoir.
+-- La fonction décide elle-même du `client_id` (jamais fourni par le
+-- visiteur), du numéro, du statut et du prix. Un visiteur ne peut donc
+-- ni choisir son établissement, ni fixer un prix, ni marquer une
+-- commande comme payée.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- ============================================================= 1. dépôt
+create or replace function public.patisgest_demander_commande(
+  p_sous_domaine text,
+  p_cle_recette text,
+  p_client_nom text,
+  p_telephone text,
+  p_date_event date,
+  p_nb_parts integer,
+  p_note text,
+  p_cle_navigateur text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_site record;
+  v_client uuid;
+  v_famille text;
+  v_cle text;
+  v_numero text;
+  v_id uuid;
+  v_existant record;
+  v_flux int;
+begin
+  -- ---- 1. le site visé : publié, et désigné par son sous-domaine.
+  -- Un site « brouillon » ou « aucune » est traité exactement comme un
+  -- site inexistant : pas de fuite d'existence.
+  select s.id, s.client_id, s.nom
+    into v_site
+    from public.sites s
+   where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
+     and s.publication = 'publiee'
+   limit 1;
+  if v_site.id is null then

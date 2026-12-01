@@ -21,6 +21,7 @@ import {
 } from "@/lib/owner-price-guard";
 import {
   computeFreeRecipeSummary,
+  countSubRecipeUsages, subRecipeQuantity, wouldCreateSubRecipeCycle,
   defaultPriceBasisForUnit,
   FREE_RECIPES_KEY_PREFIX,
   lineCostDa,
@@ -38,6 +39,7 @@ import {
 } from "@/lib/recipe-linkage";
 import type { State } from "@/lib/patisgest-store";
 import FetesPlanner from "./fetes-planner";
+import RecipeWeighingModal from "./recipe-weighing-modal";
 import PortionEstimator from "./portion-estimator";
 import { Icon } from "./workspace-icons";
 import { jourLocal } from "@/lib/workspace-data";
@@ -72,7 +74,7 @@ function photoDe(recipe: FreeRecipe): string | null {
 
 function makeEmptyRecipe(): FreeRecipe {
   return {
-    id: `free-${crypto.randomUUID()}`,
+    id: crypto.randomUUID(),
     nom: "",
     portions: 12,
     unitePortion: "parts",
@@ -114,6 +116,7 @@ export default function FreeRecipesWorkspace({
   demoState?: State | null;
   onDemoStateChange?: (next: State) => boolean | void;
 }) {
+  const [weighingRecipe, setWeighingRecipe] = useState<FreeRecipe | null>(null);
   const [tab, setTab] = useState<Tab>("libre");
   const storageKey = `${FREE_RECIPES_KEY_PREFIX}${scopeKey}`;
 
@@ -156,7 +159,7 @@ export default function FreeRecipesWorkspace({
     },
     () => {
       try {
-        return window.localStorage.getItem(sigBridgeKey);
+        return window.localStorage.getItem(sigBridgeKey) ?? window.localStorage.getItem(`patisgest-sig-overhead-bridge-v1-${scopeKey}`);
       } catch {
         return null;
       }
@@ -195,10 +198,10 @@ export default function FreeRecipesWorkspace({
         const parsed = JSON.parse(raw) as FreeRecipe[];
         if (Array.isArray(parsed)) {
           if (cloudTableAvailable && Array.isArray(initialCloudRecipes)) {
-            const cloudNames = new Set(initialCloudRecipes.map((r) => r.nom.trim().toLowerCase()));
-            const unsynced = parsed.filter((r) => !cloudNames.has(r.nom.trim().toLowerCase()));
+            const cloudById = new Map(initialCloudRecipes.map(r => [r.id, r]));
+            const unsynced = parsed.filter(r => !cloudById.has(r.id) || r.updatedAt > cloudById.get(r.id)!.updatedAt);
             setLocalOnlyRecipes(unsynced);
-            setRecipes(initialCloudRecipes);
+            setRecipes([...unsynced, ...initialCloudRecipes.filter(r => !unsynced.some(l => l.id === r.id))]);
           } else {
             // Respecter même une liste vide `[]` si l'utilisateur a supprimé toutes ses recettes.
             setRecipes(parsed);
@@ -223,22 +226,20 @@ export default function FreeRecipesWorkspace({
   }, [storageKey, cloudTableAvailable, initialCloudRecipes, sessionMode, demoState]);
 
   function persist(next: FreeRecipe[]) {
-    setRecipes(next);
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(next));
       window.dispatchEvent(new Event("patisgest-free-recipes-updated"));
-    } catch {
-      /* ignore quota errors */
-    }
+      setRecipes(next); return true;
+    } catch { setFeedback("Stockage local plein ou indisponible : recette non confirmée sur cet appareil."); return false; }
   }
 
   const activeSummary = useMemo(
-    () => (editing ? computeFreeRecipeSummary(editing) : null),
-    [editing],
+    () => (editing ? computeFreeRecipeSummary(editing, recipes) : null),
+    [editing, recipes],
   );
 
   const recipeHealthStats = useMemo(() => {
-    const summaries = recipes.map((r) => computeFreeRecipeSummary(r));
+    const summaries = recipes.map((r) => computeFreeRecipeSummary(r, recipes));
     const priced = summaries.filter((s) => s.margePct !== null);
     const avgMarginPct =
       priced.length > 0
@@ -305,30 +306,34 @@ export default function FreeRecipesWorkspace({
     let saved: FreeRecipe = {
       ...editing,
       nom: cleanName,
-      portions: Math.max(1, Number(editing.portions) || 1),
+      portions: Math.max(.0001, Number(editing.portions) || 1),
       unitePortion: editing.unitePortion.trim() || "parts",
       ingredients: cleanIngredients,
-      updatedAt: jourLocal(),
+      updatedAt: new Date().toISOString(),
     };
-    const summary = computeFreeRecipeSummary(saved);
+    const summary = computeFreeRecipeSummary(saved, recipes);
+    if (summary.invalidUnitLineIds.length || summary.missingSubRecipeIds.length) { setFeedback("Base manquante ou unités incompatibles : choisissez masse avec masse, volume avec volume, ou pièces avec pièces."); return; }
+    if (summary.hasCycle || saved.ingredients.some(l => l.subRecipeId && wouldCreateSubRecipeCycle(saved.id,l.subRecipeId!,recipes))) { setFeedback("Cycle de sous-recettes refusé. Une base ne peut pas dépendre d’elle-même."); return; }
+    if (saved.ingredients.some(l => { if (!l.subRecipeId) return false; const sub=recipes.find(r=>r.id===l.subRecipeId); return !sub || subRecipeQuantity(l.qty,l.unite,sub.unitePortion) === null; })) { setFeedback("Base absente ou unité incompatible : choisissez la même dimension (g/kg, ml/L ou pièces)."); return; }
 
     // Liaison automatique avec Production du jour, Caisse rapide, Commandes & Tableau de bord
     let linkedAcrossModules = false;
     if (sessionMode === "demo" && demoState && onDemoStateChange) {
-      const synced = syncFreeRecipeToState(demoState, saved);
-      saved = {
-        ...saved,
-        linkedArticleId: synced.linkedArticleId,
-        linkedRecipeId: synced.linkedRecipeId,
-      };
-      if (onDemoStateChange(synced.state) === false) { setFeedback("Enregistrement local impossible, recette non enregistrée."); return; }
+      try {
+        const graph = [saved, ...recipes.filter(r => r.id !== saved.id)];
+        const synced = syncFreeRecipeToState(demoState, saved, { allRecipes: graph });
+        saved = { ...saved, linkedArticleId: synced.linkedArticleId, linkedRecipeId: synced.linkedRecipeId };
+        let nextState = synced.state;
+        for (const parent of graph) if (parent.id !== saved.id && wouldCreateSubRecipeCycle(saved.id,parent.id,graph)) nextState = syncFreeRecipeToState(nextState,parent,{allRecipes:graph}).state;
+        if (onDemoStateChange(nextState) === false) { setFeedback("Enregistrement local impossible, recette non enregistrée."); return; }
+      } catch(e) { setFeedback(e instanceof Error ? e.message : "Liaison impossible."); return; }
       linkedAcrossModules = true;
     }
 
     const exists = recipes.some((r) => r.id === saved.id);
     const next = exists ? recipes.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...recipes];
     if (sessionMode !== "supabase") {
-      persist(next);
+      if (!persist(next)) return;
       setEditing(null);
       setShowExtra(false);
     }
@@ -364,12 +369,17 @@ export default function FreeRecipesWorkspace({
       }
     }
 
+    if (sessionMode === "supabase") {
+      if (!persist(next)) return;
+      setLocalOnlyRecipes(current => [saved, ...current.filter(r => r.id !== saved.id)]);
+    }
     if (sessionMode === "supabase" && cloudTableAvailable) {
       startSyncTransition(async () => {
         const res = await saveFreeRecipeCloud(saved);
         const finalId = res.ok && res.id ? res.id : saved.id;
         if (res.ok) {
-          persist(next.map((r) => (r.id === saved.id ? { ...r, id: finalId } : r)));
+          persist(next.map((r) => (r.id === saved.id ? res.recipe ?? { ...r, id: finalId } : { ...r, ingredients:r.ingredients.map(l => l.subRecipeId === saved.id ? {...l,subRecipeId:finalId} : l) })));
+          setLocalOnlyRecipes(current => current.filter(r => r.id !== saved.id));
           setEditing(null);
           setShowExtra(false);
         }
@@ -392,7 +402,7 @@ export default function FreeRecipesWorkspace({
         );
       });
     } else if (sessionMode === "supabase") {
-      setFeedback("Base indisponible : votre saisie est conservée, aucun catalogue n’a été modifié.");
+      setEditing(null); setFeedback("Recette enregistrée sur cet appareil seulement. Migration 62 / connexion requise pour synchroniser le catalogue.");
     } else {
       setFeedback(
         linkedAcrossModules
@@ -403,6 +413,7 @@ export default function FreeRecipesWorkspace({
   }
 
   async function removeRecipe(id: string) {
+    if (countSubRecipeUsages(id, recipes) > 0) { setFeedback("Cette base est utilisée : retirez-la des recettes parentes avant de la supprimer."); return; }
     const target = recipes.find((r) => r.id === id);
     if (sessionMode === "supabase") {
       const result = await deleteFreeRecipeCloud(id);
@@ -423,6 +434,7 @@ export default function FreeRecipesWorkspace({
       const res = await syncLocalRecipesToCloud(localOnlyRecipes);
       if (res.ok) {
         setLocalOnlyRecipes([]);
+        if (res.recipes) persist(res.recipes);
         setFeedback(`${res.count} recette(s) enregistrée(s) en ligne ✓`);
       } else {
         setFeedback(res.erreur ?? "Enregistrement en ligne indisponible pour l’instant.");
@@ -433,21 +445,21 @@ export default function FreeRecipesWorkspace({
   async function duplicateRecipe(recipe: FreeRecipe) {
     let copy: FreeRecipe = {
       ...structuredClone(recipe),
-      id: `free-${crypto.randomUUID()}`,
+      id: crypto.randomUUID(),
       nom: `${recipe.nom} (copie)`,
       linkedArticleId: null,
       linkedRecipeId: null,
       ingredients: recipe.ingredients.map((l) => ({ ...l, id: crypto.randomUUID() })),
     };
     if (sessionMode === "demo" && demoState && onDemoStateChange) {
-      const synced = syncFreeRecipeToState(demoState, copy);
+      const synced = syncFreeRecipeToState(demoState, copy, {allRecipes:recipes});
       copy = { ...copy, linkedArticleId: synced.linkedArticleId, linkedRecipeId: synced.linkedRecipeId };
       onDemoStateChange(synced.state);
     }
     if (sessionMode === "supabase") {
       const result = await saveFreeRecipeCloud(copy);
       if (!result.ok || !result.id) { setFeedback(result.erreur ?? "Copie impossible."); return; }
-      copy = { ...copy, id: result.id };
+      copy = result.recipe ?? { ...copy, id: result.id };
     }
     persist([copy, ...recipes]);
     setFeedback(`Copie de « ${recipe.nom} » ajoutée et reliée au catalogue.`);
@@ -677,9 +689,9 @@ export default function FreeRecipesWorkspace({
                   <input
                     className="pg-input"
                     type="number"
-                    inputMode="numeric"
-                    min={1}
-                    step={1}
+                    inputMode="decimal"
+                    min={.0001}
+                    step="any"
                     value={editing.portions}
                     onChange={(e) => setEditing({ ...editing, portions: Math.max(1, Number(e.target.value) || 1) })}
                   />
@@ -718,12 +730,18 @@ export default function FreeRecipesWorkspace({
                   {editing.ingredients.map((line, index) => (
                     <div key={line.id} className="pg-recipe-line">
                       <div className="pg-recipe-line-fields">
+                        <label className="pg-field">Source
+                          <select className="pg-input" value={line.subRecipeId ?? ""} onChange={e => { const sub=recipes.find(r=>r.id===e.target.value); updateLine(line.id, sub ? {subRecipeId:sub.id,stockArticleId:null,nom:sub.nom,prix:0,unite:UNITS.includes(sub.unitePortion as FreeUnit) ? sub.unitePortion as FreeUnit : "pcs",basePrix:defaultPriceBasisForUnit(sub.unitePortion)} : {subRecipeId:null}); }}>
+                            <option value="">Matière / ingrédient</option>{recipes.filter(r=>r.id!==editing.id).map(r=><option key={r.id} value={r.id} disabled={wouldCreateSubRecipeCycle(editing.id,r.id,recipes)}>Base : {r.nom}</option>)}
+                          </select>
+                        </label>
                         <label className="pg-field pg-recipe-line-name">
                           Ingrédient {index + 1}
                           <input
                             className="pg-input"
                             placeholder="Ex : Farine, Beurre, Amandes…"
                             value={line.nom}
+                            readOnly={Boolean(line.subRecipeId)}
                             onChange={(e) => updateLine(line.id, { nom: e.target.value })}
                           />
                         </label>
@@ -753,7 +771,7 @@ export default function FreeRecipesWorkspace({
                             ))}
                           </select>
                         </label>
-                        {canReadCosts && (
+                        {canReadCosts && !line.subRecipeId && (
                           <label className="pg-field">
                             Prix au {line.basePrix === "total" ? "total" : line.basePrix === "par_L" ? "litre" : line.basePrix === "par_unite" ? "pièce" : "kilo"} (DA)
                             <input
@@ -768,7 +786,7 @@ export default function FreeRecipesWorkspace({
                           </label>
                         )}
                         <div className="pg-recipe-line-end">
-                          {canReadCosts && <span className="pg-badge">{money(lineCostDa(line))}</span>}
+                          {canReadCosts && <span className="pg-badge">{money(activeSummary?.lineCosts[line.id] ?? lineCostDa(line))}</span>}
                           {editing.ingredients.length > 1 && (
                             <button
                               type="button"
@@ -816,6 +834,7 @@ export default function FreeRecipesWorkspace({
                           : " Pensez à estimer le temps et la cuisson ou à activer vos charges fixes depuis Rentabilité & SIG."}
                       </p>
                     )}
+                    {!activeSummary.costsComplete && <p role="status" className="pg-notice" data-kind="warning">Coût incomplet : prix absent, base manquante ou unités incompatibles. Le théorique matières et la marge ne seront pas considérés comme complets.</p>}
                     <div className="pg-recipe-resume">
                       <div>
                         <span>Coût des ingrédients</span>
@@ -1109,7 +1128,7 @@ export default function FreeRecipesWorkspace({
               ) : (
                 <div className="grid gap-4 lg:grid-cols-2">
                   {visibles.map((r) => {
-                    const s = computeFreeRecipeSummary(r);
+                    const s = computeFreeRecipeSummary(r, recipes);
                     return (
                       <article key={r.id} className="pg-card pg-card-pad pg-stack pg-recipe-card">
                         {photoDe(r) && (
@@ -1227,7 +1246,7 @@ export default function FreeRecipesWorkspace({
                             {r.ingredients.map((l) => (
                               <li key={l.id} className="flex justify-between gap-2 py-1.5">
                                 <span>{l.nom} · <span className="pg-muted">{l.qty} {l.unite}</span></span>
-                                {canReadCosts && <b>{money(lineCostDa(l))}</b>}
+                                {canReadCosts && <b>{money(s.lineCosts[l.id] ?? lineCostDa(l))}</b>}
                               </li>
                             ))}
                             {canReadCosts && s.fraisFixes > 0 && (
@@ -1240,6 +1259,8 @@ export default function FreeRecipesWorkspace({
                           {r.notes && <p className="text-xs pg-muted italic">{r.notes}</p>}
                         </details>
 
+                        <button type="button" className="pg-button min-h-14" onClick={() => setWeighingRecipe(r)}>⚖ Peser · mains farinées</button>
+                        {s.subRecipeCount > 0 && <p className="pg-help">{s.subRecipeCount} base(s) réutilisée(s) · coûts en cascade</p>}
                         {canEdit && (
                           <div className="pg-recipe-card-actions">
                             <button type="button" className="pg-button pg-button-secondary" onClick={() => setEditing(structuredClone(r))}>
@@ -1295,6 +1316,7 @@ export default function FreeRecipesWorkspace({
       {tab === "fetes" && <FetesPlanner />}
 
       {tab === "stock" && stockLinkedNode}
+      <RecipeWeighingModal recipe={weighingRecipe} onClose={() => setWeighingRecipe(null)} scopeKey={scopeKey} />
     </div>
   );
 }

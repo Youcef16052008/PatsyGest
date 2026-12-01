@@ -2,7 +2,8 @@
 
 import { useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
-import { validerComptageTiroir } from "@/lib/actions-clotures";
+import { useSuitePro } from "./suite-pro-provider";
+import { computeAdvancesDeductionForSiteDay } from "@/lib/suite-pro-dz";
 import { whatsappDailyClosingUrl } from "@/lib/whatsapp";
 import { dinars } from "@/lib/workspace-data";
 import {
@@ -23,6 +24,7 @@ export default function CashClosingQuickWidget({
   resteEncaisserDa = 0,
   tickets,
   alreadyClosed,
+  scopeKey = "demo", canSave = true,
   ownerPhoneDefault = "",
 }: {
   today: string;
@@ -36,13 +38,18 @@ export default function CashClosingQuickWidget({
   resteEncaisserDa?: number;
   tickets: number;
   alreadyClosed: boolean;
+  scopeKey?: string; canSave?: boolean;
   ownerPhoneDefault?: string;
 }) {
+  const suite = useSuitePro();
+  const advances = computeAdvancesDeductionForSiteDay(suite.attendance, siteId, today);
+  const [savedOffline, setSavedOffline] = useState(false);
+  const pendingClosing = suite.queuedOps.some(op => op.kind === "cloture" && op.payload.type !== "produits" && op.payload.siteId === siteId && op.payload.date === today);
   const [fondInitial, setFondInitial] = useState<string>("0");
   const [especesComptees, setEspecesComptees] = useState<string>("");
   const [ownerPhone, setOwnerPhone] = useState<string>(ownerPhoneDefault);
   const [closedOverride, setClosedOverride] = useState(false);
-  const [savedNotice, setSavedNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
 
   const localDemoClosed = useSyncExternalStore(
@@ -57,7 +64,7 @@ export default function CashClosingQuickWidget({
     () => {
       if (mode !== "demo") return false;
       try {
-        return Boolean(window.localStorage.getItem(`patisgest.caisse_soir.${today}`));
+        return Boolean(window.localStorage.getItem(`patisgest.caisse_soir.${scopeKey}.${siteId}.${today}`));
       } catch {
         return false;
       }
@@ -67,7 +74,7 @@ export default function CashClosingQuickWidget({
   const closedState = alreadyClosed || closedOverride || localDemoClosed;
 
   const fond = Math.max(0, Number(fondInitial) || 0);
-  const totalAttenduTiroir = Math.round((fond + expectedCashDa) * 100) / 100;
+  const totalAttenduTiroir = Math.round((fond + expectedCashDa - advances) * 100) / 100;
   const hasCount = especesComptees.trim() !== "" && Number.isFinite(Number(especesComptees));
   const comptees = hasCount ? Number(especesComptees) : 0;
   const ecart = Math.round((comptees - totalAttenduTiroir) * 100) / 100;
@@ -98,7 +105,7 @@ export default function CashClosingQuickWidget({
         window.removeEventListener("patisgest-sale-queue", cb);
       };
     },
-    snapshotAttenteClotureNavigateur,
+    () => snapshotAttenteClotureNavigateur(suite.identity),
     () => ATTENTE_SERVEUR,
   );
   const avertissementFile = messageAttenteCloture(attente);
@@ -109,36 +116,13 @@ export default function CashClosingQuickWidget({
       setSavedNotice({ kind: "error", text: avertissementFile ?? "File de ventes à vérifier." });
       return;
     }
-    try {
-      window.localStorage.setItem(
-        `patisgest.caisse_soir.${today}`,
-        JSON.stringify({ fond, comptees, expectedCashDa, ecart, savedAt: new Date().toISOString() }),
-      );
-      window.dispatchEvent(new Event("patisgest-caisse-soir"));
-    } catch {
-      /* ignore localStorage quota */
-    }
-
-    if (mode !== "supabase" || !siteId) {
-      setClosedOverride(true);
-      setSavedNotice({ kind: "success", text: "Vérification enregistrée pour ce soir." });
-      return;
-    }
-
+    if (!canSave || !siteId || !hasCount || comptees < 0) { setSavedNotice({ kind: "error", text: "Comptage ou données du site indisponibles." }); return; }
     startTransition(async () => {
-      const res = await validerComptageTiroir({
-        date: today,
-        siteId,
-        fondInitial: fond,
-        especesComptees: comptees,
-        attendu: expectedCashDa,
-      });
-      if (res.ok) {
-        setClosedOverride(true);
-        setSavedNotice({ kind: "success", text: res.succes ?? "Clôture du tiroir enregistrée ✓" });
-      } else {
-        setSavedNotice({ kind: "error", text: res.erreur ?? "Impossible d’enregistrer sur le serveur." });
-      }
+      const res = await suite.save("cloture", { date: today, siteId, fondInitial: fond, especesComptees: comptees, attendu: expectedCashDa }, `Comptage ${shop} ${today}`);
+      if (!res.ok) { setSavedNotice({ kind: "error", text: res.erreur ?? "Comptage non enregistré." }); return; }
+      // La clôture cloud n'est jamais affichée comme validée tant que l'accusé manque.
+      if (res.queued) { setSavedOffline(true); setSavedNotice({ kind: "warning", text: "Comptage conservé sur cet appareil ; validation serveur en attente." }); return; }
+      setClosedOverride(true); setSavedNotice({ kind: "success", text: mode === "demo" ? "Comptage enregistré localement (démo)." : "Clôture du tiroir confirmée par le serveur ✓" });
     });
   }
 
@@ -154,6 +138,8 @@ export default function CashClosingQuickWidget({
         </span>
       </div>
 
+      {pendingClosing && <p role="status" className="pg-notice" data-kind="warning">Ce comptage est déjà conservé sur cet appareil ; confirmation serveur en attente.</p>}
+      {!canSave && <p role="alert" className="pg-notice" data-kind="warning">Ventes du site indisponibles : comptage rapide désactivé, rechargez avant validation.</p>}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
           <span className="text-xs font-bold pg-muted block">Espèces attendues (ventes)</span>
@@ -166,6 +152,7 @@ export default function CashClosingQuickWidget({
         <div className="rounded-xl border p-3" style={{ background: "var(--pg-tint)" }}>
           <span className="text-xs font-bold pg-muted block">Total attendu dans le tiroir</span>
           <strong className="text-lg">{dinars(totalAttenduTiroir, false)}</strong>
+          {advances > 0 && <small className="block pg-muted">Dont −{dinars(advances, false)} d’avances de salaire (déduites une seule fois)</small>}
         </div>
       </div>
 
@@ -202,7 +189,7 @@ export default function CashClosingQuickWidget({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={!hasCount || pending || attente.tickets > 0 || attente.illisible}
+            disabled={!canSave || savedOffline || pendingClosing || !hasCount || comptees < 0 || pending || attente.tickets > 0 || attente.illisible}
             onClick={saveQuickCheck}
             className="pg-button"
           >

@@ -5,6 +5,8 @@ import { articleAffiche, lireArticles, lireHistoriqueCaisse, lireLots, lireSites
 import { jourLocal, stockParSite, stockPerimeParSite, type StockLot, type WorkspaceSite } from "@/lib/workspace-data";
 import type { Etablissement } from "@/lib/etablissement";
 import SaleForm from "./sale-form";
+import SignedTransferSlipsPanel from "./signed-transfer-slips-panel";
+import { OfflineOperationsPanel } from "./network-ops-suite-panel";
 import type { CatalogueHorsLigne } from "@/lib/catalogue-cache";
 import SaleHistory from "./sale-history";
 import ZImportForm from "./z-import-form";
@@ -52,6 +54,8 @@ export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; 
       actions={<><Link href="/cake-design" className="pg-button pg-button-secondary"><Icon name="cake" size={18}/> Commandes</Link><Link href="/stocks" className="pg-button pg-button-secondary"><Icon name="box" size={18}/> Stocks</Link></>}/>
     <div className="pg-stack">
       <CashPanel queueIdentity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} articles={articles} sites={sites} lots={lots} identite={identite} clientId={ctx.clientId} canProduce={ctx.role === "proprietaire"}/>
+      <SignedTransferSlipsPanel receptionOnly />
+      <OfflineOperationsPanel />
       <SaleHistory sales={sales}/>
       {creditsRes.tableAvailable && (
         <Disclosure title="Carnet des crédits" description="Qui doit encore payer, et combien." icon="receipt">

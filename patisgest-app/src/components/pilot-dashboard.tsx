@@ -81,6 +81,7 @@ export default function PilotDashboard({
   estimatedMarginDa = null,
   estimatedMarginPct = null,
   unitCostsByArticleId = {},
+  materialUnitCostsByArticleId = {},
   recipeCount,
   upcomingCakes = [],
   cakesAvailable = true,
@@ -97,6 +98,7 @@ export default function PilotDashboard({
   multiShopClosings = [],
   multiShopTransfers = [],
   salesTruncated = false,
+  actualPurchasesBySite = null,
   onDemoImportPack,
 }: {
   nom: string;
@@ -113,6 +115,7 @@ export default function PilotDashboard({
   estimatedMarginDa?: number | null;
   estimatedMarginPct?: number | null;
   unitCostsByArticleId?: Record<string, number | null>;
+  materialUnitCostsByArticleId?: Record<string, number | null>;
   recipeCount?: number;
   upcomingCakes?: DashboardUpcomingCake[];
   cakesAvailable?: boolean;
@@ -131,13 +134,16 @@ export default function PilotDashboard({
   multiShopTransfers?: MultiShopTransfer[];
   /** Plus de 20 000 tickets sur 60 jours : les agrégats sont suspendus, on le dit. */
   salesTruncated?: boolean;
+  actualPurchasesBySite?: Record<string,number> | null;
   onDemoImportPack?: (
     activity: import("@/lib/pack-patisserie-dz").StarterDzActivity,
     tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime,
   ) => void;
 }) {
   const insight = dashboardInsights(series, articles, lots, today);
-  const cashToday = computeCashSummary(sales, today);
+  const closingSiteId = shopIds?.[0] ?? "";
+  const closingSiteLabel = sites?.find(s => s.id === closingSiteId)?.label ?? shop;
+  const cashToday = computeCashSummary(sales === null ? null : multiShopSales ? multiShopSales.filter(s => s.siteId === closingSiteId) : shopIds?.length === 1 ? sales : null, today);
   const todaySales = series?.at(-1);
   const avgTicketToday =
     (todaySales?.tickets ?? 0) > 0 && (todaySales?.ttc ?? 0) > 0
@@ -161,7 +167,7 @@ export default function PilotDashboard({
   const todayCakesCount = activeCakes.filter((c) => c.eventDate === today).length;
   const todayRevenue = todaySales?.ttc ?? 0;
 
-  const alreadyClosed = Boolean(closing && closing.length > 0 && closing.every((c) => c.closed));
+  const alreadyClosed = Boolean(closing?.find(c => c.id === closingSiteId)?.closed);
   const openCreditsTotal = sumOpenCreditsDa(initialCredits);
   const showExpressOnboarding = owner && articles !== null && articles.length === 0;
 
@@ -287,6 +293,7 @@ export default function PilotDashboard({
               )}
               today={today}
               scopeKey={scopeKey}
+              salesTruncated={salesTruncated} actualPurchasesBySite={actualPurchasesBySite} unitCostsByArticleId={unitCostsByArticleId} materialUnitCostsByArticleId={materialUnitCostsByArticleId} clientCreditsDa={openCreditsTotal} shopName={shop} ownerPhoneDefault={ownerPhoneDefault}
             />
           )}
 
@@ -295,22 +302,6 @@ export default function PilotDashboard({
             scopeKey={scopeKey}
             initialAlerts={initialOwnerAlerts}
           />
-
-          {/* Pilotage multi-boutiques + onglet « Rentabilité & SIG » (propriétaire seul) */}
-          {sites && sites.length > 0 && articles && lots && (
-            <MultiBoutiqueHub
-              sites={sites}
-              sales={multiShopSales ?? []}
-              articles={articles}
-              lots={lots}
-              closings={multiShopClosings}
-              transfers={multiShopTransfers}
-              cakes={upcomingCakes}
-              today={today}
-              scopeKey={scopeKey}
-              salesTruncated={salesTruncated}
-            />
-          )}
 
           {showExpressOnboarding && (
             <ExpressOnboarding
@@ -664,15 +655,17 @@ export default function PilotDashboard({
 
             <CashClosingQuickWidget
               today={today}
-              shop={shop}
+              shop={`${shop} · ${closingSiteLabel}`}
               mode={mode}
-              siteId={shopIds?.[0] ?? ""}
-              expectedCashDa={cashToday?.cashDa ?? todayRevenue}
+              scopeKey={scopeKey}
+              siteId={closingSiteId}
+              canSave={cashToday !== null && !salesTruncated}
+              expectedCashDa={cashToday?.cashDa ?? 0}
               cardDa={cashToday?.cardDa ?? 0}
               transferDa={cashToday?.transferDa ?? 0}
-              totalVentesDa={todayRevenue}
+              totalVentesDa={(cashToday?.cashDa ?? 0) + (cashToday?.cardDa ?? 0) + (cashToday?.transferDa ?? 0)}
               resteEncaisserDa={totalResteCakes + openCreditsTotal}
-              tickets={cashToday?.tickets ?? todaySales?.tickets ?? 0}
+              tickets={cashToday?.tickets ?? 0}
               alreadyClosed={alreadyClosed}
               ownerPhoneDefault={ownerPhoneDefault}
             />

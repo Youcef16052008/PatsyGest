@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { sellCart, type SaleState } from "@/lib/actions-caisse";
-import { createCreditCloud } from "@/lib/actions-credits";
+import { normalizeDzPhone } from "@/lib/suite-pro-dz";
 import type { CreditAccountType } from "@/lib/credits";
 import type { Etablissement } from "@/lib/etablissement";
 import { isPaymentMode, isValidCartQty, libelleModePaiement, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
@@ -136,6 +136,8 @@ export default function SaleForm({
     fd.set("expectedAuthUserId", queueIdentity.authUserId);
     fd.set("siteId", sale.siteId);
     fd.set("ticket", sale.ticket);
+    if (sale.loyaltyTelephone) fd.set("loyaltyTelephone", sale.loyaltyTelephone);
+    if (sale.credit) { fd.set("creditMode","1"); fd.set("creditNom",sale.credit.nomDebiteur); fd.set("creditTelephone",sale.credit.telephone); fd.set("creditType",sale.credit.typeCompte); }
     fd.set("modePaiement", sale.modePaiement ?? "especes");
     fd.set(
       "lignesJson",
@@ -179,7 +181,8 @@ export default function SaleForm({
       siteLabel: sale.siteLabel,
       qte: sale.qte,
       lines,
-      modePaiement: state.modePaiement ?? sale.modePaiement ?? "especes",
+      modePaiement: sale.credit ? "À crédit (Carnet)" : state.modePaiement ?? sale.modePaiement ?? "especes",
+      ...(sale.credit ? {creditNom:sale.credit.nomDebiteur} : {}),
       at: state.enregistreeA ?? new Date().toISOString(),
       etablissement: etablissement ?? null,
     };
@@ -239,12 +242,15 @@ export default function SaleForm({
       lignes = [{ articleId: art.id, articleLabel: art.label, unit: art.unit, qte }];
     }
 
+    const loyaltyRaw = String(fd.get("loyaltyTelephone") ?? "").trim(), loyaltyTelephone = loyaltyRaw ? normalizeDzPhone(loyaltyRaw) : undefined;
+    if (loyaltyRaw && !loyaltyTelephone) { setMsg({kind:"err",text:"Téléphone fidélité invalide (05/06/07… ou +213…)."}); return; }
     const sale = createQueuedCartSale({
       ticket: crypto.randomUUID(),
       siteId,
       siteLabel,
       lignes,
-      modePaiement,
+      modePaiement, loyaltyTelephone: loyaltyTelephone ?? undefined,
+      ...(creditMode ? {credit:{nomDebiteur:creditNom,telephone:creditTelephone,typeCompte:creditType}} : {}),
     });
 
     lock.current = true;
@@ -261,6 +267,7 @@ export default function SaleForm({
           if (status === "ok" || status === "dup") {
             // Chaque retrait est persistant immédiatement, sous le même verrou.
             queue.write(removeSale(queue.read(), sale.ticket));
+            window.dispatchEvent(new Event("patisgest-suite-refresh"));
             const ticket = ticketVente(state, sale);
             if (ticket) {
               if (creditMode) {
@@ -268,15 +275,6 @@ export default function SaleForm({
                 ticket.creditNom = creditNom;
               }
               setLastSale(ticket);
-            }
-            if (creditMode && status === "ok" && (state.totalTTC ?? 0) > 0) {
-              await createCreditCloud({
-                nomDebiteur: creditNom,
-                telephone: creditTelephone,
-                typeCompte: creditType,
-                montantTotalDa: state.totalTTC ?? 0,
-                note: `Caisse ${state.numero ?? ""} · ${lignes.map((l) => `${l.articleLabel} × ${l.qte}`).join(", ")}`.slice(0, 280),
-              });
             }
             setMsg({ kind: "ok", text: status === "dup" ? "Ticket déjà enregistré." :
               creditMode
@@ -322,6 +320,7 @@ export default function SaleForm({
             if (status === "network") { stopped = true; break; }
             if (status === "ok" || status === "dup") {
               queue.write(removeSale(queue.read(), sale.ticket));
+            window.dispatchEvent(new Event("patisgest-suite-refresh"));
               if (status === "ok") ok++; else dup++;
               firstOk ??= ticketVente(state, sale);
             } else {

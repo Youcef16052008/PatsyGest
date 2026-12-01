@@ -91,7 +91,7 @@ function racineAppli(): string {
   const candidats = [
     process.cwd(),
     path.resolve(process.cwd(), "patisgest-app"),
-    path.resolve(process.cwd(), "..", "patisgest-app"),
+    path.resolve(/* turbopackIgnore: true */ process.cwd(), "..", "patisgest-app"),
   ];
   for (const racine of candidats) {
     if (existsSync(path.join(racine, "public", "tessdata", "fra.traineddata"))) return racine;
@@ -105,7 +105,8 @@ function resoudreDossierPaquet(nom: string, base: string, racine: string): strin
     path.resolve(racine, "..", "node_modules", nom),
   ];
   for (const c of candidats) {
-    if (existsSync(c)) return realpathSync(c);
+    // Ressources explicitement incluses par outputFileTracingIncludes dans next.config.ts.
+    if (existsSync(/* turbopackIgnore: true */ c)) return realpathSync(/* turbopackIgnore: true */ c);
   }
   try {
     const req = createRequire(base);
@@ -139,7 +140,7 @@ export async function recognizeInvoiceImage(image: Buffer): Promise<ResultatOcr>
   if (
     !existsSync(path.join(langPath, "fra.traineddata")) ||
     !existsSync(path.join(langPath, "eng.traineddata")) ||
-    !existsSync(corePath) ||
+    !existsSync(/* turbopackIgnore: true */ corePath) ||
     !existsSync(workerPath)
   ) {
     throw new Error("Ressources OCR absentes du runtime serveur.");

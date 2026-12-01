@@ -132,7 +132,7 @@ export function demoSales(state: State): SaleSummary[] {
       items,
       totalTTC: s.totalTTC,
       source: s.source,
-      modePaiement: s.modePaiement ?? null,
+      modePaiement: s.venteACredit ? "credit" : s.modePaiement ?? null,
     };
   });
 }

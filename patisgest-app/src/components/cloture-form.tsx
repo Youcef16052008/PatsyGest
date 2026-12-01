@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useState, useSyncExternalStore } from "react";
-import { saisirCloture } from "@/lib/actions-clotures";
+import { parseClosingInput } from "@/lib/journal-input";
+import { useSuitePro } from "./suite-pro-provider";
 import {
   ATTENTE_SERVEUR,
   messageAttenteCloture,
@@ -47,7 +48,22 @@ const flows: { key: keyof Omit<Row, "articleId">; title: string }[] = [
  * 2) Tiroir-caisse (DA TTC : fond d'ouverture, espèces comptées, note d'écart) — facultatif.
  */
 export default function ClotureForm({ sites, articles }: { sites: Option[]; articles: Option[] }) {
-  const [state, action, pending] = useActionState(saisirCloture, {});
+  const suite = useSuitePro();
+  const [date, setDate] = useState(jourLocal);
+  const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
+  const [durable, setDurable] = useState("");
+  const entity = `${siteId}:${date}`;
+  const pendingClosing = suite.queuedOps.some(op => op.kind === "cloture" && op.payload.type === "produits" && op.payload.siteId === siteId && op.payload.date === date);
+  const [state, action, pending] = useActionState(async (_previous: { erreur?: string; succes?: string }, fd: FormData): Promise<{ erreur?: string; succes?: string }> => {
+    try {
+      const queuedSales = snapshotAttenteClotureNavigateur(suite.identity);
+      if (queuedSales.tickets || queuedSales.illisible) return { erreur: "Synchronisez les tickets avant de clôturer." };
+      const input = parseClosingInput(fd);
+      const res = await suite.save("cloture", { ...input, type: "produits" }, `Clôture produits ${input.date}`);
+      if (res.ok) setDurable(`${input.siteId}:${input.date}`);
+      return res.ok ? { succes: res.queued ? "Clôture conservée sur cet appareil ; confirmation serveur en attente." : "Clôture confirmée ✓" } : { erreur: res.erreur };
+    } catch(e) { return { erreur: e instanceof Error ? e.message : "Saisie invalide." }; }
+  }, {});
   const [rows, setRows] = useState<Row[]>([emptyRow(articles[0]?.id ?? "")]);
   const update = (i: number, patch: Partial<Row>) =>
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -65,7 +81,7 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
         window.removeEventListener("patisgest-sale-queue", cb);
       };
     },
-    snapshotAttenteClotureNavigateur,
+    () => snapshotAttenteClotureNavigateur(suite.identity),
     () => ATTENTE_SERVEUR,
   );
   const avertissementFile = messageAttenteCloture(attente);
@@ -86,13 +102,14 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
               name="date"
               type="date"
               required
-              defaultValue={jourLocal()}
+              value={date}
+              onChange={e => setDate(e.target.value)}
               className={field}
             />
           </label>
           <label className={`${label} min-w-44 flex-1`}>
             Site
-            <select name="siteId" required className={field}>
+            <select name="siteId" required className={field} value={siteId} onChange={e => setSiteId(e.target.value)}>
               {sites.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.label}
@@ -167,7 +184,7 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
             2. Comptage tiroir-caisse (en DA · facultatif, séparé des produits)
           </legend>
           <p className="mb-2 text-xs text-slate-500">
-            Espèces attendues = fond initial + ventes espèces − sorties justifiées. Les règlements chèque/virement,
+            Espèces attendues = fond initial + ventes espèces − sorties manuelles − avances de salaire (automatiques, ne pas les ressaisir dans les sorties). Les règlements chèque/virement,
             et imports Z sont affichés à part dans le rapprochement.
           </p>
           <div className="grid gap-3 sm:grid-cols-4">
@@ -223,11 +240,12 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
           </p>
         )}
         <button
-          disabled={pending || articles.length === 0 || attente.tickets > 0 || attente.illisible}
+          disabled={pending || durable === entity || pendingClosing || articles.length === 0 || attente.tickets > 0 || attente.illisible}
           className={btn}
         >
           {pending ? "Enregistrement…" : "Enregistrer la clôture"}
         </button>
+        {pendingClosing && <p role="status" className="text-sm text-amber-800">Cette clôture est déjà conservée, à synchroniser avant toute correction.</p>}
         {state.erreur && <p role="alert" className="text-sm text-red-700">{state.erreur}</p>}
         {state.succes && <p role="status" className="text-sm text-emerald-700">{state.succes}</p>}
       </form>
