@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useActionState, useState } from "react";
-import { createCommandeReal, receiveCommandeReal, type AchatsState } from "@/lib/actions-achats";
+import { useSuitePro } from "./suite-pro-provider";
+import { parseReceptionLinesInput } from "@/lib/purchase-input";
+import { createCommandeReal, type AchatsState } from "@/lib/actions-achats";
 import type { PriceAlert } from "@/lib/price-alerts";
 import { jourLocal } from "@/lib/workspace-data";
 
@@ -67,7 +69,17 @@ function CommandeCreate({ fournisseurs, articles, alerts }: { fournisseurs: Opti
 }
 
 function ReceptionBlock({ commande, sites, articlesById, voirPrix }: { commande: CommandeRow; sites: Option[]; articlesById: Record<string, string>; voirPrix: boolean }) {
-  const [state, action, pending] = useActionState(receiveCommandeReal, {});
+  const suite = useSuitePro();
+  const [durable, setDurable] = useState(false);
+  const pendingReception = suite.queuedOps.some(op => op.kind === "reception" && op.payload.type === "achat" && op.payload.commandeId === commande.id);
+  const [state, action, pending] = useActionState(async (_previous: { erreur?: string; succes?: string }, fd: FormData): Promise<{ erreur?: string; succes?: string }> => {
+    try {
+      const input = parseReceptionLinesInput(fd);
+      const result = await suite.save("reception", { ...input, type: "achat" }, `Réception ${commande.numero}`);
+      if (result.ok) setDurable(true);
+      return result.ok ? { succes: result.queued ? "Réception conservée localement, stock serveur non confirmé." : "Réception confirmée ; achats réels et SIG actualisés ✓" } : { erreur: result.erreur };
+    } catch(e) { return { erreur: e instanceof Error ? e.message : "Saisie invalide." }; }
+  }, {});
   const [on, setOn] = useState<boolean[]>(() => commande.lignes.map(() => false));
   const [vals, setVals] = useState(() => commande.lignes.map((l) => ({ qte: String(Math.max(0, l.qte - l.recu)), numero: "", dlc: aujourdhui() })));
   const active = on.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
@@ -75,6 +87,7 @@ function ReceptionBlock({ commande, sites, articlesById, voirPrix }: { commande:
     setVals((vs) => vs.map((v, j) => (j === i ? { ...v, ...patch } : v)));
   return (
     <form action={action} className="rounded-lg border p-3">
+      {pendingReception && <p role="status" className="pg-notice" data-kind="warning">Réception déjà conservée sur cet appareil ; stock serveur non confirmé.</p>}
       <input type="hidden" name="commandeId" value={commande.id} />
       <input type="hidden" name="receptionCount" value={active.length} />
       <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
@@ -120,7 +133,7 @@ function ReceptionBlock({ commande, sites, articlesById, voirPrix }: { commande:
           );
         })}
       </ul>
-      <button disabled={pending || active.length === 0} className={`${btn} mt-2`}>
+      <button disabled={pending || durable || pendingReception || active.length === 0} className={`${btn} mt-2`}>
         {pending ? "Réception…" : `Recevoir (${active.length})`}
       </button>
       {state.erreur && <p role="alert" className="ml-3 inline text-sm text-red-700">{state.erreur}</p>}
@@ -169,7 +182,7 @@ export default function CommandeForms({ fournisseurs, articles, sites, commandes
           tout reçu → « reçu ». Historique des prix alimenté pour l&apos;alerte &gt; 10 %.
         </p>
         <div className="space-y-3">
-          {ouvertes.map((c) => <ReceptionBlock key={c.id} commande={c} voirPrix={voirPrix} sites={sites} articlesById={articlesById} />)}
+          {ouvertes.map((c) => <ReceptionBlock key={`${c.id}:${c.lignes.map(l => l.recu).join(":")}`} commande={c} voirPrix={voirPrix} sites={sites} articlesById={articlesById} />)}
           {ouvertes.length === 0 && <p className="text-sm text-slate-500">Aucune commande ouverte.</p>}
         </div>
       </section>

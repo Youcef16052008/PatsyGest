@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { verifierVersionSchema, VERSION_SCHEMA_REQUISE } from '../src/lib/schema-version.ts';
+import { verifierVersionSchema, VERSION_SCHEMA_REQUISE, VERSION_SCHEMA_MINIMALE } from '../src/lib/schema-version.ts';
 
 const sql = () => readFile(new URL('../supabase/35-version-schema-app.sql', import.meta.url), 'utf8');
 
@@ -49,14 +49,21 @@ test('F-19 vérification application : absent, ancien, à jour', () => {
   // Une base arrêtée à la 37 se croyait à jour et les correctifs de sécurité
   // des migrations 38..59 n'étaient jamais exigés. Elle doit suivre la
   // dernière migration livrée.
-  assert.equal(VERSION_SCHEMA_REQUISE, 61);
+  assert.equal(VERSION_SCHEMA_REQUISE, 62);
   assert.equal(verifierVersionSchema(null, { code: '42P01' }).ok, false);
   assert.equal(verifierVersionSchema(null, null).ok, false);
   const ancien = verifierVersionSchema({ version: 35 }, null);
   assert.equal(ancien.ok, false);
   assert.equal(ancien.raison, 'ancien');
-  assert.match(ancien.message, /35.*61/);
-  assert.deepEqual(verifierVersionSchema({ version: 61 }, null), { ok: true, version: 61 });
+  assert.match(ancien.message, /35.*62/);
+  assert.deepEqual(verifierVersionSchema({ version: 62 }, null), { ok: true, version: 62 });
   assert.equal(verifierVersionSchema({ version: 60 }, null).ok, false, 'La migration coûts sans stock 61 est requise');
   assert.equal(verifierVersionSchema({ version: 62 }, null).ok, true);
+});
+
+test('Suite Pro : repli additif sur le socle 61 sécurisé', () => {
+  assert.equal(VERSION_SCHEMA_MINIMALE, 61);
+  assert.equal(verifierVersionSchema({version:61},null).ok,false);
+  assert.equal(verifierVersionSchema({version:61},null,VERSION_SCHEMA_MINIMALE).ok,true);
+  assert.equal(verifierVersionSchema({version:60},null,VERSION_SCHEMA_MINIMALE).ok,false);
 });

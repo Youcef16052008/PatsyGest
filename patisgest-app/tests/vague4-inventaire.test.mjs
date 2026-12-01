@@ -34,10 +34,10 @@ test('H20-07 : surface() reste comparée au JSON, mais le parseur est plus compl
   const attendu = JSON.parse(await lire('./inventaire-surface.json'));
   const reel = await surface();
   assert.deepEqual(reel, attendu);
-  // Compteurs mis à jour : +1 fichier d'actions (comptes équipe) et +4 actions.
-  assert.equal(Object.keys(reel.actions).length, 32);
+  // Suite Pro : +1 fichier d’actions, +4 actions ; projection publique côté serveur.
+  assert.equal(Object.keys(reel.actions).length, 33);
   const total = Object.values(reel.actions).reduce((n, a) => n + a.length, 0);
-  assert.equal(total, 100, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
+  assert.equal(total, 104, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
 });
 
 test('H20-11 : les commentaires exécutables ne figent plus « 87 actions »', async () => {
@@ -60,7 +60,7 @@ test('H18-01/H20-02 : le manifeste 01→59 a un test actif, sans todo 01→43', 
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  assert.equal(chaine.length, 60);
+  assert.equal(chaine.length, 61);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '61-recettes-couts-sans-stock.sql');
+  assert.equal(chaine.at(-1), '62-suite-pro-dz.sql');
 });

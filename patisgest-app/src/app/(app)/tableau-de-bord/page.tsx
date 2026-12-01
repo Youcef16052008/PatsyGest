@@ -1,9 +1,10 @@
+import { cashVarianceFromDeclaration } from "@/lib/reconciliation";
 import {computeConnectedRecipeUnitCosts, type ConnectedCostVersion} from "@/lib/connected-recipe-costs";
 import {lireLotsPourArticles, type ClientLots} from "@/lib/lots-batch";
 import { canReadCosts, canWrite, requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { compterGuide } from "@/lib/onboarding-server";
-import { articleAffiche, lireArticles, lireArticlesQuantites, lireLots, lireProduction, lireSites, lireVentesPeriode } from "@/lib/workspace-read";
+import { articleAffiche, lireArticles, lireArticlesQuantites, lireLots, lireProduction, lireSites, lireVentesDashboard } from "@/lib/workspace-read";
 import { plusJours, serieVentes } from "@/lib/workspace-data";
 import DashboardWorkspace from "@/components/dashboard-workspace";
 import DemoDashboard from "@/components/demo-dashboard";
@@ -15,6 +16,7 @@ import { cakeConnectedTotals } from "@/lib/cake-money";
 import { loadCreditsCloud } from "@/lib/actions-credits";
 import { loadOwnerPriceAlertsCloud } from "@/lib/actions-price-alerts";
 import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
+import { loadActualPurchases30Days } from "@/lib/actions-suite-pro";
 import { computeFreeRecipeSummary } from "@/lib/free-recipes";
 import { Notice } from "@/components/workspace-ui";
 import type {
@@ -52,7 +54,7 @@ export default async function Dashboard() {
     const [articles,lots,sites,orders,ventes,close,cakesRes,fullArticles,creditsRes,clientRes,alertsRes,ownerProgression,recipesRes,freeRecipesRes,resaleCostsRes,transfersRes] = await Promise.all([
       stocksOn ? lireArticlesQuantites(db,clientId,ctx.role === "labo") : null, stocksOn ? lireLots(db,clientId,ctx.role) : null, sitesPromise,
       productionOn ? sitesPromise.then(s=>lireProduction(db,clientId,s,today,ctx.role)) : null,
-      salesOn ? lireVentesPeriode(db,clientId,plusJours(today,-29),today) : null,
+      salesOn ? lireVentesDashboard(db,clientId,plusJours(today,-59),today) : null,
       closingOn
         ? db
             .from("clotures")
@@ -91,15 +93,24 @@ export default async function Dashboard() {
       owner ? db.from("conversions").select("unite_from,unite_to,facteur").eq("client_id",clientId).limit(1000) : null,
     ]);
     const costLots = owner && fullArticles ? await lireLotsPourArticles(db as unknown as ClientLots,clientId,fullArticles.map(a=>a.id)) : null;
-    const unitCostsByArticleId: Record<string,number|null> = fullArticles && costVersions && !costVersions.error && !costLots?.erreur ? computeConnectedRecipeUnitCosts({
+    const costInput = fullArticles && costVersions && !costVersions.error && !costLots?.erreur ? {
       today, articles:fullArticles, families:recipesRes.data??[],versions:(costVersions.data??[]) as ConnectedCostVersion[],lotsByArticle:costLots?.lots??new Map(),
       hourlyRate:costParams?.data ? Number(costParams.data.taux_horaire):null,chargesPct:Number(costParams?.data?.charges_pct??0),
       conversions:(costConversions?.data??[]).map(c=>({from:c.unite_from,to:c.unite_to,factor:Number(c.facteur)})),
-    }):{};
+    } : null;
+    const unitCostsByArticleId = costInput ? computeConnectedRecipeUnitCosts(costInput) : {};
+    const materialUnitCostsByArticleId = costInput ? computeConnectedRecipeUnitCosts({...costInput,costScope:"materials"}) : {};
     for (const lot of resaleCostsRes.data ?? []) {
-      if (fullArticles?.some(a => a.id === lot.article_id && a.origine === "revente") && unitCostsByArticleId[lot.article_id] == null) unitCostsByArticleId[lot.article_id] = Number(lot.pu);
+      if (fullArticles?.some(a => a.id === lot.article_id && a.origine === "revente") && unitCostsByArticleId[lot.article_id] == null) {
+        unitCostsByArticleId[lot.article_id] = Number(lot.pu); materialUnitCostsByArticleId[lot.article_id] = Number(lot.pu);
+      }
     }
-    for (const r of freeRecipesRes.recipes ?? []) { if (r.linkedArticleId) unitCostsByArticleId[r.linkedArticleId] = computeFreeRecipeSummary(r).coutParPart; }
+    for (const r of freeRecipesRes.recipes ?? []) {
+      if (!r.linkedArticleId) continue;
+      const summary = computeFreeRecipeSummary(r, freeRecipesRes.recipes ?? []);
+      unitCostsByArticleId[r.linkedArticleId] = summary.costsComplete ? summary.coutParPart : null;
+      materialUnitCostsByArticleId[r.linkedArticleId] = summary.costsComplete ? Math.round(summary.coutMatieres/r.portions*100)/100 : null;
+    }
     const boutiques=sites?.filter(s=>s.type==='boutique');
     type CloseRow = { site_id: string; date_cloture: string; caisse_bilan: Record<string, unknown> | null; revision: number | null; lignes: unknown };
     const closeUsable = Boolean(close && !close.error && (close.data?.length ?? 0) < 1000);
@@ -141,7 +152,7 @@ export default async function Dashboard() {
       ? ventes.rows.map((r) => ({
           siteId: r.siteId,
           date: r.date,
-          totalTTC: r.totalTTC,
+          totalTTC: r.totalTTC, ticketCount: r.ticketCount, shift: r.shift,
           modePaiement: r.modePaiement,
           lignes: r.lignes,
         }))
@@ -151,7 +162,7 @@ export default async function Dashboard() {
     // les paiements par carte et les chèques/virements n'entrent jamais dans le tiroir.
     const cashCentsBySiteDay = new Map<string, number>();
     for (const s of multiShopSales) {
-      if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte") continue;
+      if (s.modePaiement !== "especes" && s.modePaiement != null) continue;
       const key = `${s.siteId}::${s.date.slice(0, 10)}`;
       const value = cents(s.totalTTC || 0);
       if (Number.isFinite(value) && value >= 0) {
@@ -173,18 +184,8 @@ export default async function Dashboard() {
     const multiShopClosings: MultiShopClosing[] = owner
       ? [...lastRevisionBySiteDay.values()].map((row) => {
           const cb = row.caisse_bilan;
-          let ecart: number | undefined;
-          if (cb && typeof cb === "object") {
-            if (typeof cb.ecart === "number" && Number.isFinite(cb.ecart)) {
-              ecart = cb.ecart;
-            } else if (typeof cb.especesComptees === "number" || typeof cb.especes_comptees === "number") {
-              const countedCents = cents(Number(cb.especesComptees ?? cb.especes_comptees ?? 0));
-              const fondCents = cents(Number(cb.fondInitial ?? cb.fond_ouverture ?? 0));
-              const sortiesCents = cents(Number(cb.sortiesEspeces ?? 0));
-              const salesCashCents = cashCentsBySiteDay.get(`${row.site_id}::${String(row.date_cloture).slice(0, 10)}`) ?? 0;
-              ecart = (countedCents - (fondCents + salesCashCents - sortiesCents)) / 100;
-            }
-          }
+          const salesCashCents = cashCentsBySiteDay.get(`${row.site_id}::${String(row.date_cloture).slice(0, 10)}`) ?? 0;
+          const ecart = cashVarianceFromDeclaration(cb, salesCashCents / 100);
           const rawLignes = Array.isArray(row.lignes) ? row.lignes : [];
           const lignes: MultiShopClosingLine[] = rawLignes
             .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === "object"))
@@ -202,7 +203,7 @@ export default async function Dashboard() {
             siteId: row.site_id,
             date: String(row.date_cloture),
             revision: Number(row.revision ?? 1),
-            caisseBilan: cb ? { ecart } : null,
+            caisseBilan: cb ? { ecart, especes_comptees: cb.especesComptees !== undefined || cb.especes_comptees !== undefined ? Number(cb.especesComptees ?? cb.especes_comptees) : undefined } : null,
             lignes,
           };
         })
@@ -226,9 +227,10 @@ export default async function Dashboard() {
           })
         : [];
 
+    const actualPurchases = owner && !disabled.has("achats") ? await loadActualPurchases30Days(today) : null;
     const ownerPhoneDefault = String((clientRes.data as { telephone?: string | null } | null)?.telephone ?? "");
     const recipeCount = recipesRes && !recipesRes.error && Array.isArray(recipesRes.data) ? recipesRes.data.filter(r => articles?.some(a => a.id === r.produit_id && a.niveau === "produit")).length : undefined;
-    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression}/>;
+    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,ticketCount:r.ticketCount,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} materialUnitCostsByArticleId={materialUnitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression} actualPurchasesBySite={actualPurchases?.ok ? actualPurchases.bySite : null} salesTruncated={ventes?.truncated ?? false}/>;
   }
   const afficheOnboarding = ctx.mode === 'supabase' && coutsAutorises && canWrite(ctx.role);
   const guide = afficheOnboarding ? compterGuide(ctx, db) : null;

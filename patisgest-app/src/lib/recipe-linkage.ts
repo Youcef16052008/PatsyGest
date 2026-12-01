@@ -2,6 +2,7 @@ import {
   computeFreeRecipeSummary,
   defaultPriceBasisForUnit,
   lineCostDa,
+  flattenFreeRecipeIngredients, subRecipeQuantity,
   type FreeIngredientLine,
   type FreeRecipe,
   type FreeUnit,
@@ -154,7 +155,7 @@ export function freeRecipesFromState(state: State): FreeRecipe[] {
     result.push({
       id: r.id,
       nom: r.name,
-      portions: Math.max(1, Math.round(v.baseYield)),
+      portions: Math.max(.0001, v.baseYield),
       unitePortion: product.unite === "pcs" ? "pièces" : product.unite,
       emballageDa: Math.round(v.packaging * 100) / 100,
       cuissonMoDa: Math.round((labourDa + v.energy + v.overhead) * 100) / 100,
@@ -179,7 +180,7 @@ export function freeRecipesFromState(state: State): FreeRecipe[] {
 export function syncFreeRecipeToState(
   state: State,
   freeRecipe: FreeRecipe,
-  opts: { defaultTva?: number } = {},
+  opts: { defaultTva?: number; allRecipes?: readonly FreeRecipe[] } = {},
 ): { state: State; linkedArticleId: string; linkedRecipeId: string } {
   const existingRecipe =
     state.recipes.find(
@@ -204,7 +205,7 @@ export function syncFreeRecipeToState(
   const prixHt = tva > 0 ? Math.round((prixTtc / (1 + tva / 100)) * 100) / 100 : prixTtc;
   const articleId = existingArticle?.id ?? `prod-${freeRecipe.id}`;
   const recipeId = existingRecipe?.id ?? freeRecipe.id;
-  const unite = freeRecipe.unitePortion === "kg" ? "kg" : "pcs";
+  const unite = ["g","kg","ml","cl","L"].includes(freeRecipe.unitePortion) ? freeRecipe.unitePortion : "pcs";
 
   const updatedArticle: Article = existingArticle
     ? {
@@ -237,10 +238,9 @@ export function syncFreeRecipeToState(
   const nextLots = [...state.lots];
 
   const mappedIngredients: { articleId: string; qty: number; parage: number; unite?: string }[] = [];
-  const seenIngIds = new Set<string>();
   let unlinkedIngredientsCostDa = 0;
 
-  for (const line of freeRecipe.ingredients) {
+  for (const line of flattenFreeRecipeIngredients(freeRecipe, opts.allRecipes ?? [freeRecipe])) {
     const matchedStock =
       (line.stockArticleId
         ? nextArticles.find(
@@ -253,14 +253,12 @@ export function syncFreeRecipeToState(
           a.nom.trim().toLowerCase() === line.nom.trim().toLowerCase(),
       );
 
-    if (matchedStock && !seenIngIds.has(matchedStock.id) && matchedStock.id !== articleId && line.qty > 0) {
-      seenIngIds.add(matchedStock.id);
-      mappedIngredients.push({
-        articleId: matchedStock.id,
-        qty: line.qty,
-        parage: 0,
-        unite: line.unite,
-      });
+    if (matchedStock && matchedStock.id !== articleId && line.qty > 0) {
+      const converted = subRecipeQuantity(line.qty, line.unite, matchedStock.unite);
+      if (converted === null) throw new Error(`Conversion stock incompatible : ${line.nom}`);
+      const previous = mappedIngredients.find(l => l.articleId === matchedStock.id);
+      if (previous) previous.qty += converted;
+      else mappedIngredients.push({ articleId: matchedStock.id, qty: converted, parage: 0, unite: matchedStock.unite });
     } else {
       unlinkedIngredientsCostDa += lineCostDa(line);
     }
@@ -274,7 +272,7 @@ export function syncFreeRecipeToState(
 
   const newVersion = {
     version: nextVersionNumber,
-    baseYield: Math.max(1, Number(freeRecipe.portions) || 1),
+    baseYield: Math.max(.0001, Number(freeRecipe.portions) || 1),
     lossPercent: 0,
     labourMinutes: 0,
     hourlyRate: 0,
@@ -344,6 +342,7 @@ export function buildUnitCostMapFromState(
   state: State,
   freeRecipes: readonly FreeRecipe[] = [],
   asOf = jourLocal(),
+  costScope: "full" | "materials" = "full",
 ): Record<string, number | null> {
   const map: Record<string, number | null> = {};
 
@@ -352,7 +351,7 @@ export function buildUnitCostMapFromState(
     try {
       const c = recipeCost(state, r.id, undefined, asOf);
       if (c.missingPrices.length === 0 && Number.isFinite(c.perUnit) && c.perUnit > 0) {
-        map[r.productId] = Math.round(c.perUnit * 100) / 100;
+        map[r.productId] = Math.round((costScope === "materials" ? c.materials/c.yieldNet : c.perUnit) * 100) / 100;
       }
     } catch {
       /* ignore incomplete recipe */
@@ -361,8 +360,9 @@ export function buildUnitCostMapFromState(
 
   // 2. Coût depuis les recettes libres (prioritaire si lié et complet)
   for (const fr of freeRecipes) {
-    const summary = computeFreeRecipeSummary(fr);
-    if (summary.coutParPart > 0) {
+    const summary = computeFreeRecipeSummary(fr, freeRecipes);
+    if (!summary.costsComplete && fr.linkedArticleId) map[fr.linkedArticleId] = null;
+    if (summary.costsComplete && summary.coutParPart > 0) {
       const targetArticleId =
         fr.linkedArticleId ??
         state.recipes.find((r) => r.id === fr.id || r.id === fr.linkedRecipeId)?.productId ??
@@ -370,7 +370,7 @@ export function buildUnitCostMapFromState(
           (a) => a.niveau === "produit" && a.nom.trim().toLowerCase() === fr.nom.trim().toLowerCase(),
         )?.id;
       if (targetArticleId) {
-        map[targetArticleId] = summary.coutParPart;
+        map[targetArticleId] = costScope === "materials" ? Math.round(summary.coutMatieres/fr.portions*100)/100 : summary.coutParPart;
       }
     }
   }
@@ -407,7 +407,7 @@ export function reconcileFreeRecipeSnapshot(state: State, recipes: readonly Free
       activeIds.add(existing.id);
       return {...fr, linkedRecipeId:existing.id, linkedArticleId:existing.productId};
     }
-    const synced = syncFreeRecipeToState(next,fr);
+    const synced = syncFreeRecipeToState(next,fr,{allRecipes:recipes});
     next=synced.state; activeIds.add(synced.linkedRecipeId);
     return {...fr, linkedRecipeId:synced.linkedRecipeId, linkedArticleId:synced.linkedArticleId};
   });

@@ -14,14 +14,14 @@ export type CostConversion = {from:string;to:string;factor:number};
 export function computeConnectedRecipeUnitCosts(input:{
  today:string;articles:readonly ConnectedCostArticle[];families:readonly ConnectedCostFamily[];
  versions:readonly ConnectedCostVersion[];lotsByArticle:ReadonlyMap<string,FefoLot[]>;
- hourlyRate:number|null;chargesPct:number;conversions?:readonly CostConversion[];
+ hourlyRate:number|null;chargesPct:number;conversions?:readonly CostConversion[];costScope?:"full"|"materials";
 }):Record<string,number|null>{
  const articles=new Map(input.articles.map(a=>[a.id,a]));
  const codes=new Map(input.articles.map(a=>[a.code,a]));
  const versions=new Map(input.versions.map(v=>[v.id,v]));
  const memo=new Map<string,number|null>();
  const numeric=(x:unknown)=>typeof x==='number'?x:Number(x);
- const unit=(u:string)=>u.trim().toLowerCase();
+ const unit=(u:string)=>{const n=u.trim().toLowerCase();return ["pcs","pce","piece","pieces","pièce","pièces","part","parts","unite","unites","unité","unités"].includes(n)?"pcs":n;};
  function convert(q:number,from:string,to:string):number|null{
   const a=unit(from),b=unit(to);
   if(a===b)return q;
@@ -40,8 +40,8 @@ export function computeConnectedRecipeUnitCosts(input:{
   const net=numeric(v.rendement_qte)*(1-numeric(v.cuisson_perte_pct)/100);
   if(!(net>0))return null;
   const minutes=numeric(v.mo_min);
-  if(minutes>0&&input.hourlyRate==null)return null;
-  let total=numeric(v.energie)+numeric(v.emballage)+numeric(v.frais_generaux)+minutes/60*(input.hourlyRate??0)*(1+input.chargesPct/100);
+  if(input.costScope!=="materials"&&minutes>0&&input.hourlyRate==null)return null;
+  let total=input.costScope==="materials" ? 0 : numeric(v.energie)+numeric(v.emballage)+numeric(v.frais_generaux)+minutes/60*(input.hourlyRate??0)*(1+input.chargesPct/100);
   const next=new Set([...path,id]);
   for(const raw of v.ingredients){
    if(!raw||typeof raw!=='object')return null;

@@ -28,6 +28,13 @@ export type CashDrawerDeclaration = {
   sortiesEspeces: number;
   especesComptees: number;
   motifSortie?: string;
+  /** Instantané serveur : avances et remboursements ne sont jamais des sorties manuelles. */
+  avances_salariales_da?: number;
+  remboursements_especes_da?: number;
+  fond_ouverture?: number;
+  especes_comptees?: number;
+  especes_attendues?: number;
+  ecart?: number;
 };
 
 export type ClosingRecord = {
@@ -86,6 +93,8 @@ export type CashReconEntry = {
   ticketsZero: number;
   sortiesEspeces: number;
   motifSortie: string;
+  avancesSalarialesDa: number;
+  remboursementsEspecesDa: number;
   /** Fond initial + ventes espèces enregistrées − sorties d'espèces (DA TTC). */
   attenduTiroir: number;
   especesComptees: number;
@@ -168,6 +177,20 @@ export function computeReconciliation(
   return entries;
 }
 
+/** Même lecture de l'écart pour le dashboard et le digest (formats historique/normalisé). */
+export function cashVarianceFromDeclaration(raw: unknown, salesCashDa: number): number | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const d = raw as Record<string, unknown>;
+  if (typeof d.ecart === "number" && Number.isFinite(d.ecart)) return d.ecart;
+  const counted = d.especesComptees ?? d.especes_comptees;
+  if (typeof counted !== "number" || !Number.isFinite(counted)) return undefined;
+  const amount = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? toCents(value) : 0;
+  const expected = typeof d.especes_attendues === "number" && Number.isFinite(d.especes_attendues)
+    ? toCents(d.especes_attendues)
+    : amount(salesCashDa) - amount(d.sortiesEspeces) - amount(d.avances_salariales_da) - amount(d.remboursements_especes_da);
+  return (toCents(counted) - amount(d.fondInitial ?? d.fond_ouverture) - expected) / 100;
+}
+
 /**
  * Bilan 2 — ESPÈCES / TIROIR DE CAISSE (en DA TTC, séparé des quantités produits).
  * Calculé en centimes entiers pour chaque clôture ayant renseigné un comptage tiroir.
@@ -202,7 +225,7 @@ export function computeCashReconciliation(
     } else {
       b.tickets += 1;
       if (s.modePaiement === "especes") b.especes += cents;
-      else if (s.modePaiement === "cheque_virement") b.autre += cents;
+      else if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte" || s.modePaiement === "credit") b.autre += cents;
       else b.inconnu += cents;
     }
     byKey.set(key, b);
@@ -220,10 +243,14 @@ export function computeCashReconciliation(
       tickets: 0,
       zero: 0,
     };
-    const fondCents = toCents(d.fondInitial);
-    const sortiesCents = toCents(d.sortiesEspeces);
-    const compteesCents = toCents(d.especesComptees);
-    const attenduCents = fondCents + b.especes - sortiesCents;
+    const fondCents = toCents(d.fondInitial ?? d.fond_ouverture ?? 0);
+    const sortiesCents = toCents(d.sortiesEspeces ?? 0);
+    const avancesCents = toCents(d.avances_salariales_da ?? 0);
+    const remboursementsCents = toCents(d.remboursements_especes_da ?? 0);
+    const compteesCents = toCents(d.especesComptees ?? d.especes_comptees ?? 0);
+    // Le bilan normalisé a déjà déduit avances, avoirs et sorties. Ne pas les
+    // soustraire une seconde fois ; les anciennes clôtures restent recalculables.
+    const attenduCents = fondCents + (Number.isFinite(d.especes_attendues) ? toCents(d.especes_attendues!) : b.especes - sortiesCents - avancesCents - remboursementsCents);
     const ecartCents = compteesCents - attenduCents;
 
     out.push({
@@ -238,6 +265,8 @@ export function computeCashReconciliation(
       ventesImportZTTC: b.importZ / 100,
       ticketsZero: b.zero,
       sortiesEspeces: sortiesCents / 100,
+      avancesSalarialesDa: avancesCents / 100,
+      remboursementsEspecesDa: remboursementsCents / 100,
       motifSortie: (d.motifSortie ?? "").trim(),
       attenduTiroir: attenduCents / 100,
       especesComptees: compteesCents / 100,

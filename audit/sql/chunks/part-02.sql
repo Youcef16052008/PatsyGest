@@ -1,114 +1,3 @@
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u
-   where u.auth_user_id = v_auth
-   limit 1;
-  if v_client is null then
-    raise exception 'Compte introuvable.';
-  end if;
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Role non autorise a transférer.';
-  end if;
-
-  select a.client_id into v_article_client from public.articles a where a.id = p_article_id;
-  if v_article_client is null then
-    raise exception 'Article introuvable.';
-  end if;
-  if v_article_client <> v_client then
-    raise exception 'Article hors perimetre.';
-  end if;
-
-  select s.client_id into v_from_client from public.sites s where s.id = p_from_site_id;
-  if v_from_client is null then
-    raise exception 'Site de depart introuvable.';
-  end if;
-  if v_from_client <> v_client then
-    raise exception 'Site de depart hors perimetre.';
-  end if;
-
-  select s.client_id into v_to_client from public.sites s where s.id = p_to_site_id;
-  if v_to_client is null then
-    raise exception 'Site d arrivee introuvable.';
-  end if;
-  if v_to_client <> v_client then
-    raise exception 'Site d arrivee hors perimetre.';
-  end if;
-
-  -- Stock disponible au depart (hors lots bloques) : pas de manque autorisé.
-  select coalesce(sum(l.qte_rest), 0) into v_available
-    from public.lots l
-   where l.client_id = v_client
-     and l.article_id = p_article_id
-     and l.site_id = p_from_site_id
-     and not l.bloque
-     and l.qte_rest > 0;
-  if p_qte > v_available then
-    raise exception '%', 'Stock disponible insuffisant pour ce transfert (disponible : ' || v_available || ').';
-  end if;
-
-  v_remaining := round(p_qte, 4);
-  v_ref := 'TR-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
-
-  for v_lot in
-    select l.id, l.numero, l.qte_rest, l.pu, l.dlc, l.congele, l.date_reception, l.fournisseur_id
-      from public.lots l
-     where l.client_id = v_client
-       and l.article_id = p_article_id
-       and l.site_id = p_from_site_id
-       and not l.bloque
-       and l.qte_rest > 0
-     order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
-       for update
-  loop
-    exit when v_remaining <= 0;
-    v_take := least(v_lot.qte_rest, v_remaining);
-    update public.lots l set qte_rest = l.qte_rest - v_take where l.id = v_lot.id;
-    v_remaining := round(v_remaining - v_take, 4);
-
-    insert into public.lots
-      (client_id, article_id, site_id, fournisseur_id, numero, qte_init, qte_rest, pu, dlc, date_reception, ref, congele, bloque)
-    values
-      (v_client, p_article_id, p_to_site_id, v_lot.fournisseur_id, v_lot.numero, v_take, v_take,
-       v_lot.pu, v_lot.dlc, v_lot.date_reception, v_ref, v_lot.congele, false)
-    returning id into v_dest_id;
-
-    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-    values (v_client, p_article_id, v_lot.id, p_from_site_id, 'transfert', -v_take, v_lot.pu, v_ref, 'Transfert');
-    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-    values (v_client, p_article_id, v_dest_id, p_to_site_id, 'transfert', v_take, v_lot.pu, v_ref, 'Transfert');
-
-    v_ligne := jsonb_build_object(
-      'articleId', p_article_id,
-      'fromLotId', v_lot.id,
-      'toLotId', v_dest_id,
-      'numero', v_lot.numero,
-      'qty', v_take
-    );
-    v_lignes := v_lignes || v_ligne;
-  end loop;
-
-  if v_remaining > 0 then
-    raise exception 'Stock disponible insuffisant pour ce transfert.';
-  end if;
-
-  insert into public.transferts
-    (client_id, date_transfert, from_site_id, to_site_id, motif, lignes)
-  values
-    (v_client, current_date, p_from_site_id, p_to_site_id, v_motif, v_lignes)
-  returning id into v_transfert_id;
-
-  return jsonb_build_object(
-    'transfert_id', v_transfert_id,
-    'ref', v_ref,
-    'lots', jsonb_array_length(v_lignes),
-    'qte', p_qte
-  );
-end;
-$$;
-
-revoke execute on function public.transferer_article(uuid, uuid, uuid, numeric, text) from public, anon;
-grant execute on function public.transferer_article(uuid, uuid, uuid, numeric, text) to authenticated, service_role;
 
 -- ===== 09-journaux-ecritures.sql =====
 -- =====================================================================
@@ -1063,3 +952,190 @@ begin
   if v_auth is null then raise exception 'Non authentifie.'; end if;
   select u.client_id, u.role::text into v_client, v_role
     from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+  v_code := upper(trim(coalesce(p_code, '')));
+  if length(v_code) < 1 or length(v_code) > 20 then raise exception 'Code requis (20 max).'; end if;
+  if p_nom is null or length(trim(p_nom)) < 1 or length(trim(p_nom)) > 100 then
+    raise exception 'Nom requis (100 max).';
+  end if;
+  if p_produit_id is null then raise exception 'Produit obligatoire.'; end if;
+  select a.id, a.client_id into v_prod from public.articles a where a.id = p_produit_id;
+  if not found then raise exception 'Article introuvable.'; end if;
+  if v_prod.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
+  if exists (select 1 from public.recette_familles rf where rf.client_id = v_client and rf.code = v_code) then
+    raise exception 'Code de recette deja utilise.';
+  end if;
+  insert into public.recette_familles (client_id, code, nom, produit_id)
+  values (v_client, v_code, trim(p_nom), p_produit_id)
+  returning id into v_id;
+  return jsonb_build_object('famille_id', v_id, 'code', v_code);
+end;
+$fn$;
+revoke execute on function public.creer_famille(text, text, uuid) from public, anon;
+grant execute on function public.creer_famille(text, text, uuid) to authenticated, service_role;
+-- ------------------------------------------------------------ creer_version
+create or replace function public.creer_version(
+  p_famille_id uuid,
+  p_rendement_qte numeric,
+  p_rendement_unite text,
+  p_lignes jsonb,
+  p_notes text,
+  p_mo_min numeric,
+  p_energie numeric,
+  p_emballage numeric,
+  p_frais_generaux numeric,
+  p_cuisson_perte_pct numeric,
+  p_active boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_fam record;
+  v_version int;
+  v_lignes jsonb := '[]'::jsonb;
+  l jsonb;
+  v_article uuid;
+  v_sub uuid;
+  v_art record;
+  v_sub_rec record;
+  v_q numeric;
+  v_u text;
+  v_conv numeric;
+  v_id uuid;
+  v_active boolean := coalesce(p_active, false);
+  v_queue uuid[] := '{}';
+  v_dqueue int[] := '{}';
+  v_cur uuid;
+  v_cur_d int;
+  v_cur_fam uuid;
+  v_cur_ing jsonb;
+  v_next uuid;
+  v_seen uuid[];
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+  if p_famille_id is null then raise exception 'Famille obligatoire.'; end if;
+  if p_rendement_qte is null or p_rendement_qte <= 0 or p_rendement_qte > 100000000 then
+    raise exception 'Rendement invalide.';
+  end if;
+  if p_rendement_unite is null or length(trim(p_rendement_unite)) < 1 or length(trim(p_rendement_unite)) > 10 then
+    raise exception 'Unite de rendement requise (10 max).';
+  end if;
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array' or jsonb_array_length(p_lignes) < 1
+     or jsonb_array_length(p_lignes) > 100 then
+    raise exception 'Ajoutez1 a 100 lignes d ingredients.';
+  end if;
+  if coalesce(p_notes,'') <> '' and length(p_notes) > 500 then raise exception 'Notes trop longues.'; end if;
+  if coalesce(p_mo_min,0) < 0 or coalesce(p_energie,0) < 0 or coalesce(p_emballage,0) < 0
+     or coalesce(p_frais_generaux,0) < 0 or coalesce(p_cuisson_perte_pct,0) < 0
+     or coalesce(p_cuisson_perte_pct,0) > 100 then
+    raise exception 'Cout ou perte invalide.';
+  end if;
+
+  select rf.id, rf.client_id, rf.nom, rf.produit_id into v_fam
+    from public.recette_familles rf where rf.id = p_famille_id;
+  if not found then raise exception 'Famille introuvable.'; end if;
+  if v_fam.client_id <> v_client then raise exception 'Famille hors perimetre.'; end if;
+
+  for l in select value from jsonb_array_elements(p_lignes) loop
+    v_q := (l->>'q')::numeric;
+    v_u := nullif(trim(coalesce(l->>'u','')), '');
+    if v_q is null or v_q <= 0 or v_q > 100000000 then
+      raise exception 'Quantite de ligne invalide.';
+    end if;
+    if v_u is null or length(v_u) > 10 then
+      raise exception 'Unite de ligne requise (10 max).';
+    end if;
+
+    begin
+      v_article := nullif(l->>'articleId','')::uuid;
+      v_sub := nullif(l->>'subVersionId','')::uuid;
+    exception when invalid_text_representation then
+      raise exception 'Ligne invalide : identifiant non valide.';
+    end;
+    if v_article is not null and v_sub is not null then
+      raise exception 'Ligne ambiguë : article OU sous-recette, pas les deux.';
+    end if;
+
+    if v_article is not null then
+      select a.id, a.unite, a.nom, a.code into v_art from public.articles a
+       where a.id = v_article and a.client_id = v_client;
+      if not found then raise exception 'Article introuvable ou hors perimetre.'; end if;
+      if v_u <> v_art.unite then
+        v_conv := public.patisgest_convertir(v_client, 1, v_u, v_art.unite);
+        if v_conv is null then
+          raise exception '%', 'Conversion d unite manquante : ' || v_u || ' -> ' || v_art.unite || ' (' || v_art.code || ').';
+        end if;
+      end if;
+      v_lignes := v_lignes || jsonb_build_object(
+        'articleId', v_article, 'code', v_art.code, 'nom', v_art.nom,
+        'q', v_q, 'u', v_u, 'parage', coalesce((l->>'parage')::numeric, 0));
+
+    elsif v_sub is not null then
+      select rv.id, rv.client_id, rv.famille_id, rv.rendement_qte, rv.rendement_unite, rf.nom
+        into v_sub_rec
+        from public.recette_versions rv
+        join public.recette_familles rf on rf.id = rv.famille_id
+       where rv.id = v_sub;
+      if not found then raise exception 'Sous-recette introuvable.'; end if;
+      if v_sub_rec.client_id <> v_client then raise exception 'Sous-recette hors perimetre.'; end if;
+      if v_sub_rec.famille_id = v_fam.id then raise exception 'Auto-reference de sous-recette interdite.'; end if;
+      if v_u <> v_sub_rec.rendement_unite then
+        v_conv := public.patisgest_convertir(v_client, 1, v_u, v_sub_rec.rendement_unite);
+        if v_conv is null then
+          raise exception '%', 'Conversion d unite manquante : ' || v_u || ' -> ' || v_sub_rec.rendement_unite || ' (sous-recette).';
+        end if;
+      end if;
+      -- anti-cycle + profondeur : parcours BFS des sous-recettes (max3 generations)
+      v_queue := array[v_sub];
+      v_dqueue := array[1];
+      v_seen := array[v_fam.id];
+      while coalesce(array_length(v_queue, 1), 0) > 0 loop
+        v_cur := v_queue[1];
+        v_cur_d := v_dqueue[1];
+        v_queue := v_queue[2:];
+        v_dqueue := v_dqueue[2:];
+        if v_cur_d > 3 then
+          raise exception 'Sous-recettes trop profondes (3 generations maximum).';
+        end if;
+        select rv.famille_id, rv.ingredients into v_cur_fam, v_cur_ing
+          from public.recette_versions rv where rv.id = v_cur;
+        if not found then continue; end if;
+        if v_cur_fam = v_fam.id then
+          raise exception 'Cycle de sous-recettes detecte.';
+        end if;
+        if v_cur_fam = any(v_seen) then continue; end if;
+        v_seen := array_append(v_seen, v_cur_fam);
+        for v_next in
+          select (x->>'subVersionId')::uuid from jsonb_array_elements(coalesce(v_cur_ing,'[]'::jsonb)) x
+           where nullif(x->>'subVersionId','') is not null
+        loop
+          v_queue := array_append(v_queue, v_next);
+          v_dqueue := array_append(v_dqueue, v_cur_d + 1);
+        end loop;
+      end loop;
+
+      v_lignes := v_lignes || jsonb_build_object(
+        'subVersionId', v_sub, 'subFamilleId', v_sub_rec.famille_id,
+        'nom', v_sub_rec.nom, 'q', v_q, 'u', v_u);
+    else
+      raise exception 'Ligne sans article ni sous-recette.';
+    end if;
+  end loop;
+
+  select coalesce(max(rv.version), 0) + 1 into v_version
+    from public.recette_versions rv where rv.famille_id = p_famille_id;
+
+  if v_active then
+    update public.recette_versions rv set active = false
+     where rv.famille_id = p_famille_id and rv.active = true;

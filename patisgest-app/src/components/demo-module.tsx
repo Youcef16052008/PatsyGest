@@ -12,6 +12,7 @@ import { TraceOperations } from './trace-operations';
 import { PlanningOperations } from './planning-operations';
 import { SimulationOperations } from './simulation-operations';
 import DemoCaisse from './demo-caisse';
+import SignedTransferSlipsPanel from './signed-transfer-slips-panel';
 import { useDemoWorkspace } from './demo-workspace';
 import { useTranslator } from './locale-provider';
 import StockList from './stock-list';
@@ -363,7 +364,15 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         </Disclosure>
       </div>
     )}
-    {module==='transferts' && <TransferOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
+    {module==='transferts' && <>
+      <SignedTransferSlipsPanel
+        articles={db.articles.map(a => ({id:a.id,label:a.nom,unite:a.unite}))}
+        sites={(db.sites ?? []).map(s => ({id:s.id,label:s.nom}))}
+      />
+      <Disclosure title="Journal historique des transferts" description="Lots déplacés et provenance FEFO, sans seconde saisie." icon="list">
+        <TransferOperations data={db} canEdit={false} save={save} notify={setMessage}/>
+      </Disclosure>
+    </>}
     {module==='simulation' && <SimulationOperations data={db}/>}
     {module==='planning' && <PlanningOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
     {module==='tracabilite' && <TraceOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}

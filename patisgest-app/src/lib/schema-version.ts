@@ -11,7 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 61;
+export const VERSION_SCHEMA_REQUISE = 62;
+/** La 62 ajoute des services optionnels ; ne pas retirer les gardes de sécurité 59–61. */
+export const VERSION_SCHEMA_MINIMALE = 61;
 
 export type VerificationSchema =
   | { ok: true; version: number }

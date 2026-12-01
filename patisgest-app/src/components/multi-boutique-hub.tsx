@@ -21,6 +21,11 @@ import {
   type WorkspaceSite,
 } from "@/lib/workspace-data";
 import MonthlyFinancePanel from "./monthly-finance-panel";
+import FinanceTreasuryAdvancesPanel from "./finance-treasury-advances-panel";
+import NetworkOpsSuitePanel from "./network-ops-suite-panel";
+import SignedTransferSlipsPanel from "./signed-transfer-slips-panel";
+import { useSuitePro } from "./suite-pro-provider";
+import { plusJours } from "@/lib/workspace-data";
 
 const SERIES_COLORS = [
   "#8A3B1E", // terracotta espresso
@@ -301,6 +306,7 @@ export default function MultiBoutiqueHub({
   today,
   scopeKey,
   salesTruncated = false,
+  actualPurchasesBySite = null, unitCostsByArticleId = {}, materialUnitCostsByArticleId = {}, clientCreditsDa = 0, shopName = "Pâtisserie", ownerPhoneDefault = "",
 }: {
   sites: WorkspaceSite[];
   sales: MultiShopSale[];
@@ -312,7 +318,9 @@ export default function MultiBoutiqueHub({
   today: string;
   scopeKey: string;
   salesTruncated?: boolean;
+  actualPurchasesBySite?: Record<string, number> | null; unitCostsByArticleId?: Record<string, number | null>; materialUnitCostsByArticleId?: Record<string, number | null>; clientCreditsDa?: number; shopName?: string; ownerPhoneDefault?: string;
 }) {
+  const suite = useSuitePro();
   const boutiques = useMemo(() => {
     const b = sites.filter((s) => s.type === "boutique");
     return b.length > 0 ? b : sites;
@@ -409,6 +417,21 @@ export default function MultiBoutiqueHub({
       }),
     [sites, sales, articles, lots, lastRevisionClosings, transfers, cakes, today, periodDays, mode, selectedSiteIds],
   );
+
+  const theoreticalMaterialsBySite: Record<string, number> = {};
+  const unknownMaterialsBySite: Record<string, Set<string>> = {};
+  const revenue30BySite: Record<string, number> = {};
+  for (const sale of sales) {
+    if (sale.date.slice(0,10) < plusJours(today,-29) || sale.date.slice(0,10) > today) continue;
+    revenue30BySite[sale.siteId] = (revenue30BySite[sale.siteId] ?? 0) + sale.totalTTC;
+    for (const line of sale.lignes) {
+      const cost = materialUnitCostsByArticleId[line.articleId];
+      if (cost == null || !Number.isFinite(cost)) (unknownMaterialsBySite[sale.siteId] ??= new Set()).add(line.articleId);
+      else theoreticalMaterialsBySite[sale.siteId] = (theoreticalMaterialsBySite[sale.siteId] ?? 0) + line.qty * cost;
+    }
+  }
+  const countedToday = analytics.boutiques.map(b => lastRevisionClosings.find(c => c.siteId === b.id && c.date.slice(0,10) === today)?.caisseBilan?.especes_comptees);
+  const cashOnHandDa = countedToday.length && countedToday.every(n => n !== undefined) ? countedToday.reduce<number>((s, n) => s + (n ?? 0), 0) : null;
 
   const colorById = useMemo(() => {
     const map = new Map<string, string>();
@@ -889,7 +912,7 @@ export default function MultiBoutiqueHub({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setEditingTargets((v) => !v)}
+                  onClick={() => { if (editingTargets) void suite.save("sig_config", { objectifs: dailyTargets }, "Objectifs quotidiens"); setEditingTargets(v => !v); }}
                   className="text-xs font-semibold underline"
                   style={{ color: "var(--pg-link)" }}
                 >
@@ -928,7 +951,7 @@ export default function MultiBoutiqueHub({
                           step={500}
                           value={dailyTargets[singleShop.siteId] ?? target}
                           onChange={(e) => updateTarget(singleShop.siteId, e.target.value)}
-                          className="pg-input w-28 py-1 text-xs tabular-nums"
+                          className="pg-input w-28 py-1 text-xs tabular-nums" style={{width:"7rem"}}
                         />
                       </label>
                     )}
@@ -984,7 +1007,7 @@ export default function MultiBoutiqueHub({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setEditingTargets((v) => !v)}
+                  onClick={() => { if (editingTargets) void suite.save("sig_config", { objectifs: dailyTargets }, "Objectifs quotidiens"); setEditingTargets(v => !v); }}
                   className="text-xs font-semibold underline"
                   style={{ color: "var(--pg-link)" }}
                 >
@@ -1348,7 +1371,7 @@ export default function MultiBoutiqueHub({
             allSnapshots={analytics.allSnapshots}
             selectedSnapshots={analytics.selectedSnapshots}
             periodDays={periodDays}
-            scopeKey={scopeKey}
+            scopeKey={scopeKey} today={today} purchasesBySite={actualPurchasesBySite} theoreticalMaterialsBySite={theoreticalMaterialsBySite} unknownMaterialsBySite={Object.fromEntries(Object.entries(unknownMaterialsBySite).map(([id,ids])=>[id,ids.size]))} revenue30BySite={revenue30BySite}
             onSelectSingleBoutique={(siteId) => {
               setMode("single");
               setSelectedSiteIds([siteId]);
@@ -1463,6 +1486,9 @@ export default function MultiBoutiqueHub({
           </div>
         )}
       </div>
+      {intelTab === "finance" && <FinanceTreasuryAdvancesPanel sites={sites} selectedSiteIds={analytics.selectedIds} today={today} cashOnHandDa={cashOnHandDa} clientCreditsDa={clientCreditsDa} />}
+      {intelTab === "dispatch" && <SignedTransferSlipsPanel sites={sites} articles={articles.map(a => ({ id:a.id,label:a.nom,unite:a.unite }))} />}
+      <NetworkOpsSuitePanel sites={sites} selectedSiteIds={analytics.selectedIds} sales={sales} closings={lastRevisionClosings} articles={articles} today={today} shopName={shopName} ownerPhoneDefault={ownerPhoneDefault} />
     </section>
   );
 }

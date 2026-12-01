@@ -147,7 +147,7 @@ export function colonneProduction(statut: string) {
 }
 
 export type VentesJour = { day: string; ttc: number; tickets: number };
-export function serieVentes(rows: readonly { date: string; totalTTC: number }[], today: string, daysCount = 14): VentesJour[] {
+export function serieVentes(rows: readonly { date: string; totalTTC: number; ticketCount?: number }[], today: string, daysCount = 14): VentesJour[] {
   const n = Math.max(1, Math.floor(daysCount));
   const series = Array.from({ length: n }, (_, index) => ({ day: plusJours(today, index - (n - 1)), ttc: 0, tickets: 0 }));
   const days = new Map(series.map((day) => [day.day, day]));
@@ -155,7 +155,7 @@ export function serieVentes(rows: readonly { date: string; totalTTC: number }[],
     const d = days.get(r.date.slice(0, 10));
     if (d && Number.isFinite(r.totalTTC)) {
       d.ttc += Math.round(r.totalTTC * 100);
-      d.tickets++;
+      d.tickets += r.ticketCount ?? 1;
     }
   }
   return series.map((d) => ({ ...d, ttc: d.ttc / 100 }));

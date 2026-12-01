@@ -459,7 +459,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                   {ticketId === c.id && (
                     <div className="mt-3">
                       <CakeTicket data={{
-                        numero: c.numero, clientNom: c.clientNom, telephone: c.telephone,
+                        cakeId: c.id, notes: c.notes ?? undefined, numero: c.numero, clientNom: c.clientNom, telephone: c.telephone,
                         dateEvent: c.dateEvent, nbParts: c.nbParts, prixHt: Number(c.prixHt),
                         tvaPct: Number(c.tvaPct), acompte: Number(c.acompte), statut: c.statut,
                       }} />

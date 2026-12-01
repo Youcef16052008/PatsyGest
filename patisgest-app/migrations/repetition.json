@@ -473,6 +473,12 @@
       "sha256": "11bebb9981a5d4dfd2e79f2f6015cdcde2b6073962cb85e9a627e9f0b42cc0a5",
       "hors_fixture_pilote": true,
       "note": "Liaison recettes et coûts sans stock ; numérotation réconciliée après audit forensique 59."
+    },
+    {
+      "file": "62-suite-pro-dz.sql",
+      "sha256": "3f7dc00e8774edd8a412493813f13eb720f144ca9c50e8b135fa8e6f5b3e980b",
+      "hors_fixture_pilote": true,
+      "note": "Suite Pro DZ : SIG, pointages/avances, CRM atomique, bons signes, operations idempotentes, suivi public minimal et agregation SQL."
     }
   ],
   "exclus": [

@@ -1,10 +1,12 @@
 "use client";
+import { cashVarianceFromDeclaration } from "@/lib/reconciliation";
 import { useMemo, useSyncExternalStore } from "react";
 import { DEMO_CREDITS_KEY_PREFIX, starterDemoCredits, type CreditEntry } from "@/lib/credits";
 import { DEMO_OWNER_ALERTS_KEY_PREFIX, type OwnerPriceAlert } from "@/lib/owner-price-guard";
 import { demoLots, demoOrders, DEMO_SITES } from "@/lib/demo-workspace";
 import { cakeTotals, recipeCost } from "@/lib/patisgest-store";
 import { serieVentes, type WorkspaceSite } from "@/lib/workspace-data";
+import { demoActualPurchases30Days } from "@/lib/suite-pro-demo";
 import type {
   MultiShopClosing,
   MultiShopSale,
@@ -161,6 +163,8 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
       : null;
 
     const unitCostsByArticleId = owner ? buildUnitCostMapFromState(data, freeRecipesList, today) : {};
+    const materialUnitCostsByArticleId = owner ? buildUnitCostMapFromState(data, freeRecipesList, today,"materials") : {};
+    const actualPurchasesBySite = demoActualPurchases30Days(data,today);
     const productRecipeCount = data.recipes.filter((r) =>
       data.articles.some((a) => a.id === r.productId && a.niveau === "produit"),
     ).length;
@@ -214,7 +218,7 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
         return {
           id: c.id,
           numero: c.numero,
-          // La démo ne comporte qu'une boutique de vente : les commandes y sont rattachées.
+          // Les commandes de démonstration sont rattachées au comptoir principal.
           siteId: "Boutique",
           client: c.client,
           telephone: owner ? c.telephone || null : null,
@@ -232,7 +236,7 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
       ? data.sales.map((s) => ({
           date: s.date,
           totalTTC: s.totalTTC,
-          modePaiement: s.modePaiement ?? "especes",
+          modePaiement: s.venteACredit ? "credit" : s.modePaiement ?? "especes",
           lignes:
             s.lines?.map((l) => ({
               articleId: l.articleId,
@@ -244,11 +248,11 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
 
     const multiShopSales: MultiShopSale[] = owner
       ? data.sales.map((s) => ({
-          // Les tickets de caisse de la démo sont encaissés sur l'unique boutique.
-          siteId: "Boutique",
+          // Les données de démonstration peuvent contenir plusieurs boutiques.
+          siteId: s.site ?? "Boutique",
           date: s.date,
           totalTTC: s.totalTTC,
-          modePaiement: s.modePaiement ?? "especes",
+          modePaiement: s.venteACredit ? "credit" : s.modePaiement ?? "especes",
           lignes:
             s.lines?.map((l) => ({
               articleId: l.articleId,
@@ -261,7 +265,7 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
     // Espèces attendues en tiroir, en centimes exacts : ni virements/chèques, ni carte.
     const cashCentsBySiteDay = new Map<string, number>();
     for (const s of multiShopSales) {
-      if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte") continue;
+      if (s.modePaiement !== "especes" && s.modePaiement != null) continue;
       const key = `${s.siteId}::${s.date.slice(0, 10)}`;
       const value = cents(s.totalTTC || 0);
       if (Number.isFinite(value) && value >= 0) {
@@ -272,16 +276,10 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
     const multiShopClosings: MultiShopClosing[] = owner
       ? data.closings.map((c) => {
           const cb = c.caisseBilan;
-          let ecart: number | undefined;
-          if (cb) {
-            const fondCents = cents(cb.fondInitial ?? 0);
-            const sortiesCents = cents(cb.sortiesEspeces ?? 0);
-            const countedCents = cents(cb.especesComptees ?? 0);
-            const salesCashCents = cashCentsBySiteDay.get(`Boutique::${c.date.slice(0, 10)}`) ?? 0;
-            ecart = (countedCents - (fondCents + salesCashCents - sortiesCents)) / 100;
-          }
+          const salesCashCents = cashCentsBySiteDay.get(`${c.site}::${c.date.slice(0, 10)}`) ?? 0;
+          const ecart = cashVarianceFromDeclaration(cb, salesCashCents / 100);
           return {
-            siteId: "Boutique",
+            siteId: c.site,
             date: c.date,
             revision: c.revision,
             caisseBilan: cb
@@ -333,7 +331,7 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
       closing,
       estimatedMarginDa,
       estimatedMarginPct,
-      unitCostsByArticleId,
+      unitCostsByArticleId, materialUnitCostsByArticleId, actualPurchasesBySite,
       productRecipeCount,
       upcomingCakes,
       mappedSales,
@@ -392,7 +390,7 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
         closing={derived.closing}
         estimatedMarginDa={derived.estimatedMarginDa}
         estimatedMarginPct={derived.estimatedMarginPct}
-        unitCostsByArticleId={derived.unitCostsByArticleId}
+        unitCostsByArticleId={derived.unitCostsByArticleId} materialUnitCostsByArticleId={derived.materialUnitCostsByArticleId} actualPurchasesBySite={derived.actualPurchasesBySite}
         recipeCount={derived.productRecipeCount}
         upcomingCakes={derived.upcomingCakes}
         mode="demo"

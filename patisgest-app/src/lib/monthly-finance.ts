@@ -27,6 +27,9 @@ export type LabAllocationMode = "revenue_share" | "equal";
 export type MaterialsMode = "ratio" | "manual";
 
 export type SiteMonthlyCharges = {
+  payrollSource?: "daily" | "attendance";
+  /** Calculé à partir du pointage, jamais multiplié par 26. */
+  actualPayrollDa?: number;
   rentDa: number;
   utilitiesDa: number;
   staffCount: number;
@@ -77,6 +80,8 @@ export type SiteSigSnapshot = {
   ownPayrollDa: number;
   labExternalShareDa: number;
   labPayrollShareDa: number;
+  /** Achats matières du labo ventilés selon la même clé que ses charges. */
+  labMaterialsShareDa: number;
   externalChargesDa: number;
   externalRatePct: number;
   valueAddedDa: number;
@@ -102,6 +107,7 @@ export type SigReport = {
   labLabel: string | null;
   labExternalDa: number;
   labPayrollDa: number;
+  labMaterialsDa: number;
   labTotalMonthlyDa: number;
   labStaffCount: number;
   hasConfiguredCharges: boolean;
@@ -123,6 +129,8 @@ export type SigOverheadBridge = {
   payrollRatePct: number;
   grossMarginPct: number;
   updatedAt: string;
+  breakEvenDailyDa?: number | null;
+  siteIds?: string[];
 };
 
 export type PsychologicalPriceTier = {
@@ -148,8 +156,9 @@ export type RecipeNetAnalysis = {
 
 export const MONTHLY_FINANCE_STORAGE_PREFIX = "patisgest-monthly-finance-v1-";
 export const MONTHLY_FINANCE_EVENT = "patisgest-monthly-finance-updated";
-export const MONTHLY_FINANCE_BRIDGE_PREFIX = "patisgest-sig-overhead-bridge-v1-";
-export const MONTHLY_FINANCE_BRIDGE_EVENT = "patisgest-sig-bridge-updated";
+export const MONTHLY_FINANCE_BRIDGE_PREFIX = "patisgest.monthly_finance_bridge.v1.";
+export const LEGACY_MONTHLY_FINANCE_BRIDGE_PREFIX = "patisgest-sig-overhead-bridge-v1-";
+export const MONTHLY_FINANCE_BRIDGE_EVENT = "patisgest-monthly-finance-bridge";
 
 export const DEFAULT_WHAT_IF: WhatIfDelta = {
   materialsDeltaPct: 0,
@@ -260,6 +269,7 @@ export function sanitizeSiteCharges(raw: unknown): SiteMonthlyCharges {
   if (!raw || typeof raw !== "object") return base;
   const r = raw as Record<string, unknown>;
   return {
+    payrollSource: r.payrollSource === "attendance" ? "attendance" : "daily",
     rentDa: Math.round(clampNum(r.rentDa, 0, 100_000_000, 0)),
     utilitiesDa: Math.round(clampNum(r.utilitiesDa, 0, 100_000_000, 0)),
     staffCount: Math.round(clampNum(r.staffCount, 0, 200, 0) * 10) / 10,
@@ -310,8 +320,33 @@ export function parseMonthlyFinanceConfig(
   }
 }
 
+/**
+ * Remplace (n'ajoute jamais) les achats/CA du réseau sur les mêmes 30 jours.
+ * Les réceptions labo restent enregistrées sur le labo ; le rapport ventile
+ * ensuite ce seul montant selon la clé explicite CA/égalitaire. Les transferts
+ * internes ne sont pas des achats et doivent être exclus par la source.
+ */
+export function injectActualPurchases30Days(
+  config: MonthlyFinanceConfig,
+  sites: readonly WorkspaceSite[],
+  purchasesBySite: Readonly<Record<string, number>>,
+  revenueBySite: Readonly<Record<string, number>>,
+): MonthlyFinanceConfig {
+  const bySite = { ...config.bySite };
+  for (const site of sites) {
+    bySite[site.id] = {
+      ...(bySite[site.id] ?? emptySiteMonthlyCharges()),
+      materialsMode: "manual",
+      manualMaterialsDa: Math.round(clampNum(purchasesBySite[site.id], 0, 1_000_000_000)),
+      ...(!estSiteLabo(site) ? { manualMonthlyRevenueDa: Math.round(clampNum(revenueBySite[site.id], 0, 1_000_000_000)) } : {}),
+    };
+  }
+  return { ...config, revenueBasis: "manual_month", bySite };
+}
+
 /** Masse salariale mensuelle d'un site = effectif × salaire/jour × jours × (1 + CNAS %). */
 export function computeSitePayrollDa(c: SiteMonthlyCharges): number {
+  if (c.payrollSource === "attendance") return Math.round(Math.max(0, c.actualPayrollDa ?? 0) * (1 + c.socialChargesPct / 100));
   const raw = c.staffCount * c.dailyWageDa * c.workDaysPerMonth * (1 + c.socialChargesPct / 100);
   return Math.round(Math.max(0, raw));
 }
@@ -332,7 +367,7 @@ export function hasAnyConfiguredCharges(
       c.rentDa > 0 ||
       c.utilitiesDa > 0 ||
       c.otherFixedDa > 0 ||
-      c.staffCount > 0 ||
+      c.staffCount > 0 || (c.actualPayrollDa ?? 0) > 0 ||
       (c.materialsMode === "manual" && c.manualMaterialsDa > 0) ||
       (config.revenueBasis === "manual_month" && c.manualMonthlyRevenueDa > 0)
     ) {
@@ -351,6 +386,7 @@ function buildSnapshotMetrics(params: {
   ownPayrollDa: number;
   labExternalShareDa: number;
   labPayrollShareDa: number;
+  labMaterialsShareDa: number;
   staffCount: number;
   daysOpenPerMonth: number;
 }): SiteSigSnapshot {
@@ -363,6 +399,7 @@ function buildSnapshotMetrics(params: {
     ownPayrollDa,
     labExternalShareDa,
     labPayrollShareDa,
+    labMaterialsShareDa,
     staffCount,
     daysOpenPerMonth,
   } = params;
@@ -423,6 +460,7 @@ function buildSnapshotMetrics(params: {
     ownPayrollDa: Math.round(ownPayrollDa),
     labExternalShareDa: Math.round(labExternalShareDa),
     labPayrollShareDa: Math.round(labPayrollShareDa),
+    labMaterialsShareDa: Math.round(labMaterialsShareDa),
     externalChargesDa,
     externalRatePct,
     valueAddedDa,
@@ -471,14 +509,17 @@ export function buildMonthlySigReport(params: {
 
   let labExternalDa = 0;
   let labPayrollDa = 0;
+  let labMaterialsDa = 0;
   let labStaffCount = 0;
   for (const lab of labSites) {
     const c = config.bySite[lab.id] ?? emptySiteMonthlyCharges();
     labExternalDa += computeSiteExternalDa(c);
     labPayrollDa += computeSitePayrollDa(c);
+    // Un labo n’a pas de CA propre : seul un montant explicite est ventilé.
+    labMaterialsDa += c.materialsMode === "manual" ? Math.max(0, Math.round(c.manualMaterialsDa)) : 0;
     labStaffCount += c.staffCount;
   }
-  const labTotalMonthlyDa = labExternalDa + labPayrollDa;
+  const labTotalMonthlyDa = labExternalDa + labPayrollDa + labMaterialsDa;
 
   // Calcul du CA mensuel de chaque boutique du réseau (nécessaire pour le prorata du Labo)
   const revenueByBoutiqueAll = new Map<string, number>();
@@ -486,7 +527,7 @@ export function buildMonthlySigReport(params: {
   for (const snap of allSnapshots) {
     const c = config.bySite[snap.siteId] ?? emptySiteMonthlyCharges();
     const monthlyRev =
-      config.revenueBasis === "manual_month" && c.manualMonthlyRevenueDa > 0
+      config.revenueBasis === "manual_month"
         ? c.manualMonthlyRevenueDa
         : Math.round((snap.revenuePeriodDa / safePeriod) * daysOpen);
     revenueByBoutiqueAll.set(snap.siteId, monthlyRev);
@@ -563,14 +604,16 @@ export function buildMonthlySigReport(params: {
   const networkWeights = allSnapshots.map(weightFor);
   const labExternalParts = allocateExactInt(labExternalDa, networkWeights);
   const labPayrollParts = allocateExactInt(labPayrollDa, networkWeights);
+  const labMaterialsParts = allocateExactInt(labMaterialsDa, networkWeights);
   const totalWeight = networkWeights.reduce((a, b) => a + b, 0);
-  const labPartBySite = new Map<string, { external: number; payroll: number; factor: number }>();
+  const labPartBySite = new Map<string, { external: number; payroll: number; materials: number; factor: number }>();
   allSnapshots.forEach((snap, idx) => {
     const factor =
       totalWeight > 0 ? networkWeights[idx] / totalWeight : 1 / Math.max(1, allSnapshots.length);
     labPartBySite.set(snap.siteId, {
       external: labExternalParts[idx] ?? 0,
       payroll: labPayrollParts[idx] ?? 0,
+      materials: labMaterialsParts[idx] ?? 0,
       factor,
     });
   });
@@ -583,6 +626,7 @@ export function buildMonthlySigReport(params: {
     const labAlloc = labPartBySite.get(snap.siteId) ?? {
       external: 0,
       payroll: 0,
+      materials: 0,
       factor: totalBoutiqueCount > 0 ? 1 / totalBoutiqueCount : 0,
     };
 
@@ -593,7 +637,7 @@ export function buildMonthlySigReport(params: {
 
     const simulatedMaterialsDa = Math.max(
       0,
-      Math.round(baseMaterialsDa * (1 + whatIf.materialsDeltaPct / 100)),
+      Math.round((baseMaterialsDa + labAlloc.materials) * (1 + whatIf.materialsDeltaPct / 100)),
     );
 
     const ownExternalDa = computeSiteExternalDa(c);
@@ -617,6 +661,7 @@ export function buildMonthlySigReport(params: {
       ownPayrollDa: Math.max(0, ownPayrollDa + staffDeltaCostPart),
       labExternalShareDa: labExtPart,
       labPayrollShareDa: labPayPart,
+      labMaterialsShareDa: Math.max(0, Math.round(labAlloc.materials * (1 + whatIf.materialsDeltaPct / 100))),
       staffCount: Math.max(0, c.staffCount + labStaffPart + staffDeltaCountPart),
       daysOpenPerMonth: daysOpen,
     });
@@ -637,6 +682,7 @@ export function buildMonthlySigReport(params: {
     ownPayrollDa: sum((s) => s.ownPayrollDa),
     labExternalShareDa: sum((s) => s.labExternalShareDa),
     labPayrollShareDa: sum((s) => s.labPayrollShareDa),
+    labMaterialsShareDa: sum((s) => s.labMaterialsShareDa),
     staffCount: sum((s) => s.staffCount),
     daysOpenPerMonth: daysOpen,
   });
@@ -768,6 +814,7 @@ export function buildMonthlySigReport(params: {
     labLabel: primaryLab?.label ?? null,
     labExternalDa: Math.round(labExternalDa),
     labPayrollDa: Math.round(labPayrollDa),
+    labMaterialsDa: Math.round(labMaterialsDa),
     labTotalMonthlyDa: Math.round(labTotalMonthlyDa),
     labStaffCount: round1(labStaffCount),
     hasConfiguredCharges: hasAnyConfiguredCharges(config, sites),
@@ -880,6 +927,7 @@ export function buildSigCsv(report: SigReport): string {
     "Périmètre",
     "CA mensuel (DA)",
     "Coût matières (DA)",
+    "Dont quote-part Labo matières (DA)",
     "Marge brute (DA)",
     "Marge brute (%)",
     "Frais généraux propres (DA)",
@@ -906,6 +954,7 @@ export function buildSigCsv(report: SigReport): string {
         r.label,
         r.monthlyRevenueDa,
         r.materialsCostDa,
+        r.labMaterialsShareDa,
         r.grossMarginDa,
         r.grossMarginPct,
         r.ownExternalDa,

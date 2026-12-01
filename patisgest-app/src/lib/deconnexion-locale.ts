@@ -16,10 +16,14 @@
  * vingtaine d'autres (`patisgest.ofQueue.v1`, `patisgest.saleQueue.v2.<client>`,
  * `patisgest_staff_access_v1:<client>`, photos produits, brouillons…). Elles
  * contiennent des ventes, des crédits et des noms de clients. On balaie donc
- * tout préfixe `patisgest`, en ne conservant QUE les préférences d'affichage,
- * qui n'appartiennent à personne.
+ * les caches privés. Les files DURABLES non confirmées restent sur cet appareil,
+ * cloisonnées par client + compte : une déconnexion ne doit jamais perdre une vente.
+ * Le compte suivant ne peut ni les afficher ni les envoyer. Le stockage local
+ * n’est toutefois pas chiffré : ne partagez pas le profil système avec un tiers.
  */
 import { oublierCetAppareil } from "./catalogue-cache";
+import { categorieCleFileVente } from "./sale-queue";
+import { OFFLINE_OPS_STORAGE_KEY } from "./offline-ops-queue";
 
 /** Préférences d'affichage : elles ne révèlent rien du compte précédent. */
 const PREFERENCES_CONSERVEES = new Set(["patisgest.lang", "patisgest.theme"]);
@@ -54,7 +58,7 @@ function listerCles(st: StockageMinimal): string[] {
   return [...cles];
 }
 
-/** Efface catalogue + identité locale + toute trace métier `patisgest*`. */
+/** Efface les caches de session, jamais une opération métier sans accusé serveur. */
 export function oublierDonneesLocalesDeSession(
   storage?: Parameters<typeof oublierCetAppareil>[0],
 ): void {
@@ -80,6 +84,7 @@ export function oublierDonneesLocalesDeSession(
   for (const cle of listerCles(st)) {
     if (!/^patisgest/i.test(cle)) continue;
     if (PREFERENCES_CONSERVEES.has(cle)) continue;
+    if (cle === OFFLINE_OPS_STORAGE_KEY || categorieCleFileVente(cle) !== null) continue;
     try {
       if (typeof st.removeItem === "function") st.removeItem(cle);
       else if (typeof st.setItem === "function") st.setItem(cle, "");

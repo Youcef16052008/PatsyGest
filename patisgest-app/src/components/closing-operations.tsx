@@ -16,6 +16,8 @@ import {
   type SaleRecord,
 } from "@/lib/reconciliation";
 import ReconPanel from "./recon-panel";
+import { useSuitePro } from "./suite-pro-provider";
+import { computeAdvancesDeductionForSiteDay } from "@/lib/suite-pro-dz";
 import { jourLocal } from "@/lib/workspace-data";
 
 const box = "pg-card pg-card-pad";
@@ -109,6 +111,7 @@ function Detail({ entry }: { entry: DailyClosing }) {
 
 export function ClosingOperations(props: Props) {
   const { data, save, notify } = props;
+  const suite = useSuitePro();
   const products = data.articles.filter((a) => a.niveau === "produit");
   const [rows, setRows] = useState([0]);
   const [nextKey, setNextKey] = useState(1);
@@ -135,7 +138,7 @@ export function ClosingOperations(props: Props) {
     }));
     const sales: SaleRecord[] = data.sales.map((s) => ({
       date: s.date.slice(0, 10),
-      siteId: "Boutique",
+      siteId: s.site ?? "Boutique",
       lignes:
         s.lines && s.lines.length > 0
           ? s.lines.map((l) => ({ articleId: l.articleId, qty: l.qty }))
@@ -143,7 +146,7 @@ export function ClosingOperations(props: Props) {
             ? [{ articleId: s.articleId, qty: s.qty }]
             : [],
       totalTTC: s.totalTTC,
-      modePaiement: s.modePaiement ?? null,
+      modePaiement: s.venteACredit ? "credit" : s.modePaiement ?? null,
       source: s.source ?? null,
     }));
     return {
@@ -171,12 +174,13 @@ export function ClosingOperations(props: Props) {
       offert: Number(arrays.offert[i]),
     }));
     try {
-      const caisseBilan = parseCashDrawerDeclaration({
+      const declaration = parseCashDrawerDeclaration({
         fondInitial: f.get("fondInitial"),
         sortiesEspeces: f.get("sortiesEspeces"),
         especesComptees: f.get("especesComptees"),
         motifSortie: f.get("motifSortie"),
       });
+      const caisseBilan = declaration ? {...declaration,avances_salariales_da:computeAdvancesDeductionForSiteDay(suite.attendance,String(f.get("site")),String(f.get("date")))} : null;
       const next = addDailyClosing(
         data,
         String(f.get("date")),

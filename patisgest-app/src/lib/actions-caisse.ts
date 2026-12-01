@@ -9,6 +9,8 @@ import { parseSaleInput } from "./stock-input";
 import { parseZCsv } from "./z-input";
 import { sameSaleReplay, sameSaleSession } from "./sale-session";
 import { estProprietaireSeul } from "./permissions";
+import { normalizeDzPhone } from "./suite-pro-dz";
+import { verifierAccesEquipe } from "./staff-access-server";
 import { dateMetierPasFuture } from "./workspace-data.ts";
 
 export type SaleReceiptLine = {
@@ -106,17 +108,26 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
     const supabase = await createClient();
     const pTicket = input.ticket ?? crypto.randomUUID();
 
-    let rpcRes = await supabase.rpc("vendre_panier", {
+    const loyaltyRaw = String(formData.get("loyaltyTelephone") ?? "").trim();
+    const loyaltyPhone = loyaltyRaw ? normalizeDzPhone(loyaltyRaw) : null;
+    if (loyaltyRaw && !loyaltyPhone) return { erreur: "Téléphone fidélité invalide." };
+    const creditMode = String(formData.get("creditMode") ?? "0") === "1";
+    const credit = { nomDebiteur:String(formData.get("creditNom") ?? "").trim(), telephone:String(formData.get("creditTelephone") ?? "").trim(), typeCompte:String(formData.get("creditType") ?? "particulier") };
+    if (creditMode && (!credit.nomDebiteur || credit.nomDebiteur.length > 140 || credit.telephone.length > 40 || !["particulier","cafe_entreprise"].includes(credit.typeCompte) || input.modePaiement !== "cheque_virement")) return {erreur:"Fiche crédit invalide."};
+    if (loyaltyPhone || creditMode) { const access = await verifierAccesEquipe({role:ctx.role,demo:false}); if (!access.autorise) return {erreur:access.message}; }
+    let rpcRes = creditMode ? await supabase.rpc("vendre_panier_carnet", {p_site_id:input.siteId,p_lignes:input.lignes,p_ticket:pTicket,p_credit:credit,p_telephone:loyaltyPhone}) : await supabase.rpc(loyaltyPhone ? "vendre_panier_fidelite" : "vendre_panier", {
       p_site_id: input.siteId,
       p_lignes: input.lignes,
       p_ticket: pTicket,
       p_mode_paiement: input.modePaiement,
+      ...(loyaltyPhone ? { p_telephone: loyaltyPhone } : {}),
     });
 
     // Repli transitoire si la migration 21 n'a pas encore été appliquée sur la base distante :
     // un ticket à 1 article continue de fonctionner via `vendre_article` ; un panier >1 article
     // demande explicitement l'application de la migration 21.
     if (rpcRes.error && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
+      if (loyaltyPhone || creditMode) return { erreur: "Migration 62 requise pour la fidélité / le carnet atomique. Ticket conservé, aucun point attribué sans vente confirmée." };
       if (input.lignes.length > 1) {
         return {
           erreur:

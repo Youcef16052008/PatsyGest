@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import {
   addToCart,
   checkCartStock,
@@ -25,6 +25,8 @@ import { Icon } from "./workspace-icons";
 import { useLocale } from "./locale-provider";
 import NetworkStatusPill from "./network-status-pill";
 import SaleCreditFields from "./sale-credit-fields";
+import { normalizeDzPhone, parseScaleBarcode } from "@/lib/suite-pro-dz";
+import { useOptionalSuitePro, useSuiteLocal, writeSuiteLocal } from "./suite-pro-provider";
 
 const PAGE_SIZE = 24;
 
@@ -59,6 +61,15 @@ export default function SaleComposer({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const id = useId();
+  const suite = useOptionalSuitePro();
+  const rushKey = `patisgest.pos.rush.v1.${scopeKey}`;
+  const rush = useSuiteLocal(rushKey, "patisgest-pos-rush", false);
+  const [loyaltyPhone, setLoyaltyPhone] = useState("");
+  const [cashTendered, setCashTendered] = useState("");
+  const [alertBusy, setAlertBusy] = useState("");
+  const [alertNote, setAlertNote] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const saleForm = useRef<HTMLFormElement>(null);
   const { locale, t } = useLocale();
   const photosSnapshot = useSyncExternalStore(
     (cb) => {
@@ -116,7 +127,16 @@ export default function SaleComposer({
   const rows = articles.filter(
     (p) => p.recetteActive !== false || p.origine === "revente" ? isSellableInCashier({ ...p, niveau: "produit" }, new Set(articles.filter(a => a.origine !== "revente").map(a => a.id)), currentStock(p) ?? 0) && correspond(`${p.label} ${p.code ?? ""}`, search) : false,
   );
-  const canSell = Boolean(site && totals.valide) && !busy && (!isCredit || creditNom.trim().length > 0);
+  const tendered = cashTendered.trim() ? Number(cashTendered) : null;
+  const change = tendered === null || totals.totalTTC === null ? null : Math.round((tendered - totals.totalTTC) * 100) / 100;
+  const canSell = Boolean(site && totals.valide) && !busy && (!isCredit || creditNom.trim().length > 0) && (!loyaltyPhone.trim() || Boolean(normalizeDzPhone(loyaltyPhone))) && (isCredit || modePaiement !== "especes" || change === null || change >= 0);
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      if (event.key === "F2") { event.preventDefault(); searchInput.current?.focus(); searchInput.current?.select(); }
+      if (event.key === "F9") { event.preventDefault(); if (canSell) saleForm.current?.requestSubmit(); }
+    };
+    document.addEventListener("keydown", keys); return () => document.removeEventListener("keydown", keys);
+  }, [canSell]);
 
   const serializedLines = useMemo(
     () =>
@@ -128,23 +148,30 @@ export default function SaleComposer({
     [totals.lignes],
   );
 
-  function ajouterProduit(product: CatalogProduct) {
+  function ajouterProduit(product: CatalogProduct, qty = 1) {
     const unitPrice = prixUnitaire(product);
-    if (unitPrice === null || unitPrice <= 0) {
-      setCartError(`« ${product.label} » : prix à valider par le patron.`);
-      return;
-    }
+    if (unitPrice === null || unitPrice <= 0) { setCartError(`« ${product.label} » : prix à valider par le patron.`); return; }
     try {
-      setCartError(null);
-      setCart((prev) => {
-        const next = addToCart(prev, product, 1);
-        const updated = next.find((x) => x.articleId === product.id);
-        if (updated) setQtyDrafts((d) => ({ ...d, [product.id]: String(updated.qte) }));
-        return next;
-      });
-    } catch (e) {
-      setCartError(e instanceof Error ? e.message : "Panier complet.");
-    }
+      const next = addToCart(cart, product, qty), updated = next.find(x => x.articleId === product.id);
+      setCartError(null); setCart(next);
+      if (updated) setQtyDrafts(d => ({ ...d, [product.id]: String(updated.qte) }));
+    } catch (e) { setCartError(e instanceof Error ? e.message : "Panier complet."); }
+  }
+  function scan(raw: string) {
+    const parsed = parseScaleBarcode(raw);
+    if (!parsed.valid) { setCartError(parsed.reason); return; }
+    const product = articles.find(a => parsed.kind === "standard" ? a.code === parsed.raw : /^\d{1,5}$/.test(a.code ?? "") && a.code!.padStart(5,"0") === parsed.productCode);
+    if (!product) { setCartError(`Code ${parsed.productCode} non associé : renseignez exactement ce code article dans les stocks. Aucun produit ajouté.`); return; }
+    const unit = product.unit?.toLowerCase(), price = prixUnitaire(product);
+    if (parsed.kind !== "standard" && unit !== "kg" && unit !== "g") { setCartError("Étiquette balance : l’article doit être vendu en kg ou g. Vérifiez son unité avant la vente."); return; }
+    const qty = parsed.kind === "weight" ? parsed.weightKg! * (unit === "g" ? 1000 : 1) : parsed.kind === "price" && price ? parsed.priceDa! / price : 1;
+    ajouterProduit(product, qty); setSearch("");
+  }
+  async function requestRestock(product: CatalogProduct) {
+    if (!suite || !site) { setAlertNote("Ouvrez la caisse depuis votre espace connecté pour conserver l’alerte."); return; }
+    setAlertBusy(product.id);
+    const res = await suite.save("alerte_vitrine", { id: crypto.randomUUID(), siteId: site.id, siteLabel: site.label, articleId: product.id, articleNom: product.label, qtyRequested: 20, currentStock: currentStock(product) ?? 0 }, `Réassort ${product.label} +20`);
+    setAlertNote(res.ok ? res.queued ? "Alerte +20 conservée, à transmettre au retour du réseau." : "Demande +20 transmise au laboratoire ✓" : res.erreur ?? "Alerte non enregistrée."); setAlertBusy("");
   }
 
   function modifierQte(articleId: string, raw: string) {
@@ -154,17 +181,9 @@ export default function SaleComposer({
   }
 
   function ajusterLigne(articleId: string, delta: number) {
-    setCart((prev) => {
-      const next = stepCartLine(prev, articleId, delta);
-      const updated = next.find((x) => x.articleId === articleId);
-      setQtyDrafts((d) => {
-        const copy = { ...d };
-        if (updated) copy[articleId] = String(updated.qte);
-        else delete copy[articleId];
-        return copy;
-      });
-      return next;
-    });
+    const next = stepCartLine(cart, articleId, delta), updated = next.find(x => x.articleId === articleId);
+    setCart(next);
+    const copy = { ...qtyDrafts }; if (updated) copy[articleId] = String(updated.qte); else delete copy[articleId]; setQtyDrafts(copy);
   }
 
   function retirerLigne(articleId: string) {
@@ -182,24 +201,27 @@ export default function SaleComposer({
     setCartError(null);
     setIsCredit(false);
     setCreditNom("");
-    setCreditTelephone("");
+    setCreditTelephone(""); setLoyaltyPhone(""); setCashTendered("");
   }
 
   return (
-    <div className="pg-pos">
+    <div className={`pg-pos${rush ? " pg-pos-rush" : ""}`}>
       {/* 1 — les produits */}
       <section className="pg-card pg-card-pad pg-catalog" aria-labelledby={`${id}-catalog`} data-tour="pos-products">
         <div className="pg-card-head">
           <h2 id={`${id}-catalog`}>{t.posProducts}</h2>
-          {status}
+          <div className="flex flex-wrap items-center gap-2">{status}<button type="button" className="pg-button pg-button-secondary text-xs" aria-pressed={rush} onClick={() => { try { writeSuiteLocal(rushKey, "patisgest-pos-rush", !rush); } catch { setCartError("Préférence non enregistrée."); } }}>⚡ Rush {rush ? "activé" : "tactile"}</button></div>
         </div>
+        <p className="pg-help mb-2">F2 : recherche / scan EAN-13 · F9 : encaisser</p>
         <div className="pg-pos-toolbar">
           <div className="pg-search">
             <Icon name="search" size={18} />
             <input
+              ref={searchInput}
               type="search"
+              onKeyDown={e => { if (e.key === "Enter" && /^\d{13}$/.test(search.trim())) { e.preventDefault(); scan(search); } }}
               className="pg-input"
-              placeholder="Chercher un produit…"
+              placeholder="Chercher ou scanner EAN-13 + Entrée…"
               aria-label="Chercher un produit"
               value={search}
               onChange={(e) => {
@@ -245,7 +267,7 @@ export default function SaleComposer({
         )}
 
         {rows.length ? (
-          <div className="pg-product-grid" role="group" aria-label={t.posProducts}>
+          <div className={`pg-product-grid${rush ? " grid-cols-1 sm:grid-cols-2" : ""}`} role="group" aria-label={t.posProducts}>
             {rows.slice(0, limit).map((a, index) => {
               const dispo = currentStock(a);
               const perime = currentExpired(a);
@@ -255,9 +277,9 @@ export default function SaleComposer({
               const rupture = dispo !== null && dispo <= 0;
               const lowStock = dispo !== null && dispo > 0 && dispo <= 5;
               return (
+                <div key={a.id} className="flex min-w-0 flex-col gap-1.5">
                 <button
                   type="button"
-                  key={a.id}
                   className="pg-product"
                   aria-pressed={inCart > 0}
                   disabled={busy || unpriced}
@@ -290,11 +312,13 @@ export default function SaleComposer({
                       {perime > 0 && <small className="pg-product-out">Périmé</small>}
                       {(noms.get(a.label) ?? 0) > 1 && a.code && <small>{a.code}</small>}
                     </span>
-                    <span className="pg-product-select" data-count={inCart > 0 || undefined}>
+                    <span className="pg-product-select" style={inCart > 0 ? {width:"auto",minWidth:"2.25rem",paddingInline:".45rem"} : undefined} data-count={inCart > 0 || undefined}>
                       {inCart > 0 ? <strong className="pg-product-qty">{quantite(inCart)}</strong> : <Icon name="plus" size={18} />}
                     </span>
                   </span>
                 </button>
+                {(lowStock || rupture) && <button type="button" className="pg-button pg-button-secondary text-xs min-h-12" disabled={Boolean(alertBusy) || busy || Boolean(suite?.alerts.some(v => v.siteId === site?.id && v.articleId === a.id && v.statut !== "envoye"))} onClick={() => void requestRestock(a)}>{alertBusy === a.id ? "Conservation…" : suite?.alerts.some(v => v.siteId === site?.id && v.articleId === a.id && v.statut !== "envoye") ? "Réassort demandé ✓" : "+20 au labo"}</button>}
+                </div>
               );
             })}
           </div>
@@ -316,6 +340,7 @@ export default function SaleComposer({
             }
           />
         )}
+        {alertNote && <p role="status" className="pg-notice mt-2">{alertNote}</p>}
         {rows.length > limit && (
           <button type="button" className="pg-button pg-button-secondary mt-3" onClick={() => setLimit(limit + PAGE_SIZE)}>
             Afficher plus de produits
@@ -340,7 +365,7 @@ export default function SaleComposer({
         ) : cart.length === 0 ? (
           <EmptyState title={t.posEmpty} text="Touchez un produit pour commencer." icon="receipt" />
         ) : (
-          <form onSubmit={onSubmit} onReset={viderPanier} className="pg-sale-draft-form">
+          <form ref={saleForm} onSubmit={event => { if (!canSell) { event.preventDefault(); return; } onSubmit(event); }} onReset={viderPanier} className="pg-sale-draft-form">
             <input type="hidden" name="siteId" value={site?.id ?? ""} />
             <input type="hidden" name="lignesJson" value={serializedLines} />
             <input type="hidden" name="modePaiement" value={isCredit ? "cheque_virement" : modePaiement} />
@@ -457,6 +482,8 @@ export default function SaleComposer({
               )}
             </fieldset>
 
+            <label className="pg-field">Fidélité · téléphone (facultatif)<input name="loyaltyTelephone" className="pg-input" type="tel" maxLength={24} value={loyaltyPhone} onChange={e => setLoyaltyPhone(e.target.value)} placeholder="0550 00 00 00" autoComplete="tel" /><small className="pg-help">Points après confirmation de la vente, même après reprise hors ligne.</small></label>
+            {!isCredit && modePaiement === "especes" && <div className="rounded-xl border p-3 space-y-2"><label className="pg-field">Espèces reçues (aide au rendu)<input className="pg-input" type="number" step=".01" min={0} value={cashTendered} onChange={e => setCashTendered(e.target.value)} placeholder="Optionnel" /></label><div className="flex flex-wrap gap-2">{[200,500,1000,2000].map(note => <button type="button" key={note} className="pg-button pg-button-secondary min-h-12" onClick={() => setCashTendered(String((Number(cashTendered) || 0) + note))}>+{note} DA</button>)}<button type="button" className="pg-text-link text-xs" onClick={() => setCashTendered(String(totals.totalTTC ?? 0))}>Appoint</button></div>{change !== null && <p role="status" className="text-lg font-bold">{change < 0 ? `Manque ${dinars(-change)}` : `À rendre : ${dinars(change)}`}</p>}</div>}
             <div className="pg-sale-totals">
               <span>{t.posTotal}</span>
               <strong className="pg-num">{totals.totalTTC !== null ? dinars(totals.totalTTC) : "—"}</strong>

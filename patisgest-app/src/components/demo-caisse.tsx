@@ -5,12 +5,15 @@ import { DEMO_CREDITS_KEY_PREFIX, starterDemoCredits, type CreditAccountType, ty
 import { DEMO_SITES, demoLots, demoProducts, demoSales } from "@/lib/demo-workspace";
 import { isSellableInCashier } from "@/lib/recipe-linkage";
 import { sellCart } from "@/lib/patisgest-store";
+import { commitLocalBatch } from "@/lib/local-batch";
+import { applyLoyaltyPurchase, CRM_KEY_PREFIX, CRM_EVENT, normalizeDzPhone, type CustomerCrmRecord } from "@/lib/suite-pro-dz";
 import { isPaymentMode, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
 import { jourLocal, quantite, stockParSite, stockPerimeParSite } from "@/lib/workspace-data";
 import { useDemoWorkspace } from "./demo-workspace";
 import CreditsWorkspace from "./credits-workspace";
 import SaleComposer from "./sale-composer";
 import SaleHistory from "./sale-history";
+import SignedTransferSlipsPanel from "./signed-transfer-slips-panel";
 import SaleTicket, { type SaleTicketData } from "./sale-ticket";
 import { ZImportOperations } from "./z-import-operations";
 import { Disclosure, Notice } from "./workspace-ui";
@@ -108,8 +111,8 @@ export default function DemoCaisse({
         ? (JSON.parse(rawJson) as { articleId: string; qte: number }[])
         : [{ articleId: String(fields.get("articleId") ?? ""), qte: Number(fields.get("qte")) }];
       const items = parsed.map((p) => ({ articleId: p.articleId, qty: Number(p.qte) }));
-      const next = sellCart(data, items, { modePaiement });
-      if (!save(next)) throw new Error("Impossible d’enregistrer cette vente sur le navigateur.");
+      let next = sellCart(data, items, { modePaiement });
+      if (creditMode) next = {...next,sales:next.sales.map((s,i) => i === 0 ? {...s,venteACredit:true} : s)};
       const sale = next.sales[0];
       const byId = new Map(articles.map((a) => [a.id, a]));
       const lines = (sale.lines ?? []).map((l) => {
@@ -122,6 +125,28 @@ export default function DemoCaisse({
           totalTTC: l.totalTTC,
         };
       });
+      const loyaltyRaw = String(fields.get("loyaltyTelephone") ?? "").trim();
+      const loyaltyPhone = loyaltyRaw ? normalizeDzPhone(loyaltyRaw) : null;
+      if (loyaltyRaw && !loyaltyPhone) throw new Error("Téléphone fidélité invalide.");
+      const writes: {key:string;value:unknown}[] = [];
+      if (creditMode) {
+        const key = `${DEMO_CREDITS_KEY_PREFIX}demo`, raw = localStorage.getItem(key);
+        const list: CreditEntry[] = raw ? JSON.parse(raw) : starterDemoCredits(today);
+        if (!Array.isArray(list)) throw new Error("Carnet local illisible : aucune vente ni dette créée.");
+        const entry: CreditEntry = { id: sale.id, nomDebiteur:creditNom, telephone:creditTelephone, typeCompte:creditType, montantTotalDa:sale.totalTTC, montantRegleDa:0, dateEcheance:null, note:`Caisse ${sale.numero ?? ""}`, statut:"ouvert", reglements:[],createdAt:new Date().toISOString() };
+        writes.push({key,value:[entry,...list]});
+      }
+      if (loyaltyPhone) {
+        const key = `${CRM_KEY_PREFIX}demo`, raw = localStorage.getItem(key);
+        const clients: CustomerCrmRecord[] = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(clients)) throw new Error("CRM local illisible : vente non enregistrée.");
+        const previous = clients.find(c => normalizeDzPhone(c.telephone) === loyaltyPhone) ?? { id:crypto.randomUUID(),nom:creditNom || "Client boutique",telephone:loyaltyPhone,visites:0,totalDepenseDa:0,points:0 };
+        const updated = applyLoyaltyPurchase(previous,sale.totalTTC,today);
+        writes.push({key,value:[updated,...clients.filter(c=>c.id!==previous.id)]});
+      }
+      commitLocalBatch(localStorage,writes,() => save(next));
+      if (creditMode) window.dispatchEvent(new Event("patisgest-credits-updated"));
+      if (loyaltyPhone) window.dispatchEvent(new Event(CRM_EVENT));
       setTicket({
         numero: sale.numero,
         articleLabel: lines[0]?.label ?? "Ticket",
@@ -136,30 +161,6 @@ export default function DemoCaisse({
         demo: true,
         etablissement: demoEtab,
       });
-      if (creditMode) {
-        try {
-          const key = `${DEMO_CREDITS_KEY_PREFIX}demo`;
-          const raw = window.localStorage.getItem(key);
-          const list: CreditEntry[] = raw ? JSON.parse(raw) : starterDemoCredits(today);
-          const entry: CreditEntry = {
-            id: crypto.randomUUID(),
-            nomDebiteur: creditNom,
-            telephone: creditTelephone,
-            typeCompte: creditType,
-            montantTotalDa: sale.totalTTC,
-            montantRegleDa: 0,
-            dateEcheance: null,
-            note: `Caisse ${sale.numero ?? ""} · ${lines.map((l) => `${l.label} × ${l.qty}`).join(", ")}`.slice(0, 280),
-            statut: "ouvert",
-            reglements: [],
-            createdAt: new Date().toISOString(),
-          };
-          window.localStorage.setItem(key, JSON.stringify([entry, ...(Array.isArray(list) ? list : [])]));
-          window.dispatchEvent(new Event("patisgest-credits-updated"));
-        } catch {
-          /* ignore localStorage error */
-        }
-      }
       setFeedback(
         creditMode
           ? {
@@ -197,6 +198,7 @@ export default function DemoCaisse({
       />
       {feedback && <Notice kind={feedback.kind}>{feedback.message}</Notice>}
       {ticket && <SaleTicket data={ticket} />}
+      {!dashboard && <SignedTransferSlipsPanel receptionOnly />}
       {!dashboard && <SaleHistory sales={demoSales(data)} demo />}
       {!dashboard && (
         <Disclosure title="Carnet des crédits" description="Qui doit encore payer, et combien." icon="receipt">

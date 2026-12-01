@@ -7,6 +7,9 @@ import {
 } from "./workspace-data.ts";
 
 export type MultiShopSale = {
+  /** Nombre réel de tickets pour une ligne agrégée SQL ; 0 pour les lignes produits. */
+  ticketCount?: number;
+  shift?: "matin" | "soir" | null;
   siteId: string;
   date: string;
   totalTTC: number;
@@ -26,6 +29,7 @@ export type MultiShopClosingLine = {
 };
 
 export type MultiShopClosing = {
+  shift?: "matin" | "soir" | null;
   siteId: string;
   date: string;
   revision: number;
@@ -295,22 +299,22 @@ export function buildMultiBoutiqueAnalytics(params: {
     if (Number.isFinite(amountCents) && amountCents >= 0) {
       if (d === params.today) {
         acc.revTodayCents += amountCents;
-        acc.ticketsToday += 1;
+        acc.ticketsToday += sale.ticketCount ?? 1;
       }
       if (inPeriod) {
         acc.revPeriodCents += amountCents;
-        acc.ticketsPeriod += 1;
+        acc.ticketsPeriod += sale.ticketCount ?? 1;
         if (sale.modePaiement === "carte") {
           acc.cardCents += amountCents;
         } else if (sale.modePaiement === "cheque_virement") {
           acc.transferCents += amountCents;
-        } else {
+        } else if (sale.modePaiement === "especes" || sale.modePaiement == null) {
           acc.cashCents += amountCents;
         }
         const slot = acc.dayMap.get(d);
         if (slot) {
           slot.ttcCents += amountCents;
-          slot.tickets += 1;
+          slot.tickets += sale.ticketCount ?? 1;
         }
       } else if (d >= prevStartDay && d <= prevEndDay) {
         acc.revPrevCents += amountCents;

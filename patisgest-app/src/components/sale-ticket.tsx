@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import ThermalPrintControls from "./thermal-print-controls";
+import { buildEscPosSaleReceipt } from "@/lib/suite-pro-dz";
 import { type Etablissement } from "@/lib/etablissement";
 import { isPaymentMode, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
 import { whatsappSaleReceiptUrl } from "@/lib/whatsapp";
@@ -99,10 +101,10 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
   const when = new Date(data.at);
   const dateStr = Number.isNaN(when.getTime())
     ? data.at
-    : when.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+    : when.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone:"Africa/Algiers" });
   const timeStr = Number.isNaN(when.getTime())
     ? ""
-    : when.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    : when.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone:"Africa/Algiers" });
 
   const ticketNumber = data.numero?.trim() || `T${String(when.getTime()).slice(-6)}`;
   const totalArticleCount = lines.reduce((sum, l) => sum + (Number.isInteger(l.qty) ? l.qty : 1), 0);
@@ -162,7 +164,7 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
             value={clientPhone}
             onChange={(e) => setClientPhone(e.target.value)}
             placeholder={t.ticketWhatsAppPlaceholder}
-            className="pg-input w-44 text-xs"
+            className="pg-input w-44 text-xs" style={{width:"11rem"}}
             aria-label={t.ticketWhatsAppLabel}
           />
           {waUrl && (
@@ -176,6 +178,7 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
         </div>
       </div>
 
+      <ThermalPrintControls buildBytes={widthMm => buildEscPosSaleReceipt({ widthMm, shopName, shopAddress, numero: ticketNumber, dateStr, timeStr, lines: lines.map(l => ({ label:l.label,qty:l.qty,unit:l.unit,totalDa:l.totalTTC })), totalDa: data.totalTTC, modePaiement:modeLabel, footer:data.demo ? "DEMONSTRATION - AUCUN PAIEMENT REEL" : "Merci de votre visite !" })} />
       <div className="sale-ticket mx-auto w-[80mm] max-w-full wrap-anywhere border border-dashed border-slate-400 bg-white px-3.5 py-4 font-mono text-[11px] leading-snug text-black">
         <div className="text-center text-[14px] font-extrabold uppercase tracking-wide">{shopName}</div>
         {shopAddress && <div className="mt-0.5 text-center text-[10px] uppercase">{shopAddress}</div>}

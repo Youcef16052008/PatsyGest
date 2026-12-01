@@ -5,18 +5,18 @@ import { appliquerChaineActive } from './support/chaine-active.mjs';
 /*
  * Le `test.todo('01→43')` était incapable d'échouer : il gardait une suite verte
  * sans jamais appliquer la chaîne réelle. La source de vérité est désormais
- * `migrations/repetition.json` (`historique` + `main_hors_serie`, 01→59), via
- * `chaineDeploiement()`. Le harnais PGlite applique RÉELLEMENT les 58 fichiers
+ * `migrations/repetition.json` (`historique` + `main_hors_serie`, 01→62), via
+ * `chaineDeploiement()`. Le harnais PGlite applique RÉELLEMENT les 61 fichiers
  * de schéma ; les stubs Auth / pgcrypto sont explicites dans `chaine-active.mjs`.
  *
  * `migrations/CHAINE-NON-REJOUABLE.md` reste un relevé HISTORIQUE du 23/11/2026,
  * pas l'état courant. Une migration cassée fait maintenant échouer ce test.
  */
 
-test('les migrations du manifeste 01→59 se rejouent sur PGlite', async () => {
+test('les migrations du manifeste 01→62 se rejouent sur PGlite', async () => {
   const resultat = await appliquerChaineActive();
-  assert.equal(resultat.files, 60, '58 fichiers de schéma, seed exclu');
-  assert.equal(resultat.version, 61, 'app_schema_version doit atteindre 59');
+  assert.equal(resultat.files, 61, '61 fichiers de schéma, seed exclu');
+  assert.equal(resultat.version, 62, 'app_schema_version doit atteindre 62');
 });
 
 test('sonde : une migration cassée fait échouer la chaîne active', async () => {

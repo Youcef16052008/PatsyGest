@@ -10,6 +10,7 @@ import {
 } from "@/lib/owner-price-guard";
 import { dateLisible, plusJours, quantite, type ProductionItem } from "@/lib/workspace-data";
 import { useLocale } from "./locale-provider";
+import { LabRestockAlerts, OfflineOperationsPanel } from "./network-ops-suite-panel";
 
 export type KitchenCakeItem = {
   id: string;
@@ -204,6 +205,8 @@ export default function KitchenLabScreen({
 
   return (
     <section className="pg-stack" aria-label="Écran Cuisine et Laboratoire">
+      <LabRestockAlerts />
+      <OfflineOperationsPanel />
       <div className="pg-card pg-card-pad flex flex-wrap items-center justify-between gap-3">
         <div>
           <span className="pg-kicker">MODE ÉCRAN CUISINE / LABO</span>

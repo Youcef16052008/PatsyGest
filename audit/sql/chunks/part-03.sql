@@ -1,190 +1,3 @@
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
-  v_code := upper(trim(coalesce(p_code, '')));
-  if length(v_code) < 1 or length(v_code) > 20 then raise exception 'Code requis (20 max).'; end if;
-  if p_nom is null or length(trim(p_nom)) < 1 or length(trim(p_nom)) > 100 then
-    raise exception 'Nom requis (100 max).';
-  end if;
-  if p_produit_id is null then raise exception 'Produit obligatoire.'; end if;
-  select a.id, a.client_id into v_prod from public.articles a where a.id = p_produit_id;
-  if not found then raise exception 'Article introuvable.'; end if;
-  if v_prod.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
-  if exists (select 1 from public.recette_familles rf where rf.client_id = v_client and rf.code = v_code) then
-    raise exception 'Code de recette deja utilise.';
-  end if;
-  insert into public.recette_familles (client_id, code, nom, produit_id)
-  values (v_client, v_code, trim(p_nom), p_produit_id)
-  returning id into v_id;
-  return jsonb_build_object('famille_id', v_id, 'code', v_code);
-end;
-$fn$;
-revoke execute on function public.creer_famille(text, text, uuid) from public, anon;
-grant execute on function public.creer_famille(text, text, uuid) to authenticated, service_role;
--- ------------------------------------------------------------ creer_version
-create or replace function public.creer_version(
-  p_famille_id uuid,
-  p_rendement_qte numeric,
-  p_rendement_unite text,
-  p_lignes jsonb,
-  p_notes text,
-  p_mo_min numeric,
-  p_energie numeric,
-  p_emballage numeric,
-  p_frais_generaux numeric,
-  p_cuisson_perte_pct numeric,
-  p_active boolean
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_fam record;
-  v_version int;
-  v_lignes jsonb := '[]'::jsonb;
-  l jsonb;
-  v_article uuid;
-  v_sub uuid;
-  v_art record;
-  v_sub_rec record;
-  v_q numeric;
-  v_u text;
-  v_conv numeric;
-  v_id uuid;
-  v_active boolean := coalesce(p_active, false);
-  v_queue uuid[] := '{}';
-  v_dqueue int[] := '{}';
-  v_cur uuid;
-  v_cur_d int;
-  v_cur_fam uuid;
-  v_cur_ing jsonb;
-  v_next uuid;
-  v_seen uuid[];
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
-  if p_famille_id is null then raise exception 'Famille obligatoire.'; end if;
-  if p_rendement_qte is null or p_rendement_qte <= 0 or p_rendement_qte > 100000000 then
-    raise exception 'Rendement invalide.';
-  end if;
-  if p_rendement_unite is null or length(trim(p_rendement_unite)) < 1 or length(trim(p_rendement_unite)) > 10 then
-    raise exception 'Unite de rendement requise (10 max).';
-  end if;
-  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array' or jsonb_array_length(p_lignes) < 1
-     or jsonb_array_length(p_lignes) > 100 then
-    raise exception 'Ajoutez1 a 100 lignes d ingredients.';
-  end if;
-  if coalesce(p_notes,'') <> '' and length(p_notes) > 500 then raise exception 'Notes trop longues.'; end if;
-  if coalesce(p_mo_min,0) < 0 or coalesce(p_energie,0) < 0 or coalesce(p_emballage,0) < 0
-     or coalesce(p_frais_generaux,0) < 0 or coalesce(p_cuisson_perte_pct,0) < 0
-     or coalesce(p_cuisson_perte_pct,0) > 100 then
-    raise exception 'Cout ou perte invalide.';
-  end if;
-
-  select rf.id, rf.client_id, rf.nom, rf.produit_id into v_fam
-    from public.recette_familles rf where rf.id = p_famille_id;
-  if not found then raise exception 'Famille introuvable.'; end if;
-  if v_fam.client_id <> v_client then raise exception 'Famille hors perimetre.'; end if;
-
-  for l in select value from jsonb_array_elements(p_lignes) loop
-    v_q := (l->>'q')::numeric;
-    v_u := nullif(trim(coalesce(l->>'u','')), '');
-    if v_q is null or v_q <= 0 or v_q > 100000000 then
-      raise exception 'Quantite de ligne invalide.';
-    end if;
-    if v_u is null or length(v_u) > 10 then
-      raise exception 'Unite de ligne requise (10 max).';
-    end if;
-
-    begin
-      v_article := nullif(l->>'articleId','')::uuid;
-      v_sub := nullif(l->>'subVersionId','')::uuid;
-    exception when invalid_text_representation then
-      raise exception 'Ligne invalide : identifiant non valide.';
-    end;
-    if v_article is not null and v_sub is not null then
-      raise exception 'Ligne ambiguë : article OU sous-recette, pas les deux.';
-    end if;
-
-    if v_article is not null then
-      select a.id, a.unite, a.nom, a.code into v_art from public.articles a
-       where a.id = v_article and a.client_id = v_client;
-      if not found then raise exception 'Article introuvable ou hors perimetre.'; end if;
-      if v_u <> v_art.unite then
-        v_conv := public.patisgest_convertir(v_client, 1, v_u, v_art.unite);
-        if v_conv is null then
-          raise exception '%', 'Conversion d unite manquante : ' || v_u || ' -> ' || v_art.unite || ' (' || v_art.code || ').';
-        end if;
-      end if;
-      v_lignes := v_lignes || jsonb_build_object(
-        'articleId', v_article, 'code', v_art.code, 'nom', v_art.nom,
-        'q', v_q, 'u', v_u, 'parage', coalesce((l->>'parage')::numeric, 0));
-
-    elsif v_sub is not null then
-      select rv.id, rv.client_id, rv.famille_id, rv.rendement_qte, rv.rendement_unite, rf.nom
-        into v_sub_rec
-        from public.recette_versions rv
-        join public.recette_familles rf on rf.id = rv.famille_id
-       where rv.id = v_sub;
-      if not found then raise exception 'Sous-recette introuvable.'; end if;
-      if v_sub_rec.client_id <> v_client then raise exception 'Sous-recette hors perimetre.'; end if;
-      if v_sub_rec.famille_id = v_fam.id then raise exception 'Auto-reference de sous-recette interdite.'; end if;
-      if v_u <> v_sub_rec.rendement_unite then
-        v_conv := public.patisgest_convertir(v_client, 1, v_u, v_sub_rec.rendement_unite);
-        if v_conv is null then
-          raise exception '%', 'Conversion d unite manquante : ' || v_u || ' -> ' || v_sub_rec.rendement_unite || ' (sous-recette).';
-        end if;
-      end if;
-      -- anti-cycle + profondeur : parcours BFS des sous-recettes (max3 generations)
-      v_queue := array[v_sub];
-      v_dqueue := array[1];
-      v_seen := array[v_fam.id];
-      while coalesce(array_length(v_queue, 1), 0) > 0 loop
-        v_cur := v_queue[1];
-        v_cur_d := v_dqueue[1];
-        v_queue := v_queue[2:];
-        v_dqueue := v_dqueue[2:];
-        if v_cur_d > 3 then
-          raise exception 'Sous-recettes trop profondes (3 generations maximum).';
-        end if;
-        select rv.famille_id, rv.ingredients into v_cur_fam, v_cur_ing
-          from public.recette_versions rv where rv.id = v_cur;
-        if not found then continue; end if;
-        if v_cur_fam = v_fam.id then
-          raise exception 'Cycle de sous-recettes detecte.';
-        end if;
-        if v_cur_fam = any(v_seen) then continue; end if;
-        v_seen := array_append(v_seen, v_cur_fam);
-        for v_next in
-          select (x->>'subVersionId')::uuid from jsonb_array_elements(coalesce(v_cur_ing,'[]'::jsonb)) x
-           where nullif(x->>'subVersionId','') is not null
-        loop
-          v_queue := array_append(v_queue, v_next);
-          v_dqueue := array_append(v_dqueue, v_cur_d + 1);
-        end loop;
-      end loop;
-
-      v_lignes := v_lignes || jsonb_build_object(
-        'subVersionId', v_sub, 'subFamilleId', v_sub_rec.famille_id,
-        'nom', v_sub_rec.nom, 'q', v_q, 'u', v_u);
-    else
-      raise exception 'Ligne sans article ni sous-recette.';
-    end if;
-  end loop;
-
-  select coalesce(max(rv.version), 0) + 1 into v_version
-    from public.recette_versions rv where rv.famille_id = p_famille_id;
-
-  if v_active then
-    update public.recette_versions rv set active = false
-     where rv.famille_id = p_famille_id and rv.active = true;
   end if;
 
   insert into public.recette_versions
@@ -1062,3 +875,229 @@ grant execute on function public.simuler_recette(uuid, numeric) to authenticated
 -- creer_of 5 args : n'était accordée qu'à authenticated, mais l'ACL portait
 -- aussi le droit par défaut `=X` (PUBLIC), que `anon` héritait -> révoqué.
 revoke execute on function public.creer_of(uuid, uuid, numeric, date, text) from public;
+
+-- --------------------------------------------------- outil DDL non exposé
+revoke all on function public.rls_auto_enable() from public, anon, authenticated;
+
+-- ===== 18-restauration-sauvegarde.sql =====
+-- =====================================================================
+-- Migration 18 — US-15.2 : restauration d'une sauvegarde complète.
+--
+-- Constat mesuré sur la base (2026-11-17), policies par table :
+--   ventes, clotures, recette_versions, recette_familles,
+--   ordres_fabrication, transferts, bons_commande, cakes,
+--   historique_prix, fournisseurs, z_imports  → SELECT seulement.
+-- Ces tables s'écrivent par des RPC SECURITY DEFINER, jamais en direct.
+-- Conséquence : une restauration faite par un simple INSERT côté client
+-- échouerait au milieu et laisserait une base à moitié restaurée, en
+-- annonçant un succès partiel. C'est exactement le « données identiques »
+-- de CA-15 que l'on veut pouvoir prouver.
+--
+-- Cette migration fournit public.restaurer_sauvegarde(jsonb) :
+--   * SECURITY DEFINER + garde de rôle explicite (proprietaire seulement),
+--     même principe que simuler_recette / creer_of en migration 17 ;
+--   * une seule transaction : tout ou rien ;
+--   * client_id forcé à celui de l'appelant, TOUTE autre valeur est refusée
+--     (empêche un dump forgé d'écrire chez un autre tenant) ;
+--   * ordre topologique imposé, insertion colonne par colonne via jsonb_populate_record ;
+--   * les lignes déjà présentes (même PK) sont comptées, pas fatales.
+--
+-- Rejouable (create or replace + revoke/grant).
+-- =====================================================================
+
+create or replace function public.restaurer_sauvegarde(p_dump jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth   uuid := auth.uid();
+  v_client uuid;
+  v_role   text;
+  v_tbl    text;
+  v_lignes jsonb;
+  v_n      int;
+  v_insere jsonb := '{}'::jsonb;
+  v_ignore jsonb := '{}'::jsonb;
+  -- Ordre topologique : une table n'apparaît qu'après celles qu'elle référence.
+  v_ordre  text[] := array[
+    'sites','fournisseurs','articles','conversions','parametres_couts',
+    'recette_familles','recette_versions','lots','mouvements','historique_prix',
+    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
+    'transferts','cakes','releve_temperatures','nettoyages','non_conformites',
+    'taches_planning'
+  ];
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  -- Restaurer, c'est réécrire toutes les données de l'établissement.
+  if v_role is distinct from 'proprietaire' then
+    raise exception 'Role non autorise : restauration reservee au proprietaire.';
+  end if;
+
+  if p_dump is null or jsonb_typeof(p_dump) <> 'object' then
+    raise exception 'Sauvegarde illisible.';
+  end if;
+  if p_dump->>'client_id' is distinct from v_client::text then
+    raise exception 'Cette sauvegarde appartient a un autre etablissement.';
+  end if;
+  if jsonb_typeof(p_dump->'tables') <> 'array' then
+    raise exception 'Sauvegarde sans tables.';
+  end if;
+
+  -- La racine doit exister : 21 cles etrangeres pointent vers clients.id.
+  -- Une base vierge sans la ligne clients ne peut pas etre restauree ; on le
+  -- dit explicitement au lieu d'echouer sur une violation de FK a mi-parcours.
+  if not exists (select 1 from public.clients where id = v_client) then
+    raise exception 'Etablissement introuvable : creez la fiche client avant de restaurer.';
+  end if;
+
+  foreach v_tbl in array v_ordre loop
+    select t->'lignes' into v_lignes
+      from jsonb_array_elements(p_dump->'tables') t
+     where t->>'table' = v_tbl;
+    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
+      continue;
+    end if;
+
+    -- Garde multi-tenant : toute ligne portant un client_id étranger fait
+    -- échouer la restauration AVANT d'écrire quoi que ce soit.
+    if exists (
+      select 1 from jsonb_array_elements(v_lignes) l
+       where l ? 'client_id' and l->>'client_id' is distinct from v_client::text
+    ) then
+      raise exception 'Ligne etrangere detectee dans la table % : restauration refusee.', v_tbl;
+    end if;
+
+    begin
+      if v_tbl = 'sites' then
+        insert into public.sites select r.* from jsonb_populate_recordset(null::public.sites, v_lignes) r;
+      elsif v_tbl = 'fournisseurs' then
+        insert into public.fournisseurs select r.* from jsonb_populate_recordset(null::public.fournisseurs, v_lignes) r;
+      elsif v_tbl = 'articles' then
+        insert into public.articles select r.* from jsonb_populate_recordset(null::public.articles, v_lignes) r;
+      elsif v_tbl = 'conversions' then
+        insert into public.conversions select r.* from jsonb_populate_recordset(null::public.conversions, v_lignes) r;
+      elsif v_tbl = 'parametres_couts' then
+        insert into public.parametres_couts select r.* from jsonb_populate_recordset(null::public.parametres_couts, v_lignes) r;
+      elsif v_tbl = 'recette_familles' then
+        insert into public.recette_familles select r.* from jsonb_populate_recordset(null::public.recette_familles, v_lignes) r;
+      elsif v_tbl = 'recette_versions' then
+        insert into public.recette_versions select r.* from jsonb_populate_recordset(null::public.recette_versions, v_lignes) r;
+      elsif v_tbl = 'lots' then
+        insert into public.lots select r.* from jsonb_populate_recordset(null::public.lots, v_lignes) r;
+      elsif v_tbl = 'mouvements' then
+        insert into public.mouvements select r.* from jsonb_populate_recordset(null::public.mouvements, v_lignes) r;
+      elsif v_tbl = 'historique_prix' then
+        insert into public.historique_prix select r.* from jsonb_populate_recordset(null::public.historique_prix, v_lignes) r;
+      elsif v_tbl = 'bons_commande' then
+        insert into public.bons_commande select r.* from jsonb_populate_recordset(null::public.bons_commande, v_lignes) r;
+      elsif v_tbl = 'ordres_fabrication' then
+        insert into public.ordres_fabrication select r.* from jsonb_populate_recordset(null::public.ordres_fabrication, v_lignes) r;
+      elsif v_tbl = 'ventes' then
+        insert into public.ventes select r.* from jsonb_populate_recordset(null::public.ventes, v_lignes) r;
+      elsif v_tbl = 'z_imports' then
+        insert into public.z_imports select r.* from jsonb_populate_recordset(null::public.z_imports, v_lignes) r;
+      elsif v_tbl = 'clotures' then
+        insert into public.clotures select r.* from jsonb_populate_recordset(null::public.clotures, v_lignes) r;
+      elsif v_tbl = 'transferts' then
+        insert into public.transferts select r.* from jsonb_populate_recordset(null::public.transferts, v_lignes) r;
+      elsif v_tbl = 'cakes' then
+        insert into public.cakes select r.* from jsonb_populate_recordset(null::public.cakes, v_lignes) r;
+      elsif v_tbl = 'releve_temperatures' then
+        insert into public.releve_temperatures select r.* from jsonb_populate_recordset(null::public.releve_temperatures, v_lignes) r;
+      elsif v_tbl = 'nettoyages' then
+        insert into public.nettoyages select r.* from jsonb_populate_recordset(null::public.nettoyages, v_lignes) r;
+      elsif v_tbl = 'non_conformites' then
+        insert into public.non_conformites select r.* from jsonb_populate_recordset(null::public.non_conformites, v_lignes) r;
+      elsif v_tbl = 'taches_planning' then
+        insert into public.taches_planning select r.* from jsonb_populate_recordset(null::public.taches_planning, v_lignes) r;
+      end if;
+      get diagnostics v_n = row_count;
+      v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
+    exception
+      when unique_violation then
+        -- Lignes déjà présentes : on ne double pas, on le signale.
+        v_ignore := v_ignore || jsonb_build_object(v_tbl, jsonb_array_length(v_lignes));
+    end;
+  end loop;
+
+  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
+end;
+$fn$;
+
+-- Aucun droit hérité de PUBLIC, puis exécution limitée aux comptes connectés.
+revoke all on function public.restaurer_sauvegarde(jsonb) from public, anon, authenticated;
+grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated, service_role;
+
+-- ===== 19-confidentialite-familles-recettes.sql =====
+-- Les familles de recettes exposent la structure de gamme, même en l'absence
+-- de versions. Aligner leur lecture (y compris via PostgREST) sur la migration
+-- 17 : uniquement le propriétaire et le laboratoire du même établissement.
+
+drop policy if exists recette_familles_tenant_read on public.recette_familles;
+drop policy if exists recette_familles_cost_read on public.recette_familles;
+create policy recette_familles_cost_read on public.recette_familles
+  for select to authenticated using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- ===== 20-creation-fournisseur.sql =====
+-- US-15.3 — ajout d'une fiche fournisseur depuis Achats / le guide.
+-- Pas d'UPDATE ni de DELETE : accès en insertion au seul établissement du rôle autorisé.
+
+-- Remplacer les grants INSERT par défaut de Supabase par les deux colonnes utiles.
+revoke insert on public.fournisseurs from public, anon, authenticated;
+grant insert (client_id, nom) on public.fournisseurs to authenticated;
+
+drop policy if exists fournisseurs_tenant_insert on public.fournisseurs;
+create policy fournisseurs_tenant_insert on public.fournisseurs
+  for insert to authenticated with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+    and char_length(btrim(nom)) between 1 and 120
+  );
+
+-- ===== 21-prix-demain-panier.sql =====
+-- =====================================================================
+-- Migration 21 — Volets A & B :
+--   * Confidentialité RLS sur `historique_prix` et `bons_commande`
+--     (prix d'achat fournisseurs réservés à proprietaire et labo).
+--   * `receptionner_lot` alimente `historique_prix` dès que p_pu > 0
+--     (mercuriale vérifiée sans ressaisie, sans OCR).
+--   * Éligibilité FEFO explicite : exclusion des lots bloqués ET des lots
+--     périmés (`l.dlc is null or l.dlc >= current_date` / `p_date`) dans
+--     `vendre_panier`, `vendre_article`, `demarrer_of`, `transferer_article`
+--     et `importer_z` — traçabilité, blocage et rappel intégralement conservés.
+--   * Panier de caisse multiproduit atomique & idempotent (`vendre_panier`),
+--     verrouillage ordonné anti-interblocage, arrondi exact au centime par
+--     ligne, mode de règlement enregistré (`ventes.mode_paiement`, nullable
+--     pour compatibilité sauvegarde v1).
+--   * Table `demandes_reassort` + RPC `creer_demande_reassort` et
+--     `traiter_demandes_reassort` (« Demain au labo » : boutique → labo).
+--   * Transferts tracés avec `ref` et `responsable` (nullables).
+--   * `saisir_cloture` enrichi d'un `p_caisse_bilan` facultatif séparé des
+--     6 flux quantités produits (`clotures.caisse_bilan`, nullable).
+--   * `restaurer_sauvegarde` mis à jour avec `demandes_reassort` tout en
+--     acceptant les sauvegardes v1 antérieures (22 tables).
+--
+-- Migration 100 % idempotente et rejouable. Aucun reseed de données.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- 1. Confidentialité des prix d'achat fournisseurs (RLS)
+-- ---------------------------------------------------------------------
+drop policy if exists historique_prix_tenant_read on public.historique_prix;
+drop policy if exists historique_prix_cout_read on public.historique_prix;
+create policy historique_prix_cout_read on public.historique_prix
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+drop policy if exists bons_commande_tenant_read on public.bons_commande;

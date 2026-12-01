@@ -36,6 +36,7 @@ export function dashboardInsights(series: VentesJour[] | null, articles: StockAr
 }
 
 export type DashboardSale = {
+  ticketCount?: number;
   date: string;
   totalTTC?: number;
   modePaiement?: string | null;
@@ -141,10 +142,10 @@ export function computeCashSummary(sales: DashboardSale[] | null, today: string)
     const t = Math.round((Number(s.totalTTC ?? 0) + Number.EPSILON) * 100);
     if (!Number.isFinite(t) || t < 0) continue;
     total += t;
-    tickets += 1;
+    tickets += s.ticketCount ?? 1;
     if (s.modePaiement === "carte") card += t;
     else if (s.modePaiement === "cheque_virement") transfer += t;
-    else cash += t;
+    else if (s.modePaiement === "especes" || s.modePaiement == null) cash += t;
   }
   return {
     totalDa: total / 100,

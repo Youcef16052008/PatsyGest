@@ -22,14 +22,16 @@ test('H05-11 : un prix de recette négatif est refusé, 0 reste le sentinelle', 
     id: 'r1', nom: 'Test', portions: 1, unitePortion: 'parts',
     emballageDa: 0, cuissonMoDa: 0, notes: '', ingredients: [], updatedAt: '2026-11-27',
   };
-  const negatif = fauxClient({ data: null, error: null });
+  // Le garde Suite Pro vérifie maintenant les modules avant toute écriture.
+  const rpc = nom => ({ data: nom === 'mes_modules_desactives' ? [] : null, error: null });
+  const negatif = fauxClient({ data: null, error: null, rpc });
   installer({ session: session(), client: negatif });
   const r = await saveFreeRecipeCloud({ ...base, prixVenteDa: -500 });
   assert.equal(r.ok, false);
   assert.match(r.erreur, /Prix de vente invalide/);
   assert.equal(negatif.appels.filter((a) => a.op === 'from').length, 0, 'la base ne doit pas être appelée');
 
-  const zero = fauxClient({ data: null, error: null });
+  const zero = fauxClient({ data: null, error: null, rpc });
   installer({ session: session(), client: zero });
   const z = await saveFreeRecipeCloud({ ...base, prixVenteDa: 0 });
   assert.equal(z.ok, true, '0 = prix non renseigné, toujours accepté');

@@ -7,7 +7,7 @@ import { creerChaineActive } from './support/chaine-active.mjs';
  * H13-H20 / VAGUE 5 — benchmark LOCAL reproductible sur PGlite.
  *
  * Ce test est une preuve de plan d'exécution et de garde-fou d'index sur la
- * chaîne 01→59. Il ne certifie ni PostgreSQL/Supabase en production, ni la
+ * chaîne 01→62. Il ne certifie ni PostgreSQL/Supabase en production, ni la
  * concurrence réelle, ni Auth/PostgREST/Storage, ni un déploiement.
  */
 
@@ -21,12 +21,12 @@ function duree(depart) {
   return Number(process.hrtime.bigint() - depart) / 1_000_000;
 }
 
-test('PGlite 100 000 ventes : chaîne 59, index couvrant et EXPLAIN local', { timeout: 180_000 }, async () => {
+test('PGlite 100 000 ventes : chaîne 62, index couvrant et EXPLAIN local', { timeout: 180_000 }, async () => {
   const { db, fichiers, version } = await creerChaineActive();
   try {
-    assert.equal(version, 61, 'version de chaîne attendue');
-    assert.equal(fichiers.length, 60, 'nombre de fichiers de la chaîne active');
-    assert.equal(fichiers.at(-1), '61-recettes-couts-sans-stock.sql');
+    assert.equal(version, 62, 'version de chaîne attendue');
+    assert.equal(fichiers.length, 61, 'nombre de fichiers de la chaîne active');
+    assert.equal(fichiers.at(-1), '62-suite-pro-dz.sql');
 
     const index = await db.query(
       "select indexname from pg_indexes where schemaname='public' and tablename='ventes' and indexname in ('ventes_client_date_idx','ventes_client_created_idx')",
@@ -62,7 +62,9 @@ test('PGlite 100 000 ventes : chaîne 59, index couvrant et EXPLAIN local', { ti
 
     const explique = await db.query(`explain (analyze,buffers) ${q}`);
     const plan = explique.rows.map((r) => String(r['QUERY PLAN'])).join('\n');
-    assert.match(plan, /Index Only Scan using ventes_client_date_idx/u, `plan inattendu :\n${plan}`);
+    // La 62 ajoute un second index couvrant tenant/date pour le résumé réseau.
+    // Les deux plans sont légitimes ; une lecture séquentielle reste refusée.
+    assert.match(plan, /Index Only Scan using ventes_(?:client_date_idx|suite_resume)/u, `plan inattendu :\n${plan}`);
     assert.match(plan, /Buffers: shared hit=/u, 'compteurs de buffers absents');
     const execution = Number(plan.match(/Execution Time: ([\d.]+) ms/u)?.[1] ?? Number.POSITIVE_INFINITY);
     assert.ok(execution < 50, `EXPLAIN trop lent en PGlite : ${execution} ms`);
@@ -107,7 +109,7 @@ test('PGlite 100 000 ventes : chaîne 59, index couvrant et EXPLAIN local', { ti
     // H15-03 / H15-04 : coût mesuré d'un OFFSET 20 000 sur 100 000 ventes.
     const qOffset = `select id from public.ventes where client_id='${CLIENT}' order by date_vente offset 20000 limit 500`;
     const planOffset = (await db.query(`explain (analyze,buffers) ${qOffset}`)).rows.map((r) => String(r['QUERY PLAN'])).join('\n');
-    assert.match(planOffset, /Index Scan using ventes_client_date_idx/u, 'plan OFFSET inattendu');
+    assert.match(planOffset, /Index Scan using ventes_(?:client_date_idx|suite_resume)/u, 'plan OFFSET inattendu');
     const offsetExecution = Number(planOffset.match(/Execution Time: ([\d.]+) ms/u)?.[1] ?? Number.POSITIVE_INFINITY);
     assert.ok(offsetExecution < 100, `OFFSET 20 000 trop lent : ${offsetExecution} ms`);
     assert.match(readFileSync(new URL('../src/lib/workspace-read.ts', import.meta.url), 'utf8'), /const LIMITE_TOTALE = 20_000;/u);
