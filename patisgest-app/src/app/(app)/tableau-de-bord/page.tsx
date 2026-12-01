@@ -17,13 +17,15 @@ import { loadOwnerPriceAlertsCloud } from "@/lib/actions-price-alerts";
 import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
 import { computeFreeRecipeSummary } from "@/lib/free-recipes";
 import { Notice } from "@/components/workspace-ui";
-import { listDemoSites } from "@/lib/demo-staff-store";
 import type {
   MultiShopClosing,
   MultiShopClosingLine,
   MultiShopSale,
   MultiShopTransfer,
 } from "@/lib/multi-boutique-analytics";
+
+/** Conversion Dinars → centimes entiers : supprime toute dérive IEEE-754. */
+const cents = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100);
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Vue d’ensemble — PâtisGest" };
@@ -34,13 +36,7 @@ export default async function Dashboard() {
   const nom = ctx.nom.split(" (")[0];
   const seller = ctx.role === "vendeur";
   if (ctx.mode === "pilote-local") {
-    // Les sites créés depuis /parametres vivent dans le répertoire démo serveur.
-    const demoSites = listDemoSites().map((s) => ({
-      id: s.id,
-      label: s.nom,
-      type: s.type,
-    }));
-    return <DemoDashboard nom={nom} shop={ctx.clientNom} role={ctx.role} demoSites={demoSites} />;
+    return <DemoDashboard nom={nom} shop={ctx.clientNom} role={ctx.role} />;
   }
 
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Algiers", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -113,78 +109,6 @@ export default async function Dashboard() {
       return {id:s.id,site:s.label,closed:entries.length>0,cashDeclared:entries[0]?.caisse_bilan!=null};
     }) : null;
 
-    // Données multi-boutiques : ventes 30 j, clôtures (dernière révision par jour)
-    // et transferts reçus, consommées par le tableau de bord exécutif.
-    const multiShopSales: MultiShopSale[] =
-      ventes && !ventes.truncated
-        ? ventes.rows.map((r) => ({
-            siteId: r.siteId,
-            date: r.date,
-            totalTTC: r.totalTTC,
-            modePaiement: r.modePaiement,
-            lignes: r.lignes,
-          }))
-        : [];
-    const cashBySiteDay = new Map<string, number>();
-    for (const s of multiShopSales) {
-      if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte") continue;
-      const key = `${s.siteId}::${s.date.slice(0, 10)}`;
-      cashBySiteDay.set(key, (cashBySiteDay.get(key) ?? 0) + s.totalTTC);
-    }
-    const multiShopClosings: MultiShopClosing[] = owner
-      ? closeRows.map((row) => {
-          const cb = row.caisse_bilan;
-          let ecart: number | undefined;
-          if (cb && typeof cb === "object") {
-            if (typeof cb.ecart === "number" && Number.isFinite(cb.ecart)) {
-              ecart = cb.ecart;
-            } else if (typeof cb.especesComptees === "number" || typeof cb.especes_comptees === "number") {
-              const counted = Number(cb.especesComptees ?? cb.especes_comptees ?? 0);
-              const fond = Number(cb.fondInitial ?? cb.fond_ouverture ?? 0);
-              const sorties = Number(cb.sortiesEspeces ?? 0);
-              const expected = fond + (cashBySiteDay.get(`${row.site_id}::${String(row.date_cloture).slice(0, 10)}`) ?? 0) - sorties;
-              ecart = Math.round((counted - expected) * 100) / 100;
-            }
-          }
-          const rawLignes = Array.isArray(row.lignes) ? row.lignes : [];
-          const lignes: MultiShopClosingLine[] = rawLignes
-            .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === "object"))
-            .map((l) => ({
-              articleId: typeof l.articleId === "string" ? l.articleId : typeof l.article_id === "string" ? l.article_id : undefined,
-              produit: Number(l.produit ?? 0),
-              vendu: Number(l.vendu ?? 0),
-              reporte: Number(l.reporte ?? 0),
-              jete: Number(l.jete ?? 0),
-              casse: Number(l.casse ?? 0),
-              offert: Number(l.offert ?? 0),
-              priceHT: l.priceHT != null ? Number(l.priceHT) : l.prix_ht != null ? Number(l.prix_ht) : undefined,
-            }));
-          return {
-            siteId: row.site_id,
-            date: String(row.date_cloture),
-            revision: Number(row.revision ?? 1),
-            caisseBilan: cb ? { ecart } : null,
-            lignes,
-          };
-        })
-      : [];
-    const multiShopTransfers: MultiShopTransfer[] =
-      owner && transfersRes && !transfersRes.error && Array.isArray(transfersRes.data)
-        ? (transfersRes.data as { id: string; date_transfert: string; from_site_id: string; to_site_id: string; lignes: unknown }[]).flatMap((t) => {
-            const rawLines = Array.isArray(t.lignes) ? t.lignes : [];
-            return rawLines
-              .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === "object"))
-              .map((l, idx) => ({
-                id: `${t.id}-${idx}`,
-                date: String(t.date_transfert),
-                fromSiteId: t.from_site_id,
-                toSiteId: t.to_site_id,
-                articleId: String(l.articleId ?? l.article_id ?? ""),
-                qty: Number(l.qty ?? l.qte ?? 0),
-              }))
-              .filter((x) => x.articleId && x.qty > 0);
-          })
-        : [];
     const recipeProductIds = new Set(((recipesRes?.data ?? []) as { produit_id?: string | null }[]).map((r) => r.produit_id).filter((x): x is string => Boolean(x)));
     const priceById = new Map((fullArticles ?? []).map((a) => [a.id, Math.round(Number(a.pv_ht ?? 0) * (1 + Number(a.tva ?? 0) / 100) * 100) / 100]));
     const enrichedArticles = articles
@@ -212,6 +136,96 @@ export default async function Dashboard() {
         notes: c.notes,
       };
     });
+    // --- Pilotage multi-boutiques : ventes, clôtures, transferts (propriétaire uniquement) ---
+    const multiShopSales: MultiShopSale[] = ventes && !ventes.truncated
+      ? ventes.rows.map((r) => ({
+          siteId: r.siteId,
+          date: r.date,
+          totalTTC: r.totalTTC,
+          modePaiement: r.modePaiement,
+          lignes: r.lignes,
+        }))
+      : [];
+
+    // Espèces réellement encaissées en tiroir, en centimes entiers :
+    // les paiements par carte et les chèques/virements n'entrent jamais dans le tiroir.
+    const cashCentsBySiteDay = new Map<string, number>();
+    for (const s of multiShopSales) {
+      if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte") continue;
+      const key = `${s.siteId}::${s.date.slice(0, 10)}`;
+      const value = cents(s.totalTTC || 0);
+      if (Number.isFinite(value) && value >= 0) {
+        cashCentsBySiteDay.set(key, (cashCentsBySiteDay.get(key) ?? 0) + value);
+      }
+    }
+
+    // Une clôture peut être révisée plusieurs fois (colonne `clotures.revision`,
+    // index unique client/date/site/révision). Pour la lecture de pilotage on ne
+    // garde que la dernière révision de chaque journée et de chaque site :
+    // additionner les révisions compterait deux fois le même stock écoulé.
+    const lastRevisionBySiteDay = new Map<string, CloseRow>();
+    for (const row of closeRows) {
+      const key = `${row.site_id}::${String(row.date_cloture).slice(0, 10)}`;
+      const known = lastRevisionBySiteDay.get(key);
+      if (!known || Number(row.revision ?? 0) > Number(known.revision ?? 0)) lastRevisionBySiteDay.set(key, row);
+    }
+
+    const multiShopClosings: MultiShopClosing[] = owner
+      ? [...lastRevisionBySiteDay.values()].map((row) => {
+          const cb = row.caisse_bilan;
+          let ecart: number | undefined;
+          if (cb && typeof cb === "object") {
+            if (typeof cb.ecart === "number" && Number.isFinite(cb.ecart)) {
+              ecart = cb.ecart;
+            } else if (typeof cb.especesComptees === "number" || typeof cb.especes_comptees === "number") {
+              const countedCents = cents(Number(cb.especesComptees ?? cb.especes_comptees ?? 0));
+              const fondCents = cents(Number(cb.fondInitial ?? cb.fond_ouverture ?? 0));
+              const sortiesCents = cents(Number(cb.sortiesEspeces ?? 0));
+              const salesCashCents = cashCentsBySiteDay.get(`${row.site_id}::${String(row.date_cloture).slice(0, 10)}`) ?? 0;
+              ecart = (countedCents - (fondCents + salesCashCents - sortiesCents)) / 100;
+            }
+          }
+          const rawLignes = Array.isArray(row.lignes) ? row.lignes : [];
+          const lignes: MultiShopClosingLine[] = rawLignes
+            .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === "object"))
+            .map((l) => ({
+              articleId: typeof l.articleId === "string" ? l.articleId : typeof l.article_id === "string" ? l.article_id : undefined,
+              produit: Number(l.produit ?? 0),
+              vendu: Number(l.vendu ?? 0),
+              reporte: Number(l.reporte ?? 0),
+              jete: Number(l.jete ?? 0),
+              casse: Number(l.casse ?? 0),
+              offert: Number(l.offert ?? 0),
+              priceHT: l.priceHT != null ? Number(l.priceHT) : l.prix_ht != null ? Number(l.prix_ht) : undefined,
+            }));
+          return {
+            siteId: row.site_id,
+            date: String(row.date_cloture),
+            revision: Number(row.revision ?? 1),
+            caisseBilan: cb ? { ecart } : null,
+            lignes,
+          };
+        })
+      : [];
+
+    const multiShopTransfers: MultiShopTransfer[] =
+      owner && transfersRes && !transfersRes.error && Array.isArray(transfersRes.data)
+        ? (transfersRes.data as { id: string; date_transfert: string; from_site_id: string; to_site_id: string; lignes: unknown }[]).flatMap((t) => {
+            const rawLines = Array.isArray(t.lignes) ? t.lignes : [];
+            return rawLines
+              .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === "object"))
+              .map((l, idx) => ({
+                id: `${t.id}-${idx}`,
+                date: String(t.date_transfert),
+                fromSiteId: t.from_site_id,
+                toSiteId: t.to_site_id,
+                articleId: String(l.articleId ?? l.article_id ?? ""),
+                qty: Number(l.qty ?? l.qte ?? 0),
+              }))
+              .filter((x) => x.articleId && x.qty > 0);
+          })
+        : [];
+
     const ownerPhoneDefault = String((clientRes.data as { telephone?: string | null } | null)?.telephone ?? "");
     const recipeCount = recipesRes && !recipesRes.error && Array.isArray(recipesRes.data) ? recipesRes.data.filter(r => articles?.some(a => a.id === r.produit_id && a.niveau === "produit")).length : undefined;
     return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression}/>;

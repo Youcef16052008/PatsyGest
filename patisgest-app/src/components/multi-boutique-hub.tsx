@@ -20,14 +20,15 @@ import {
   type StockLot,
   type WorkspaceSite,
 } from "@/lib/workspace-data";
+import MonthlyFinancePanel from "./monthly-finance-panel";
 
 const SERIES_COLORS = [
-  "#8A3B1E",
-  "#1B6B5A",
-  "#2B5B9C",
-  "#B46A1A",
-  "#6D428B",
-  "#3E6B2C",
+  "#8A3B1E", // terracotta espresso
+  "#1B6B5A", // deep emerald
+  "#2B5B9C", // slate cobalt
+  "#B46A1A", // amber ochre
+  "#6D428B", // plum
+  "#3E6B2C", // olive
 ];
 
 type SortKey =
@@ -39,7 +40,7 @@ type SortKey =
   | "wasteRatePct"
   | "cashVariancePeriodDa";
 
-type IntelTab = "radar" | "dispatch" | "matrix";
+type IntelTab = "radar" | "finance" | "dispatch" | "matrix";
 
 function dinars(v: number, decimals = false): string {
   return rawDinars(decimals ? v : Math.round(v), decimals);
@@ -135,8 +136,7 @@ function MultiSeriesChart({
             <strong style={{ color: "var(--pg-ink)" }}>{shortDayLabel(activeDay)}</strong> :{" "}
             {snapshots
               .map(
-                (s) =>
-                  `${s.label.replace(/^Boutique\s+/i, "")} ${dinars(s.dailySeries[activeIdx]?.ttc ?? 0, false)}`,
+                (s) => `${s.label.replace(/^Boutique\s+/i, "")} ${dinars(s.dailySeries[activeIdx]?.ttc ?? 0, false)}`,
               )
               .join(" · ")}
           </div>
@@ -151,6 +151,7 @@ function MultiSeriesChart({
           aria-label="Évolution comparative du chiffre d’affaires par boutique"
           onMouseLeave={() => setHoveredIdx(null)}
         >
+          {/* Grid lines */}
           {yTicks.map((t) => (
             <g key={t.y}>
               <line
@@ -175,6 +176,7 @@ function MultiSeriesChart({
             </g>
           ))}
 
+          {/* Series */}
           {chartType === "line" ? (
             <>
               {snapshots.map((snap) => {
@@ -247,6 +249,7 @@ function MultiSeriesChart({
             </>
           )}
 
+          {/* Hover capture columns & X labels */}
           {days.map((day, i) => {
             const xCenter =
               chartType === "line"
@@ -297,6 +300,7 @@ export default function MultiBoutiqueHub({
   cakes,
   today,
   scopeKey,
+  salesTruncated = false,
 }: {
   sites: WorkspaceSite[];
   sales: MultiShopSale[];
@@ -307,6 +311,7 @@ export default function MultiBoutiqueHub({
   cakes: MultiShopCake[];
   today: string;
   scopeKey: string;
+  salesTruncated?: boolean;
 }) {
   const boutiques = useMemo(() => {
     const b = sites.filter((s) => s.type === "boutique");
@@ -319,8 +324,19 @@ export default function MultiBoutiqueHub({
   const [chartType, setChartType] = useState<"line" | "bar">("line");
   const [sortKey, setSortKey] = useState<SortKey>("rank");
   const [sortAsc, setSortAsc] = useState<boolean>(true);
-  const [intelTab, setIntelTab] = useState<IntelTab>("radar");
+  const [userIntelTab, setUserIntelTab] = useState<IntelTab | null>(null);
   const [editingTargets, setEditingTargets] = useState(false);
+
+  const locationHash = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("hashchange", cb);
+      return () => window.removeEventListener("hashchange", cb);
+    },
+    () => window.location.hash,
+    () => "",
+  );
+  const intelTab: IntelTab = userIntelTab ?? (locationHash === "#rentabilite-sig" ? "finance" : "radar");
+  const setIntelTab = (next: IntelTab) => setUserIntelTab(next);
 
   const storageKey = `patisgest-shop-targets-${scopeKey}`;
 
@@ -363,6 +379,19 @@ export default function MultiBoutiqueHub({
     }
   }
 
+  // Le moteur ne garde déjà que la dernière révision par (site, jour) ; il le
+  // refait ici avant l'appel pour que la mémoïsation ne recalcule rien quand
+  // seul l'ordre des révisions change (mêmes données, tableau différent).
+  const lastRevisionClosings = useMemo(() => {
+    const latest = new Map<string, MultiShopClosing>();
+    for (const c of closings) {
+      const key = `${c.siteId}::${String(c.date).slice(0, 10)}`;
+      const prev = latest.get(key);
+      if (!prev || c.revision > prev.revision) latest.set(key, c);
+    }
+    return [...latest.values()];
+  }, [closings]);
+
   const analytics = useMemo(
     () =>
       buildMultiBoutiqueAnalytics({
@@ -370,7 +399,7 @@ export default function MultiBoutiqueHub({
         sales,
         articles,
         lots,
-        closings,
+        closings: lastRevisionClosings,
         transfers,
         cakes,
         today,
@@ -378,7 +407,7 @@ export default function MultiBoutiqueHub({
         mode,
         selectedSiteIds,
       }),
-    [sites, sales, articles, lots, closings, transfers, cakes, today, periodDays, mode, selectedSiteIds],
+    [sites, sales, articles, lots, lastRevisionClosings, transfers, cakes, today, periodDays, mode, selectedSiteIds],
   );
 
   const colorById = useMemo(() => {
@@ -423,13 +452,13 @@ export default function MultiBoutiqueHub({
     } else if (nextMode === "single") {
       setSelectedSiteIds([analytics.selectedIds[0] ?? analytics.boutiques[0]?.id ?? ""]);
     } else {
-      const current = analytics.selectedIds.filter((id) =>
-        analytics.boutiques.some((b) => b.id === id),
-      );
+      const current = analytics.selectedIds.filter((id) => analytics.boutiques.some((b) => b.id === id));
       if (current.length >= 2) {
         setSelectedSiteIds(current);
       } else {
-        setSelectedSiteIds(analytics.boutiques.slice(0, Math.min(3, analytics.boutiques.length)).map((b) => b.id));
+        setSelectedSiteIds(
+          analytics.boutiques.slice(0, Math.min(3, analytics.boutiques.length)).map((b) => b.id),
+        );
       }
     }
   }
@@ -475,9 +504,10 @@ export default function MultiBoutiqueHub({
 
   const c = analytics.consolidated;
   const singleShop = mode === "single" ? analytics.selectedSnapshots[0] : null;
-  const totalPaymentDa = c.cashDa + c.transferDa;
+  const totalPaymentDa = c.cashDa + c.cardDa + c.transferDa;
   const cashPct = totalPaymentDa > 0 ? Math.round((c.cashDa / totalPaymentDa) * 100) : 100;
-  const transferPct = totalPaymentDa > 0 ? 100 - cashPct : 0;
+  const cardPct = totalPaymentDa > 0 ? Math.round((c.cardDa / totalPaymentDa) * 100) : 0;
+  const transferPct = totalPaymentDa > 0 ? Math.max(0, 100 - cashPct - cardPct) : 0;
 
   return (
     <section
@@ -485,6 +515,22 @@ export default function MultiBoutiqueHub({
       className="pg-card pg-card-pad space-y-6"
       aria-labelledby="multi-boutique-heading"
     >
+      {salesTruncated && (
+        <div
+          role="alert"
+          className="rounded-xl border px-3.5 py-2.5 text-xs"
+          style={{
+            borderColor: "var(--pg-warn-ink)",
+            background: "var(--pg-warn-bg)",
+            color: "var(--pg-warn-ink)",
+          }}
+        >
+          <strong>Volume élevé détecté :</strong> plus de 20 000 tickets enregistrés sur les 60 derniers jours. Les
+          indicateurs agrégés sont suspendus pour éviter un chiffre partiel ; utilisez l’export comptable par période.
+        </div>
+      )}
+
+      {/* Top Executive Header & Control Bar */}
       <div className="flex flex-col gap-4 border-b pb-5" style={{ borderColor: "var(--pg-line)" }}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -502,22 +548,39 @@ export default function MultiBoutiqueHub({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={exportCsv} className="pg-button pg-button-secondary text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setIntelTab("finance");
+                document
+                  .getElementById("intelligence-operationnelle")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className="pg-button text-xs whitespace-nowrap shrink-0"
+            >
+              Rentabilité &amp; SIG
+            </button>
+            <button
+              type="button"
+              onClick={exportCsv}
+              className="pg-button pg-button-secondary text-xs whitespace-nowrap shrink-0"
+            >
               Exporter CSV
             </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className="pg-button pg-button-secondary text-xs"
+              className="pg-button pg-button-secondary text-xs whitespace-nowrap shrink-0"
             >
               Imprimer
             </button>
-            <Link href="/parametres" className="pg-button pg-button-secondary text-xs">
+            <Link href="/parametres" className="pg-button pg-button-secondary text-xs whitespace-nowrap shrink-0">
               + Boutiques &amp; Équipe
             </Link>
           </div>
         </div>
 
+        {/* Mode + Period Segmented Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             className="inline-flex flex-wrap rounded-xl border p-1 gap-1"
@@ -527,8 +590,8 @@ export default function MultiBoutiqueHub({
           >
             {(
               [
-                { id: "all", label: `Toutes (${analytics.boutiques.length})`, disabled: false },
-                { id: "single", label: "Une boutique", disabled: false },
+                { id: "all", label: `Toutes (${analytics.boutiques.length})` },
+                { id: "single", label: "Une boutique" },
                 { id: "compare", label: "Comparer (2+)", disabled: analytics.boutiques.length < 2 },
               ] as const
             ).map((opt) => {
@@ -537,7 +600,7 @@ export default function MultiBoutiqueHub({
                 <button
                   key={opt.id}
                   type="button"
-                  disabled={opt.disabled}
+                  disabled={"disabled" in opt && opt.disabled}
                   aria-pressed={active}
                   onClick={() => handleModeSwitch(opt.id)}
                   className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40"
@@ -581,6 +644,7 @@ export default function MultiBoutiqueHub({
           </div>
         </div>
 
+        {/* Interactive Boutique Selector */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold pg-muted mr-1">
             {mode === "compare"
@@ -621,14 +685,9 @@ export default function MultiBoutiqueHub({
                   aria-hidden="true"
                 />
                 <span>{snap.label}</span>
-                <span className="pg-muted tabular-nums font-normal">
-                  {dinars(snap.revenuePeriodDa, false)}
-                </span>
+                <span className="pg-muted tabular-nums font-normal">{dinars(snap.revenuePeriodDa, false)}</span>
                 {mode === "compare" && (
-                  <span
-                    className="font-mono text-[11px]"
-                    style={{ color: isSelected ? color : "var(--pg-muted)" }}
-                  >
+                  <span className="font-mono text-[11px]" style={{ color: isSelected ? color : "var(--pg-muted)" }}>
                     {isSelected ? "✓" : "+"}
                   </span>
                 )}
@@ -667,10 +726,8 @@ export default function MultiBoutiqueHub({
         </div>
       </div>
 
-      <div
-        className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
-        aria-label="Indicateurs exécutifs de la sélection"
-      >
+      {/* Executive KPI Strip */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" aria-label="Indicateurs exécutifs de la sélection">
         <div
           className="rounded-xl border p-3.5 space-y-1"
           style={{ borderColor: "var(--pg-line)", background: "var(--pg-subtle)" }}
@@ -678,8 +735,8 @@ export default function MultiBoutiqueHub({
           <p className="text-xs font-semibold pg-muted">CA Aujourd’hui</p>
           <p className="text-lg font-bold tabular-nums">{dinars(c.revenueTodayDa, false)}</p>
           <p className="text-xs pg-muted tabular-nums">
-            {c.ticketsToday} ticket{c.ticketsToday > 1 ? "s" : ""} · {c.closedTodayCount}/
-            {c.totalBoutiquesCount} clôturée{c.closedTodayCount > 1 ? "s" : ""}
+            {c.ticketsToday} ticket{c.ticketsToday > 1 ? "s" : ""} · {c.closedTodayCount}/{c.totalBoutiquesCount}{" "}
+            clôturée{c.closedTodayCount > 1 ? "s" : ""}
           </p>
         </div>
 
@@ -713,7 +770,9 @@ export default function MultiBoutiqueHub({
           <p className="text-xs font-semibold pg-muted">Panier moyen</p>
           <p className="text-lg font-bold tabular-nums">{dinars(c.avgBasketDa, false)}</p>
           <p className="text-xs pg-muted tabular-nums">
-            {cashPct} % espèces · {transferPct} % virement
+            {cardPct > 0
+              ? `${cashPct} % esp. · ${cardPct} % carte · ${transferPct} % vir.`
+              : `${cashPct} % espèces · ${transferPct} % virement`}
           </p>
         </div>
 
@@ -725,8 +784,7 @@ export default function MultiBoutiqueHub({
           <p
             className="text-lg font-bold tabular-nums"
             style={{
-              color:
-                c.avgWasteRatePct !== null && c.avgWasteRatePct >= 8 ? "var(--pg-bad-ink)" : "var(--pg-ink)",
+              color: c.avgWasteRatePct !== null && c.avgWasteRatePct >= 8 ? "var(--pg-bad-ink)" : "var(--pg-ink)",
             }}
           >
             {c.avgWasteRatePct !== null ? `${c.avgWasteRatePct.toFixed(1).replace(".", ",")} %` : "—"}
@@ -757,12 +815,12 @@ export default function MultiBoutiqueHub({
             {formatSignedDa(c.cashVariancePeriodDa)}
           </p>
           <p className="text-xs pg-muted tabular-nums">
-            {c.activeCakesCount} gâteau{c.activeCakesCount > 1 ? "x" : ""} ·{" "}
-            {dinars(c.cakesBalanceDa, false)} à encaisser
+            {c.activeCakesCount} gâteau{c.activeCakesCount > 1 ? "x" : ""} · {dinars(c.cakesBalanceDa, false)} à encaisser
           </p>
         </div>
       </div>
 
+      {/* Main Comparative Chart + Contextual Right Panel */}
       <div className="grid gap-5 lg:grid-cols-12">
         <div
           className="lg:col-span-7 rounded-xl border p-4 space-y-3"
@@ -770,12 +828,8 @@ export default function MultiBoutiqueHub({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold">
-                Courbe comparative du chiffre d’affaires ({periodDays} j)
-              </h3>
-              <p className="text-xs pg-muted">
-                Survolez une journée pour comparer l’encaissement de chaque boutique.
-              </p>
+              <h3 className="text-sm font-bold">Courbe comparative du chiffre d’affaires ({periodDays} j)</h3>
+              <p className="text-xs pg-muted">Survolez une journée pour comparer l’encaissement de chaque boutique.</p>
             </div>
             <div
               className="inline-flex rounded-lg border p-0.5 text-xs"
@@ -818,6 +872,7 @@ export default function MultiBoutiqueHub({
           />
         </div>
 
+        {/* Right Panel: Single Boutique Deep Dive OR Comparison Gaps & Daily Target Pace */}
         <div
           className="lg:col-span-5 rounded-xl border p-4 space-y-4"
           style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
@@ -845,7 +900,7 @@ export default function MultiBoutiqueHub({
               {(() => {
                 const target =
                   dailyTargets[singleShop.siteId] ??
-                  Math.max(5000, Math.round(((singleShop.revenuePeriodDa / periodDays) * 1.1) / 500) * 500);
+                  Math.max(5000, Math.round((singleShop.revenuePeriodDa / periodDays) * 1.1 / 500) * 500);
                 const pct = target > 0 ? Math.min(150, Math.round((singleShop.revenueTodayDa / target) * 100)) : 0;
                 return (
                   <div className="space-y-1.5">
@@ -904,7 +959,10 @@ export default function MultiBoutiqueHub({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2 border-t pt-3 text-xs tabular-nums" style={{ borderColor: "var(--pg-line)" }}>
+              <div
+                className="grid grid-cols-2 gap-2 border-t pt-3 text-xs tabular-nums"
+                style={{ borderColor: "var(--pg-line)" }}
+              >
                 <div>
                   <span className="pg-muted block">Stock en vitrine</span>
                   <strong>{singleShop.stockUnits} u.</strong> ({dinars(singleShop.stockValueDa, false)})
@@ -950,9 +1008,7 @@ export default function MultiBoutiqueHub({
               )}
 
               <div className="space-y-2.5 border-t pt-3" style={{ borderColor: "var(--pg-line)" }}>
-                <h4 className="text-xs font-bold uppercase tracking-wider pg-muted">
-                  Allure CA aujourd’hui vs objectif
-                </h4>
+                <h4 className="text-xs font-bold uppercase tracking-wider pg-muted">Allure CA aujourd’hui vs objectif</h4>
                 {analytics.selectedSnapshots.map((s) => {
                   const defaultTarget = Math.max(
                     5000,
@@ -971,7 +1027,10 @@ export default function MultiBoutiqueHub({
                         </span>
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full" style={{ background: "var(--pg-subtle)" }}>
-                        <div className="h-full rounded-full" style={{ width: `${Math.min(100, pct)}%`, background: color }} />
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${Math.min(100, pct)}%`, background: color }}
+                        />
                       </div>
                       {editingTargets && (
                         <input
@@ -993,6 +1052,7 @@ export default function MultiBoutiqueHub({
         </div>
       </div>
 
+      {/* Side-by-Side Comparison Matrix Table (when 2+ boutiques selected) */}
       {analytics.selectedSnapshots.length >= 2 && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1044,7 +1104,11 @@ export default function MultiBoutiqueHub({
                     </button>
                   </th>
                   <th className="py-2.5 px-3 font-semibold text-right">
-                    <button type="button" onClick={() => toggleSort("cashVariancePeriodDa")} className="hover:underline">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("cashVariancePeriodDa")}
+                      className="hover:underline"
+                    >
                       Écart caisse {sortKey === "cashVariancePeriodDa" ? (sortAsc ? "↑" : "↓") : ""}
                     </button>
                   </th>
@@ -1138,15 +1202,17 @@ export default function MultiBoutiqueHub({
         </div>
       )}
 
+      {/* Brilliant Operational Intelligence Suite (Tabbed) */}
       <div
+        id="intelligence-operationnelle"
         className="rounded-xl border p-4 space-y-4"
         style={{ borderColor: "var(--pg-line)", background: "var(--pg-subtle)" }}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold">Intelligence opérationnelle multi-boutiques</h3>
+            <h3 className="text-sm font-bold">Intelligence opérationnelle &amp; Rentabilité</h3>
             <p className="text-xs pg-muted">
-              Anomalies prioritaires, transferts inter-boutiques recommandés, répartition labo et matrice produits.
+              Anomalies prioritaires, pilotage financier SIG / Point Mort, répartition labo et matrice produits.
             </p>
           </div>
           <div
@@ -1160,6 +1226,7 @@ export default function MultiBoutiqueHub({
                   id: "radar",
                   label: `Radar & Rééquilibrage (${analytics.anomalies.length + analytics.rebalanceSuggestions.length})`,
                 },
+                { id: "finance", label: "Rentabilité & SIG" },
                 { id: "dispatch", label: "Répartition Labo Central" },
                 { id: "matrix", label: "Matrice Produits × Boutiques" },
               ] as const
@@ -1172,10 +1239,8 @@ export default function MultiBoutiqueHub({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setIntelTab(tab.id)}
-                  className="rounded-md px-3 py-1.5 font-semibold transition-colors"
-                  style={
-                    active ? { background: "var(--pg-accent)", color: "#fff" } : { color: "var(--pg-ink)" }
-                  }
+                  className="rounded-md px-3 py-1.5 font-semibold whitespace-nowrap shrink-0 transition-colors"
+                  style={active ? { background: "var(--pg-accent)", color: "#fff" } : { color: "var(--pg-ink)" }}
                 >
                   {tab.label}
                 </button>
@@ -1186,6 +1251,7 @@ export default function MultiBoutiqueHub({
 
         {intelTab === "radar" && (
           <div className="grid gap-4 lg:grid-cols-2">
+            {/* Executive Exception Radar */}
             <div
               className="rounded-xl border p-3.5 space-y-3"
               style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
@@ -1223,11 +1289,7 @@ export default function MultiBoutiqueHub({
                         </div>
                         <p className="pg-muted">{a.detail}</p>
                       </div>
-                      <Link
-                        href={a.href}
-                        className="shrink-0 font-semibold underline"
-                        style={{ color: "var(--pg-link)" }}
-                      >
+                      <Link href={a.href} className="shrink-0 font-semibold underline" style={{ color: "var(--pg-link)" }}>
                         Ouvrir
                       </Link>
                     </li>
@@ -1236,6 +1298,7 @@ export default function MultiBoutiqueHub({
               )}
             </div>
 
+            {/* Smart Inter-Boutique Stock Rebalancing */}
             <div
               className="rounded-xl border p-3.5 space-y-3"
               style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
@@ -1244,17 +1307,14 @@ export default function MultiBoutiqueHub({
                 <h4 className="text-xs font-bold uppercase tracking-wider pg-muted">
                   Rééquilibrage inter-boutiques ({analytics.rebalanceSuggestions.length})
                 </h4>
-                <Link
-                  href="/transferts"
-                  className="text-xs font-semibold underline"
-                  style={{ color: "var(--pg-link)" }}
-                >
+                <Link href="/transferts" className="text-xs font-semibold underline" style={{ color: "var(--pg-link)" }}>
                   Créer un transfert →
                 </Link>
               </div>
               {analytics.rebalanceSuggestions.length === 0 ? (
                 <p className="text-xs pg-muted">
-                  Les stocks vitrine sont bien répartis entre vos boutiques par rapport à leur rythme de vente sur 7 jours.
+                  Les stocks vitrine sont bien répartis entre vos boutiques par rapport à leur rythme de vente sur 7
+                  jours.
                 </p>
               ) : (
                 <ul className="space-y-2.5">
@@ -1282,6 +1342,20 @@ export default function MultiBoutiqueHub({
           </div>
         )}
 
+        {intelTab === "finance" && (
+          <MonthlyFinancePanel
+            sites={sites}
+            allSnapshots={analytics.allSnapshots}
+            selectedSnapshots={analytics.selectedSnapshots}
+            periodDays={periodDays}
+            scopeKey={scopeKey}
+            onSelectSingleBoutique={(siteId) => {
+              setMode("single");
+              setSelectedSiteIds([siteId]);
+            }}
+          />
+        )}
+
         {intelTab === "dispatch" && (
           <div
             className="overflow-x-auto rounded-xl border"
@@ -1306,7 +1380,11 @@ export default function MultiBoutiqueHub({
                 </thead>
                 <tbody>
                   {analytics.labDispatch.map((row) => (
-                    <tr key={row.articleId} className="border-b last:border-b-0" style={{ borderColor: "var(--pg-line)" }}>
+                    <tr
+                      key={row.articleId}
+                      className="border-b last:border-b-0"
+                      style={{ borderColor: "var(--pg-line)" }}
+                    >
                       <td className="py-2.5 px-3 font-semibold">{row.articleNom}</td>
                       <td className="py-2.5 px-3 text-right font-bold">
                         {quantite(row.totalRecommendedQty, row.unite)}
@@ -1334,9 +1412,7 @@ export default function MultiBoutiqueHub({
             style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
           >
             {analytics.productMatrix.length === 0 ? (
-              <p className="p-4 text-xs pg-muted">
-                Aucune vente produit enregistrée sur la période sélectionnée.
-              </p>
+              <p className="p-4 text-xs pg-muted">Aucune vente produit enregistrée sur la période sélectionnée.</p>
             ) : (
               <table className="w-full border-collapse text-left text-xs tabular-nums">
                 <thead>
@@ -1353,7 +1429,11 @@ export default function MultiBoutiqueHub({
                 </thead>
                 <tbody>
                   {analytics.productMatrix.map((row) => (
-                    <tr key={row.articleId} className="border-b last:border-b-0" style={{ borderColor: "var(--pg-line)" }}>
+                    <tr
+                      key={row.articleId}
+                      className="border-b last:border-b-0"
+                      style={{ borderColor: "var(--pg-line)" }}
+                    >
                       <td className="py-2.5 px-3 font-semibold">{row.articleNom}</td>
                       {analytics.selectedSnapshots.map((s) => {
                         const cell = row.cells[s.siteId] ?? { qty: 0, revenueDa: 0, sharePct: 0 };

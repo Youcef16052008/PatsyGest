@@ -63,6 +63,12 @@ export type MultiShopCake = {
 export type ScopeMode = "all" | "single" | "compare";
 export type PeriodDays = 7 | 14 | 30;
 
+/** Un site de type laboratoire : `laboratoire` en base Supabase, `labo` en démo / fixtures. */
+const estSiteLaboratoire = (site: WorkspaceSite): boolean => {
+  const t = (site.type ?? "").toLowerCase();
+  return t === "laboratoire" || t === "labo";
+};
+
 export interface BoutiqueSnapshot {
   siteId: string;
   label: string;
@@ -76,11 +82,15 @@ export interface BoutiqueSnapshot {
   ticketsPeriod: number;
   avgBasketDa: number;
   cashDa: number;
+  cardDa: number;
   transferDa: number;
   cashSharePct: number;
   closedToday: boolean;
   cashVarianceTodayDa: number | null;
   cashVariancePeriodDa: number;
+  producedUnits: number;
+  soldUnits: number;
+  wastedUnits: number;
   wasteRatePct: number | null;
   sellThroughPct: number | null;
   wasteValueDa: number;
@@ -169,6 +179,7 @@ export interface MultiBoutiqueAnalyticsResult {
     ticketsPeriod: number;
     avgBasketDa: number;
     cashDa: number;
+    cardDa: number;
     transferDa: number;
     cashVariancePeriodDa: number;
     avgWasteRatePct: number | null;
@@ -191,6 +202,8 @@ export interface MultiBoutiqueAnalyticsResult {
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+/** Conversion Dinars → centimes entiers : supprime toute dérive IEEE-754. */
+const cents = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100);
 
 export function buildMultiBoutiqueAnalytics(params: {
   sites: readonly WorkspaceSite[];
@@ -229,31 +242,143 @@ export function buildMultiBoutiqueAnalytics(params: {
   } else {
     const valid = params.selectedSiteIds.filter((id) => boutiqueIds.has(id));
     if (valid.length >= 2) selectedIds = valid;
-    else if (effectiveBoutiques.length >= 2) selectedIds = effectiveBoutiques.slice(0, Math.min(3, effectiveBoutiques.length)).map((b) => b.id);
+    else if (effectiveBoutiques.length >= 2)
+      selectedIds = effectiveBoutiques.slice(0, Math.min(3, effectiveBoutiques.length)).map((b) => b.id);
     else selectedIds = effectiveBoutiques.map((b) => b.id);
   }
 
-  // Group sales by boutique
-  const salesByShop = new Map<string, MultiShopSale[]>();
-  for (const b of effectiveBoutiques) salesByShop.set(b.id, []);
-  for (const sale of params.sales) {
-    const targetId = boutiqueIds.has(sale.siteId) ? sale.siteId : fallbackBoutiqueId;
-    if (targetId) salesByShop.get(targetId)?.push(sale);
+  // Single-pass O(N) aggregation over all sales (period KPIs + daily series + product mix + 7-day velocity)
+  const velStart = plusJours(params.today, -6);
+  const velByArtShop = new Map<string, Map<string, number>>();
+  const shopLabelById = new Map(effectiveBoutiques.map((b) => [b.id, b.label]));
+
+  type ShopSalesAcc = {
+    revTodayCents: number;
+    ticketsToday: number;
+    revPeriodCents: number;
+    ticketsPeriod: number;
+    revPrevCents: number;
+    cashCents: number;
+    cardCents: number;
+    transferCents: number;
+    dayMap: Map<string, { day: string; ttcCents: number; tickets: number }>;
+    prodAgg: Map<string, { qty: number; revCents: number }>;
+  };
+
+  const accByShop = new Map<string, ShopSalesAcc>();
+  for (const b of effectiveBoutiques) {
+    accByShop.set(b.id, {
+      revTodayCents: 0,
+      ticketsToday: 0,
+      revPeriodCents: 0,
+      ticketsPeriod: 0,
+      revPrevCents: 0,
+      cashCents: 0,
+      cardCents: 0,
+      transferCents: 0,
+      dayMap: new Map(days.map((day) => [day, { day, ttcCents: 0, tickets: 0 }])),
+      prodAgg: new Map(),
+    });
   }
 
-  // Group latest revision closings per (siteId, date)
+  for (const sale of params.sales) {
+    const targetId = boutiqueIds.has(sale.siteId) ? sale.siteId : fallbackBoutiqueId;
+    if (!targetId) continue;
+    const acc = accByShop.get(targetId);
+    if (!acc) continue;
+
+    const d = sale.date.slice(0, 10);
+    const amountCents = cents(sale.totalTTC || 0);
+    const inPeriod = d >= startDay && d <= params.today;
+    const inVel7d = d >= velStart && d <= params.today;
+
+    if (Number.isFinite(amountCents) && amountCents >= 0) {
+      if (d === params.today) {
+        acc.revTodayCents += amountCents;
+        acc.ticketsToday += 1;
+      }
+      if (inPeriod) {
+        acc.revPeriodCents += amountCents;
+        acc.ticketsPeriod += 1;
+        if (sale.modePaiement === "carte") {
+          acc.cardCents += amountCents;
+        } else if (sale.modePaiement === "cheque_virement") {
+          acc.transferCents += amountCents;
+        } else {
+          acc.cashCents += amountCents;
+        }
+        const slot = acc.dayMap.get(d);
+        if (slot) {
+          slot.ttcCents += amountCents;
+          slot.tickets += 1;
+        }
+      } else if (d >= prevStartDay && d <= prevEndDay) {
+        acc.revPrevCents += amountCents;
+      }
+    }
+
+    if (inPeriod || inVel7d) {
+      for (const line of sale.lignes) {
+        if (!Number.isFinite(line.qty) || line.qty <= 0) continue;
+        if (inPeriod) {
+          const art = artById.get(line.articleId);
+          const lineRev =
+            line.totalTTC != null && Number.isFinite(line.totalTTC)
+              ? line.totalTTC
+              : (art?.prixTTC ?? 0) * line.qty;
+          const lineRevCents = cents(lineRev);
+          const cur = acc.prodAgg.get(line.articleId);
+          if (cur) {
+            cur.qty += line.qty;
+            cur.revCents += Number.isFinite(lineRevCents) ? lineRevCents : 0;
+          } else {
+            acc.prodAgg.set(line.articleId, {
+              qty: line.qty,
+              revCents: Number.isFinite(lineRevCents) ? lineRevCents : 0,
+            });
+          }
+        }
+        if (inVel7d) {
+          let m = velByArtShop.get(line.articleId);
+          if (!m) {
+            m = new Map();
+            velByArtShop.set(line.articleId, m);
+          }
+          m.set(targetId, (m.get(targetId) ?? 0) + line.qty);
+        }
+      }
+    }
+  }
+
+  // Group latest revision closings per (siteId, date), then index by siteId in O(C)
   const latestClosings = new Map<string, MultiShopClosing>();
   for (const c of params.closings) {
     const key = `${c.siteId}::${c.date.slice(0, 10)}`;
     const prev = latestClosings.get(key);
     if (!prev || c.revision > prev.revision) latestClosings.set(key, c);
   }
+  const closingsByShop = new Map<string, MultiShopClosing[]>();
+  for (const closing of latestClosings.values()) {
+    const list = closingsByShop.get(closing.siteId);
+    if (list) list.push(closing);
+    else closingsByShop.set(closing.siteId, [closing]);
+  }
 
-  // Group lots by boutique
+  // Group lots by boutique & compute eligible stock map in a single O(L) pass
   const lotsByShop = new Map<string, StockLot[]>();
+  const stockByArtShop = new Map<string, Map<string, number>>();
   for (const b of effectiveBoutiques) lotsByShop.set(b.id, []);
   for (const l of params.lots) {
-    if (boutiqueIds.has(l.siteId)) lotsByShop.get(l.siteId)?.push(l);
+    if (!boutiqueIds.has(l.siteId)) continue;
+    lotsByShop.get(l.siteId)?.push(l);
+    if (estLotEligible(l, params.today)) {
+      let m = stockByArtShop.get(l.articleId);
+      if (!m) {
+        m = new Map();
+        stockByArtShop.set(l.articleId, m);
+      }
+      m.set(l.siteId, (m.get(l.siteId) ?? 0) + l.qte);
+    }
   }
 
   // Group active cakes by boutique
@@ -277,91 +402,52 @@ export function buildMultiBoutiqueAnalytics(params: {
 
   // Compute raw snapshots per boutique
   const rawSnapshots: BoutiqueSnapshot[] = effectiveBoutiques.map((shop) => {
-    const shopSales = salesByShop.get(shop.id) ?? [];
-    const dayMap = new Map(days.map((day) => [day, { day, ttcCents: 0, tickets: 0 }]));
+    const acc = accByShop.get(shop.id)!;
 
-    let revTodayCents = 0;
-    let ticketsToday = 0;
-    let revPeriodCents = 0;
-    let ticketsPeriod = 0;
-    let revPrevCents = 0;
-    let cashCents = 0;
-    let transferCents = 0;
-
-    const prodAgg = new Map<string, { qty: number; rev: number }>();
-
-    for (const s of shopSales) {
-      const d = s.date.slice(0, 10);
-      const cents = Math.round((Number(s.totalTTC || 0) + Number.EPSILON) * 100);
-      if (!Number.isFinite(cents) || cents < 0) continue;
-
-      if (d === params.today) {
-        revTodayCents += cents;
-        ticketsToday += 1;
-      }
-      if (d >= startDay && d <= params.today) {
-        revPeriodCents += cents;
-        ticketsPeriod += 1;
-        if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte") {
-          transferCents += cents;
-        } else {
-          cashCents += cents;
-        }
-        const slot = dayMap.get(d);
-        if (slot) {
-          slot.ttcCents += cents;
-          slot.tickets += 1;
-        }
-        for (const line of s.lignes) {
-          if (!Number.isFinite(line.qty) || line.qty <= 0) continue;
-          const art = artById.get(line.articleId);
-          const lineRev =
-            line.totalTTC != null && Number.isFinite(line.totalTTC)
-              ? line.totalTTC
-              : (art?.prixTTC ?? 0) * line.qty;
-          const cur = prodAgg.get(line.articleId) ?? { qty: 0, rev: 0 };
-          prodAgg.set(line.articleId, {
-            qty: cur.qty + line.qty,
-            rev: cur.rev + lineRev,
-          });
-        }
-      } else if (d >= prevStartDay && d <= prevEndDay) {
-        revPrevCents += cents;
-      }
-    }
-
-    // Closings, waste, sell-through & cash drawer variance
+    // Closings, waste, sell-through & cash drawer variance (O(closings for this shop))
     let closedToday = false;
     let cashVarianceTodayDa: number | null = null;
-    let cashVariancePeriodDa = 0;
+    let cashVariancePeriodCents = 0;
     let sumProduced = 0;
     let sumSold = 0;
     let sumWasted = 0;
-    let wasteValueDa = 0;
+    let wasteValueCents = 0;
 
-    for (const closing of latestClosings.values()) {
-      if (closing.siteId !== shop.id) continue;
+    for (const closing of closingsByShop.get(shop.id) ?? []) {
       const d = closing.date.slice(0, 10);
       if (d === params.today) {
         closedToday = true;
-        if (closing.caisseBilan && typeof closing.caisseBilan.ecart === "number") {
+        if (
+          closing.caisseBilan &&
+          typeof closing.caisseBilan.ecart === "number" &&
+          Number.isFinite(closing.caisseBilan.ecart)
+        ) {
           cashVarianceTodayDa = round2(closing.caisseBilan.ecart);
         }
       }
       if (d >= startDay && d <= params.today) {
-        if (closing.caisseBilan && typeof closing.caisseBilan.ecart === "number") {
-          cashVariancePeriodDa = round2(cashVariancePeriodDa + closing.caisseBilan.ecart);
+        if (
+          closing.caisseBilan &&
+          typeof closing.caisseBilan.ecart === "number" &&
+          Number.isFinite(closing.caisseBilan.ecart)
+        ) {
+          cashVariancePeriodCents += cents(closing.caisseBilan.ecart);
         }
         for (const ln of closing.lignes ?? []) {
-          const prod = Math.max(0, Number(ln.produit ?? 0));
-          const vendu = Math.max(0, Number(ln.vendu ?? 0));
-          const waste = Math.max(0, Number(ln.jete ?? 0)) + Math.max(0, Number(ln.casse ?? 0));
+          const prod = Math.max(0, Number(ln.produit ?? 0) || 0);
+          const vendu = Math.max(0, Number(ln.vendu ?? 0) || 0);
+          const waste =
+            Math.max(0, Number(ln.jete ?? 0) || 0) + Math.max(0, Number(ln.casse ?? 0) || 0);
           const art = ln.articleId ? artById.get(ln.articleId) : undefined;
-          const unitVal = Number(ln.priceHT ?? art?.prixTTC ?? 0);
+          const rawUnit =
+            ln.priceHT != null && Number.isFinite(Number(ln.priceHT))
+              ? Number(ln.priceHT)
+              : Number(art?.prixTTC ?? 0);
+          const unitVal = Number.isFinite(rawUnit) && rawUnit > 0 ? rawUnit : 0;
           sumProduced += prod;
           sumSold += vendu;
           sumWasted += waste;
-          wasteValueDa += waste * unitVal;
+          wasteValueCents += cents(waste * unitVal);
         }
       }
     }
@@ -371,13 +457,16 @@ export function buildMultiBoutiqueAnalytics(params: {
     const eligibleQtyByArticle = new Map<string, number>();
     let expiringSoonCount = 0;
     let stockUnits = 0;
-    let stockValueDa = 0;
+    let stockValueCents = 0;
 
     for (const lot of shopLots) {
       if (!estLotEligible(lot, params.today)) continue;
       stockUnits += lot.qte;
       const art = artById.get(lot.articleId);
-      stockValueDa += lot.qte * (art?.prixTTC ?? 0);
+      const unitPrice = Number(art?.prixTTC ?? 0);
+      if (Number.isFinite(unitPrice) && unitPrice > 0) {
+        stockValueCents += cents(lot.qte * unitPrice);
+      }
       eligibleQtyByArticle.set(lot.articleId, (eligibleQtyByArticle.get(lot.articleId) ?? 0) + lot.qte);
       if (lot.dlc && lot.dlc.slice(0, 10) <= dlcLimit) {
         expiringSoonCount += 1;
@@ -391,20 +480,23 @@ export function buildMultiBoutiqueAnalytics(params: {
     }
 
     const shopCakes = cakesByShop.get(shop.id) ?? [];
-    const cakesBalanceDa = round2(shopCakes.reduce((s, c) => s + Math.max(0, c.resteDa), 0));
+    const cakesBalanceCents = shopCakes.reduce(
+      (s, c) => s + cents(Math.max(0, Number(c.resteDa) || 0)),
+      0,
+    );
 
-    const revenuePeriodDa = revPeriodCents / 100;
-    const revenuePrevPeriodDa = revPrevCents / 100;
+    const revenuePeriodDa = acc.revPeriodCents / 100;
+    const revenuePrevPeriodDa = acc.revPrevCents / 100;
     const growthPct =
       revenuePrevPeriodDa > 0
         ? round2(((revenuePeriodDa - revenuePrevPeriodDa) / revenuePrevPeriodDa) * 100)
         : null;
-    const avgBasketDa = ticketsPeriod > 0 ? round2(revenuePeriodDa / ticketsPeriod) : 0;
-    const cashSharePct = revPeriodCents > 0 ? round2((cashCents / revPeriodCents) * 100) : 100;
+    const avgBasketDa = acc.ticketsPeriod > 0 ? round2(revenuePeriodDa / acc.ticketsPeriod) : 0;
+    const cashSharePct = acc.revPeriodCents > 0 ? round2((acc.cashCents / acc.revPeriodCents) * 100) : 100;
     const wasteRatePct = sumProduced > 0 ? round2((sumWasted / sumProduced) * 100) : null;
     const sellThroughPct = sumProduced > 0 ? round2((sumSold / sumProduced) * 100) : null;
 
-    const topProducts = [...prodAgg.entries()]
+    const topProducts = [...acc.prodAgg.entries()]
       .map(([id, agg]) => {
         const art = artById.get(id);
         return {
@@ -412,7 +504,7 @@ export function buildMultiBoutiqueAnalytics(params: {
           nom: art?.nom ?? "Produit",
           unite: art?.unite ?? "pcs",
           qty: round2(agg.qty),
-          revenueDa: round2(agg.rev),
+          revenueDa: agg.revCents / 100,
         };
       })
       .sort((a, b) => b.revenueDa - a.revenueDa || b.qty - a.qty)
@@ -422,32 +514,36 @@ export function buildMultiBoutiqueAnalytics(params: {
       siteId: shop.id,
       label: shop.label,
       rank: 1,
-      revenueTodayDa: revTodayCents / 100,
-      ticketsToday,
+      revenueTodayDa: acc.revTodayCents / 100,
+      ticketsToday: acc.ticketsToday,
       revenuePeriodDa,
       revenuePrevPeriodDa,
       growthPct,
       networkSharePct: 0,
-      ticketsPeriod,
+      ticketsPeriod: acc.ticketsPeriod,
       avgBasketDa,
-      cashDa: cashCents / 100,
-      transferDa: transferCents / 100,
+      cashDa: acc.cashCents / 100,
+      cardDa: acc.cardCents / 100,
+      transferDa: acc.transferCents / 100,
       cashSharePct,
       closedToday,
       cashVarianceTodayDa,
-      cashVariancePeriodDa: round2(cashVariancePeriodDa),
+      cashVariancePeriodDa: cashVariancePeriodCents / 100,
+      producedUnits: round2(sumProduced),
+      soldUnits: round2(sumSold),
+      wastedUnits: round2(sumWasted),
       wasteRatePct,
       sellThroughPct,
-      wasteValueDa: round2(wasteValueDa),
+      wasteValueDa: wasteValueCents / 100,
       stockUnits: round2(stockUnits),
-      stockValueDa: round2(stockValueDa),
+      stockValueDa: stockValueCents / 100,
       lowStockCount,
       expiringSoonCount,
       activeCakesCount: shopCakes.length,
-      cakesBalanceDa,
+      cakesBalanceDa: cakesBalanceCents / 100,
       transfersReceivedUnits: transfersByShop.get(shop.id) ?? 0,
       dailySeries: days.map((day) => {
-        const slot = dayMap.get(day)!;
+        const slot = acc.dayMap.get(day)!;
         return { day, ttc: slot.ttcCents / 100, tickets: slot.tickets };
       }),
       topProducts,
@@ -455,7 +551,10 @@ export function buildMultiBoutiqueAnalytics(params: {
   });
 
   // Compute network rank and share %
-  const totalNetworkPeriodDa = rawSnapshots.reduce((sum, s) => sum + s.revenuePeriodDa, 0);
+  const totalNetworkPeriodCents = rawSnapshots.reduce(
+    (sum, s) => sum + cents(s.revenuePeriodDa),
+    0,
+  );
   const rankedOrder = rawSnapshots
     .slice()
     .sort((a, b) => b.revenuePeriodDa - a.revenuePeriodDa || a.label.localeCompare(b.label, "fr"));
@@ -465,37 +564,40 @@ export function buildMultiBoutiqueAnalytics(params: {
     ...s,
     rank: rankById.get(s.siteId) ?? 1,
     networkSharePct:
-      totalNetworkPeriodDa > 0 ? round2((s.revenuePeriodDa / totalNetworkPeriodDa) * 100) : 0,
+      totalNetworkPeriodCents > 0
+        ? round2((cents(s.revenuePeriodDa) / totalNetworkPeriodCents) * 100)
+        : 0,
   }));
 
   const selectedSet = new Set(selectedIds);
   const selectedSnapshots = allSnapshots.filter((s) => selectedSet.has(s.siteId));
 
-  // Consolidated metrics for the active selection
-  const revenueTodayDa = round2(selectedSnapshots.reduce((s, b) => s + b.revenueTodayDa, 0));
+  // Consolidated metrics for the active selection (centime-exact & volume-weighted rates)
+  const sumCents = (fn: (b: BoutiqueSnapshot) => number) =>
+    selectedSnapshots.reduce((s, b) => s + cents(fn(b)), 0) / 100;
+
+  const revenueTodayDa = sumCents((b) => b.revenueTodayDa);
   const ticketsToday = selectedSnapshots.reduce((s, b) => s + b.ticketsToday, 0);
-  const revenuePeriodDa = round2(selectedSnapshots.reduce((s, b) => s + b.revenuePeriodDa, 0));
-  const revenuePrevPeriodDa = round2(selectedSnapshots.reduce((s, b) => s + b.revenuePrevPeriodDa, 0));
+  const revenuePeriodDa = sumCents((b) => b.revenuePeriodDa);
+  const revenuePrevPeriodDa = sumCents((b) => b.revenuePrevPeriodDa);
   const growthPct =
     revenuePrevPeriodDa > 0
       ? round2(((revenuePeriodDa - revenuePrevPeriodDa) / revenuePrevPeriodDa) * 100)
       : null;
   const ticketsPeriod = selectedSnapshots.reduce((s, b) => s + b.ticketsPeriod, 0);
   const avgBasketDa = ticketsPeriod > 0 ? round2(revenuePeriodDa / ticketsPeriod) : 0;
-  const cashDa = round2(selectedSnapshots.reduce((s, b) => s + b.cashDa, 0));
-  const transferDa = round2(selectedSnapshots.reduce((s, b) => s + b.transferDa, 0));
-  const cashVariancePeriodDa = round2(selectedSnapshots.reduce((s, b) => s + b.cashVariancePeriodDa, 0));
-  const wasteSnapshots = selectedSnapshots.filter((b) => b.wasteRatePct !== null);
-  const avgWasteRatePct =
-    wasteSnapshots.length > 0
-      ? round2(wasteSnapshots.reduce((s, b) => s + (b.wasteRatePct ?? 0), 0) / wasteSnapshots.length)
-      : null;
-  const stSnapshots = selectedSnapshots.filter((b) => b.sellThroughPct !== null);
-  const avgSellThroughPct =
-    stSnapshots.length > 0
-      ? round2(stSnapshots.reduce((s, b) => s + (b.sellThroughPct ?? 0), 0) / stSnapshots.length)
-      : null;
-  const wasteValueDa = round2(selectedSnapshots.reduce((s, b) => s + b.wasteValueDa, 0));
+  const cashDa = sumCents((b) => b.cashDa);
+  const cardDa = sumCents((b) => b.cardDa);
+  const transferDa = sumCents((b) => b.transferDa);
+  const cashVariancePeriodDa = sumCents((b) => b.cashVariancePeriodDa);
+
+  // Taux de pertes & d'écoulement pondérés par les volumes réels (anti paradoxe de Simpson)
+  const totalProduced = selectedSnapshots.reduce((s, b) => s + b.producedUnits, 0);
+  const totalSold = selectedSnapshots.reduce((s, b) => s + b.soldUnits, 0);
+  const totalWasted = selectedSnapshots.reduce((s, b) => s + b.wastedUnits, 0);
+  const avgWasteRatePct = totalProduced > 0 ? round2((totalWasted / totalProduced) * 100) : null;
+  const avgSellThroughPct = totalProduced > 0 ? round2((totalSold / totalProduced) * 100) : null;
+  const wasteValueDa = sumCents((b) => b.wasteValueDa);
 
   // Executive Anomaly & Exception Radar (scoped to selected boutiques)
   const anomalies: ExecutiveAnomaly[] = [];
@@ -567,37 +669,8 @@ export function buildMultiBoutiqueAnalytics(params: {
   const severityRank = { danger: 0, warning: 1, info: 2 };
   anomalies.sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
 
-  // 7-day sales velocity per (article, boutique) for Smart Rebalancing & Labo Dispatch Split
-  const velStart = plusJours(params.today, -6);
-  const velByArtShop = new Map<string, Map<string, number>>();
-  for (const s of params.sales) {
-    const d = s.date.slice(0, 10);
-    if (d < velStart || d > params.today) continue;
-    const shopId = boutiqueIds.has(s.siteId) ? s.siteId : fallbackBoutiqueId;
-    if (!shopId) continue;
-    for (const l of s.lignes) {
-      if (!Number.isFinite(l.qty) || l.qty <= 0) continue;
-      let m = velByArtShop.get(l.articleId);
-      if (!m) {
-        m = new Map();
-        velByArtShop.set(l.articleId, m);
-      }
-      m.set(shopId, (m.get(shopId) ?? 0) + l.qty);
-    }
-  }
-
-  const stockByArtShop = new Map<string, Map<string, number>>();
-  for (const lot of params.lots) {
-    if (!boutiqueIds.has(lot.siteId) || !estLotEligible(lot, params.today)) continue;
-    let m = stockByArtShop.get(lot.articleId);
-    if (!m) {
-      m = new Map();
-      stockByArtShop.set(lot.articleId, m);
-    }
-    m.set(lot.siteId, (m.get(lot.siteId) ?? 0) + lot.qte);
-  }
-
-  // Brilliant Feature 1: Smart Inter-Boutique Stock Rebalancing Suggestions
+  // Smart Inter-Boutique Stock Rebalancing Suggestions
+  // (reuses single-pass velByArtShop and stockByArtShop computed above)
   const rebalanceSuggestions: RebalanceSuggestion[] = [];
   if (effectiveBoutiques.length >= 2) {
     for (const art of productArticles) {
@@ -644,7 +717,7 @@ export function buildMultiBoutiqueAnalytics(params: {
     }
   }
 
-  // Brilliant Feature 2: Central Labo Dispatch Split Recommendation per Boutique
+  // Central Labo Dispatch Split Recommendation per Boutique
   const labDispatch: LabDispatchRow[] = productArticles
     .map((art) => {
       const rows = selectedSnapshots.map((snap) => {
@@ -685,25 +758,18 @@ export function buildMultiBoutiqueAnalytics(params: {
     .slice(0, 6)
     .map(({ totalSoldDaily: _tsd, ...rest }) => rest);
 
-  // Brilliant Feature 3: Product × Boutique Performance Matrix
-  const matrixMap = new Map<string, Record<string, { qty: number; revenueDa: number }>>();
+  // Product × Boutique Performance Matrix (reuses single-pass prodAgg)
+  const matrixMap = new Map<string, Record<string, { qty: number; revCents: number }>>();
   for (const snap of selectedSnapshots) {
-    const shopSales = salesByShop.get(snap.siteId) ?? [];
-    for (const s of shopSales) {
-      const d = s.date.slice(0, 10);
-      if (d < startDay || d > params.today) continue;
-      for (const l of s.lignes) {
-        if (!Number.isFinite(l.qty) || l.qty <= 0) continue;
-        const art = artById.get(l.articleId);
-        const rev =
-          l.totalTTC != null && Number.isFinite(l.totalTTC)
-            ? l.totalTTC
-            : (art?.prixTTC ?? 0) * l.qty;
-        const row = matrixMap.get(l.articleId) ?? {};
-        const cell = row[snap.siteId] ?? { qty: 0, revenueDa: 0 };
-        row[snap.siteId] = { qty: cell.qty + l.qty, revenueDa: cell.revenueDa + rev };
-        matrixMap.set(l.articleId, row);
+    const acc = accByShop.get(snap.siteId);
+    if (!acc) continue;
+    for (const [articleId, agg] of acc.prodAgg.entries()) {
+      let row = matrixMap.get(articleId);
+      if (!row) {
+        row = {};
+        matrixMap.set(articleId, row);
       }
+      row[snap.siteId] = agg;
     }
   }
 
@@ -711,17 +777,17 @@ export function buildMultiBoutiqueAnalytics(params: {
     .map(([articleId, rawCells]) => {
       const art = artById.get(articleId);
       let totalQty = 0;
-      let totalRevenueDa = 0;
+      let totalRevCents = 0;
       let leaderSiteId: string | null = null;
-      let leaderRev = -1;
+      let leaderRevCents = -1;
 
       for (const snap of selectedSnapshots) {
         const c = rawCells[snap.siteId];
         if (c) {
           totalQty += c.qty;
-          totalRevenueDa += c.revenueDa;
-          if (c.revenueDa > leaderRev) {
-            leaderRev = c.revenueDa;
+          totalRevCents += c.revCents;
+          if (c.revCents > leaderRevCents) {
+            leaderRevCents = c.revCents;
             leaderSiteId = snap.siteId;
           }
         }
@@ -729,11 +795,11 @@ export function buildMultiBoutiqueAnalytics(params: {
 
       const cells: Record<string, { qty: number; revenueDa: number; sharePct: number }> = {};
       for (const snap of selectedSnapshots) {
-        const c = rawCells[snap.siteId] ?? { qty: 0, revenueDa: 0 };
+        const c = rawCells[snap.siteId] ?? { qty: 0, revCents: 0 };
         cells[snap.siteId] = {
           qty: round2(c.qty),
-          revenueDa: round2(c.revenueDa),
-          sharePct: totalRevenueDa > 0 ? Math.round((c.revenueDa / totalRevenueDa) * 100) : 0,
+          revenueDa: c.revCents / 100,
+          sharePct: totalRevCents > 0 ? Math.round((c.revCents / totalRevCents) * 100) : 0,
         };
       }
 
@@ -742,9 +808,9 @@ export function buildMultiBoutiqueAnalytics(params: {
         articleNom: art?.nom ?? "Produit",
         unite: art?.unite ?? "pcs",
         totalQty: round2(totalQty),
-        totalRevenueDa: round2(totalRevenueDa),
+        totalRevenueDa: totalRevCents / 100,
         leaderSiteId,
-        leaderSiteLabel: selectedSnapshots.find((s) => s.siteId === leaderSiteId)?.label ?? null,
+        leaderSiteLabel: leaderSiteId ? (shopLabelById.get(leaderSiteId) ?? null) : null,
         cells,
       };
     })
@@ -758,7 +824,9 @@ export function buildMultiBoutiqueAnalytics(params: {
     const topRev = byRev[0];
     const lowRev = byRev[byRev.length - 1];
     if (topRev.revenuePeriodDa > 0 && lowRev.revenuePeriodDa > 0 && topRev.siteId !== lowRev.siteId) {
-      const pct = Math.round(((topRev.revenuePeriodDa - lowRev.revenuePeriodDa) / lowRev.revenuePeriodDa) * 100);
+      const pct = Math.round(
+        ((topRev.revenuePeriodDa - lowRev.revenuePeriodDa) / lowRev.revenuePeriodDa) * 100,
+      );
       gapInsights.push({
         label: "Chiffre d’affaires",
         leaderLabel: topRev.label,
@@ -767,7 +835,9 @@ export function buildMultiBoutiqueAnalytics(params: {
       });
     }
 
-    const withBasket = selectedSnapshots.filter((s) => s.avgBasketDa > 0).sort((a, b) => b.avgBasketDa - a.avgBasketDa);
+    const withBasket = selectedSnapshots
+      .filter((s) => s.avgBasketDa > 0)
+      .sort((a, b) => b.avgBasketDa - a.avgBasketDa);
     if (withBasket.length >= 2) {
       const topB = withBasket[0];
       const lowB = withBasket[withBasket.length - 1];
@@ -814,6 +884,7 @@ export function buildMultiBoutiqueAnalytics(params: {
       ticketsPeriod,
       avgBasketDa,
       cashDa,
+      cardDa,
       transferDa,
       cashVariancePeriodDa,
       avgWasteRatePct,
@@ -825,7 +896,9 @@ export function buildMultiBoutiqueAnalytics(params: {
       expiringSoonCount: selectedSnapshots.reduce((s, b) => s + b.expiringSoonCount, 0),
       activeCakesCount: selectedSnapshots.reduce((s, b) => s + b.activeCakesCount, 0),
       cakesBalanceDa: round2(selectedSnapshots.reduce((s, b) => s + b.cakesBalanceDa, 0)),
-      transfersReceivedUnits: round2(selectedSnapshots.reduce((s, b) => s + b.transfersReceivedUnits, 0)),
+      transfersReceivedUnits: round2(
+        selectedSnapshots.reduce((s, b) => s + b.transfersReceivedUnits, 0),
+      ),
     },
     days,
     anomalies,
@@ -857,6 +930,7 @@ export function buildComparisonCsv(
     `Tickets ${periodDays}j`,
     "Panier Moyen DA",
     "Especes DA",
+    "Carte DA",
     "Virement/Cheque DA",
     "Taux Perte %",
     "Taux Ecoulement %",
@@ -879,6 +953,7 @@ export function buildComparisonCsv(
       s.ticketsPeriod,
       s.avgBasketDa,
       s.cashDa,
+      s.cardDa,
       s.transferDa,
       s.wasteRatePct ?? "",
       s.sellThroughPct ?? "",
@@ -895,3 +970,6 @@ export function buildComparisonCsv(
 
   return "\uFEFF" + [headers.map(escapeCsvCell).join(";"), ...rows].join("\n");
 }
+
+/** Exposé pour les tests : le moteur ne doit jamais dépendre du libellé du type de site. */
+export { estSiteLaboratoire };
