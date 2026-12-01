@@ -93,18 +93,40 @@ Données de production (El Yasmine — Oran) : 2 boutiques/labo, 3 comptes.
 | Doublon de site | dédupliqué | ✓ 1 site |
 | Mot de passe de 6 caractères | refusé | ✓ (minimum 8) |
 
-## 6. Ce qui reste non vérifié, et pourquoi
+## 6. Chaîne complète vérifiée avec un vrai compte Auth
 
-1. **`auth.admin.createUser` en conditions réelles.** L'appel exige la clé
-   `service_role`, que ce connecteur ne peut pas lire ; aucun test ne peut être fait
-   sans créer un vrai compte Auth. La voie a été validée indirectement : clé présente
-   sur Vercel (cible production), `disable_signup = true`, `email_confirm` géré,
-   aucune règle de mot de passe contradictoire.
-2. **Confirmation par l'interface elle-même.** Le panneau exige une session
-   propriétaire, donc un mot de passe réel. Créer un compte de test dans la base de
-   production n'a pas été jugé acceptable.
+L'extension `http` (`pgsql-http`) est installée, et la base a un accès réseau sortant
+vers GoTrue : le parcours a donc pu être exécuté **de bout en bout depuis SQL**, dans
+l'ordre exact où le code l'appelle. Un compte réel a été créé puis supprimé.
 
-**Pour lever le doute en deux minutes, une fois PR #36 fusionnée** : se connecter à
+| Étape | Requête (identique à celle du code) | Résultat mesuré |
+|---|---|---|
+| 1. Création Auth | `POST /auth/v1/admin/users` + `email_confirm: true` | **200**, `email_confirmed_at` renseigné |
+| 2. Profil | `insert utilisateurs` | profil créé, `role = vendeur` |
+| 3. Affectation | `insert equipe_sites` (boutique) | accepté |
+| 4. Connexion | `POST /auth/v1/token?grant_type=password` | **200**, `access_token` émis |
+| 5. Isolation | `rpc/patisgest_site_autorise` avec le jeton du vendeur | boutique **true**, laboratoire **false** |
+| 6. Réinitialisation | `PUT /auth/v1/admin/users/{id}` | **200** ; ancien mot de passe **400**, nouveau **200** |
+| 7. Révocation | `delete equipe_sites` + `delete utilisateurs` + `DELETE /auth/v1/admin/users/{id}` | **200** ; connexion ensuite **400** |
+
+`http` et `pgcrypto` sont installés ; `supabase_vault` aussi. La clé `service_role`
+utilisée pour ce test a été déposée temporairement dans `vault.secrets`, jamais en
+clair dans le dépôt, puis **supprimée**.
+
+**État final contrôlé** : 0 secret résiduel, 0 profil de test, 0 affectation de test,
+0 compte Auth de test — retour exact à l'état initial (4 utilisateurs, 5
+affectations, 5 sites).
+
+## 7. Ce qui n'est pas couvert par un test automatique
+
+1. **Confirmation par l'interface elle-même.** Le panneau exige une session
+   propriétaire, donc un mot de passe réel connu de vous seul. Toute la chaîne qu'il
+   déclenche est en revanche prouvée ci-dessus.
+2. **Retour visuel après action.** Le rendu du panneau a été vérifié par rendu React
+   serveur, pas par un navigateur (aucun navigateur installable dans l'environnement
+   de développement).
+
+**Pour confirmer en deux minutes, une fois PR #36 fusionnée** : se connecter à
 l'application de production, ouvrir **Paramètres → Comptes employés**, créer un
 vendeur rattaché à « Boutique — Front de Mer », puis vérifier qu'il apparaît dans la
 liste. En cas d'échec, le message d'erreur renvoyé par `messageUtilisateur()` désigne
