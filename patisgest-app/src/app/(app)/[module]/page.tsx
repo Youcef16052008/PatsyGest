@@ -419,7 +419,13 @@ export default async function ModulePage({ params, searchParams }: {
   } else if (key==='achats' && canWrite(ctx.role)) {
     // BC multi-lignes + réceptions partielles/totales (RPC creer/recevoir_commande).
     const [artRes,sitesRes,histRes,lotsAchats]=await Promise.all([
-      supabase.from('articles').select('id, code, nom, niveau, unite, seuil, pv_ht').eq('client_id',ctx.clientId).order('nom').limit(300),
+      (async () => {
+        let r = await supabase.from('articles').select('id, code, nom, niveau, unite, seuil, alerte_jours, pv_ht').eq('client_id',ctx.clientId).order('nom').limit(300);
+        if (r.error && (r.error.code === '42703' || r.error.code === 'PGRST204')) {
+          r = await supabase.from('articles').select('id, code, nom, niveau, unite, seuil, pv_ht').eq('client_id',ctx.clientId).order('nom').limit(300) as typeof r;
+        }
+        return r;
+      })(),
       supabase.from('sites').select('id, nom').eq('client_id',ctx.clientId).order('nom'),
       supabase.from('historique_prix').select('article_id, fournisseur_id, date_prix, pu').eq('client_id',ctx.clientId).order('date_prix',{ascending:false}).limit(300),
       lireLots(supabase, ctx.clientId, ctx.role),
@@ -433,10 +439,18 @@ export default async function ModulePage({ params, searchParams }: {
       lireListeCourses(ctx.clientId),
     ]);
     const cmdRows=((bcRes.data??[]) as {id:string;numero:string;statut:string;lignes:{articleId:string;qte:number;pu:number;recu:number}[]|null;fournisseur_id:string}[]);
-    const artList=(artRes.data??[]) as {id:string;code:string;nom:string;niveau:string;unite:string;seuil:number|null;pv_ht:number|null}[];
+    const artList=(artRes.data??[]) as {id:string;code:string;nom:string;niveau:string;unite:string;seuil:number|null;alerte_jours?:number|null;pv_ht:number|null}[];
     writeForms=<>
       <StockAlertManager
-        articles={artList.map(a=>({id:a.id,code:a.code,nom:a.nom,niveau:a.niveau,unite:a.unite,seuil:Number(a.seuil??0)}))}
+        articles={artList.map(a=>({
+          id:a.id,
+          code:a.code,
+          nom:a.nom,
+          niveau:a.niveau,
+          unite:a.unite,
+          seuil:Number(a.seuil??0),
+          ...(a.alerte_jours != null ? { alerteJours: Number(a.alerte_jours) } : {}),
+        }))}
         lots={lotsAchats??[]}
         today={jourLocal()}
         mode="supabase"

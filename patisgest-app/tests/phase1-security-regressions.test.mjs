@@ -88,7 +88,7 @@ test('D7 — la restauration refuse toute FK restaurée vers un autre tenant ava
     };
     await assert.rejects(
       db.query('select public.restaurer_sauvegarde($1::jsonb)', [JSON.stringify(dump)]),
-      /Référence étrangère inter-tenant détectée/,
+      /Reference etrangere inter-tenant detectee/,
     );
     await db.exec('reset role');
     const after = await db.query(`select count(*)::integer as n from public.recette_familles where id='${familleA}'`);

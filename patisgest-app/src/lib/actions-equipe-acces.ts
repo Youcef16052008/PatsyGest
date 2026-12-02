@@ -20,20 +20,20 @@ export type CompteAccesEntrant = {
   acces_temporaire_jusqu?: string | null;
 };
 
-export type ResultatEnregistrementAcces = { ok: boolean; erreur?: string; enregistres?: number };
+export type ResultatEnregistrementAcces = {
+  ok: boolean;
+  erreur?: string;
+  avertissement?: string;
+  enregistres?: number;
+};
 
 /**
- * Persiste l'état « Équipe & horaires » côté base (S02-F001).
- *
- * Le localStorage reste un cache d'affichage pour l'écran du propriétaire,
- * mais il n'est plus ce qui décide si un vendeur peut entrer : c'est
- * `patisgest_verifier_acces_equipe()` qui tranche, à chaque requête.
- *
- * La RPC revérifie elle-même le rôle ; la garde ici évite seulement un aller
- * réseau inutile et un message d'erreur technique.
+ * Persiste l'état « Équipe & horaires » (et optionnellement le téléphone de
+ * contact du propriétaire) côté base (S02-F001 + migration 63).
  */
 export async function enregistrerAccesEquipe(
   comptes: CompteAccesEntrant[],
+  ownerPhone?: string,
 ): Promise<ResultatEnregistrementAcces> {
   const { ctx } = await getSessionContextDetaille({ allowLocked: true });
   if (!ctx || ctx.actingAsOwner) {
@@ -48,15 +48,35 @@ export async function enregistrerAccesEquipe(
 
   try {
     const supabase = await createClient();
-    const { data, error } = await supabase.rpc("patisgest_enregistrer_acces_equipe", {
-      p_comptes: comptes,
-    });
-    if (error) {
-      console.error("[acces-equipe] échec", detailTechnique(error));
-      return { ok: false, erreur: messageUtilisateur(error, "Enregistrement de l’équipe") };
+    let enregistres = 0;
+    if (comptes.length > 0 || ownerPhone === undefined) {
+      const { data, error } = await supabase.rpc("patisgest_enregistrer_acces_equipe", {
+        p_comptes: comptes,
+      });
+      if (error) {
+        console.error("[acces-equipe] échec", detailTechnique(error));
+        return { ok: false, erreur: messageUtilisateur(error, "Enregistrement de l’équipe") };
+      }
+      enregistres = Number((data as { enregistres?: number } | null)?.enregistres ?? 0);
     }
-    const enregistres = Number((data as { enregistres?: number } | null)?.enregistres ?? 0);
-    return { ok: true, enregistres };
+
+    let avertissement: string | undefined;
+    if (typeof ownerPhone === "string") {
+      const tel = ownerPhone.trim();
+      const { error: phoneErr } = await supabase.rpc("patisgest_definir_telephone_equipe", {
+        p_telephone: tel,
+      });
+      if (phoneErr) {
+        if (phoneErr.code === "42883" || phoneErr.code === "PGRST202") {
+          avertissement = "Migration 63 non encore appliquée : le numéro reste enregistré localement sur cet appareil.";
+        } else {
+          console.error("[acces-equipe] téléphone échec", detailTechnique(phoneErr));
+          return { ok: false, erreur: messageUtilisateur(phoneErr, "Enregistrement du téléphone") };
+        }
+      }
+    }
+
+    return { ok: true, enregistres, avertissement };
   } catch (erreur) {
     console.error("[acces-equipe] exception", erreur);
     return { ok: false, erreur: "Enregistrement impossible : base injoignable." };

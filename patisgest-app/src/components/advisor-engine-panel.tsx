@@ -17,6 +17,7 @@ import {
 import type { DashboardSale } from "@/lib/dashboard-insights";
 import type { DailyProductionSummary } from "@/lib/daily-production";
 import { dinars, type StockArticle, type StockLot, type VentesJour } from "@/lib/workspace-data";
+import { navigateDashboardTab } from "./dashboard-shell-tabs";
 
 const da = (n: number) => dinars(Math.round(n), false);
 
@@ -189,12 +190,57 @@ export function AdvisorEnginePanel({
   const mainColor = scoreColor(report.score);
 
   if (compact) return (
-    <section aria-label="Diagnostic exécutif" className="rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3"><strong className="text-2xl tabular-nums" style={{color:mainColor}}>{report.score}<small className="text-xs">/100</small></strong><div><h2 className="text-sm font-bold">Conseils Pro · {report.headline}</h2><p className="text-xs text-[var(--pg-muted)]">Point mort : {da(report.health.dailyBreakEvenDa)} / jour · Gain potentiel : {da(report.potentialMonthlyGainDa)} / mois</p></div></div>
-        <a href="#moteur-conseils" className="pg-text-link text-xs">Voir les conseils et régler les charges →</a>
+    <section aria-label="Diagnostic exécutif" className="rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl border border-[var(--pg-border)] bg-[var(--pg-subtle)]">
+            <strong className="text-lg font-extrabold leading-none tabular-nums" style={{ color: mainColor }}>
+              {report.score}
+            </strong>
+            <span className="text-[10px] font-semibold text-[var(--pg-muted)]">/100</span>
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-[var(--pg-ink)]">Diagnostic Pro · {report.headline}</h2>
+            <p className="mt-0.5 text-xs tabular-nums text-[var(--pg-muted)]">
+              Point mort : <strong className="text-[var(--pg-ink)]">{da(report.health.dailyBreakEvenDa)} / jour</strong>
+              {report.potentialMonthlyGainDa > 0 ? (
+                <> · Gain potentiel : <strong className="text-[#16a34a]">+{da(report.potentialMonthlyGainDa)} / mois</strong></>
+              ) : null}
+            </p>
+          </div>
+        </div>
+        <a
+          href="#moteur-conseils"
+          onClick={(e) => {
+            e.preventDefault();
+            navigateDashboardTab({ tab: "conseils", focusElementId: "moteur-conseils" });
+          }}
+          className="pg-button pg-button-secondary !min-h-[38px] !py-1.5 text-xs shrink-0"
+        >
+          Ouvrir l’analyse complète →
+        </a>
       </div>
-      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">{report.pillars.map(p=><a key={p.id} href="#moteur-conseils" className="min-w-0 text-[10px]"><span className="flex justify-between gap-1"><span className="truncate">{p.label}</span><b>{p.score}%</b></span><span className="mt-1 block h-1 overflow-hidden rounded bg-[var(--pg-border)]"><span className="block h-full" style={{width:`${p.score}%`,background:scoreColor(p.score)}}/></span></a>)}</div>
+      <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+        {report.pillars.map((p) => (
+          <a
+            key={p.id}
+            href="#moteur-conseils"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateDashboardTab({ tab: "conseils", focusElementId: "moteur-conseils" });
+            }}
+            className="min-w-0 rounded-lg border border-transparent px-1.5 py-1 transition-colors hover:border-[var(--pg-border)] hover:bg-[var(--pg-subtle)]"
+          >
+            <span className="flex items-center justify-between gap-1 text-[11px]">
+              <span className="truncate font-medium text-[var(--pg-muted)]">{p.label}</span>
+              <b className="tabular-nums text-[var(--pg-ink)]">{p.score}%</b>
+            </span>
+            <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-[var(--pg-border)]/60">
+              <span className="block h-full rounded-full" style={{ width: `${p.score}%`, background: scoreColor(p.score) }} />
+            </span>
+          </a>
+        ))}
+      </div>
     </section>
   );
 

@@ -11,6 +11,8 @@ import {
   messageAttenteCloture,
   snapshotAttenteClotureNavigateur,
 } from "@/lib/file-attente-cloture";
+import { normalizeWhatsAppDz, writeSoftwareSettings } from "@/lib/software-settings";
+import { useSoftwareSettings } from "@/lib/use-software-settings";
 
 export default function CashClosingQuickWidget({
   today,
@@ -24,7 +26,8 @@ export default function CashClosingQuickWidget({
   resteEncaisserDa = 0,
   tickets,
   alreadyClosed,
-  scopeKey = "demo", canSave = true,
+  scopeKey = "demo",
+  canSave = true,
   ownerPhoneDefault = "",
 }: {
   today: string;
@@ -38,18 +41,29 @@ export default function CashClosingQuickWidget({
   resteEncaisserDa?: number;
   tickets: number;
   alreadyClosed: boolean;
-  scopeKey?: string; canSave?: boolean;
+  scopeKey?: string;
+  canSave?: boolean;
   ownerPhoneDefault?: string;
 }) {
   const suite = useSuitePro();
+  const settings = useSoftwareSettings(scopeKey);
   const advances = computeAdvancesDeductionForSiteDay(suite.attendance, siteId, today);
   const [savedOffline, setSavedOffline] = useState(false);
-  const pendingClosing = suite.queuedOps.some(op => op.kind === "cloture" && op.payload.type !== "produits" && op.payload.siteId === siteId && op.payload.date === today);
+  const pendingClosing = suite.queuedOps.some(
+    (op) =>
+      op.kind === "cloture" &&
+      op.payload.type !== "produits" &&
+      op.payload.siteId === siteId &&
+      op.payload.date === today,
+  );
   const [fondInitial, setFondInitial] = useState<string>("0");
   const [especesComptees, setEspecesComptees] = useState<string>("");
-  const [ownerPhone, setOwnerPhone] = useState<string>(ownerPhoneDefault);
+  const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const [closedOverride, setClosedOverride] = useState(false);
-  const [savedNotice, setSavedNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{
+    kind: "success" | "warning" | "error";
+    text: string;
+  } | null>(null);
   const [pending, startTransition] = useTransition();
 
   const localDemoClosed = useSyncExternalStore(
@@ -64,7 +78,9 @@ export default function CashClosingQuickWidget({
     () => {
       if (mode !== "demo") return false;
       try {
-        return Boolean(window.localStorage.getItem(`patisgest.caisse_soir.${scopeKey}.${siteId}.${today}`));
+        return Boolean(
+          window.localStorage.getItem(`patisgest.caisse_soir.${scopeKey}.${siteId}.${today}`),
+        );
       } catch {
         return false;
       }
@@ -79,18 +95,37 @@ export default function CashClosingQuickWidget({
   const comptees = hasCount ? Number(especesComptees) : 0;
   const ecart = Math.round((comptees - totalAttenduTiroir) * 100) / 100;
 
-  const totalDay = totalVentesDa ?? Math.round((expectedCashDa + cardDa + transferDa) * 100) / 100;
-  const waSummaryUrl = whatsappDailyClosingUrl({
-    phone: ownerPhone,
-    shop,
-    date: today,
-    totalVentesDa: totalDay,
-    especesAttenduesDa: totalAttenduTiroir,
-    especesCompteesDa: hasCount ? comptees : totalAttenduTiroir,
-    ecartDa: hasCount ? ecart : 0,
-    tickets,
-    resteEncaisserDa,
-  });
+  const totalDay =
+    totalVentesDa ?? Math.round((expectedCashDa + cardDa + transferDa) * 100) / 100;
+
+  // Préremplissage WhatsApp : numéro du compte, puis préférence du logiciel.
+  // Le lien n'est proposé que pour un numéro valide.
+  const prefilledPhone = ownerPhoneDefault.trim() || settings.whatsappOwner;
+  const ownerPhone = phoneDraft ?? prefilledPhone;
+  const phoneCheck = normalizeWhatsAppDz(ownerPhone);
+  const phoneInvalid = !phoneCheck.valid;
+  const waSummaryUrl =
+    !phoneCheck.empty && phoneCheck.valid
+      ? whatsappDailyClosingUrl({
+          phone: phoneCheck.normalized,
+          shop,
+          date: today,
+          totalVentesDa: totalDay,
+          especesAttenduesDa: totalAttenduTiroir,
+          especesCompteesDa: hasCount ? comptees : totalAttenduTiroir,
+          ecartDa: hasCount ? ecart : 0,
+          tickets,
+          resteEncaisserDa,
+        })
+      : null;
+
+  function updatePhone(value: string) {
+    setPhoneDraft(value);
+    const parsed = normalizeWhatsAppDz(value);
+    if (!parsed.empty && parsed.valid) {
+      writeSoftwareSettings(scopeKey, { whatsappOwner: parsed.normalized });
+    }
+  }
 
   /**
    * Ventes en attente de synchronisation : les compter ici évite de valider un
@@ -116,30 +151,70 @@ export default function CashClosingQuickWidget({
       setSavedNotice({ kind: "error", text: avertissementFile ?? "File de ventes à vérifier." });
       return;
     }
-    if (!canSave || !siteId || !hasCount || comptees < 0) { setSavedNotice({ kind: "error", text: "Comptage ou données du site indisponibles." }); return; }
+    if (!canSave || !siteId || !hasCount || comptees < 0) {
+      setSavedNotice({ kind: "error", text: "Comptage ou données du site indisponibles." });
+      return;
+    }
     startTransition(async () => {
-      const res = await suite.save("cloture", { date: today, siteId, fondInitial: fond, especesComptees: comptees, attendu: expectedCashDa }, `Comptage ${shop} ${today}`);
-      if (!res.ok) { setSavedNotice({ kind: "error", text: res.erreur ?? "Comptage non enregistré." }); return; }
+      const res = await suite.save(
+        "cloture",
+        {
+          date: today,
+          siteId,
+          fondInitial: fond,
+          especesComptees: comptees,
+          attendu: expectedCashDa,
+        },
+        `Comptage ${shop} ${today}`,
+      );
+      if (!res.ok) {
+        setSavedNotice({ kind: "error", text: res.erreur ?? "Comptage non enregistré." });
+        return;
+      }
       // La clôture cloud n'est jamais affichée comme validée tant que l'accusé manque.
-      if (res.queued) { setSavedOffline(true); setSavedNotice({ kind: "warning", text: "Comptage conservé sur cet appareil ; validation serveur en attente." }); return; }
-      setClosedOverride(true); setSavedNotice({ kind: "success", text: mode === "demo" ? "Comptage enregistré localement (démo)." : "Clôture du tiroir confirmée par le serveur ✓" });
+      if (res.queued) {
+        setSavedOffline(true);
+        setSavedNotice({
+          kind: "warning",
+          text: "Comptage conservé sur cet appareil ; validation serveur en attente.",
+        });
+        return;
+      }
+      setClosedOverride(true);
+      setSavedNotice({
+        kind: "success",
+        text:
+          mode === "demo"
+            ? "Comptage enregistré localement (démo)."
+            : "Clôture du tiroir confirmée par le serveur ✓",
+      });
     });
   }
 
   return (
-    <section className="pg-card pg-card-pad pg-stack">
+    <section className="pg-card pg-card-pad pg-stack" data-tour="cash-closing">
       <div className="pg-card-head">
         <div>
           <h2>Fermeture de caisse du jour</h2>
           <p>Espèces attendues vs espèces comptées dans le tiroir</p>
         </div>
         <span className="pg-badge" data-tone={closedState ? "success" : "planned"}>
-          {closedState ? "Clôture validée ✓" : `${tickets} ticket${tickets > 1 ? "s" : ""} aujourd’hui`}
+          {closedState
+            ? "Clôture validée ✓"
+            : `${tickets} ticket${tickets > 1 ? "s" : ""} aujourd’hui`}
         </span>
       </div>
 
-      {pendingClosing && <p role="status" className="pg-notice" data-kind="warning">Ce comptage est déjà conservé sur cet appareil ; confirmation serveur en attente.</p>}
-      {!canSave && <p role="alert" className="pg-notice" data-kind="warning">Ventes du site indisponibles : comptage rapide désactivé, rechargez avant validation.</p>}
+      {pendingClosing && (
+        <p role="status" className="pg-notice" data-kind="warning">
+          Ce comptage est déjà conservé sur cet appareil ; confirmation serveur en attente.
+        </p>
+      )}
+      {!canSave && (
+        <p role="alert" className="pg-notice" data-kind="warning">
+          Ventes du site indisponibles : comptage rapide désactivé, rechargez avant validation.
+        </p>
+      )}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
           <span className="text-xs font-bold pg-muted block">Espèces attendues (ventes)</span>
@@ -152,7 +227,11 @@ export default function CashClosingQuickWidget({
         <div className="rounded-xl border p-3" style={{ background: "var(--pg-tint)" }}>
           <span className="text-xs font-bold pg-muted block">Total attendu dans le tiroir</span>
           <strong className="text-lg">{dinars(totalAttenduTiroir, false)}</strong>
-          {advances > 0 && <small className="block pg-muted">Dont −{dinars(advances, false)} d’avances de salaire (déduites une seule fois)</small>}
+          {advances > 0 && (
+            <small className="block pg-muted">
+              Dont −{dinars(advances, false)} d’avances de salaire (déduites une seule fois)
+            </small>
+          )}
         </div>
       </div>
 
@@ -189,7 +268,16 @@ export default function CashClosingQuickWidget({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={!canSave || savedOffline || pendingClosing || !hasCount || comptees < 0 || pending || attente.tickets > 0 || attente.illisible}
+            disabled={
+              !canSave ||
+              savedOffline ||
+              pendingClosing ||
+              !hasCount ||
+              comptees < 0 ||
+              pending ||
+              attente.tickets > 0 ||
+              attente.illisible
+            }
             onClick={saveQuickCheck}
             className="pg-button"
           >
@@ -230,19 +318,34 @@ export default function CashClosingQuickWidget({
             className="pg-input"
             placeholder="0550 00 00 00"
             value={ownerPhone}
-            onChange={(e) => setOwnerPhone(e.target.value)}
+            onChange={(e) => updatePhone(e.target.value)}
+            aria-invalid={phoneInvalid || undefined}
+            autoComplete="tel"
           />
+          {!phoneCheck.empty && phoneCheck.valid && (
+            <small className="pg-help">Prérempli · {phoneCheck.display}</small>
+          )}
+          {phoneInvalid && (
+            <small className="pg-help" style={{ color: "var(--pg-danger-ink, #b91c1c)" }} role="alert">
+              Numéro invalide : utilisez 05/06/07… ou +213…
+            </small>
+          )}
         </label>
-        {waSummaryUrl && (
-          <a
-            href={waSummaryUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="pg-button pg-button-secondary text-xs"
-          >
-            Envoyer le bilan du soir sur WhatsApp →
-          </a>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {waSummaryUrl && (
+            <a
+              href={waSummaryUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pg-button pg-button-secondary text-xs"
+            >
+              Envoyer le bilan du soir sur WhatsApp →
+            </a>
+          )}
+          <Link href="/parametres#preferences" className="pg-text-link text-xs">
+            Régler le numéro
+          </Link>
+        </div>
       </div>
 
       {savedNotice && (

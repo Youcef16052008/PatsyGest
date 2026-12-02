@@ -1,29 +1,47 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getTourStepsForRoute, pickCopy } from "@/lib/guided-tour";
 import type { Role } from "@/lib/permissions";
 import { START_TOUR_EVENT } from "./guided-onboarding-card";
 import { useLocale } from "./locale-provider";
+import { useGuidePreferences } from "@/lib/use-guide-preferences";
+import { useOptionalSuitePro } from "./suite-pro-provider";
 
 type RectBox = { top: number; left: number; width: number; height: number };
 
-export default function GuidedTourOverlay({ role }: { role: Role }) {
+export const GUIDE_SETTINGS_HREF = "/parametres#guide-interactif";
+
+export default function GuidedTourOverlay({
+  role,
+  scopeKey,
+  accountCreatedAtIso = null,
+}: {
+  role: Role;
+  scopeKey?: string;
+  accountCreatedAtIso?: string | null;
+}) {
   const pathname = usePathname() || "/tableau-de-bord";
   const { locale } = useLocale();
+  const suite = useOptionalSuitePro();
+  const accountScope =
+    scopeKey ?? (suite ? `${suite.identity.clientId}:${suite.identity.authUserId}` : "demo");
+  const { prefs, visibility } = useGuidePreferences(accountScope, accountCreatedAtIso);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [rect, setRect] = useState<RectBox | null>(null);
 
-  const open = openPath === pathname;
+  const open = openPath === pathname && visibility.visible;
   const steps = useMemo(() => getTourStepsForRoute(pathname, role), [pathname, role]);
   const activeStep = open ? steps[Math.min(stepIndex, Math.max(0, steps.length - 1))] ?? null : null;
 
   const startTour = useCallback(() => {
+    if (!visibility.visible) return;
     setStepIndex(0);
     setOpenPath(pathname);
-  }, [pathname]);
+  }, [pathname, visibility.visible]);
 
   const closeTour = useCallback(() => {
     setOpenPath(null);
@@ -51,6 +69,15 @@ export default function GuidedTourOverlay({ role }: { role: Role }) {
     window.addEventListener(START_TOUR_EVENT, handler);
     return () => window.removeEventListener(START_TOUR_EVENT, handler);
   }, [startTour]);
+
+  // Un guide masqué depuis Paramètres referme immédiatement une visite ouverte.
+  useEffect(() => {
+    if (!visibility.visible && openPath !== null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fermeture synchronisée sur une préférence externe
+      setOpenPath(null);
+      setRect(null);
+    }
+  }, [visibility.visible, openPath]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -133,23 +160,36 @@ export default function GuidedTourOverlay({ role }: { role: Role }) {
       : Math.max(16, rect.top - 196)
     : undefined;
 
+  // 30 jours maximum en mode auto ; au-delà, plus aucun bouton Guide.
+  if (!visibility.visible) return null;
+
   return (
     <>
       {!open && (
-        <button
-          type="button"
-          onClick={startTour}
-          className="pg-tour-fab"
-          aria-label={
-            locale === "ar"
-              ? "بدء الجولة التفاعلية"
-              : locale === "en"
-                ? "Start guided tour"
-                : "Lancer la visite guidée"
-          }
-        >
-          <span aria-hidden="true">✦</span> {fabLabel}
-        </button>
+        <div className="pg-tour-fab-wrap" data-guide-mode={prefs.mode} data-guide-days={visibility.daysUsed}>
+          <button
+            type="button"
+            onClick={startTour}
+            className="pg-tour-fab"
+            aria-label={
+              locale === "ar"
+                ? "بدء الجولة التفاعلية"
+                : locale === "en"
+                  ? "Start guided tour"
+                  : "Lancer la visite guidée"
+            }
+          >
+            <span aria-hidden="true">✦</span> {fabLabel}
+          </button>
+          <Link
+            href={GUIDE_SETTINGS_HREF}
+            className="pg-tour-settings-link"
+            aria-label={locale === "ar" ? "إعدادات الدليل" : locale === "en" ? "Guide settings" : "Réglages du guide"}
+            title={locale === "ar" ? "إعدادات الدليل" : locale === "en" ? "Guide settings" : "Réglages du guide"}
+          >
+            ⚙
+          </Link>
+        </div>
       )}
 
       {open && activeStep && (
@@ -247,6 +287,12 @@ export default function GuidedTourOverlay({ role }: { role: Role }) {
                       ? "Next"
                       : "Suivant"}
               </button>
+            </div>
+
+            <div className="pg-tour-card-foot">
+              <Link href={GUIDE_SETTINGS_HREF} className="pg-text-link text-xs" onClick={closeTour}>
+                {locale === "ar" ? "إعدادات الدليل" : locale === "en" ? "Guide settings" : "Réglages du guide"}
+              </Link>
             </div>
           </div>
         </div>

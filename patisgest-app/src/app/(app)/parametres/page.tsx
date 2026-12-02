@@ -30,6 +30,9 @@ import EquipeComptesPanel from "@/components/equipe-comptes-panel";
 import type { StaffAccountSummary } from "@/lib/actions-equipe-comptes";
 import { listDemoSites, listDemoStaff } from "@/lib/demo-staff-store";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { lireAccesEquipeServeur } from "@/lib/staff-access-server";
+import ParametresShellTabs, { type ParametresTab } from "@/components/parametres-shell-tabs";
+import SoftwareSettingsPanel from "@/components/software-settings-panel";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Paramètres — PâtisGest" };
@@ -343,138 +346,245 @@ export default async function Parametres() {
   // Lecture utilisée pour le numéro d'alerte : sans objet en mode « tout
   // gratuit » côté verrouillage, mais le téléphone reste utile aux alertes de
   // coupure Internet, donc on interroge quand même la base.
-  const essaiStatut = ctx.mode === "supabase" ? await lireStatutEssaiServeur() : null;
+  const [essaiStatut, accesEquipeData] = await Promise.all([
+    ctx.mode === "supabase" ? lireStatutEssaiServeur() : Promise.resolve(null),
+    ctx.role === "proprietaire" && ctx.mode === "supabase"
+      ? lireAccesEquipeServeur(ctx.clientId)
+      : Promise.resolve(null),
+  ]);
   const paiementOuvert = paiementActif();
+  const owner = ctx.role === "proprietaire";
+  const scopeKey = ctx.mode === "supabase" ? ctx.clientId : "demo";
+  const guideScopeKey = `${ctx.clientId}:${ctx.authUserId}`;
+
+  // Même ancre d'ancienneté que le layout : le statut affiché dans
+  // Paramètres correspond exactement à la visibilité du Guide.
+  let accountCreatedAtIso: string | null = null;
+  if (ctx.mode === "supabase") {
+    try {
+      const db = await createClient();
+      const { data } = await db
+        .from("utilisateurs")
+        .select("created_at")
+        .eq("auth_user_id", ctx.authUserId)
+        .maybeSingle();
+      const raw = (data as { created_at?: string | null } | null)?.created_at;
+      accountCreatedAtIso = typeof raw === "string" && raw.trim() ? raw : null;
+    } catch {
+      accountCreatedAtIso = null;
+    }
+  }
+
+  const telephoneAlerte = (
+    <TelephoneAlerteForm
+      initialPhone={essaiStatut?.utilisateurTelephone ?? null}
+      roleLabel={ROLE_LABELS[ctx.role]}
+      scopeKey={scopeKey}
+    />
+  );
+
+  const langue = (
+    <section className="pg-card pg-card-pad" data-tour="settings-language">
+      <div className="pg-card-head mb-0">
+        <div>
+          <h2>Langue de l’interface</h2>
+          <p>Choisissez la langue d’affichage de PâtisGest.</p>
+        </div>
+        <LanguageSelector />
+      </div>
+    </section>
+  );
+
+  const modeNavigation = owner ? (
+    <section className="pg-card pg-card-pad">
+      <div className="pg-card-head mb-0">
+        <div>
+          <h2>Mode de navigation</h2>
+          <p>Affichez uniquement les onglets essentiels ou tous les modules atelier.</p>
+        </div>
+        <AdvancedModeToggle initial={advancedMode} />
+      </div>
+    </section>
+  ) : null;
+
+  const apparence = (
+    <section className="pg-card pg-card-pad">
+      <h2>Apparence</h2>
+      <div className="mt-4">
+        <AppearanceSettings />
+      </div>
+    </section>
+  );
+
+  const preferencesContent = (
+    <div className="pg-stack">
+      {telephoneAlerte}
+      {langue}
+      {modeNavigation}
+      {apparence}
+      <SoftwareSettingsPanel
+        scopeKey={scopeKey}
+        guideScopeKey={guideScopeKey}
+        accountCreatedAtIso={accountCreatedAtIso}
+        showSoftware={owner}
+        showGuide
+      />
+    </div>
+  );
+
+  const ownerTabs: ParametresTab[] = [
+    {
+      id: "commerce",
+      label: "Mon commerce",
+      icon: "box",
+      content: (
+        <div className="pg-stack">
+          <EtablissementForm
+            etablissement={etablissement}
+            mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+          />
+          <SitesSettings sites={sites} error={sitesError} />
+          <StorageModeSettings
+            scopeKey={scopeKey}
+            shopName={etablissement.nom}
+            today={jourLocal()}
+            appMode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+            paiementOuvert={paiementOuvert}
+          />
+        </div>
+      ),
+    },
+    {
+      id: "equipe",
+      label: "Équipe & accès",
+      icon: "store",
+      content: (
+        <div className="pg-stack">
+          {isRealOwner && (
+            <OwnerAccountSwitcher
+              shopName={ctx.clientNom}
+              activeRole={ctx.role}
+              actingAsOwner={ctx.actingAsOwner}
+              accounts={shopAccounts}
+            />
+          )}
+          <BoutiqueStaffManager
+            scopeKey={scopeKey}
+            mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+            initialAccounts={accesEquipeData?.accounts ?? null}
+            boutiques={
+              ctx.mode === "supabase" && sites.length > 0
+                ? sites.map((s) => ({ id: s.id, nom: s.nom, type: s.type }))
+                : [{ id: "boutique-1", nom: ctx.clientNom || "Boutique principale", type: "boutique" }]
+            }
+            defaultOwnerPhone={accesEquipeData?.ownerPhone || essaiStatut?.utilisateurTelephone || etablissement.telephone || ""}
+          />
+          {ctx.mode === "supabase" && equipeExperimentale && (
+            <EquipeSettings data={equipe} sites={sites} error={equipeError} />
+          )}
+          <EquipeComptesPanel
+            accounts={staffAccounts}
+            sites={sites}
+            mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+            serviceRoleConfigured={serviceRoleConfigured}
+          />
+          {ctx.mode === "supabase" ? (
+            <ModulesSettings accounts={accounts} error={modulesError} />
+          ) : (
+            <section className="pg-card pg-card-pad">
+              <h2>Accès aux modules</h2>
+              <p className="pg-muted">Disponible avec un établissement connecté.</p>
+            </section>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "preferences",
+      label: "Préférences",
+      icon: "settings",
+      content: preferencesContent,
+    },
+    {
+      id: "conformite",
+      label: "Sauvegarde & conformité",
+      icon: "shield",
+      content: (
+        <div className="pg-stack">
+          {paiementOuvert && (
+            <section className="pg-card pg-card-pad">
+              <div className="pg-card-head">
+                <div>
+                  <h2>Abonnement</h2>
+                  <p>Votre abonnement est géré par votre administrateur.</p>
+                </div>
+                <span className="pg-badge" data-tone="warning">Abonnement</span>
+              </div>
+            </section>
+          )}
+          {ctx.mode === "supabase" ? (
+            <SauvegardePanel />
+          ) : (
+            <section className="pg-card pg-card-pad text-sm">
+              <h2 className="font-bold">Sauvegarde &amp; restauration</h2>
+              <p className="mt-1 pg-muted">
+                Disponible avec un compte connecté : en démo locale, vos essais sont enregistrés dans ce navigateur.
+              </p>
+            </section>
+          )}
+          <Disclosure
+            title="Options avancées & conformité"
+            description="Vitrine publique, droits par employé, journal d’audit et données clients."
+            icon="settings"
+          >
+            <div className="pg-stack">
+              {ctx.mode === "supabase" && sitesVitrine.length > 0 && (
+                <VitrineForm
+                  role={ctx.role}
+                  sites={sitesVitrine}
+                  recettes={recettes}
+                  domaine={process.env.PATISGEST_DOMAINE ?? DOMAINE_SERVICE_PAR_DEFAUT}
+                />
+              )}
+              <JournalAuditPanel
+                lignes={lignesAudit}
+                erreur={auditError}
+                migrationAbsente={auditMigrationAbsente}
+              />
+              <DonneesPersonnellesPanel
+                commandes={commandesPerso}
+                migrationActive={migrationPersoActive}
+              />
+            </div>
+          </Disclosure>
+        </div>
+      ),
+    },
+  ];
+
+  const staffTabs: ParametresTab[] = [
+    { id: "preferences", label: "Préférences", icon: "settings", content: preferencesContent },
+    {
+      id: "boutique",
+      label: "Ma boutique",
+      icon: "box",
+      content: (
+        <section className="pg-card pg-card-pad text-sm">
+          <h2 className="font-bold">Boutique</h2>
+          <ul className="mt-2 space-y-1 text-xs pg-muted">
+            <li>Nom : <b>{etablissement.nom}</b></li>
+            {etablissement.adresse && <li>Adresse : {etablissement.adresse}</li>}
+            {etablissement.telephone && <li>Téléphone : {etablissement.telephone}</li>}
+          </ul>
+        </section>
+      ),
+    },
+  ];
 
   return (
     <div className="pg-stack">
-      <PageIntro title="Paramètres" description={`${ctx.clientNom} · ${ROLE_LABELS[ctx.role]}`}/>
-      {isRealOwner && (
-        <OwnerAccountSwitcher
-          shopName={ctx.clientNom}
-          activeRole={ctx.role}
-          actingAsOwner={ctx.actingAsOwner}
-          accounts={shopAccounts}
-        />
-      )}
-      <TelephoneAlerteForm
-        initialPhone={essaiStatut?.utilisateurTelephone ?? null}
-        roleLabel={ROLE_LABELS[ctx.role]}
-      />
-      <section className="pg-card pg-card-pad" data-tour="settings-language">
-        <div className="pg-card-head mb-0">
-          <div>
-            <h2>Langue de l’interface</h2>
-            <p>Choisissez la langue d’affichage de PâtisGest.</p>
-          </div>
-          <LanguageSelector />
-        </div>
-      </section>
-
-      {ctx.role === "proprietaire" && (
-        <section className="pg-card pg-card-pad">
-          <div className="pg-card-head mb-0">
-            <div>
-              <h2>Mode de navigation</h2>
-              <p>Affichez uniquement les onglets essentiels ou tous les modules atelier.</p>
-            </div>
-            <AdvancedModeToggle initial={advancedMode} />
-          </div>
-        </section>
-      )}
-
-      {paiementOuvert && (
-        <section className="pg-card pg-card-pad">
-          <div className="pg-card-head">
-            <div>
-              <h2>Abonnement</h2>
-              <p>Votre abonnement est géré par votre administrateur.</p>
-            </div>
-            <span className="pg-badge" data-tone="warning">Abonnement</span>
-          </div>
-        </section>
-      )}
-
-      <section className="pg-card pg-card-pad">
-        <h2>Apparence</h2>
-        <div className="mt-4">
-          <AppearanceSettings />
-        </div>
-      </section>
-
-      <div className="pg-stack">
-        {ctx.role === "proprietaire" ? (
-          <>
-            <EtablissementForm
-              etablissement={etablissement}
-              mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
-            />
-            <SitesSettings sites={sites} error={sitesError}/>
-            <BoutiqueStaffManager
-              scopeKey={ctx.mode === "supabase" ? ctx.clientId : "demo"}
-              boutiques={
-                ctx.mode === "supabase" && sites.length > 0
-                  ? sites.map((s) => ({ id: s.id, nom: s.nom, type: s.type }))
-                  : [{ id: "boutique-1", nom: ctx.clientNom || "Boutique principale", type: "boutique" }]
-              }
-              defaultOwnerPhone={essaiStatut?.utilisateurTelephone ?? etablissement.telephone ?? ""}
-            />
-            {ctx.mode === 'supabase' && equipeExperimentale && <EquipeSettings data={equipe} sites={sites} error={equipeError}/>}
-            <EquipeComptesPanel
-              accounts={staffAccounts}
-              sites={sites}
-              mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
-              serviceRoleConfigured={serviceRoleConfigured}
-            />
-            {ctx.mode === "supabase" ? (
-              <SauvegardePanel />
-            ) : (
-              <section className="pg-card pg-card-pad text-sm">
-                <h2 className="font-bold">Sauvegarde &amp; restauration</h2>
-                <p className="mt-1 pg-muted">
-                  Disponible avec un compte connecté : en démo locale, vos essais sont enregistrés dans ce navigateur.
-                </p>
-              </section>
-            )}
-            <Disclosure title="Options avancées & conformité" description="Vitrine publique, droits par employé, journal d’audit et données clients." icon="settings">
-              <div className="pg-stack">
-                {ctx.mode === "supabase" && sitesVitrine.length > 0 && (
-                  <VitrineForm
-                    role={ctx.role}
-                    sites={sitesVitrine}
-                    recettes={recettes}
-                    domaine={process.env.PATISGEST_DOMAINE ?? DOMAINE_SERVICE_PAR_DEFAUT}
-                  />
-                )}
-                {ctx.mode==='supabase' ? <ModulesSettings accounts={accounts} error={modulesError}/> : <section className="pg-card pg-card-pad"><h2>Accès aux modules</h2><p className="pg-muted">Disponible avec un établissement connecté.</p></section>}
-                <JournalAuditPanel
-                  lignes={lignesAudit}
-                  erreur={auditError}
-                  migrationAbsente={auditMigrationAbsente}
-                />
-                <DonneesPersonnellesPanel
-                  commandes={commandesPerso}
-                  migrationActive={migrationPersoActive}
-                />
-              </div>
-            </Disclosure>
-            <StorageModeSettings
-              scopeKey={ctx.mode === "supabase" ? ctx.clientId : "demo"}
-              shopName={etablissement.nom}
-              today={jourLocal()}
-            />
-          </>
-        ) : (
-          <section className="pg-card pg-card-pad text-sm">
-            <h2 className="font-bold">Boutique</h2>
-            <ul className="mt-2 space-y-1 text-xs pg-muted">
-              <li>Nom : <b>{etablissement.nom}</b></li>
-              {etablissement.adresse && <li>Adresse : {etablissement.adresse}</li>}
-              {etablissement.telephone && <li>Téléphone : {etablissement.telephone}</li>}
-            </ul>
-          </section>
-        )}
-      </div>
+      <PageIntro title="Paramètres" description={`${ctx.clientNom} · ${ROLE_LABELS[ctx.role]}`} />
+      <ParametresShellTabs tabs={owner ? ownerTabs : staffTabs} />
     </div>
   );
 }

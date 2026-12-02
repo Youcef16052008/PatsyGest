@@ -1,101 +1,3 @@
-  end if;
-
-  insert into public.recette_versions
-    (client_id, famille_id, version, rendement_qte, rendement_unite,
-     cuisson_perte_pct, mo_min, energie, emballage, frais_generaux,
-     ingredients, notes, active)
-  values
-    (v_client, p_famille_id, v_version, p_rendement_qte, trim(p_rendement_unite),
-     coalesce(p_cuisson_perte_pct, 0), coalesce(p_mo_min, 0), coalesce(p_energie, 0),
-     coalesce(p_emballage, 0), coalesce(p_frais_generaux, 0),
-     v_lignes, nullif(trim(coalesce(p_notes,'')), ''), v_active)
-  returning id into v_id;
-
-  return jsonb_build_object('version_id', v_id, 'version', v_version, 'active', v_active);
-end;
-$fn$;
-revoke execute on function public.creer_version(uuid, numeric, text, jsonb, text, numeric, numeric, numeric, numeric, numeric, boolean) from public, anon;
-grant execute on function public.creer_version(uuid, numeric, text, jsonb, text, numeric, numeric, numeric, numeric, numeric, boolean) to authenticated, service_role;
-
--- ------------------------------------------------------------ activer_version
-create or replace function public.activer_version(p_version_id uuid)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_rec record;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
-  if p_version_id is null then raise exception 'Version obligatoire.'; end if;
-  select rv.id, rv.client_id, rv.famille_id, rv.version into v_rec
-    from public.recette_versions rv where rv.id = p_version_id;
-  if not found then raise exception 'Version introuvable.'; end if;
-  if v_rec.client_id <> v_client then raise exception 'Version hors perimetre.'; end if;
-  update public.recette_versions rv set active = false
-   where rv.famille_id = v_rec.famille_id and rv.active = true and rv.id <> v_rec.id;
-  update public.recette_versions rv set active = true where rv.id = v_rec.id;
-  return jsonb_build_object('famille_id', v_rec.famille_id, 'version', v_rec.version);
-end;
-$fn$;
-revoke execute on function public.activer_version(uuid) from public, anon;
-grant execute on function public.activer_version(uuid) to authenticated, service_role;
-
--- ------------------------------------------- patisgest_besoins_de_version
--- Expansion des besoins d'une version : articles (parage + conversions
--- d'unités) OU sous-recettes (récursion, profondeur max3), puis fusion
--- des doublons. Interne uniquement (aucun grant).
-create or replace function public.patisgest_besoins_de_version(
-  p_client uuid, p_version_id uuid, p_scale numeric, p_depth int
-)
-returns jsonb
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_rec record;
-  v_out jsonb := '[]'::jsonb;
-  l jsonb;
-  v_q numeric;
-  v_u text;
-  v_art record;
-  v_conv numeric;
-  v_qty numeric;
-  v_sr numeric;
-  v_su text;
-  v_child_scale numeric;
-  v_child jsonb;
-  c jsonb;
-begin
-  if p_depth > 3 then
-    raise exception 'Sous-recettes trop profondes (3 generations maximum).';
-  end if;
-  select rv.rendement_qte, rv.rendement_unite, rv.ingredients into v_rec
-    from public.recette_versions rv
-   where rv.id = p_version_id and rv.client_id = p_client;
-  if not found then raise exception 'Version de recette introuvable.'; end if;
-  if v_rec.ingredients is null or jsonb_typeof(v_rec.ingredients) <> 'array'
-     or jsonb_array_length(v_rec.ingredients) = 0 then
-    raise exception 'Recette sans ingredients.';
-  end if;
-
-  for l in select value from jsonb_array_elements(v_rec.ingredients) loop
-    v_q := coalesce((l->>'q')::numeric, 0);
-    v_u := nullif(l->>'u', '');
-    if l->>'articleId' is not null or nullif(l->>'code','') is not null then
-      if l->>'articleId' is not null then
-        select a.id, a.code, a.nom, a.unite into v_art from public.articles a
-         where a.id = (l->>'articleId')::uuid and a.client_id = p_client;
       else
         select a.id, a.code, a.nom, a.unite into v_art from public.articles a
          where a.client_id = p_client and a.code = nullif(l->>'code','')
@@ -1101,3 +1003,163 @@ create policy historique_prix_cout_read on public.historique_prix
   );
 
 drop policy if exists bons_commande_tenant_read on public.bons_commande;
+drop policy if exists bons_commande_cout_read on public.bons_commande;
+create policy bons_commande_cout_read on public.bons_commande
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- ---------------------------------------------------------------------
+-- 2. Colonnes nullables (100 % compatibles jsonb_populate_recordset v1)
+-- ---------------------------------------------------------------------
+alter table public.ventes
+  add column if not exists mode_paiement text null;
+
+alter table public.ventes
+  drop constraint if exists ventes_mode_paiement_valid;
+alter table public.ventes
+  add constraint ventes_mode_paiement_valid
+  check (mode_paiement is null or mode_paiement in ('especes', 'carte', 'cheque_virement'));
+
+alter table public.transferts
+  add column if not exists ref text null;
+alter table public.transferts
+  add column if not exists responsable text null;
+
+alter table public.clotures
+  add column if not exists caisse_bilan jsonb null;
+
+-- ---------------------------------------------------------------------
+-- 3. Table `demandes_reassort` (« Demain au labo » : boutique -> labo)
+-- ---------------------------------------------------------------------
+create table if not exists public.demandes_reassort (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  site_id uuid not null references public.sites(id) on delete cascade,
+  article_id uuid not null references public.articles(id) on delete cascade,
+  date_cible date not null,
+  qte numeric(14,4) not null check (qte > 0 and qte <= 100000000),
+  motif text not null default '',
+  demandeur text not null default '',
+  statut text not null default 'ouverte'
+    check (statut in ('ouverte', 'planifiee', 'transferee', 'annulee')),
+  of_id uuid null references public.ordres_fabrication(id) on delete set null,
+  transfert_id uuid null references public.transferts(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists demandes_reassort_client_date_idx
+  on public.demandes_reassort (client_id, date_cible, statut);
+
+alter table public.demandes_reassort enable row level security;
+
+revoke all on table public.demandes_reassort from public, anon;
+grant select on table public.demandes_reassort to authenticated, service_role;
+
+drop policy if exists demandes_reassort_tenant_read on public.demandes_reassort;
+create policy demandes_reassort_tenant_read on public.demandes_reassort
+  for select to authenticated
+  using (client_id = public.patisgest_mon_client());
+
+create or replace function public.creer_demande_reassort(
+  p_site_id uuid,
+  p_article_id uuid,
+  p_date_cible date,
+  p_qte numeric,
+  p_motif text default '',
+  p_demandeur text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_art record;
+  v_motif text := trim(coalesce(p_motif, ''));
+  v_demandeur text := trim(coalesce(p_demandeur, ''));
+  v_id uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then
+    raise exception 'Role non autorise.';
+  end if;
+
+  if p_site_id is null or p_article_id is null or p_date_cible is null then
+    raise exception 'Boutique, produit et date cible sont obligatoires.';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantite demandee invalide.';
+  end if;
+  if length(v_motif) > 200 then
+    raise exception 'Motif trop long (200 caracteres maximum).';
+  end if;
+  if length(v_demandeur) > 80 then
+    raise exception 'Demandeur trop long (80 caracteres maximum).';
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then
+    raise exception 'Boutique introuvable ou hors perimetre.';
+  end if;
+
+  select a.id, a.client_id, a.niveau, a.nom into v_art
+    from public.articles a where a.id = p_article_id;
+  if v_art.client_id is distinct from v_client or v_art.niveau <> 'produit' then
+    raise exception 'Produit fini introuvable ou hors perimetre.';
+  end if;
+
+  insert into public.demandes_reassort
+    (client_id, site_id, article_id, date_cible, qte, motif, demandeur, statut)
+  values
+    (v_client, p_site_id, p_article_id, p_date_cible, round(p_qte, 4), v_motif, v_demandeur, 'ouverte')
+  returning id into v_id;
+
+  return jsonb_build_object('id', v_id, 'produit', v_art.nom, 'qte', round(p_qte, 4), 'date_cible', p_date_cible);
+end;
+$$;
+
+revoke all on function public.creer_demande_reassort(uuid, uuid, date, numeric, text, text) from public, anon, authenticated;
+grant execute on function public.creer_demande_reassort(uuid, uuid, date, numeric, text, text) to authenticated, service_role;
+
+create or replace function public.traiter_demandes_reassort(
+  p_ids uuid[],
+  p_statut text,
+  p_of_id uuid default null,
+  p_transfert_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_count int := 0;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise : validation reservee au laboratoire ou au proprietaire.';
+  end if;
+  if p_statut not in ('ouverte', 'planifiee', 'transferee', 'annulee') then
+    raise exception 'Statut de demande invalide.';
+  end if;
+  if p_ids is null or coalesce(array_length(p_ids, 1), 0) = 0 then
+    return jsonb_build_object('updated', 0);
+  end if;
+  if p_of_id is not null and not exists (
+    select 1 from public.ordres_fabrication o where o.id = p_of_id and o.client_id = v_client

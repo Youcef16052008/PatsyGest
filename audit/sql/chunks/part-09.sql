@@ -1,452 +1,3 @@
-  for each row execute function public.patisgest_clients_essai_bi();
-revoke all on function public.patisgest_clients_essai_bi() from public, anon;
-grant execute on function public.patisgest_clients_essai_bi() to service_role;
-
-create or replace function public.patisgest_clients_essai_protect()
-returns trigger
-language plpgsql
-set search_path = ''
-as $$
-declare
-  v_jwt_role text := coalesce(current_setting('request.jwt.claim.role', true), '');
-begin
-  -- Seules les opérations serveur privilégiées (service_role / postgres)
-  -- peuvent modifier le statut d'essai ou marquer le compte comme payé.
-  if v_jwt_role = 'authenticated' or (auth.uid() is not null and v_jwt_role <> 'service_role') then
-    if new.statut_abonnement is distinct from old.statut_abonnement
-       or new.essai_duree_jours is distinct from old.essai_duree_jours
-       or new.essai_debut_at is distinct from old.essai_debut_at
-       or new.essai_fin_at is distinct from old.essai_fin_at
-       or new.paye_at is distinct from old.paye_at
-       or new.paye_par_master is distinct from old.paye_par_master
-       or new.license_version is distinct from old.license_version then
-      raise exception 'Modification de la licence réservée à l’espace Master.' using errcode = '42501';
-    end if;
-  end if;
-  return new;
-end;
-$$;
-
-drop trigger if exists trg_clients_essai_protect on public.clients;
-create trigger trg_clients_essai_protect
-  before update on public.clients
-  for each row execute function public.patisgest_clients_essai_protect();
-revoke all on function public.patisgest_clients_essai_protect() from public, anon;
-grant execute on function public.patisgest_clients_essai_protect() to service_role;
-
--- ---------------------------------------------------------------------------
--- 2. Colonnes téléphone & présence sur public.utilisateurs
--- ---------------------------------------------------------------------------
-alter table public.utilisateurs
-  add column if not exists telephone text,
-  add column if not exists last_seen_at timestamptz,
-  add column if not exists offline_alert_sent_at timestamptz,
-  add column if not exists offline_alert_count integer not null default 0;
-
-do $$ begin
-  alter table public.utilisateurs
-    add constraint utilisateurs_telephone_len_chk
-    check (telephone is null or char_length(telephone) <= 40);
-exception when duplicate_object then null;
-end $$;
-
--- ---------------------------------------------------------------------------
--- 3. Journal des alertes de déconnexion (>1h)
--- ---------------------------------------------------------------------------
-create table if not exists public.connectivite_alertes (
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients(id) on delete cascade,
-  utilisateur_id uuid references public.utilisateurs(id) on delete set null,
-  role text not null,
-  utilisateur_nom text,
-  telephone_cible text,
-  canaux jsonb not null default '[]'::jsonb,
-  statut text not null default 'envoye' check (statut in ('envoye', 'partiel', 'echec', 'simulation')),
-  details jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now()
-);
-
-create index if not exists idx_connectivite_alertes_client_created
-  on public.connectivite_alertes (client_id, created_at desc);
-
-alter table public.connectivite_alertes enable row level security;
-revoke all on public.connectivite_alertes from public, anon, authenticated;
-
-drop policy if exists connectivite_alertes_select_owner on public.connectivite_alertes;
-create policy connectivite_alertes_select_owner on public.connectivite_alertes
-  for select using (
-    exists (
-      select 1 from public.utilisateurs u
-       where u.auth_user_id = auth.uid()
-         and u.client_id = connectivite_alertes.client_id
-         and u.role = 'proprietaire'
-    )
-  );
-
-grant select on public.connectivite_alertes to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 4. RPCs essai, présence et création d'espace
--- ---------------------------------------------------------------------------
-create or replace function public.lire_statut_essai_client()
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_rec record;
-  v_verrouille boolean;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
-  end if;
-
-  select
-    c.id as client_id,
-    c.nom as client_nom,
-    c.statut_abonnement,
-    c.essai_duree_jours,
-    c.essai_debut_at,
-    c.essai_fin_at,
-    c.paye_at,
-    c.license_version,
-    u.id as utilisateur_id,
-    u.role::text as role,
-    u.telephone as utilisateur_telephone
-  into v_rec
-  from public.utilisateurs u
-  join public.clients c on c.id = u.client_id
-  where u.auth_user_id = v_auth
-  limit 1;
-
-  if not found then
-    raise exception 'Compte introuvable.' using errcode = '42501';
-  end if;
-
-  v_verrouille := (
-    v_rec.statut_abonnement = 'suspendu'
-    or (v_rec.statut_abonnement = 'essai' and now() >= v_rec.essai_fin_at)
-  );
-
-  return jsonb_build_object(
-    'client_id', v_rec.client_id,
-    'client_nom', v_rec.client_nom,
-    'statut_abonnement', v_rec.statut_abonnement,
-    'essai_duree_jours', v_rec.essai_duree_jours,
-    'essai_debut_at', v_rec.essai_debut_at,
-    'essai_fin_at', v_rec.essai_fin_at,
-    'paye_at', v_rec.paye_at,
-    'license_version', v_rec.license_version,
-    'server_now', now(),
-    'verrouille', v_verrouille,
-    'utilisateur_id', v_rec.utilisateur_id,
-    'role', v_rec.role,
-    'utilisateur_telephone', v_rec.utilisateur_telephone
-  );
-end;
-$$;
-revoke all on function public.lire_statut_essai_client() from public, anon;
-grant execute on function public.lire_statut_essai_client() to authenticated, service_role;
-
-create or replace function public.enregistrer_presence_utilisateur(p_telephone text default null)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_tel text;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
-  end if;
-
-  if p_telephone is not null then
-    v_tel := nullif(left(trim(p_telephone), 40), '');
-    update public.utilisateurs
-       set last_seen_at = now(),
-           offline_alert_sent_at = null,
-           telephone = v_tel
-     where auth_user_id = v_auth;
-  else
-    update public.utilisateurs
-       set last_seen_at = now(),
-           offline_alert_sent_at = null
-     where auth_user_id = v_auth;
-  end if;
-
-  return public.lire_statut_essai_client();
-end;
-$$;
-revoke all on function public.enregistrer_presence_utilisateur(text) from public, anon;
-grant execute on function public.enregistrer_presence_utilisateur(text) to authenticated, service_role;
-
-create or replace function public.definir_telephone_utilisateur(p_telephone text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
-  end if;
-  update public.utilisateurs
-     set telephone = v_tel
-   where auth_user_id = v_auth;
-  if not found then
-    raise exception 'Compte introuvable.' using errcode = '42501';
-  end if;
-  return jsonb_build_object('ok', true, 'telephone', v_tel);
-end;
-$$;
-revoke all on function public.definir_telephone_utilisateur(text) from public, anon;
-grant execute on function public.definir_telephone_utilisateur(text) to authenticated, service_role;
-
-create or replace function public.creer_espace_patisserie(
-  p_nom_etablissement text,
-  p_nom_proprietaire text,
-  p_telephone text default null,
-  p_duree_essai integer default 90
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_email text;
-  v_nom_etab text := trim(coalesce(p_nom_etablissement, ''));
-  v_nom_prop text := trim(coalesce(p_nom_proprietaire, ''));
-  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
-  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
-  v_client uuid;
-  v_site_labo uuid;
-  v_site_boutique uuid;
-  v_user_id uuid;
-  v_fin timestamptz;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
-  end if;
-  if char_length(v_nom_etab) < 2 or char_length(v_nom_etab) > 100 then
-    raise exception 'Nom d’établissement invalide (2 à 100 caractères).';
-  end if;
-  if char_length(v_nom_prop) < 2 or char_length(v_nom_prop) > 100 then
-    raise exception 'Nom du propriétaire invalide (2 à 100 caractères).';
-  end if;
-
-  if exists(select 1 from public.utilisateurs where auth_user_id = v_auth) then
-    raise exception 'Un espace existe déjà pour ce compte.';
-  end if;
-
-  select lower(email) into v_email
-    from auth.users
-   where id = v_auth and deleted_at is null;
-  if v_email is null then
-    raise exception 'Utilisateur Auth introuvable.';
-  end if;
-
-  insert into public.clients (
-    nom, telephone, offre, statut_abonnement, essai_duree_jours, essai_debut_at, essai_fin_at
-  )
-  values (
-    v_nom_etab,
-    v_tel,
-    'solo',
-    'essai',
-    v_duree,
-    now(),
-    now() + make_interval(days => v_duree)
-  )
-  returning id, essai_fin_at into v_client, v_fin;
-
-  insert into public.sites (client_id, nom, type)
-  values (v_client, 'Laboratoire', 'laboratoire')
-  returning id into v_site_labo;
-
-  insert into public.sites (client_id, nom, type)
-  values (v_client, 'Boutique', 'boutique')
-  returning id into v_site_boutique;
-
-  insert into public.utilisateurs (
-    auth_user_id, client_id, email, nom, role, telephone, last_seen_at
-  )
-  values (
-    v_auth, v_client, v_email, v_nom_prop, 'proprietaire', v_tel, now()
-  )
-  returning id into v_user_id;
-
-  insert into public.equipe_sites (utilisateur_id, site_id)
-  values (v_user_id, v_site_labo), (v_user_id, v_site_boutique)
-  on conflict do nothing;
-
-  return jsonb_build_object(
-    'client_id', v_client,
-    'utilisateur_id', v_user_id,
-    'essai_duree_jours', v_duree,
-    'essai_fin_at', v_fin
-  );
-end;
-$$;
-revoke all on function public.creer_espace_patisserie(text, text, text, integer) from public, anon;
-grant execute on function public.creer_espace_patisserie(text, text, text, integer) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 5. Version du schéma
--- ---------------------------------------------------------------------------
-insert into public.app_schema_version (id, version) values (1, 51)
-on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
-
--- ===== 52-recettes-photos.sql =====
--- Migration 52 — Photo des recettes libres.
---
--- L'écran Recettes affiche une photo par recette (WebP compressé livré avec
--- l'application, ou photo prise au téléphone puis compressée dans le
--- navigateur). Additive only, idempotente, rejouable.
-
--- 1. Colonne photo : chemin livré (`/recettes/…`) ou data-URL JPEG bornée.
---    La borne de taille est volontairement basse (300 Ko) : une photo de
---    recette est lue à chaque affichage de l'écran Recettes, y compris en 3G.
-alter table public.recettes_libres
-  add column if not exists photo_url text;
-
-do $$ begin
-  alter table public.recettes_libres
-    drop constraint if exists recettes_libres_photo_url_check;
-  alter table public.recettes_libres
-    add constraint recettes_libres_photo_url_check
-    check (
-      photo_url is null
-      or char_length(photo_url) <= 300000
-    );
-exception
-  when duplicate_object then null;
-end $$;
-
-comment on column public.recettes_libres.photo_url is
-  'Photo de la recette : chemin local /recettes/<slug>.webp ou data:image/jpeg;base64 borné. Validé côté serveur par sanitizeRecipePhoto.';
-
--- 2. Version de schéma (jamais abaissée).
-do $$ begin
-  if to_regclass('public.app_schema_version') is null then
-    raise exception 'Migration 52 : table app_schema_version absente (migration 35 requise).';
-  end if;
-end $$;
-
-insert into public.app_schema_version (id, version) values (1, 52)
-on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
-
--- ===== 53-caisse-ticket-scope.sql =====
--- =====================================================================
--- 53 — Caisse : portée du ticket d'idempotence (site, source, contenu)
---
--- PROBLÈME (mesuré sur le corps installé par 21→50) :
---   `vendre_panier` retrouve un ticket existant par
---       where client_id = v_client and ticket = v_ticket
---   sans `site_id` ni `source`, et rend `duplicate: true` avec les totaux de
---   la vente trouvée. Trois conséquences réelles :
---     1) un rejeu de ticket sur un AUTRE site rend la vente de l'autre site
---        (sale_id et totaux étrangers) et ne déduit aucun stock ici ;
---     2) un ticket déjà utilisé par un IMPORT Z (`source = 'z-import'`,
---        ticket « Z-<n°>-<jjmmaa>-<hash> ») est confirmé comme vente caisse
---        d'un autre site, ou comme celle d'un autre caissier ;
---     3) un panier rejoué avec un CONTENU différent (onglet figé) est
---        silencieusement avalé : la vraie vente n'est jamais enregistrée.
---
--- CORRECTIF : tout conflit de ticket qui n'est pas un rejeu STRICT
--- (même site, même source « caisse », même mode de règlement, mêmes
--- articles, mêmes quantités arrondies à 4 décimales) lève :
---   « Ticket deja utilise pour une autre vente. » (SQLSTATE 23505)
--- Un rejeu strict reste idempotent et ne déduit jamais le stock deux fois.
---
--- Portée : `vendre_article` délègue à `vendre_panier` (vérifié sur la base
--- déployée) : un seul corps à corriger. `importer_z` n'est pas touché : il
--- insère directement sans passer par `vendre_panier`.
---
--- Forme : CREATE OR REPLACE seulement. Aucun DROP, aucune chirurgie de
--- `pg_get_functiondef`, aucune dépendance à un brouillon (ni
--- `patisgest_exiger_site`). `SECURITY DEFINER` et `SET search_path = ''`
--- conservés. Le corps reproduit à l'identique celui installé par 21→50,
--- gardes injectées comprises (rôle labo interdite, module `caisse`), pour que
--- 36 (dates) et 44 (retrait « carte ») restent rejouables sans erreur.
---
--- Non appliquée au pilote : validation humaine explicite requise.
--- =====================================================================
-
-create or replace function public.vendre_panier(
-  p_site_id uuid,
-  p_lignes jsonb,
-  p_ticket text,
-  p_mode_paiement text default 'especes'
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $function$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site_client uuid;
-  v_ticket text := trim(coalesce(p_ticket, ''));
-  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
-  v_existing record;
-  v_sale_id uuid;
-  v_numero text;
-  v_item record;
-  v_art record;
-  v_remaining numeric;
-  v_line_missing numeric;
-  v_missing_total numeric := 0;
-  v_take numeric;
-  v_line_ht numeric;
-  v_line_ttc numeric;
-  v_total_ht numeric := 0;
-  v_total_ttc numeric := 0;
-  v_consumed jsonb;
-  v_all_lots jsonb := '[]'::jsonb;
-  v_lignes_out jsonb := '[]'::jsonb;
-  v_manquants jsonb := '[]'::jsonb;
-  v_demande jsonb;
-  v_stocke jsonb;
-  r record;
-begin if public.patisgest_mon_role() = 'labo' then raise exception 'Reserve au comptoir.' using errcode = '42501'; end if; perform public.patisgest_exiger_modules(string_to_array('caisse', '|'));
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-  if length(v_ticket) < 1 or length(v_ticket) > 80 then
-    raise exception 'Ticket invalide.';
-  end if;
-  if v_mode not in ('especes', 'cheque_virement') then
-    raise exception 'Mode de reglement invalide.';
-  end if;
-  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
-     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
-    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'labo', 'vendeur') then
-    raise exception 'Role non autorise a vendre.';
-  end if;
-
-  -- Contenu normalisé de la demande : identifiants -> uuid, quantités sommes
-  -- et arrondies à 4 décimales, tri déterministe. Sert à comparer un rejeu.
-  select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
-    into v_demande
-    from (
-      select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
-             round(sum((x->>'qte')::numeric), 4) as qte
         from jsonb_array_elements(p_lignes) x
        group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
     ) d;
@@ -1268,3 +819,495 @@ begin
   if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
 
   select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise.' using errcode = '42501';
+  end if;
+
+  -- Sérialise les validations simultanées pour (tenant, site, date) -> révision sans collision.
+  perform pg_advisory_xact_lock(
+    hashtextextended(v_client::text || ':tiroir:' || p_site_id::text || ':' || p_date::text, 0)
+  );
+
+  if v_role = 'vendeur' then
+    select coalesce(sum(v.total_ttc), 0) into v_ventes_especes
+      from public.ventes v
+     where v.client_id = v_client
+       and v.site_id = p_site_id
+       and v.date_vente = p_date
+       and coalesce(v.mode_paiement, 'especes') = 'especes';
+
+    select coalesce(sum(a.total_ttc), 0) into v_avoirs_especes
+      from public.avoirs a
+      join public.ventes v on v.id = a.vente_id
+     where a.client_id = v_client
+       and a.site_id = p_site_id
+       and (a.cree_le at time zone 'Africa/Algiers')::date = p_date
+       and coalesce(v.mode_paiement, 'especes') = 'especes';
+
+    v_attendu_effectif := round((v_ventes_especes - v_avoirs_especes)::numeric, 2);
+  else
+    v_attendu_effectif := coalesce(p_attendu, 0);
+  end if;
+
+  select coalesce(max(c.revision), 0) into v_existing
+    from public.clotures c
+   where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
+  v_revision := v_existing + 1;
+
+  v_bilan := jsonb_build_object(
+    'fond_ouverture', round(p_fond_initial::numeric, 2),
+    'especes_attendues', round(v_attendu_effectif::numeric, 2),
+    'especes_comptees', round(p_especes_comptees::numeric, 2),
+    'ecart', round((p_especes_comptees - (p_fond_initial + v_attendu_effectif))::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 250),
+    'source', case when v_role = 'vendeur' then 'vendeur_aveugle' else 'dashboard_rapide' end,
+    'valide_at', now()
+  );
+
+  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
+  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
+  returning id into v_id;
+
+  if v_role = 'vendeur' then
+    return jsonb_build_object('id', v_id, 'revision', v_revision, 'blind', true);
+  end if;
+  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
+end;
+$$;
+
+revoke all on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon;
+grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 3. Crédits clients & avoirs : gardes modules `caisse` + intégrité + audit
+-- ---------------------------------------------------------------------------
+create or replace function public.enregistrer_reglement_credit(
+  p_credit_id uuid,
+  p_montant_da numeric,
+  p_note text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_row public.credits_clients%rowtype;
+  v_new_regle numeric(12,2);
+  v_new_statut text;
+  v_entry jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'vendeur') then
+    raise exception 'Role non autorise.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['caisse']);
+  if p_montant_da is null or p_montant_da <= 0 then raise exception 'Montant invalide.'; end if;
+
+  select * into v_row
+    from public.credits_clients
+   where id = p_credit_id and client_id = v_client
+   for update;
+
+  if not found then raise exception 'Credit introuvable.'; end if;
+  if v_row.statut <> 'ouvert' then raise exception 'Ce credit est deja solde ou annule.'; end if;
+
+  v_new_regle := round((v_row.montant_regle_da + p_montant_da)::numeric, 2);
+  if v_new_regle > v_row.montant_total_da then
+    raise exception 'Le montant depasse le reste a payer.';
+  end if;
+
+  v_new_statut := case when v_new_regle >= v_row.montant_total_da then 'solde' else 'ouvert' end;
+  v_entry := jsonb_build_object(
+    'montant_da', round(p_montant_da::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 200),
+    'at', now(),
+    'par', v_auth
+  );
+
+  update public.credits_clients
+     set montant_regle_da = v_new_regle,
+         statut = v_new_statut,
+         reglements = reglements || jsonb_build_array(v_entry),
+         updated_at = now()
+   where id = v_row.id;
+
+  return jsonb_build_object(
+    'id', v_row.id,
+    'montant_regle_da', v_new_regle,
+    'reste_da', round((v_row.montant_total_da - v_new_regle)::numeric, 2),
+    'statut', v_new_statut
+  );
+end;
+$$;
+
+revoke all on function public.enregistrer_reglement_credit(uuid, numeric, text) from public, anon;
+grant execute on function public.enregistrer_reglement_credit(uuid, numeric, text) to authenticated, service_role;
+
+-- Policies restrictives de module sur `avoirs` et `credits_clients` (alignées sur migration 23).
+drop policy if exists module_guard_select on public.avoirs;
+create policy module_guard_select on public.avoirs
+  as restrictive for select to authenticated
+  using (public.patisgest_module_autorise('caisse'));
+
+drop policy if exists module_guard_select on public.credits_clients;
+create policy module_guard_select on public.credits_clients
+  as restrictive for select to authenticated
+  using (public.patisgest_module_autorise('caisse'));
+
+drop policy if exists module_guard_insert on public.credits_clients;
+create policy module_guard_insert on public.credits_clients
+  as restrictive for insert to authenticated
+  with check (public.patisgest_module_autorise('caisse'));
+
+drop policy if exists module_guard_update on public.credits_clients;
+create policy module_guard_update on public.credits_clients
+  as restrictive for update to authenticated
+  using (public.patisgest_module_autorise('caisse'))
+  with check (public.patisgest_module_autorise('caisse'));
+
+drop policy if exists module_guard_delete on public.credits_clients;
+create policy module_guard_delete on public.credits_clients
+  as restrictive for delete to authenticated
+  using (public.patisgest_module_autorise('caisse'));
+
+-- Trigger d'intégrité `credits_clients` : empêche la forge à l'insertion vendeur
+-- et maintient `statut = 'solde'` cohérent lorsque `montant_total_da` est ajusté.
+create or replace function public.patisgest_credits_clients_integrite()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := public.patisgest_mon_role();
+  v_uid uuid := auth.uid();
+begin
+  if tg_op = 'INSERT' then
+    if v_uid is not null then
+      new.cree_par := v_uid;
+    end if;
+    if v_role = 'vendeur' then
+      if new.statut = 'annule' then
+        raise exception 'Seul le proprietaire peut annuler un credit.' using errcode = '42501';
+      end if;
+      new.statut := case when new.montant_regle_da >= new.montant_total_da then 'solde' else 'ouvert' end;
+      if new.montant_regle_da > 0 then
+        new.reglements := jsonb_build_array(
+          jsonb_build_object(
+            'montant_da', round(new.montant_regle_da::numeric, 2),
+            'note', 'Avance initiale',
+            'at', now(),
+            'par', v_uid
+          )
+        );
+      else
+        new.reglements := '[]'::jsonb;
+      end if;
+    end if;
+  elsif tg_op = 'UPDATE' then
+    if new.statut = 'ouvert' and new.montant_regle_da >= new.montant_total_da then
+      new.statut := 'solde';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.patisgest_credits_clients_integrite() from public, anon, authenticated;
+
+drop trigger if exists credits_clients_integrite on public.credits_clients;
+create trigger credits_clients_integrite
+  before insert or update on public.credits_clients
+  for each row execute function public.patisgest_credits_clients_integrite();
+
+-- ---------------------------------------------------------------------------
+-- 4. Journal d'audit (`credits_clients`, `transferts`) & Loi 18-07 complète
+-- ---------------------------------------------------------------------------
+do $audit$
+begin
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'patisgest_audit_ligne') then
+    drop trigger if exists audit_credits_clients on public.credits_clients;
+    create trigger audit_credits_clients
+      after insert or update or delete on public.credits_clients
+      for each row execute function public.patisgest_audit_ligne();
+
+    if to_regclass('public.transferts') is not null then
+      drop trigger if exists audit_transferts on public.transferts;
+      create trigger audit_transferts
+        after insert or update or delete on public.transferts
+        for each row execute function public.patisgest_audit_ligne();
+    end if;
+  end if;
+end
+$audit$;
+
+create or replace function public.exporter_donnees_personnelles()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_out jsonb;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role <> 'proprietaire' then
+    raise exception 'Export reserve au proprietaire.';
+  end if;
+
+  select jsonb_build_object(
+    'genere_le', now(),
+    'commandes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'numero', c.numero,
+        'client_nom', c.client_nom,
+        'telephone', c.telephone,
+        'date_evenement', c.date_event,
+        'parts', c.nb_parts,
+        'montant_ht', c.prix_ht,
+        'statut', c.statut
+      ) order by c.date_event desc)
+        from public.cakes c where c.client_id = v_client
+    ), '[]'::jsonb),
+    'credits_clients', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', cc.id,
+        'nom_debiteur', cc.nom_debiteur,
+        'telephone', cc.telephone,
+        'type_compte', cc.type_compte,
+        'montant_total_da', cc.montant_total_da,
+        'montant_regle_da', cc.montant_regle_da,
+        'statut', cc.statut,
+        'cree_le', cc.created_at
+      ) order by cc.created_at desc)
+        from public.credits_clients cc where cc.client_id = v_client
+    ), '[]'::jsonb),
+    'comptes_utilisateurs', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'email', u.email,
+        'role', u.role,
+        'cree_le', u.created_at
+      ) order by u.created_at)
+        from public.utilisateurs u where u.client_id = v_client
+    ), '[]'::jsonb)
+  ) into v_out;
+
+  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client,
+          'EXP-' || to_char(now() at time zone 'Africa/Algiers', 'YYMMDDHH24MISS') || '-' || substr(md5(gen_random_uuid()::text), 1, 6),
+          'export',
+          'Export des donnees personnelles de l etablissement', 'etablissement',
+          jsonb_array_length(coalesce(v_out->'commandes', '[]'::jsonb))
+            + jsonb_array_length(coalesce(v_out->'credits_clients', '[]'::jsonb)),
+          v_auth)
+  on conflict (client_id, reference) do nothing;
+
+  return v_out;
+end;
+$fn$;
+
+revoke all on function public.exporter_donnees_personnelles() from public, anon;
+grant execute on function public.exporter_donnees_personnelles() to authenticated;
+
+create or replace function public.anonymiser_client(
+  p_numero_commande text,
+  p_motif text,
+  p_reference text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_ref text := btrim(coalesce(p_reference, ''));
+  v_numero text := btrim(coalesce(p_numero_commande, ''));
+  v_tel text;
+  v_touche integer := 0;
+  v_n integer := 0;
+  v_credits_n integer := 0;
+  v_demande uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Anonymisation reservee au proprietaire.'; end if;
+  if length(v_motif) < 3 then raise exception 'Motif obligatoire.'; end if;
+  if length(v_ref) < 3 then raise exception 'Reference de la demande obligatoire.'; end if;
+  if v_numero = '' then raise exception 'Commande a anonymiser obligatoire.'; end if;
+
+  select nullif(regexp_replace(coalesce(c.telephone, ''), '\D', '', 'g'), '') into v_tel
+    from public.cakes c
+   where c.client_id = v_client and c.numero = v_numero
+   limit 1;
+
+  update public.cakes c
+     set client_nom = 'Client anonymise (' || v_ref || ')',
+         telephone = null
+   where c.client_id = v_client and c.numero = v_numero;
+  get diagnostics v_n = row_count;
+  v_touche := v_touche + v_n;
+  if v_n = 0 then
+    raise exception 'Commande introuvable.';
+  end if;
+
+  if v_tel is not null and length(v_tel) >= 8 then
+    update public.credits_clients cc
+       set nom_debiteur = 'Client anonymise (' || v_ref || ')',
+           telephone = '',
+           updated_at = now()
+     where cc.client_id = v_client
+       and regexp_replace(coalesce(cc.telephone, ''), '\D', '', 'g') = v_tel;
+    get diagnostics v_credits_n = row_count;
+    v_touche := v_touche + v_credits_n;
+  end if;
+
+  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client, v_ref, 'anonymisation', v_motif, v_numero, v_touche, v_auth)
+  on conflict (client_id, reference) do update set lignes_affectees = excluded.lignes_affectees
+  returning id into v_demande;
+
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
+    execute $trace$
+      select public.patisgest_journaliser($1, $2, $3, $4, $5)
+    $trace$ using v_client, 'donnees_personnelles.anonymisation', 'demandes_donnees',
+                 v_demande, jsonb_build_object('operation', 'ANONYMIZATION', 'credits_touches', v_credits_n);
+  end if;
+
+  return jsonb_build_object(
+    'demande_id', v_demande,
+    'reference', v_ref,
+    'lignes_affectees', v_touche,
+    'credits_anonymises', v_credits_n,
+    'commandes_conservees', (select count(*) from public.cakes where client_id = v_client),
+    'ventes_conservees', (select count(*) from public.ventes where client_id = v_client)
+  );
+end;
+$fn$;
+
+revoke all on function public.anonymiser_client(text, text, text) from public, anon;
+grant execute on function public.anonymiser_client(text, text, text) to authenticated;
+
+create or replace function public.anonymiser_credit_client(
+  p_credit_id uuid,
+  p_motif text,
+  p_reference text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_ref text := btrim(coalesce(p_reference, ''));
+  v_n integer := 0;
+  v_demande uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Anonymisation reservee au proprietaire.'; end if;
+  if p_credit_id is null then raise exception 'Credit obligatoire.'; end if;
+  if length(v_motif) < 3 then raise exception 'Motif obligatoire.'; end if;
+  if length(v_ref) < 3 then raise exception 'Reference de la demande obligatoire.'; end if;
+
+  update public.credits_clients cc
+     set nom_debiteur = 'Client anonymise (' || v_ref || ')',
+         telephone = '',
+         updated_at = now()
+   where cc.client_id = v_client and cc.id = p_credit_id;
+  get diagnostics v_n = row_count;
+  if v_n = 0 then raise exception 'Credit introuvable.'; end if;
+
+  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client, v_ref, 'anonymisation', v_motif, 'credit:' || p_credit_id::text, v_n, v_auth)
+  on conflict (client_id, reference) do update set lignes_affectees = excluded.lignes_affectees
+  returning id into v_demande;
+
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
+    execute $trace$
+      select public.patisgest_journaliser($1, $2, $3, $4, $5)
+    $trace$ using v_client, 'donnees_personnelles.anonymisation_credit', 'demandes_donnees',
+                 v_demande, jsonb_build_object('operation', 'ANONYMIZATION');
+  end if;
+
+  return jsonb_build_object(
+    'demande_id', v_demande,
+    'reference', v_ref,
+    'lignes_affectees', v_n
+  );
+end;
+$fn$;
+
+revoke all on function public.anonymiser_credit_client(uuid, text, text) from public, anon;
+grant execute on function public.anonymiser_credit_client(uuid, text, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 5. RPCs atomiques d'administration (`service_role` uniquement)
+-- ---------------------------------------------------------------------------
+create or replace function public.provisionner_espace_patisserie_admin(
+  p_auth_user_id uuid,
+  p_nom_etab text,
+  p_nom_prop text,
+  p_email text,
+  p_telephone text default null,
+  p_duree_essai integer default 90,
+  p_mode_gratuit boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_now timestamptz := now();
+  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
+  v_fin timestamptz := v_now + make_interval(days => v_duree);
+  v_client_id uuid;
+  v_site_labo uuid;
+  v_site_boutique uuid;
+  v_util_id uuid;
+begin
+  if p_auth_user_id is null then raise exception 'Utilisateur Auth obligatoire.'; end if;
+  if length(btrim(coalesce(p_nom_etab, ''))) < 2 then raise exception 'Nom etablissement invalide.'; end if;
+  if length(btrim(coalesce(p_nom_prop, ''))) < 2 then raise exception 'Nom proprietaire invalide.'; end if;
+  if position('@' in coalesce(p_email, '')) < 2 then raise exception 'Email invalide.'; end if;
+
+  insert into public.clients (
+    nom, telephone, offre, statut_abonnement,
+    essai_duree_jours, essai_debut_at, essai_fin_at,
+    paye_at, paye_par_master
+  )
+  values (
+    btrim(p_nom_etab),

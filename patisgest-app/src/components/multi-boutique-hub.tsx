@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   buildComparisonCsv,
   buildMultiBoutiqueAnalytics,
@@ -307,6 +307,7 @@ export default function MultiBoutiqueHub({
   scopeKey,
   salesTruncated = false,
   actualPurchasesBySite = null, unitCostsByArticleId = {}, materialUnitCostsByArticleId = {}, clientCreditsDa = 0, shopName = "Pâtisserie", ownerPhoneDefault = "",
+  hideBottomTools = false,
 }: {
   sites: WorkspaceSite[];
   sales: MultiShopSale[];
@@ -319,6 +320,7 @@ export default function MultiBoutiqueHub({
   scopeKey: string;
   salesTruncated?: boolean;
   actualPurchasesBySite?: Record<string, number> | null; unitCostsByArticleId?: Record<string, number | null>; materialUnitCostsByArticleId?: Record<string, number | null>; clientCreditsDa?: number; shopName?: string; ownerPhoneDefault?: string;
+  hideBottomTools?: boolean;
 }) {
   const suite = useSuitePro();
   const boutiques = useMemo(() => {
@@ -345,6 +347,17 @@ export default function MultiBoutiqueHub({
   );
   const intelTab: IntelTab = userIntelTab ?? (locationHash === "#rentabilite-sig" ? "finance" : "radar");
   const setIntelTab = (next: IntelTab) => setUserIntelTab(next);
+
+  useEffect(() => {
+    const openSig = () => {
+      setUserIntelTab("finance");
+      window.requestAnimationFrame(() => {
+        document.getElementById("intelligence-operationnelle")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    };
+    window.addEventListener("patisgest-open-sig", openSig);
+    return () => window.removeEventListener("patisgest-open-sig", openSig);
+  }, []);
 
   const storageKey = `patisgest-shop-targets-${scopeKey}`;
 
@@ -1488,7 +1501,7 @@ export default function MultiBoutiqueHub({
       </div>
       {intelTab === "finance" && <FinanceTreasuryAdvancesPanel sites={sites} selectedSiteIds={analytics.selectedIds} today={today} cashOnHandDa={cashOnHandDa} clientCreditsDa={clientCreditsDa} />}
       {intelTab === "dispatch" && <SignedTransferSlipsPanel sites={sites} articles={articles.map(a => ({ id:a.id,label:a.nom,unite:a.unite }))} />}
-      <NetworkOpsSuitePanel sites={sites} selectedSiteIds={analytics.selectedIds} sales={sales} closings={lastRevisionClosings} articles={articles} today={today} shopName={shopName} ownerPhoneDefault={ownerPhoneDefault} />
+      <NetworkOpsSuitePanel sites={sites} selectedSiteIds={analytics.selectedIds} sales={sales} closings={lastRevisionClosings} articles={articles} today={today} shopName={shopName} ownerPhoneDefault={ownerPhoneDefault} hideBottomTools={hideBottomTools} scopeKey={scopeKey} />
     </section>
   );
 }

@@ -12,7 +12,7 @@ import NetworkStatusPill from "@/components/network-status-pill";
 import TrialGuardClient from "@/components/trial-guard-client";
 import StaffAccessGuard from "@/components/staff-access-guard";
 import RetourProprietaireForm from "@/components/retour-proprietaire-form";
-import { verifierAccesEquipe } from "@/lib/staff-access-server";
+import { lireTelephoneContactEquipeServeur, verifierAccesEquipe } from "@/lib/staff-access-server";
 import ClientLogout from "@/components/client-logout";
 import GuidedTourOverlay from "@/components/guided-tour-overlay";
 import { Icon } from "@/components/workspace-icons";
@@ -58,12 +58,33 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const nav = WORKSPACE_LINKS.filter(({ href, advanced }) => (advancedMode || !advanced) && (!navCouts.has(href) || canReadCosts(ctx.role) || (ctx.role === "labo" && href === "/recettes")) && (href === '/parametres' || href === '/tableau-de-bord' || (canAccessModule(ctx.role, href.slice(1)) && disabled !== null && !disabled.has(href.slice(1)))));
   const demo = ctx.mode === "pilote-local";
   const serverLocked = suiviLicence && Boolean(trialStatus?.verrouille);
+  // Ancienneté du compte connecté : le Guide s'affiche jusqu'à 30 jours.
+  // En cas de lecture impossible, le premier passage local prend le relais.
+  let accountCreatedAtIso: string | null = null;
+  if (ctx.mode === "supabase") {
+    try {
+      const db = await createClient();
+      const { data } = await db
+        .from("utilisateurs")
+        .select("created_at")
+        .eq("auth_user_id", ctx.authUserId)
+        .maybeSingle();
+      const raw = (data as { created_at?: string | null } | null)?.created_at;
+      accountCreatedAtIso = typeof raw === "string" && raw.trim() ? raw : null;
+    } catch {
+      accountCreatedAtIso = null;
+    }
+  }
   // S02-F001 : l'accès de l'équipe est décidé ici, côté serveur, et non plus
   // dans le navigateur. Un compte désactivé ou hors horaires ne reçoit jamais
   // les enfants du layout, même si son localStorage est vide ou modifié.
   const accesEquipe = serverLocked
     ? { autorise: true, raison: "ok" as const, message: "" }
     : await verifierAccesEquipe({ role: ctx.role, demo });
+  const ownerPhoneServer =
+    !serverLocked && !accesEquipe.autorise
+      ? await lireTelephoneContactEquipeServeur({ demo })
+      : null;
   return <div className="pg-shell">
     <a href="#contenu" className="pg-skip">Aller au contenu</a>
     <header className="pg-topbar">
@@ -108,13 +129,18 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           staffNom={ctx.nom}
           role={ctx.role}
           boutiqueNom={ctx.clientNom ?? "Boutique"}
+          ownerPhoneServer={ownerPhoneServer ?? undefined}
         >
           {children}
         </StaffAccessGuard>
       )}
       </SuiteProProvider>
     </main>
-    <GuidedTourOverlay role={ctx.role} />
+    <GuidedTourOverlay
+      role={ctx.role}
+      scopeKey={`${ctx.clientId}:${ctx.authUserId}`}
+      accountCreatedAtIso={accountCreatedAtIso}
+    />
     <footer className="pg-footer"><Link href="/mentions-legales">Mentions légales &amp; CGU</Link><span>PâtisGest · Espace de gestion</span></footer>
   </div>;
 }

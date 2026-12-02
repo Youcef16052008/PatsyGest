@@ -24,6 +24,7 @@ export default function StaffAccessGuard({
   staffNom,
   role,
   boutiqueNom,
+  ownerPhoneServer = "",
   children,
 }: {
   verdict: VerdictAccesEquipe;
@@ -31,17 +32,18 @@ export default function StaffAccessGuard({
   staffNom: string;
   role: "proprietaire" | "labo" | "vendeur";
   boutiqueNom: string;
+  ownerPhoneServer?: string;
   children: ReactNode;
 }) {
-  // Seul usage restant du stockage local : le numéro du propriétaire pour les
-  // liens WhatsApp/SMS. Il n'accorde AUCUN droit — la décision, elle, est
-  // déjà prise par le serveur. `useSyncExternalStore` évite un setState dans
-  // un effet (rendu en cascade) et reste correct au rendu serveur.
-  const ownerPhone = useSyncExternalStore(
+  // Priorité au téléphone lu côté serveur (migration 63) afin que les boutons
+  // WhatsApp/SMS fonctionnent sur le téléphone de l'employé, avec repli local
+  // pour le mode démo. Ce numéro n'accorde aucun droit.
+  const localOwnerPhone = useSyncExternalStore(
     () => () => {},
     () => loadStaffAccessState(scopeKey).ownerPhone || "",
     () => "",
   );
+  const ownerPhone = ownerPhoneServer.trim() || localOwnerPhone;
 
   if (verdict.autorise) return <>{children}</>;
 

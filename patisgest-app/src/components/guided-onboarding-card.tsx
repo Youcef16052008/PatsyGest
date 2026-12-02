@@ -16,6 +16,10 @@ import {
 import { translateUI } from "@/lib/i18n";
 import type { Role } from "@/lib/permissions";
 import { useLocale } from "./locale-provider";
+import { useGuidePreferences } from "@/lib/use-guide-preferences";
+import { useOptionalSuitePro } from "./suite-pro-provider";
+
+export const GUIDE_SETTINGS_HREF = "/parametres#guide-interactif";
 
 export const DEMO_GUIDE_STEPS_KEY = "patisgest.demo_guide_steps.v1";
 const GUIDE_DISMISSED_KEY = "patisgest.guide_dismissed.v1";
@@ -75,12 +79,20 @@ export function GuidedOnboardingCard({
   role,
   mode = "demo",
   progression,
+  scopeKey,
+  accountCreatedAtIso = null,
 }: {
   role: Role;
   mode?: "demo" | "supabase";
   progression?: ProgressionOnboarding | null;
+  scopeKey?: string;
+  accountCreatedAtIso?: string | null;
 }) {
   const { locale } = useLocale();
+  const suite = useOptionalSuitePro();
+  const accountScope =
+    scopeKey ?? (suite ? `${suite.identity.clientId}:${suite.identity.authUserId}` : "demo");
+  const { visibility } = useGuidePreferences(accountScope, accountCreatedAtIso);
   const arrow = locale === "ar" ? "←" : "→";
   const [expanded, setExpanded] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
@@ -97,6 +109,10 @@ export function GuidedOnboardingCard({
     getDemoStepsSnapshot,
     getServerSnapshot,
   );
+
+  // Règle produit : Guide visible jusqu'au 30e jour, puis masqué
+  // automatiquement. Les choix manuels de Paramètres priment toujours.
+  if (!visibility.visible) return null;
 
   function toggleDismiss(next: boolean) {
     setDismissed(next);
@@ -190,6 +206,9 @@ export function GuidedOnboardingCard({
           >
             {toggleLabel}
           </button>
+          <Link href={GUIDE_SETTINGS_HREF} className="pg-guided-details pg-guided-settings-link">
+            {locale === "ar" ? "إعدادات الدليل" : locale === "en" ? "Guide settings" : "Réglages du guide"}
+          </Link>
         </div>
 
         {expanded && (
@@ -322,6 +341,9 @@ export function GuidedOnboardingCard({
         >
           {toggleLabel}
         </button>
+        <Link href={GUIDE_SETTINGS_HREF} className="pg-guided-details pg-guided-settings-link">
+          {locale === "ar" ? "إعدادات الدليل" : locale === "en" ? "Guide settings" : "Réglages du guide"}
+        </Link>
       </div>
 
       {expanded && (

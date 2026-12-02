@@ -8,18 +8,21 @@ import {
   normalizeAlertSettings,
   sanitizeAlertDaysMap,
 } from "@/lib/daily-production";
-import { correspond, dateLisible, indexLots, ordreLots, quantite, stockArticle, type StockArticle, type StockLot, type WorkspaceSite } from "@/lib/workspace-data";
+import { correspond, dateLisible, indexLots, ordreLots, plusJours, quantite, stockArticle, type StockArticle, type StockLot, type WorkspaceSite } from "@/lib/workspace-data";
 import { EmptyState, Notice } from "./workspace-ui";
 import { stockAlertRank, stockOverview } from "@/lib/stock-overview";
 import { isManagedInStockInventory, isResaleArticle } from "@/lib/recipe-linkage";
 import { Icon } from "./workspace-icons";
+import { useSoftwareSettings } from "@/lib/use-software-settings";
 
 const allFilters = [
   { id: "tous", label: "Tout" }, { id: "alerte", label: "À racheter" },
+  { id: "dlc", label: "DLC proche" },
   { id: "matiere", label: "Ingrédients" }, { id: "revente", label: "Achat-revente" },
 ] as const;
 const sellerFilters = [
   { id: "tous", label: "Tous les produits" }, { id: "alerte", label: "Stock bas / rupture" },
+  { id: "dlc", label: "DLC proche" },
 ] as const;
 const nomType = (value: string) => value === "produit" ? "Gâteau / produit fini" : value === "matiere" ? "Ingrédient" : "Autre article";
 const LIMIT = 12;
@@ -60,8 +63,11 @@ export default function StockList({
   onDemoUpdateAlert?: (articleId: string, seuil: number, alerteJours: number) => void;
 }) {
   const id = useId();
+  const settings = useSoftwareSettings(scopeKey);
   const [recherche, setRecherche] = useState("");
-  const [selection, setSelection] = useState(filtre === "alerte" || filtre === "revente" ? filtre : "tous");
+  const [selection, setSelection] = useState(
+    filtre === "alerte" || filtre === "revente" || filtre === "dlc" ? filtre : "tous",
+  );
   const [site, setSite] = useState("");
   const [limit, setLimit] = useState(LIMIT);
   const [drafts, setDrafts] = useState<Record<string, { seuil: string; alerteJours: string }>>({});
@@ -106,9 +112,9 @@ export default function StockList({
       : articles.filter((a) => isManagedInStockInventory(a, new Set(articles.filter(a => a.origine === "recette").map(a => a.id)), false));
     return base.map((a) => ({
       ...a,
-      alerteJours: a.alerteJours ?? storedAlertDays[a.id] ?? 7,
+      alerteJours: a.alerteJours ?? storedAlertDays[a.id] ?? settings.dlcAlertDays,
     }));
-  }, [articles, sellerMode, storedAlertDays]);
+  }, [articles, sellerMode, storedAlertDays, settings.dlcAlertDays]);
   const effectiveLots = useMemo(() => {
     if (!lots) return null;
     if (!sellerMode || boutiqueSiteIds.size === 0) return lots;
@@ -124,7 +130,14 @@ export default function StockList({
   const alertes = summary?.alertes ?? null;
   const nomsSites = new Map(sites?.map(s => [s.id, s.label]));
   const filters = sellerMode ? sellerFilters : allFilters;
-  const visible = rows.filter(({ article, items, stock }) => (selection === "tous" || selection === article.niveau || (selection === "revente" && isResaleArticle(article, new Set())) || (selection === "alerte" && (stock?.signals.length ?? 0) > 0)) &&
+  const dlcLimit = plusJours(today, settings.dlcAlertDays);
+  const kpis = {
+    references: effectiveArticles?.length ?? 0,
+    alertes: summary?.alertes ?? 0,
+    ruptures: rows.filter(({ stock }) => (stock?.quantity ?? 0) <= 0).length,
+    dlcProches: rows.filter(({ stock }) => Boolean(stock?.nextDlc) && stock!.nextDlc! <= dlcLimit).length,
+  };
+  const visible = rows.filter(({ article, items, stock }) => (selection === "tous" || selection === article.niveau || (selection === "revente" && isResaleArticle(article, new Set())) || (selection === "alerte" && (stock?.signals.length ?? 0) > 0) || (selection === "dlc" && Boolean(stock?.nextDlc) && stock!.nextDlc! <= dlcLimit)) &&
     correspond(`${article.nom} ${article.code} ${items.map((l) => l.numero).join(" ")}`, recherche))
     .sort((a, b) => selection === "alerte" ? stockAlertRank(a.stock?.signals ?? []) - stockAlertRank(b.stock?.signals ?? []) : 0);
 
@@ -158,12 +171,18 @@ export default function StockList({
       const fd = new FormData();
       fd.set("articleId", article.id);
       fd.set("seuil", String(normalized.seuil));
+      fd.set("alerteJours", String(normalized.alerteJours));
       const res = await updateArticleAlertAction({}, fd);
       setSavingId(null);
       if (res.erreur) {
         setAlertFeedback({ kind: "error", text: res.erreur });
       } else {
         saveAlertDaysLocal(scopeKey, article.id, normalized.alerteJours);
+        setDrafts((prev) => {
+          const next = { ...prev };
+          delete next[article.id];
+          return next;
+        });
         setAlertFeedback({
           kind: "success",
           text: `Alerte enregistrée pour ${article.nom} : minimum ${quantite(normalized.seuil, article.unite)}, DLC J-${normalized.alerteJours}.`,
@@ -180,6 +199,30 @@ export default function StockList({
         </select></label>}
     </div>
     {alertFeedback && <Notice kind={alertFeedback.kind}>{alertFeedback.text}</Notice>}
+    {effectiveArticles !== null && effectiveLots !== null && (
+      <div className="pg-kpis" aria-label="Indicateurs de stock" data-testid="stock-kpis">
+        <div className="pg-kpi">
+          <span className="pg-kpi-label">Références suivies</span>
+          <strong className="pg-kpi-value">{kpis.references}</strong>
+          <span className="pg-kpi-sub">sur ce périmètre</span>
+        </div>
+        <div className="pg-kpi">
+          <span className="pg-kpi-label">À racheter</span>
+          <strong className="pg-kpi-value">{kpis.alertes}</strong>
+          <span className="pg-kpi-sub">seuil, rupture ou DLC</span>
+        </div>
+        <div className="pg-kpi">
+          <span className="pg-kpi-label">Ruptures</span>
+          <strong className="pg-kpi-value">{kpis.ruptures}</strong>
+          <span className="pg-kpi-sub">quantité disponible nulle</span>
+        </div>
+        <div className="pg-kpi">
+          <span className="pg-kpi-label">DLC ≤ {settings.dlcAlertDays} j</span>
+          <strong className="pg-kpi-value">{kpis.dlcProches}</strong>
+          <span className="pg-kpi-sub">à écouler en priorité</span>
+        </div>
+      </div>
+    )}
     {effectiveArticles === null ? <Notice kind="error">Impossible de charger les articles. Rechargez la page.</Notice> : <>
       {effectiveLots === null && <Notice kind="warning">Les quantités et les lots sont temporairement indisponibles.</Notice>}
       {sites === null && <Notice kind="warning">Les noms des sites ne sont pas disponibles.</Notice>}
@@ -192,7 +235,7 @@ export default function StockList({
       <div className="pg-stock-toolbar">
         <div className="pg-filter-row" role="group" aria-label="Filtrer les articles">{filters.map(f =>
           <button type="button" key={f.id} className="pg-filter" aria-pressed={selection === f.id} disabled={f.id === "alerte" && effectiveLots === null}
-            onClick={() => { setSelection(f.id); setLimit(LIMIT); }}>{f.label}{f.id === "alerte" && alertes !== null && <span className="pg-filter-count">{alertes}</span>}</button>)}</div>
+            onClick={() => { setSelection(f.id); setLimit(LIMIT); }}>{f.label}{f.id === "alerte" && alertes !== null && <span className="pg-filter-count">{alertes}</span>}{f.id === "dlc" && <span className="pg-filter-count">{kpis.dlcProches}</span>}</button>)}</div>
         <div className="pg-search"><Icon name="search" size={17}/><input type="search" value={recherche} aria-label="Rechercher un article ou un lot" placeholder="Nom ou lot…"
           className="pg-input" onChange={event => { setRecherche(event.target.value); setLimit(LIMIT); }}/></div>
       </div>
