@@ -14,6 +14,8 @@
 import { NextResponse } from "next/server";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import { getSessionContext } from "@/lib/auth";
+import { createConcurrencySemaphore, createRateLimiter } from "@/lib/rate-limit";
+import { journalErreurRoute } from "@/lib/observabilite-route";
 import {
   DOCUMENT_TYPES,
   normalizeAnalyzedDocument,
@@ -25,6 +27,37 @@ export const dynamic = "force-dynamic";
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 Mo
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
+
+// Même durcissement que /api/invoice-ocr : quota par utilisateur et plafond de
+// concurrence (chaque analyse appelle l'API Gemini payante).
+const photoLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 60_000 });
+const photoConcurrency = createConcurrencySemaphore(2);
+
+/** Vérifie les octets magiques : le contenu doit correspondre au MIME déclaré. */
+function signatureImageOk(buf: Buffer, mime: string): boolean {
+  if (mime === "image/jpeg") {
+    return buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === "image/png") {
+    return (
+      buf.length > 8 &&
+      buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    );
+  }
+  if (mime === "image/webp") {
+    return (
+      buf.length > 12 &&
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  if (mime === "image/heic" || mime === "image/heif") {
+    if (buf.length < 12 || buf.subarray(4, 8).toString("ascii") !== "ftyp") return false;
+    const brand = buf.subarray(8, 12).toString("ascii");
+    return ["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"].includes(brand);
+  }
+  return false;
+}
 
 const SYSTEM_INSTRUCTION = `Tu es l'assistant de saisie documentaire de PâtisGest, une application de gestion pour pâtisseries algériennes.
 Analyse la photo envoyée et renvoie UNIQUEMENT un objet JSON valide, sans texte autour, avec cette structure :
@@ -85,6 +118,16 @@ export async function POST(request: Request) {
     return jsonError("Session requise pour analyser une photo.", 401);
   }
 
+  // Quota par compte : 10 analyses / minute, comme la lecture OCR locale.
+  const quota = photoLimiter.consume(`photo:${session.clientId}:${session.authUserId}`);
+  if (!quota.allowed) {
+    const retrySec = Math.max(1, Math.ceil(quota.retryAfterMs / 1000));
+    return NextResponse.json(
+      { error: "Trop d'analyses photo rapprochées. Patientez quelques secondes." },
+      { status: 429, headers: { "Retry-After": String(retrySec) } },
+    );
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return jsonError(
@@ -112,7 +155,18 @@ export async function POST(request: Request) {
   const hint = String(formData.get("documentType") ?? "").trim();
 
   const buffer = Buffer.from(await file.arrayBuffer());
+  // Le MIME déclaré ne suffit pas : un fichier arbitraire renommé en .png ne
+  // doit jamais atteindre l'API Gemini (ni être traité inutilement).
+  if (!signatureImageOk(buffer, file.type)) {
+    return jsonError("Fichier illisible : l'image ne correspond pas à son format déclaré.", 415);
+  }
   const base64 = buffer.toString("base64");
+
+  // Plafond de concurrence : 2 analyses Gemini simultanées par instance.
+  const release = photoConcurrency.tryAcquire();
+  if (!release) {
+    return jsonError("Trop d'analyses en cours sur le serveur. Réessayez dans un instant.", 429);
+  }
 
   try {
     const ai = new GoogleGenAI({ apiKey });
@@ -153,7 +207,11 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ ok: true, document: normalized, session: { role: session.role, clientId: session.clientId } });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Erreur inconnue";
-    return jsonError(`Analyse impossible : ${message}`, 502);
+    // Les messages bruts du fournisseur IA peuvent révéler des détails
+    // internes : journalisés côté serveur, message générique côté client.
+    journalErreurRoute("api/analyze-document-photo", "gemini", error);
+    return jsonError("Analyse impossible : le service IA a rencontré une erreur. Réessayez avec une photo plus nette.", 502);
+  } finally {
+    release();
   }
 }

@@ -24,6 +24,11 @@ export async function GET(request: Request) {
   // Les tables dites non « coût » contiennent aussi des coûts et des JSON
   // financiers. Aucun export brut employé sans projection expurgée validée.
   if (!estProprietaireSeul(ctx.role)) return NextResponse.json({ erreur: "Export non autorisé." }, { status: 403 });
+  // Mode démo / pilote local : pas de base Supabase à exporter — message
+  // explicite au lieu d'un 503 implicite renvoyé par createClient().
+  if (ctx.mode !== "supabase") {
+    return NextResponse.json({ erreur: "Export CSV disponible en mode Supabase uniquement (base connectée requise)." }, { status: 503 });
+  }
 
   const cle = new URL(request.url).searchParams.get("table") ?? "";
   if (!tableExportable(cle, canReadCosts(ctx.role))) {

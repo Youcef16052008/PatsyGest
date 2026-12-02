@@ -42,6 +42,11 @@ export async function GET(request: Request) {
   if (!estProprietaireSeul(ctx.role)) {
     return NextResponse.json({ erreur: "Export comptable réservé au propriétaire." }, { status: 403 });
   }
+  // Mode démo / pilote local : pas de base Supabase à exporter — message
+  // explicite au lieu d'un 503 implicite renvoyé par createClient().
+  if (ctx.mode !== "supabase") {
+    return NextResponse.json({ erreur: "Export comptable disponible en mode Supabase uniquement (base connectée requise)." }, { status: 503 });
+  }
 
   const params = new URL(request.url).searchParams;
   const periode = interpreterPeriode(params.get("du"), params.get("au"));
