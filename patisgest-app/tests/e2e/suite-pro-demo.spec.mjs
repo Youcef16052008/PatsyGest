@@ -127,7 +127,10 @@ test('Suite Pro navigateur : Rush, F2/F9, fidélité, pesée tactile et minuteri
     assert.match(await dialog.getByRole('status').innerText(),/^1\//);
     await dialog.getByRole('button',{name:'Fermer ✕',exact:true}).click();
     const timers=page.locator('details').filter({has:page.locator('summary').filter({hasText:'Minuteries de four'})});
-    await timers.locator('summary').click();
+    // Le panneau embarque un <details> imbriqué (sélecteur des 12 profils
+    // d'alarme, guide étape 9) : viser le summary direct du panneau, sinon
+    // le locator strict résout à deux éléments.
+    await timers.locator('summary').first().click();
     await timers.getByLabel('Four / fournée',{exact:true}).fill('Four validation');
     await timers.getByLabel('Minutes',{exact:true}).fill('20');
     await timers.getByRole('button',{name:'Activer le son & démarrer',exact:true}).click();
