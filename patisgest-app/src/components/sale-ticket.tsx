@@ -9,6 +9,8 @@ import { whatsappSaleReceiptUrl } from "@/lib/whatsapp";
 import { quantite } from "@/lib/workspace-data";
 import { useLocale } from "./locale-provider";
 import { Icon } from "./workspace-icons";
+import { useSoftwareSettings } from "@/lib/use-software-settings";
+import { DEFAULT_RECEIPT_FOOTER } from "@/lib/software-settings";
 
 export type SaleTicketLine = {
   label: string;
@@ -22,6 +24,9 @@ export type SaleTicketLine = {
  * Ticket de caisse thermique 80 mm (style algérien authentique) :
  * nom de la boutique, numéro de ticket, date/heure, articles, total TTC DA,
  * mode de règlement, nombre d'articles et code-barres long — sans NIF/NIS/RC.
+ *
+ * Les préférences du logiciel (en-tête, pied de ticket, largeur 58/80 mm) sont
+ * appliquées sans changer les données fiscales de la vente.
  */
 export type SaleTicketData = {
   numero?: string;
@@ -36,11 +41,17 @@ export type SaleTicketData = {
   at: string;
   demo?: boolean;
   etablissement?: Etablissement | null;
+  scopeKey?: string;
 };
 
 function formatAmount(value: number): string {
   return Number.isFinite(value)
-    ? value.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\u202f|\u00a0/g, " ")
+    ? value
+        .toLocaleString("fr-FR", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+        .replace(/\u202f|\u00a0/g, " ")
     : "0.00";
 }
 
@@ -51,12 +62,12 @@ function buildBarcodeBars(code: string): number[] {
   for (let i = 0; i < clean.length; i++) {
     const ch = clean.charCodeAt(i);
     const bits = (ch * 31 + i * 17) & 0x3f;
-    bars.push((bits & 1) ? 2 : 1);
-    bars.push((bits & 2) ? 2 : 1);
-    bars.push((bits & 4) ? 3 : 1);
-    bars.push((bits & 8) ? 2 : 1);
-    bars.push((bits & 16) ? 2 : 1);
-    bars.push((bits & 32) ? 1 : 2);
+    bars.push(bits & 1 ? 2 : 1);
+    bars.push(bits & 2 ? 2 : 1);
+    bars.push(bits & 4 ? 3 : 1);
+    bars.push(bits & 8 ? 2 : 1);
+    bars.push(bits & 16 ? 2 : 1);
+    bars.push(bits & 32 ? 1 : 2);
   }
   bars.push(2, 1, 1, 2, 2); // stop guard
   return bars;
@@ -89,8 +100,15 @@ function TicketBarcode({ code }: { code: string }) {
   );
 }
 
-export default function SaleTicket({ data }: { data: SaleTicketData }) {
+export default function SaleTicket({
+  data,
+  scopeKey,
+}: {
+  data: SaleTicketData;
+  scopeKey?: string;
+}) {
   const { t } = useLocale();
+  const settings = useSoftwareSettings(scopeKey ?? data.scopeKey ?? "demo");
   const shopName = data.etablissement?.nom?.trim() || "Boutique";
   const shopAddress = data.etablissement?.adresse?.trim() || "";
   const lines: SaleTicketLine[] =
@@ -101,13 +119,25 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
   const when = new Date(data.at);
   const dateStr = Number.isNaN(when.getTime())
     ? data.at
-    : when.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone:"Africa/Algiers" });
+    : when.toLocaleDateString("fr-FR", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        timeZone: "Africa/Algiers",
+      });
   const timeStr = Number.isNaN(when.getTime())
     ? ""
-    : when.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone:"Africa/Algiers" });
+    : when.toLocaleTimeString("fr-FR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Africa/Algiers",
+      });
 
   const ticketNumber = data.numero?.trim() || `T${String(when.getTime()).slice(-6)}`;
-  const totalArticleCount = lines.reduce((sum, l) => sum + (Number.isInteger(l.qty) ? l.qty : 1), 0);
+  const totalArticleCount = lines.reduce(
+    (sum, l) => sum + (Number.isInteger(l.qty) ? l.qty : 1),
+    0,
+  );
 
   const modeLabel = isPaymentMode(data.modePaiement)
     ? PAYMENT_MODE_LABELS[data.modePaiement]
@@ -121,12 +151,21 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
     shop: shopName,
     numero: ticketNumber,
     totalDa: data.totalTTC,
-    lines: lines.map((l) => ({ label: l.label, qty: l.qty, unit: l.unit, totalDa: l.totalTTC })),
+    lines: lines.map((l) => ({
+      label: l.label,
+      qty: l.qty,
+      unit: l.unit,
+      totalDa: l.totalTTC,
+    })),
     modePaiement: modeLabel,
   });
 
+  const widthMm = settings.defaultPrintWidthMm === 58 ? 58 : 80;
+  const header = settings.receiptHeader.trim();
+  const footer = settings.receiptFooter.trim() || DEFAULT_RECEIPT_FOOTER;
+
   return (
-    <div className="pg-card pg-card-pad space-y-3">
+    <div className="pg-card pg-card-pad space-y-3" data-ticket-width={widthMm}>
       <style>{`
         @media print {
           body:has(.sale-ticket) > :not(.sale-ticket, :has(.sale-ticket)),
@@ -153,6 +192,7 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
             break-inside: avoid;
             overflow-wrap: anywhere;
           }
+          ${widthMm === 58 ? ".sale-ticket { width: 58mm; }" : ""}
           @page { margin: 4mm; }
         }
       `}</style>
@@ -164,7 +204,8 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
             value={clientPhone}
             onChange={(e) => setClientPhone(e.target.value)}
             placeholder={t.ticketWhatsAppPlaceholder}
-            className="pg-input w-44 text-xs" style={{width:"11rem"}}
+            className="pg-input w-44 text-xs"
+            style={{ width: "11rem" }}
             aria-label={t.ticketWhatsAppLabel}
           />
           {waUrl && (
@@ -172,16 +213,48 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
               {t.ticketSendWhatsApp}
             </a>
           )}
-          <button type="button" onClick={() => window.print()} className="pg-button pg-button-secondary">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="pg-button pg-button-secondary"
+          >
             <Icon name="print" size={18} /> {t.ticketPrint}
           </button>
         </div>
       </div>
 
-      <ThermalPrintControls buildBytes={widthMm => buildEscPosSaleReceipt({ widthMm, shopName, shopAddress, numero: ticketNumber, dateStr, timeStr, lines: lines.map(l => ({ label:l.label,qty:l.qty,unit:l.unit,totalDa:l.totalTTC })), totalDa: data.totalTTC, modePaiement:modeLabel, footer:data.demo ? "DEMONSTRATION - AUCUN PAIEMENT REEL" : "Merci de votre visite !" })} />
-      <div className="sale-ticket mx-auto w-[80mm] max-w-full wrap-anywhere border border-dashed border-slate-400 bg-white px-3.5 py-4 font-mono text-[11px] leading-snug text-black">
-        <div className="text-center text-[14px] font-extrabold uppercase tracking-wide">{shopName}</div>
-        {shopAddress && <div className="mt-0.5 text-center text-[10px] uppercase">{shopAddress}</div>}
+      <ThermalPrintControls
+        buildBytes={(width) =>
+          buildEscPosSaleReceipt({
+            widthMm: width,
+            shopName,
+            shopAddress,
+            numero: ticketNumber,
+            dateStr,
+            timeStr,
+            lines: lines.map((l) => ({
+              label: l.label,
+              qty: l.qty,
+              unit: l.unit,
+              totalDa: l.totalTTC,
+            })),
+            totalDa: data.totalTTC,
+            modePaiement: modeLabel,
+            footer: data.demo ? "DEMONSTRATION - AUCUN PAIEMENT REEL" : footer,
+          })
+        }
+      />
+      <div
+        className="sale-ticket mx-auto w-[80mm] max-w-full wrap-anywhere border border-dashed border-slate-400 bg-white px-3.5 py-4 font-mono text-[11px] leading-snug text-black"
+        style={widthMm === 58 ? { width: "58mm" } : undefined}
+      >
+        <div className="text-center text-[14px] font-extrabold uppercase tracking-wide">
+          {shopName}
+        </div>
+        {shopAddress && (
+          <div className="mt-0.5 text-center text-[10px] uppercase">{shopAddress}</div>
+        )}
+        {header && <div className="mt-1 text-center text-[10px] font-semibold">{header}</div>}
         {data.demo && <div className="mt-1 text-center text-[10px] font-bold">{t.ticketDemo}</div>}
 
         <div className="mt-2.5 text-center text-[11px]">
@@ -228,10 +301,8 @@ export default function SaleTicket({ data }: { data: SaleTicketData }) {
 
         <TicketBarcode code={ticketNumber} />
 
-        <div className="mt-1 text-center text-[10px] leading-tight">
-          Nous vous remercions de votre confiance
-          <br />
-          et de votre fidélité
+        <div className="mt-1 whitespace-pre-line text-center text-[10px] leading-tight">
+          {footer}
         </div>
       </div>
     </div>

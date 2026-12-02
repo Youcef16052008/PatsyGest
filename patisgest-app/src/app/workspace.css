@@ -1995,3 +1995,28 @@ details.pg-recipe-more[open] > summary.pg-stock-plus { text-decoration: underlin
 .pg-pos-rush .pg-pay-chip { min-height: 54px; }
 .pg-product-grid > div > .pg-product { flex: 1; }
 @media (min-width: 640px) { .pg-pos-rush .pg-product-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+
+/* Guide 30 jours + Paramètres par onglets + Préférences logiciel (sans suppression). */
+.pg-recipe-toolbar { display: grid; gap: 10px; }
+.pg-parametres-shell { display: grid; gap: 14px; }
+.pg-parametres-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.pg-parametres-tab { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px 14px; border-radius: 11px; border: 1px solid var(--pg-line); background: var(--pg-surface); color: var(--pg-muted); font-size: .83rem; font-weight: 800; cursor: pointer; }
+.pg-parametres-tab:hover { color: var(--pg-link); border-color: var(--pg-control); }
+.pg-parametres-tab[aria-selected="true"] { background: var(--pg-tint); color: var(--pg-link); border-color: var(--pg-accent); }
+.pg-parametres-panel { min-width: 0; }
+.pg-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pg-settings-toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pg-setting-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--pg-line); border-radius: 12px; background: var(--pg-subtle); cursor: pointer; font-size: .83rem; }
+.pg-setting-toggle input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--pg-accent); flex: none; }
+.pg-setting-toggle b { display: block; font-weight: 800; color: var(--pg-ink); }
+.pg-setting-toggle small { display: block; color: var(--pg-muted); font-weight: 600; margin-top: 2px; }
+.pg-tour-fab-wrap { position: fixed; bottom: 12px; inset-inline-end: 14px; z-index: 45; display: inline-flex; align-items: center; gap: 6px; }
+.pg-tour-fab-wrap .pg-tour-fab { position: static; }
+.pg-tour-settings-link { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; border: 1px solid var(--pg-line); background: var(--pg-surface); color: var(--pg-muted); font-size: 1rem; text-decoration: none; box-shadow: var(--pg-shadow); }
+.pg-tour-settings-link:hover { color: var(--pg-link); border-color: var(--pg-control); }
+.pg-tour-card-foot { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e2e8f0; text-align: center; }
+.pg-guided-settings-link, .pg-guided-details { font-size: .78rem; font-weight: 700; color: var(--pg-link); }
+@media (max-width: 640px) {
+  .pg-settings-grid, .pg-settings-toggles { grid-template-columns: minmax(0, 1fr); }
+  .pg-parametres-tab { flex: 1 1 auto; justify-content: center; }
+}

@@ -111,6 +111,7 @@ export default function PilotDashboard({
   salesTruncated = false,
   actualPurchasesBySite = null,
   onDemoImportPack,
+  accountCreatedAtIso = null,
 }: {
   nom: string;
   shop: string;
@@ -150,6 +151,8 @@ export default function PilotDashboard({
     activity: import("@/lib/pack-patisserie-dz").StarterDzActivity,
     tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime,
   ) => void;
+  /** Ancienneté du compte connecté : ancre la règle des 30 jours du Guide. */
+  accountCreatedAtIso?: string | null;
 }) {
   const insight = dashboardInsights(series, articles, lots, today);
   const closingSiteId = shopIds?.[0] ?? "";
@@ -787,7 +790,7 @@ export default function PilotDashboard({
                 <DailyProductionFlowChart summary={dailyProdSummary} />
               )}
 
-              <GuidedOnboardingCard role="proprietaire" mode={mode} progression={progression} />
+              <GuidedOnboardingCard role="proprietaire" mode={mode} progression={progression} accountCreatedAtIso={accountCreatedAtIso} />
             </div>
           }
           utilityFooterSlot={
@@ -905,7 +908,7 @@ export default function PilotDashboard({
             )}
           </section>
 
-          <GuidedOnboardingCard role="labo" mode={mode} />
+          <GuidedOnboardingCard role="labo" mode={mode} accountCreatedAtIso={accountCreatedAtIso} />
         </div>
       )}
     </div>

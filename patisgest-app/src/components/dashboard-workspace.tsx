@@ -14,9 +14,10 @@ function Metric({ label, value, hint, href, icon, extra = "" }: { label: string;
   return <Link href={href} className={`pg-card pg-metric ${extra}`}><div><span>{label}</span><span className="pg-emblem"><Icon name={icon} size={18}/></span></div><strong>{value ?? "—"}</strong><small>{hint}</small></Link>;
 }
 
-export default function DashboardWorkspace({ nom, shop, today, series, articles, lots, orders, guide, caisse, canReadRecipes, seller = false, mode = "demo" }: {
+export default function DashboardWorkspace({ nom, shop, today, series, articles, lots, orders, guide, caisse, canReadRecipes, seller = false, mode = "demo", accountCreatedAtIso = null }: {
   nom: string; shop: string; today: string; series: VentesJour[] | null; articles: StockArticle[] | null; lots: StockLot[] | null; orders: ProductionItem[] | null;
   guide?: ReactNode; caisse: ReactNode; canReadRecipes: boolean; seller?: boolean; mode?: "demo" | "supabase";
+  accountCreatedAtIso?: string | null;
 }) {
   const ventes = series?.at(-1);
   const enCours = orders?.filter(o => colonneProduction(o.statut) === "encours").length;
@@ -102,6 +103,6 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
         </Link></li>)}</ul>
       </section>
     )}
-    {seller && <GuidedOnboardingCard role="vendeur" mode={mode} />}
+    {seller && <GuidedOnboardingCard role="vendeur" mode={mode} accountCreatedAtIso={accountCreatedAtIso} />}
   </div>;
 }

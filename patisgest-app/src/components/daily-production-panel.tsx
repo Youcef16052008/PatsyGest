@@ -19,6 +19,7 @@ import {
 } from "@/lib/workspace-data";
 import { EmptyState, Notice } from "./workspace-ui";
 import { Icon } from "./workspace-icons";
+import { useSoftwareSettings } from "@/lib/use-software-settings";
 
 /**
  * Page spéciale « Production du jour » (Gâteaux, Tartes & Viennoiseries).
@@ -62,11 +63,14 @@ export default function DailyProductionPanel({
   onDemoCreateProduct?: (input: { nom: string; prixTtc: number; seuil: number }) => void;
 }) {
   const router = useRouter();
+  const settings = useSoftwareSettings(scopeKey);
   const [selectedDate, setSelectedDate] = useState(today);
   const [siteId, setSiteId] = useState(boutiqueSites[0]?.id ?? "Boutique");
   const [customQtys, setCustomQtys] = useState<Record<string, string>>({});
-  const [dlcDays, setDlcDays] = useState(2);
+  const [dlcDaysDraft, setDlcDaysDraft] = useState<number | null>(null);
+  const dlcDays = dlcDaysDraft ?? settings.dlcAlertDays;
   const [search, setSearch] = useState("");
+  const [rowFilter, setRowFilter] = useState<"tous" | "a_produire" | "en_caisse" | "rupture">("tous");
   const [showNewForm, setShowNewForm] = useState(false);
   const [newNom, setNewNom] = useState("");
   const [newPrix, setNewPrix] = useState("");
@@ -101,9 +105,14 @@ export default function DailyProductionPanel({
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return summary.rows;
-    return summary.rows.filter((r) => `${r.nom} ${r.code}`.toLowerCase().includes(q));
-  }, [summary.rows, search]);
+    return summary.rows.filter((r) => {
+      if (rowFilter === "a_produire" && r.producedToday > 0) return false;
+      if (rowFilter === "en_caisse" && r.currentBoutiqueStock <= 0) return false;
+      if (rowFilter === "rupture" && r.currentBoutiqueStock > 0) return false;
+      if (!q) return true;
+      return `${r.nom} ${r.code}`.toLowerCase().includes(q);
+    });
+  }, [summary.rows, search, rowFilter]);
 
   const isToday = selectedDate === today;
   const yesterday = plusJours(today, -1);
@@ -242,7 +251,11 @@ export default function DailyProductionPanel({
         </div>
 
         {/* Indicateurs analytiques du jour */}
-        <div className={`grid gap-3 ${canViewMoney ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
+        <div
+          className={`grid gap-3 ${canViewMoney ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}
+          aria-label="Indicateurs de production"
+          data-testid="production-kpis"
+        >
           <div className="rounded-xl border p-3.5" style={{ background: "var(--pg-subtle)" }}>
             <div className="text-xs font-semibold uppercase tracking-wide pg-muted">Fabriqué ce jour</div>
             <div className="mt-1 text-2xl font-extrabold">{quantite(summary.totalProduced, "pcs")}</div>
@@ -325,12 +338,14 @@ export default function DailyProductionPanel({
               <select
                 className="pg-input"
                 value={dlcDays}
-                onChange={(e) => setDlcDays(Number(e.target.value))}
+                onChange={(e) => setDlcDaysDraft(Number(e.target.value))}
               >
-                <option value={1}>1 jour (jour même / lendemain)</option>
-                <option value={2}>2 jours (pâtisserie fraîche)</option>
-                <option value={3}>3 jours (tartes &amp; gâteaux)</option>
-                <option value={7}>7 jours (secs &amp; orientaux)</option>
+                {[...new Set([1, 2, 3, 7, settings.dlcAlertDays])].sort((a, b) => a - b).map((days) => (
+                  <option key={days} value={days}>
+                    {days} jour{days > 1 ? "s" : ""}
+                    {days === settings.dlcAlertDays ? " (préférence)" : ""}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
@@ -354,6 +369,25 @@ export default function DailyProductionPanel({
               </Link>
             )}
           </div>
+        </div>
+
+        <div className="pg-filter-row" role="group" aria-label="Filtrer la production">
+          {[
+            { id: "tous", label: "Tous les produits" },
+            { id: "a_produire", label: "À produire" },
+            { id: "en_caisse", label: "En caisse" },
+            { id: "rupture", label: "Rupture" },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className="pg-filter"
+              aria-pressed={rowFilter === f.id}
+              onClick={() => setRowFilter(f.id as typeof rowFilter)}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
 
         {showNewForm && onDemoCreateProduct && (

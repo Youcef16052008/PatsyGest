@@ -487,6 +487,7 @@ export default function SaleForm({
 
       {lastSale && (
         <SaleTicket
+          scopeKey={queueIdentity.clientId}
           data={{
             numero: lastSale.numero,
             articleLabel: lastSale.articleLabel,
@@ -499,6 +500,7 @@ export default function SaleForm({
             lots: lastSale.lots ?? [],
             at: lastSale.at,
             etablissement: lastSale.etablissement,
+            scopeKey: queueIdentity.clientId,
           }}
         />
       )}

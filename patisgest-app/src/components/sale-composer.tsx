@@ -99,6 +99,7 @@ export default function SaleComposer({
   const [creditType, setCreditType] = useState<"particulier" | "cafe_entreprise">("particulier");
   const [chosenSite, chooseSite] = useState(() => siteCaisse(sites));
   const [search, setSearch] = useState("");
+  const [catalogFilter, setCatalogFilter] = useState<"tous" | "maison" | "revente" | "dispo">("tous");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [cartError, setCartError] = useState<string | null>(null);
   const ticket = useRef<HTMLElement>(null);
@@ -124,9 +125,28 @@ export default function SaleComposer({
     [cart, site, stock, expiredStock],
   );
 
-  const rows = articles.filter(
-    (p) => p.recetteActive !== false || p.origine === "revente" ? isSellableInCashier({ ...p, niveau: "produit" }, new Set(articles.filter(a => a.origine !== "revente").map(a => a.id)), currentStock(p) ?? 0) && correspond(`${p.label} ${p.code ?? ""}`, search) : false,
+  const sellableRows = articles.filter(
+    (p) =>
+      p.recetteActive !== false || p.origine === "revente"
+        ? isSellableInCashier(
+            { ...p, niveau: "produit" },
+            new Set(articles.filter((a) => a.origine !== "revente").map((a) => a.id)),
+            currentStock(p) ?? 0,
+          )
+        : false,
   );
+  const rows = sellableRows.filter((p) => {
+    if (!correspond(`${p.label} ${p.code ?? ""}`, search)) return false;
+    if (catalogFilter === "maison") return p.origine !== "revente";
+    if (catalogFilter === "revente") return p.origine === "revente";
+    if (catalogFilter === "dispo") return currentStock(p) === null || (currentStock(p) ?? 0) > 0;
+    return true;
+  });
+  const catalogStats = {
+    total: sellableRows.length,
+    dispo: sellableRows.filter((p) => currentStock(p) === null || (currentStock(p) ?? 0) > 0).length,
+    rupture: sellableRows.filter((p) => (currentStock(p) ?? 0) <= 0 && currentStock(p) !== null).length,
+  };
   const tendered = cashTendered.trim() ? Number(cashTendered) : null;
   const change = tendered === null || totals.totalTTC === null ? null : Math.round((tendered - totals.totalTTC) * 100) / 100;
   const canSell = Boolean(site && totals.valide) && !busy && (!isCredit || creditNom.trim().length > 0) && (!loyaltyPhone.trim() || Boolean(normalizeDzPhone(loyaltyPhone))) && (isCredit || modePaiement !== "especes" || change === null || change >= 0);
@@ -212,6 +232,32 @@ export default function SaleComposer({
           <h2 id={`${id}-catalog`}>{t.posProducts}</h2>
           <div className="flex flex-wrap items-center gap-2">{status}<button type="button" className="pg-button pg-button-secondary text-xs" aria-pressed={rush} onClick={() => { try { writeSuiteLocal(rushKey, "patisgest-pos-rush", !rush); } catch { setCartError("Préférence non enregistrée."); } }}>⚡ Rush {rush ? "activé" : "tactile"}</button></div>
         </div>
+
+        <div className="pg-kpis" aria-label="Indicateurs caisse" data-testid="caisse-kpis">
+          <div className="pg-kpi">
+            <span className="pg-kpi-label">Produits au catalogue</span>
+            <strong className="pg-kpi-value">{catalogStats.total}</strong>
+            <span className="pg-kpi-sub">vendables en caisse</span>
+          </div>
+          <div className="pg-kpi">
+            <span className="pg-kpi-label">Disponibles</span>
+            <strong className="pg-kpi-value">{catalogStats.dispo}</strong>
+            <span className="pg-kpi-sub">à toucher pour vendre</span>
+          </div>
+          <div className="pg-kpi">
+            <span className="pg-kpi-label">Ruptures</span>
+            <strong className="pg-kpi-value">{catalogStats.rupture}</strong>
+            <span className="pg-kpi-sub">à produire ou réassortir</span>
+          </div>
+          <div className="pg-kpi">
+            <span className="pg-kpi-label">Panier en cours</span>
+            <strong className="pg-kpi-value">{totals.nbArticles}</strong>
+            <span className="pg-kpi-sub">
+              {totals.totalTTC !== null ? dinars(totals.totalTTC, false) : "aucun article"}
+            </span>
+          </div>
+        </div>
+
         <p className="pg-help mb-2">F2 : recherche / scan EAN-13 · F9 : encaisser</p>
         <div className="pg-pos-toolbar">
           <div className="pg-search">
@@ -247,6 +293,28 @@ export default function SaleComposer({
               </select>
             </label>
           )}
+        </div>
+
+        <div className="pg-filter-row" role="group" aria-label="Filtrer les produits">
+          {[
+            { id: "tous", label: "Tous" },
+            { id: "maison", label: "Faits maison" },
+            { id: "revente", label: "Achat-revente" },
+            { id: "dispo", label: "Disponibles" },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className="pg-filter"
+              aria-pressed={catalogFilter === f.id}
+              onClick={() => {
+                setCatalogFilter(f.id as typeof catalogFilter);
+                setLimit(PAGE_SIZE);
+              }}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
 
         {cartError && (

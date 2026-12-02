@@ -1501,7 +1501,7 @@ export default function MultiBoutiqueHub({
       </div>
       {intelTab === "finance" && <FinanceTreasuryAdvancesPanel sites={sites} selectedSiteIds={analytics.selectedIds} today={today} cashOnHandDa={cashOnHandDa} clientCreditsDa={clientCreditsDa} />}
       {intelTab === "dispatch" && <SignedTransferSlipsPanel sites={sites} articles={articles.map(a => ({ id:a.id,label:a.nom,unite:a.unite }))} />}
-      <NetworkOpsSuitePanel sites={sites} selectedSiteIds={analytics.selectedIds} sales={sales} closings={lastRevisionClosings} articles={articles} today={today} shopName={shopName} ownerPhoneDefault={ownerPhoneDefault} hideBottomTools={hideBottomTools} />
+      <NetworkOpsSuitePanel sites={sites} selectedSiteIds={analytics.selectedIds} sales={sales} closings={lastRevisionClosings} articles={articles} today={today} shopName={shopName} ownerPhoneDefault={ownerPhoneDefault} hideBottomTools={hideBottomTools} scopeKey={scopeKey} />
     </section>
   );
 }

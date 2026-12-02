@@ -90,6 +90,29 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
   const peutEncaisser = canCreateOrEditQuotes || canSellAtPos(role);
   const enCours = sorted.filter((c) => !["livre", "annule"].includes(c.statut));
   const termines = sorted.filter((c) => ["livre", "annule"].includes(c.statut));
+  const [cakeFilter, setCakeFilter] = useState<"tous" | "devis" | "acompte" | "confirme" | "produit">("tous");
+  const [cakeSearch, setCakeSearch] = useState("");
+
+  // Listes courtes (quelques dizaines de dossiers) : calcul direct à chaque rendu.
+  let cakeReste = 0;
+  let cakePrets = 0;
+  for (const c of enCours) {
+    cakeReste += cakeConnectedTotals(Number(c.prixHt), Number(c.tvaPct), Number(c.acompte)).balance;
+    if (c.statut === "produit") cakePrets += 1;
+  }
+  const cakeStats = {
+    demandes: demandes.length,
+    enCours: enCours.length,
+    prets: cakePrets,
+    reste: Math.round(cakeReste * 100) / 100,
+  };
+
+  const cakeQuery = cakeSearch.trim().toLowerCase();
+  const commandesVisibles = enCours.filter((c) => {
+    if (cakeFilter !== "tous" && c.statut !== cakeFilter) return false;
+    if (!cakeQuery) return true;
+    return `${c.clientNom} ${c.numero} ${c.telephone ?? ""}`.toLowerCase().includes(cakeQuery);
+  });
 
   function appliquerBrouillon() {
     if (!draft) return;
@@ -283,11 +306,79 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
           <span className="pg-badge">{enCours.length}</span>
         </div>
 
+        {enCours.length > 0 && (
+          <div className="pg-kpis" aria-label="Indicateurs des commandes" data-testid="commandes-kpis">
+            <div className="pg-kpi">
+              <span className="pg-kpi-label"><Tr fr="Demandes vitrine" ar="طلبات الواجهة" /></span>
+              <strong className="pg-kpi-value">{cakeStats.demandes}</strong>
+              <span className="pg-kpi-sub"><Tr fr="à accepter ou refuser" ar="للقبول أو الرفض" /></span>
+            </div>
+            <div className="pg-kpi">
+              <span className="pg-kpi-label"><Tr fr="En cours" ar="جارية" /></span>
+              <strong className="pg-kpi-value">{cakeStats.enCours}</strong>
+              <span className="pg-kpi-sub"><Tr fr="devis, acomptes et fabrications" ar="عروض وتسبيقات وتحضير" /></span>
+            </div>
+            <div className="pg-kpi">
+              <span className="pg-kpi-label"><Tr fr="Prêts à livrer" ar="واجدة للتسليم" /></span>
+              <strong className="pg-kpi-value">{cakeStats.prets}</strong>
+              <span className="pg-kpi-sub"><Tr fr="gâteaux terminés" ar="حلويات واجدة" /></span>
+            </div>
+            <div className="pg-kpi">
+              <span className="pg-kpi-label"><Tr fr="Reste à encaisser" ar="الباقي للتحصيل" /></span>
+              <strong className="pg-kpi-value">{da(cakeStats.reste)}</strong>
+              <span className="pg-kpi-sub"><Tr fr="sur les commandes en cours" ar="على الطلبيات الجارية" /></span>
+            </div>
+          </div>
+        )}
+
+        {enCours.length > 0 && (
+          <div className="pg-recipe-toolbar">
+            <div className="pg-filter-row" role="group" aria-label="Filtrer les commandes">
+              {[
+                { id: "tous", fr: "Toutes", ar: "الكل" },
+                { id: "devis", fr: "Devis", ar: "عرض" },
+                { id: "acompte", fr: "Acomptes", ar: "تسبيق" },
+                { id: "confirme", fr: "À préparer", ar: "للتحضير" },
+                { id: "produit", fr: "Prêts", ar: "واجدة" },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className="pg-filter"
+                  aria-pressed={cakeFilter === f.id}
+                  onClick={() => setCakeFilter(f.id as typeof cakeFilter)}
+                >
+                  <Tr fr={f.fr} ar={f.ar} />
+                </button>
+              ))}
+            </div>
+            <div className="pg-search">
+              <Icon name="search" size={17} />
+              <input
+                type="search"
+                className="pg-input"
+                aria-label="Chercher une commande"
+                placeholder="Client, numéro, téléphone…"
+                value={cakeSearch}
+                onChange={(e) => setCakeSearch(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+        {enCours.length > 0 && (
+          <p className="pg-list-count" role="status">
+            {commandesVisibles.length} commande{commandesVisibles.length > 1 ? "s" : ""} affichée
+            {commandesVisibles.length > 1 ? "s" : ""}
+          </p>
+        )}
+
         {enCours.length === 0 ? (
           <p className="pg-muted"><Tr fr="Aucune commande en cours." ar="ما كاين حتى طلبية جارية." /></p>
+        ) : commandesVisibles.length === 0 ? (
+          <p className="pg-muted"><Tr fr="Aucune commande pour ce filtre." ar="ما كاين حتى طلبية بهذا الفلتر." /></p>
         ) : (
           <ul className="pg-cake-list">
-            {enCours.map((c) => {
+            {commandesVisibles.map((c) => {
               const totals = cakeConnectedTotals(Number(c.prixHt), Number(c.tvaPct), Number(c.acompte));
               const wa = whatsappOrderUrl({
                 phone: c.telephone,

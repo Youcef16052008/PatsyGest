@@ -138,6 +138,9 @@ export default function FreeRecipesWorkspace({
   const [syncPending, startSyncTransition] = useTransition();
   const [showExtra, setShowExtra] = useState(false);
   const [search, setSearch] = useState("");
+  const [recipeFilter, setRecipeFilter] = useState<
+    "toutes" | "a_valider" | "marge_faible" | "cout_incomplet"
+  >("toutes");
   /** Passerelle SIG : appliquer ou non la quote-part réelle de charges fixes. */
   const [applySigOverhead, setApplySigOverhead] = useState(true);
 
@@ -246,14 +249,26 @@ export default function FreeRecipesWorkspace({
         ? Math.round((priced.reduce((sum, s) => sum + (s.margePct ?? 0), 0) / priced.length) * 10) / 10
         : null;
     const lowMarginCount = priced.filter((s) => (s.margePct ?? 100) < 55).length;
-    return { avgMarginPct, lowMarginCount };
+    const toValidateCount = recipes.filter((r) => r.statutPrix !== "valide").length;
+    const incompleteCount = summaries.filter((s) => !s.costsComplete).length;
+    return { avgMarginPct, lowMarginCount, toValidateCount, incompleteCount };
   }, [recipes]);
 
   const visibles = useMemo(() => {
     const q = search.trim().toLocaleLowerCase("fr");
-    if (!q) return recipes;
-    return recipes.filter((r) => r.nom.toLocaleLowerCase("fr").includes(q));
-  }, [recipes, search]);
+    return recipes.filter((r) => {
+      if (q && !r.nom.toLocaleLowerCase("fr").includes(q)) return false;
+      if (recipeFilter === "a_valider") return r.statutPrix !== "valide";
+      if (recipeFilter === "marge_faible") {
+        const s = computeFreeRecipeSummary(r, recipes);
+        return s.margePct !== null && s.margePct < 55;
+      }
+      if (recipeFilter === "cout_incomplet") {
+        return !computeFreeRecipeSummary(r, recipes).costsComplete;
+      }
+      return true;
+    });
+  }, [recipes, search, recipeFilter]);
 
   /** Ouvre le formulaire, ou le referme : une seule action, un seul bouton. */
   function nouvelleRecette() {
@@ -525,6 +540,44 @@ export default function FreeRecipesWorkspace({
           </button>
         )}
       </div>
+
+      {tab === "libre" && recipes.length > 0 && (
+        <div className="pg-kpis" aria-label="Indicateurs des recettes" data-testid="recettes-kpis">
+          <div className="pg-kpi">
+            <span className="pg-kpi-label">Recettes maison</span>
+            <strong className="pg-kpi-value">{recipes.length}</strong>
+            <span className="pg-kpi-sub">fiches enregistrées</span>
+          </div>
+          <div className="pg-kpi">
+            <span className="pg-kpi-label">Prix à valider</span>
+            <strong className="pg-kpi-value">{recipeHealthStats.toValidateCount}</strong>
+            <span className="pg-kpi-sub">à relire par le patron</span>
+          </div>
+          <div className="pg-kpi">
+            <span className="pg-kpi-label">Coûts incomplets</span>
+            <strong className="pg-kpi-value">{recipeHealthStats.incompleteCount}</strong>
+            <span className="pg-kpi-sub">prix ou unité à compléter</span>
+          </div>
+          {canReadCosts && (
+            <>
+              <div className="pg-kpi">
+                <span className="pg-kpi-label">Marge moyenne</span>
+                <strong className="pg-kpi-value">
+                  {recipeHealthStats.avgMarginPct !== null
+                    ? `${recipeHealthStats.avgMarginPct.toFixed(1)} %`
+                    : "—"}
+                </strong>
+                <span className="pg-kpi-sub">sur les recettes chiffrées</span>
+              </div>
+              <div className="pg-kpi">
+                <span className="pg-kpi-label">Marge &lt; 55 %</span>
+                <strong className="pg-kpi-value">{recipeHealthStats.lowMarginCount}</strong>
+                <span className="pg-kpi-sub">prix à revoir</span>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {feedback && (
         <p role="status" className="pg-notice" data-kind="success">
@@ -1110,19 +1163,47 @@ export default function FreeRecipesWorkspace({
             </div>
           ) : (
             <>
-              {recipes.length > 4 && (
-                <div className="pg-search">
-                  <Icon name="search" size={17} />
-                  <input
-                    type="search"
-                    className="pg-input"
-                    aria-label="Chercher une recette"
-                    placeholder="Chercher une recette…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
+              <div className="pg-recipe-toolbar">
+                <div className="pg-filter-row" role="group" aria-label="Filtrer les recettes">
+                  {[
+                    { id: "toutes", label: "Toutes" },
+                    { id: "a_valider", label: "Prix à valider" },
+                    ...(canReadCosts
+                      ? [
+                          { id: "marge_faible", label: "Marge < 55 %" },
+                          { id: "cout_incomplet", label: "Coût incomplet" },
+                        ]
+                      : []),
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      className="pg-filter"
+                      aria-pressed={recipeFilter === f.id}
+                      onClick={() => setRecipeFilter(f.id as typeof recipeFilter)}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
                 </div>
-              )}
+                {recipes.length > 4 && (
+                  <div className="pg-search">
+                    <Icon name="search" size={17} />
+                    <input
+                      type="search"
+                      className="pg-input"
+                      aria-label="Chercher une recette"
+                      placeholder="Chercher une recette…"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+              <p className="pg-list-count" role="status">
+                {visibles.length} recette{visibles.length > 1 ? "s" : ""} affichée
+                {visibles.length > 1 ? "s" : ""}
+              </p>
               {visibles.length === 0 ? (
                 <div className="pg-card pg-card-pad pg-empty"><b>Aucune recette à ce nom</b><p>Essayez un autre mot.</p></div>
               ) : (

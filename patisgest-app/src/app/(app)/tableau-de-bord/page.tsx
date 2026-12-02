@@ -44,6 +44,20 @@ export default async function Dashboard() {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Algiers", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const db = await createClient();
   const { clientId } = ctx;
+  // Même ancre d'ancienneté que le layout : la carte des premiers pas suit
+  // exactement la règle des 30 jours (repli local si lecture impossible).
+  let accountCreatedAtIso: string | null = null;
+  try {
+    const { data } = await db
+      .from("utilisateurs")
+      .select("created_at")
+      .eq("auth_user_id", ctx.authUserId)
+      .maybeSingle();
+    const raw = (data as { created_at?: string | null } | null)?.created_at;
+    accountCreatedAtIso = typeof raw === "string" && raw.trim() ? raw : null;
+  } catch {
+    accountCreatedAtIso = null;
+  }
   if (ctx.role === "proprietaire" || ctx.role === "labo") {
     const owner=ctx.role === "proprietaire";
     const disabled = await lireModulesDesactives(ctx);
@@ -230,7 +244,7 @@ export default async function Dashboard() {
     const actualPurchases = owner && !disabled.has("achats") ? await loadActualPurchases30Days(today) : null;
     const ownerPhoneDefault = String((clientRes.data as { telephone?: string | null } | null)?.telephone ?? "");
     const recipeCount = recipesRes && !recipesRes.error && Array.isArray(recipesRes.data) ? recipesRes.data.filter(r => articles?.some(a => a.id === r.produit_id && a.niveau === "produit")).length : undefined;
-    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,ticketCount:r.ticketCount,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} materialUnitCostsByArticleId={materialUnitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression} actualPurchasesBySite={actualPurchases?.ok ? actualPurchases.bySite : null} salesTruncated={ventes?.truncated ?? false}/>;
+    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,ticketCount:r.ticketCount,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} materialUnitCostsByArticleId={materialUnitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression} actualPurchasesBySite={actualPurchases?.ok ? actualPurchases.bySite : null} salesTruncated={ventes?.truncated ?? false} accountCreatedAtIso={accountCreatedAtIso}/>;
   }
   const afficheOnboarding = ctx.mode === 'supabase' && coutsAutorises && canWrite(ctx.role);
   const guide = afficheOnboarding ? compterGuide(ctx, db) : null;
@@ -242,7 +256,7 @@ export default async function Dashboard() {
     guide,
     lireIdentiteCaisse(db, ctx),
   ]);
-  return <DashboardWorkspace nom={nom} shop={ctx.clientNom} today={today} canReadRecipes={coutsAutorises} seller={seller} mode="supabase"
+  return <DashboardWorkspace nom={nom} shop={ctx.clientNom} today={today} canReadRecipes={coutsAutorises} seller={seller} mode="supabase" accountCreatedAtIso={accountCreatedAtIso}
     articles={articles?.map(articleAffiche) ?? null} lots={lots} orders={null} series={null}
     guide={progression ? <OnboardingPanel progression={progression}/> : afficheOnboarding ? <Notice kind="warning">Guide indisponible. Vérifiez votre connexion et rechargez la page.</Notice> : null}
     caisse={<CashPanel queueIdentity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} articles={articles} sites={sites} lots={lots} identite={identite} clientId={ctx.clientId}/>}/>;
