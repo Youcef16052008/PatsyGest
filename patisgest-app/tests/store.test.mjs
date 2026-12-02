@@ -2,10 +2,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { seed, receive, sell, fefo, recipeCost } from '../src/lib/patisgest-store.ts';
 
+// Horloge boutique (même fuseau que le moteur) : `sell` et `transferStock`
+// jugent la péremption à la date du jour, donc les DLC créées dans ces tests
+// sont calculées à partir d'aujourd'hui — éligibles et ordonnées, hier comme
+// dans un an. Les quantités et les assertions restent inchangées.
+const jourBoutique = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const plusJours = (iso, n) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
 test('FEFO consumes earliest eligible lots and records shortages without negative stock', () => {
   const state=structuredClone(seed);
-  state.lots.push({ ...state.lots.find(l=>l.id==='l5'), id:'earlier', numero:'EARLY', qte:2, dlc:'2026-12-01' });
-  state.lots.push({ ...state.lots.find(l=>l.id==='l5'), id:'blocked', numero:'BLOCK', qte:99, dlc:'2026-01-01', bloque:true });
+  const ref=jourBoutique();
+  // l5 reste éligible mais passe après EARLY ; BLOCK a une DLC future pour
+  // prouver que son exclusion vient du blocage, pas de la péremption.
+  state.lots=state.lots.map(l=>l.id==='l5'?{...l,dlc:plusJours(ref,365)}:l);
+  state.lots.push({ ...state.lots.find(l=>l.id==='l5'), id:'earlier', numero:'EARLY', qte:2, dlc:plusJours(ref,10) });
+  state.lots.push({ ...state.lots.find(l=>l.id==='l5'), id:'blocked', numero:'BLOCK', qte:99, dlc:plusJours(ref,5), bloque:true });
   const next=sell(state,'eclair',25);
   assert.deepEqual(next.sales[0].lots,['EARLY','ECL-01']);
   assert.equal(next.sales[0].missing,3);
@@ -340,16 +356,18 @@ test('cake monetary parser and input validation reject invalid values', () => {
 import { traceLot, setLotBlocked } from '../src/lib/patisgest-store.ts';
 test('trace follows purchase to production, transfer and sale by lot ID', () => {
   let state=structuredClone(seed);
-  state.lots=state.lots.map(l=>l.articleId==='farine'?{...l,qte:0}:l);
+  const ref=jourBoutique();
+  // l5 reste éligible mais ne passe jamais devant le lot transféré en caisse.
+  state.lots=state.lots.map(l=>l.articleId==='farine'?{...l,qte:0}:l.id==='l5'?{...l,dlc:plusJours(ref,365)}:l);
   state=createPurchase(state,seed.suppliers[0],'farine',3,90);
   const purchase=state.purchases[0];
-  state=receivePurchase(state,purchase.id,3,'F-TRACE','2026-12-01','Labo');
+  state=receivePurchase(state,purchase.id,3,'F-TRACE',plusJours(ref,30),'Labo');
   const source=state.lots.at(-1);
   assert.equal(source.origin.type,'purchase');
   assert.equal(source.origin.supplier,seed.suppliers[0]);
   state=createProduction(state,20); const of=state.productions[0];
   state=startProduction(state,of.id);
-  state=completeProduction(state,of.id,20,'PROD-TRACE','2026-12-01');
+  state=completeProduction(state,of.id,20,'PROD-TRACE',plusJours(ref,30));
   const produced=state.lots.at(-1);
   assert.equal(produced.origin.productionId,of.id);
   state=transferStock(state,'eclair',20,'Labo','Boutique');
