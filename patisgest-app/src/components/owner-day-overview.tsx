@@ -25,18 +25,15 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
         <h1><Tr fr="Bonjour" ar="مرحباً" /> {nom}<span className="pg-owner-greeting-dot">.</span></h1>
         <p className="pg-owner-hero-description"><Tr fr="Pilotage en direct de vos marges, ventes, production et stocks." ar="متابعة مباشرة للهوامش والمبيعات والإنتاج والمخزون." en="Live view of your margins, sales, production, and stock." /></p>
         <p className="pg-owner-date"><Icon name="calendar" size={15}/> <span>{shop} · {dateLisible(today, 'full')}</span></p>
-        <div className="mt-4 flex flex-wrap items-center gap-2.5">
-          <Link href="/caisse" className="pg-button !min-h-[42px] !py-2" data-tour="hero-primary-cta">
-            <Icon name="receipt" size={16}/> <Tr fr="Ouvrir la caisse" ar="فتح الصندوق" /> <Icon name="arrow" size={15}/>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Link href="/caisse" className="pg-button !min-h-[40px] !py-1.5" data-tour="hero-primary-cta">
+            <Icon name="receipt" size={15}/> <Tr fr="Ouvrir la caisse" ar="فتح الصندوق" /> <Icon name="arrow" size={14}/>
           </Link>
-          <Link href="/cake-design" className="pg-button pg-button-secondary !min-h-[42px] !py-2">
-            <Icon name="cake" size={16}/> <Tr fr="Nouvelle commande" ar="طلبية جديدة" />
+          <Link href="/cake-design" className="pg-button pg-button-secondary !min-h-[40px] !py-1.5">
+            <Icon name="cake" size={15}/> <Tr fr="Nouvelle commande" ar="طلبية جديدة" />
           </Link>
-          <Link href="/stocks#nouvel-article" className="pg-button pg-button-secondary !min-h-[42px] !py-2">
-            <Icon name="box" size={16}/> <Tr fr="Noter un achat / stock" ar="تسجيل مصروف / مخزون" />
-          </Link>
-          <a href="#cloture-du-soir" className="pg-button pg-button-secondary !min-h-[42px] !py-2">
-            <Icon name="check" size={16}/> <Tr fr="Fermer la caisse du soir" ar="إغلاق صندوق المساء" />
+          <a href="#cloture-du-soir" className="pg-button pg-button-secondary !min-h-[40px] !py-1.5">
+            <Icon name="check" size={15}/> <Tr fr="Fermer la caisse" ar="إغلاق الصندوق" />
           </a>
         </div>
       </div>

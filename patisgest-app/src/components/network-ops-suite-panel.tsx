@@ -23,10 +23,27 @@ export function LabRestockAlerts() {
   return <section className="pg-card pg-card-pad pg-stack"><div className="pg-card-head"><div><p className="pg-eyebrow">Boutiques → laboratoire</p><h3>Réassort vitrine</h3></div><span className="pg-badge" data-tone={alerts.length ? "warning" : "success"}>{alerts.length} demande(s)</span></div>{!alerts.length ? <p className="pg-help">Aucune demande en attente. En caisse, le bouton « +20 au labo » transmet le produit et la boutique sans double saisie.</p> : <ul className="divide-y">{alerts.map(a => <li key={a.id} className="flex flex-wrap items-center gap-3 py-3"><div className="flex-1"><b>{a.articleNom} · +{a.qtyRequested}</b><p className="text-xs pg-muted">{a.siteLabel} · stock signalé {a.currentStock} · {a.statut === "en_preparation" ? "En préparation" : "En attente"}</p></div>{suite.role !== "vendeur" && <button className="pg-button pg-button-secondary min-h-12" type="button" disabled={Boolean(busy)} onClick={async () => { setBusy(a.id); await suite.save("alerte_vitrine", { id: a.id, action: "statut", statut: a.statut === "en_attente" ? "en_preparation" : "envoye" }, `Réassort ${a.articleNom}`); setBusy(""); }}>{busy === a.id ? "…" : a.statut === "en_attente" ? "Prendre en préparation" : "Marquer envoyé"}</button>}</li>)}</ul>}<p className="pg-help">Le statut ne crée aucun stock. Enregistrez le départ signé pour déplacer les lots réels.</p></section>;
 }
 
-export default function NetworkOpsSuitePanel({ sites, selectedSiteIds, sales, closings, articles, today, shopName, ownerPhoneDefault = "" }: { sites: readonly WorkspaceSite[]; selectedSiteIds: readonly string[]; sales: readonly MultiShopSale[]; closings: readonly MultiShopClosing[]; articles: readonly (StockArticle & { prixTTC?: number })[]; today: string; shopName: string; ownerPhoneDefault?: string }) {
+export function EveningWhatsAppDigestCard({
+  sites,
+  selectedSiteIds,
+  sales,
+  closings,
+  articles,
+  today,
+  shopName,
+  ownerPhoneDefault = "",
+}: {
+  sites: readonly WorkspaceSite[];
+  selectedSiteIds: readonly string[];
+  sales: readonly MultiShopSale[];
+  closings: readonly MultiShopClosing[];
+  articles: readonly (StockArticle & { prixTTC?: number })[];
+  today: string;
+  shopName: string;
+  ownerPhoneDefault?: string;
+}) {
   const suite = useSuitePro();
-  const [weather, setWeather] = useState<WeatherCondition>("normal"), [eventDz, setEventDz] = useState<SeasonalEventDz>("aucun");
-  const [phone, setPhone] = useState(ownerPhoneDefault), [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
+  const [phone, setPhone] = useState(ownerPhoneDefault);
   const bridge = useSuiteLocal<SigOverheadBridge | null>(`${MONTHLY_FINANCE_BRIDGE_PREFIX}${suite.scopeKey}`, MONTHLY_FINANCE_BRIDGE_EVENT, null);
   const selectedSales = sales.filter(s => selectedSiteIds.includes(s.siteId));
   const selectedClosings = closings.filter(c => selectedSiteIds.includes(c.siteId));
@@ -35,7 +52,38 @@ export default function NetworkOpsSuitePanel({ sites, selectedSiteIds, sales, cl
   for (const c of selectedClosings) if (c.date.slice(0, 10) === today && (!latest.has(c.siteId) || latest.get(c.siteId)!.revision < c.revision)) latest.set(c.siteId, c);
   const sum = (rows: readonly MultiShopSale[]) => rows.reduce((s, r) => s + Math.round(r.totalTTC * 100), 0) / 100;
   const waste = [...latest.values()].reduce((s, c) => s + (c.lignes ?? []).reduce((n, l) => n + ((l.jete ?? 0) + (l.casse ?? 0)) * (articles.find(a => a.id === l.articleId)?.prixTTC ?? l.priceHT ?? 0), 0), 0);
-  const digest = buildOwnerEveningDigest({ shopName, today, boutiques: sites.filter(s => selectedSiteIds.includes(s.id)).map(s => ({ label: s.label, revenueTodayDa: sum(todaySales.filter(v => v.siteId === s.id)), closedToday: latest.has(s.id) })), totalTodayDa: sum(todaySales), cashDa: sum(todaySales.filter(s => s.modePaiement === "especes" || s.modePaiement == null)), cardDa: sum(todaySales.filter(s => s.modePaiement === "carte")), transferDa: sum(todaySales.filter(s => s.modePaiement === "cheque_virement")), cashVarianceDa: [...latest.values()].reduce((s, c) => s + (c.caisseBilan?.ecart ?? 0), 0), wasteValueDa: waste, breakEvenDailyDa: bridge?.siteIds?.slice().sort().join() === [...selectedSiteIds].sort().join() ? bridge.breakEvenDailyDa ?? null : null, advancesTodayDa: selectedSiteIds.reduce((s, id) => s + computeAdvancesDeductionForSiteDay(suite.attendance, id, today), 0), phone });
+  const digest = buildOwnerEveningDigest({
+    shopName,
+    today,
+    boutiques: sites.filter(s => selectedSiteIds.includes(s.id)).map(s => ({ label: s.label, revenueTodayDa: sum(todaySales.filter(v => v.siteId === s.id)), closedToday: latest.has(s.id) })),
+    totalTodayDa: sum(todaySales),
+    cashDa: sum(todaySales.filter(s => s.modePaiement === "especes" || s.modePaiement == null)),
+    cardDa: sum(todaySales.filter(s => s.modePaiement === "carte")),
+    transferDa: sum(todaySales.filter(s => s.modePaiement === "cheque_virement")),
+    cashVarianceDa: [...latest.values()].reduce((s, c) => s + (c.caisseBilan?.ecart ?? 0), 0),
+    wasteValueDa: waste,
+    breakEvenDailyDa: bridge?.siteIds?.slice().sort().join() === [...selectedSiteIds].sort().join() ? bridge.breakEvenDailyDa ?? null : null,
+    advancesTodayDa: selectedSiteIds.reduce((s, id) => s + computeAdvancesDeductionForSiteDay(suite.attendance, id, today), 0),
+    phone,
+  });
+  if (suite.role !== "proprietaire") return null;
+  return (
+    <details className="pg-card pg-card-pad">
+      <summary className="cursor-pointer font-bold">21h · bilan du soir WhatsApp</summary>
+      <p className="pg-help my-2">Envoi à votre initiative, sans tâche automatique. Chiffres du {today} uniquement, pour la sélection de boutiques actuelle. Le point mort dépend du SIG publié pour ce même périmètre.</p>
+      <label className="pg-field max-w-xs">WhatsApp du propriétaire<input className="pg-input" type="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="0550…" /></label>
+      <pre className="my-3 whitespace-pre-wrap rounded-xl border p-3 text-sm font-sans">{digest.text}</pre>
+      <a href={digest.whatsappUrl} className="pg-button" target="_blank" rel="noopener noreferrer">Partager le bilan du jour</a>
+    </details>
+  );
+}
+
+export default function NetworkOpsSuitePanel({ sites, selectedSiteIds, sales, closings, articles, today, shopName, ownerPhoneDefault = "", hideBottomTools = false }: { sites: readonly WorkspaceSite[]; selectedSiteIds: readonly string[]; sales: readonly MultiShopSale[]; closings: readonly MultiShopClosing[]; articles: readonly (StockArticle & { prixTTC?: number })[]; today: string; shopName: string; ownerPhoneDefault?: string; hideBottomTools?: boolean }) {
+  const suite = useSuitePro();
+  const [weather, setWeather] = useState<WeatherCondition>("normal"), [eventDz, setEventDz] = useState<SeasonalEventDz>("aucun");
+  const [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
+  const selectedSales = sales.filter(s => selectedSiteIds.includes(s.siteId));
+  const selectedClosings = closings.filter(c => selectedSiteIds.includes(c.siteId));
   const forecast = buildProductionForecast({ today, sales: selectedSales, closings: selectedClosings, articles, weather, eventDz });
   const shifts = computeShiftPerformance({ sales: selectedSales, closings: selectedClosings });
   const reminders = findUpcomingAnniversaryReminders(suite.crm, today, shopName);
@@ -49,11 +97,15 @@ export default function NetworkOpsSuitePanel({ sites, selectedSiteIds, sales, cl
   }
   if (suite.role !== "proprietaire") return null;
   return <section className="pg-stack mt-4" aria-label="Suite opérationnelle DZ">
-    <details className="pg-card pg-card-pad" open><summary className="cursor-pointer text-lg font-bold">Préparer demain · {plusJours(today, 1)}</summary><p className="pg-help my-2">Moyennes du même jour de semaine, météo et événement sélectionnés manuellement. Hypothèse d’aide à la décision, pas une prévision météo automatique ni un calendrier religieux certifié.</p><div className="flex flex-wrap gap-3 my-3"><label className="pg-field">Météo<select className="pg-input" style={{ width: "auto", minWidth: 160 }} value={weather} onChange={e => setWeather(e.target.value as WeatherCondition)}><option value="normal">Normale</option><option value="frais_pluie">Frais / pluie (+12 %)</option><option value="chaud">Forte chaleur (−8 %)</option></select></label><label className="pg-field">Calendrier DZ / Hijri<select className="pg-input" style={{ width: "auto", minWidth: 160 }} value={eventDz} onChange={e => setEventDz(e.target.value as SeasonalEventDz)}><option value="aucun">Aucun événement</option><option value="vendredi_famille">Vendredi en famille</option><option value="ramadan">Ramadan (+35 %)</option><option value="aid">Aïd (+55 %)</option><option value="mawlid">Mawlid (+25 %)</option></select></label></div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{forecast.map(f => <div className="rounded-xl border p-3" key={f.articleId}><b>{f.articleNom}</b><strong className="block text-2xl">{f.recommendedQty} <small className="text-sm">{f.unite}</small></strong><p className="pg-help">{f.explanation}</p></div>)}</div>{!forecast.length && <p className="pg-help">Historique de ventes insuffisant : aucune quantité inventée.</p>}</details>
+    <details className="pg-card pg-card-pad"><summary className="cursor-pointer text-base font-bold">Préparer demain (météo &amp; calendrier DZ) · {plusJours(today, 1)}</summary><p className="pg-help my-2">Moyennes du même jour de semaine, météo et événement sélectionnés manuellement. Hypothèse d’aide à la décision, pas une prévision météo automatique ni un calendrier religieux certifié.</p><div className="flex flex-wrap gap-3 my-3"><label className="pg-field">Météo<select className="pg-input" style={{ width: "auto", minWidth: 160 }} value={weather} onChange={e => setWeather(e.target.value as WeatherCondition)}><option value="normal">Normale</option><option value="frais_pluie">Frais / pluie (+12 %)</option><option value="chaud">Forte chaleur (−8 %)</option></select></label><label className="pg-field">Calendrier DZ / Hijri<select className="pg-input" style={{ width: "auto", minWidth: 160 }} value={eventDz} onChange={e => setEventDz(e.target.value as SeasonalEventDz)}><option value="aucun">Aucun événement</option><option value="vendredi_famille">Vendredi en famille</option><option value="ramadan">Ramadan (+35 %)</option><option value="aid">Aïd (+55 %)</option><option value="mawlid">Mawlid (+25 %)</option></select></label></div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{forecast.map(f => <div className="rounded-xl border p-3" key={f.articleId}><b>{f.articleNom}</b><strong className="block text-2xl">{f.recommendedQty} <small className="text-sm">{f.unite}</small></strong><p className="pg-help">{f.explanation}</p></div>)}</div>{!forecast.length && <p className="pg-help">Historique de ventes insuffisant : aucune quantité inventée.</p>}</details>
     <LabRestockAlerts />
-    <details className="pg-card pg-card-pad"><summary className="cursor-pointer text-lg font-bold">Équipes matin / soir</summary><p className="pg-help my-2">Heures d’Alger. Une vente connue seulement par sa date n’est attribuée à aucun shift. La fiabilité nécessite des clôtures explicitement identifiées par shift.</p><div className="grid gap-3 sm:grid-cols-2">{shifts.map(s => <div className="rounded-xl border p-4" key={s.shift}><h3 className="font-bold">{s.label}</h3><p>{dinars(s.revenueDa, false)} · {s.tickets} tickets · panier {dinars(s.avgBasketDa, false)}</p><p className="pg-help">{s.revenueSharePct} % du CA connu · {s.reliabilityScore === null ? "Fiabilité non mesurable" : `${s.reliabilityScore} / 100`} · {s.statusLabel}</p></div>)}</div></details>
-    <details className="pg-card pg-card-pad"><summary className="cursor-pointer text-lg font-bold">Fidélité téléphone & rappels J−10</summary><p className="pg-help my-2">1 point par tranche cumulée de 200 DA. Les achats sont crédités par la transaction caisse confirmée, jamais au simple clic. Les rappels WhatsApp restent manuels, avec l’accord du client.</p><form className="grid gap-3 my-3 sm:grid-cols-3" onSubmit={saveClient}><label className="pg-field">Nom<input name="nom" className="pg-input" required maxLength={100} /></label><label className="pg-field">Téléphone<input name="telephone" type="tel" className="pg-input" required placeholder="0550 00 00 00" /></label><label className="pg-field">Événement<input name="label" className="pg-input" defaultValue="Anniversaire" maxLength={120} /></label><label className="pg-field">Date (mois et jour utilisés)<input name="date" type="date" className="pg-input" /></label><button className="pg-button" disabled={busy}>Enregistrer / mettre à jour</button></form><div className="grid gap-3 sm:grid-cols-2">{reminders.map(r => <a className="rounded-xl border p-3" key={r.client.id} href={r.whatsappUrl} target="_blank" rel="noopener noreferrer"><b>{r.client.nom} · J−{r.daysUntil}</b><p className="pg-help">{r.client.evenementLabel} · {r.nextEventIso}</p><span className="pg-text-link">Préparer le rappel WhatsApp →</span></a>)}</div>{!reminders.length && <p className="pg-help">Aucun rappel dans les dix prochains jours.</p>}<ul className="mt-3 divide-y">{suite.crm.slice(0, 30).map(c => <li className="py-2 text-sm flex flex-wrap justify-between gap-3" key={c.id}><span>{c.nom} · {c.telephone}</span><b>{c.visites} visites · {c.points} points · {dinars(c.totalDepenseDa, false)}</b></li>)}</ul>{message && <p role="status" className="pg-notice">{message}</p>}</details>
-    <details className="pg-card pg-card-pad"><summary className="cursor-pointer text-lg font-bold">21h · bilan du soir WhatsApp</summary><p className="pg-help my-2">Envoi à votre initiative, sans tâche automatique. Chiffres du {today} uniquement, pour la sélection de boutiques actuelle. Le point mort dépend du SIG publié pour ce même périmètre.</p><label className="pg-field max-w-xs">WhatsApp du propriétaire<input className="pg-input" type="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="0550…" /></label><pre className="my-3 whitespace-pre-wrap rounded-xl border p-3 text-sm font-sans">{digest.text}</pre><a href={digest.whatsappUrl} className="pg-button" target="_blank" rel="noopener noreferrer">Partager le bilan du jour</a></details>
-    <OfflineOperationsPanel />
+    <details className="pg-card pg-card-pad"><summary className="cursor-pointer text-base font-bold">Équipes matin / soir</summary><p className="pg-help my-2">Heures d’Alger. Une vente connue seulement par sa date n’est attribuée à aucun shift. La fiabilité nécessite des clôtures explicitement identifiées par shift.</p><div className="grid gap-3 sm:grid-cols-2">{shifts.map(s => <div className="rounded-xl border p-4" key={s.shift}><h3 className="font-bold">{s.label}</h3><p>{dinars(s.revenueDa, false)} · {s.tickets} tickets · panier {dinars(s.avgBasketDa, false)}</p><p className="pg-help">{s.revenueSharePct} % du CA connu · {s.reliabilityScore === null ? "Fiabilité non mesurable" : `${s.reliabilityScore} / 100`} · {s.statusLabel}</p></div>)}</div></details>
+    <details className="pg-card pg-card-pad"><summary className="cursor-pointer text-base font-bold">Fidélité téléphone &amp; rappels J−10</summary><p className="pg-help my-2">1 point par tranche cumulée de 200 DA. Les achats sont crédités par la transaction caisse confirmée, jamais au simple clic. Les rappels WhatsApp restent manuels, avec l’accord du client.</p><form className="grid gap-3 my-3 sm:grid-cols-3" onSubmit={saveClient}><label className="pg-field">Nom<input name="nom" className="pg-input" required maxLength={100} /></label><label className="pg-field">Téléphone<input name="telephone" type="tel" className="pg-input" required placeholder="0550 00 00 00" /></label><label className="pg-field">Événement<input name="label" className="pg-input" defaultValue="Anniversaire" maxLength={120} /></label><label className="pg-field">Date (mois et jour utilisés)<input name="date" type="date" className="pg-input" /></label><button className="pg-button" disabled={busy}>Enregistrer / mettre à jour</button></form><div className="grid gap-3 sm:grid-cols-2">{reminders.map(r => <a className="rounded-xl border p-3" key={r.client.id} href={r.whatsappUrl} target="_blank" rel="noopener noreferrer"><b>{r.client.nom} · J−{r.daysUntil}</b><p className="pg-help">{r.client.evenementLabel} · {r.nextEventIso}</p><span className="pg-text-link">Préparer le rappel WhatsApp →</span></a>)}</div>{!reminders.length && <p className="pg-help">Aucun rappel dans les dix prochains jours.</p>}<ul className="mt-3 divide-y">{suite.crm.slice(0, 30).map(c => <li className="py-2 text-sm flex flex-wrap justify-between gap-3" key={c.id}><span>{c.nom} · {c.telephone}</span><b>{c.visites} visites · {c.points} points · {dinars(c.totalDepenseDa, false)}</b></li>)}</ul>{message && <p role="status" className="pg-notice">{message}</p>}</details>
+    {!hideBottomTools && (
+      <>
+        <EveningWhatsAppDigestCard sites={sites} selectedSiteIds={selectedSiteIds} sales={sales} closings={closings} articles={articles} today={today} shopName={shopName} ownerPhoneDefault={ownerPhoneDefault} />
+        <OfflineOperationsPanel />
+      </>
+    )}
   </section>;
 }

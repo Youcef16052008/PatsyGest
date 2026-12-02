@@ -33,31 +33,19 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
     : alertes?.length ? { lien: "/stocks?filtre=alerte", nom: "Vérifier les stocks", info: `${alertes.length} ${alertes.length === 1 ? "article à surveiller" : "articles à surveiller"}.`, icon: "box" as const }
     : { lien: "/production", nom: "Consulter les fournées", info: prochains?.length ? `${prochains.length} à lancer.` : "Retrouvez le planning de fabrication.", icon: "layers" as const };
   return <div className="pg-dashboard">
-    <header className="pg-dashboard-lead">
+    <header className="pg-dashboard-lead pg-dashboard-lead-compact">
       <div className="pg-dash-copy">
-        <p className="pg-kicker pg-dash-identity">{shop}</p>
+        <p className="pg-kicker pg-dash-identity">{seller ? `${shop} · COMPTOIR` : shop}</p>
         <h1><span className="pg-dash-greeting">Bonjour {nom}<span aria-hidden="true">.</span></span><span className="pg-dash-pilot-title">Vue d’ensemble</span><span className="pg-dash-prod-title">Vos fournées</span></h1>
-        <p className="pg-page-description pg-dash-description">{seller ? "Vos ventes et les quantités de votre boutique, au même endroit." : "Vos stocks, fournées et ventes au même endroit. Retrouvez les priorités du jour."}</p>
+        <p className="pg-page-description pg-dash-description">{seller ? "Vos ventes, commandes à remettre et stocks de la boutique, au même endroit." : "Vos stocks, fournées et ventes au même endroit. Retrouvez les priorités du jour."}</p>
         <div className="pg-dash-hero-actions">
           <Link className="pg-button" href={seller ? "/caisse" : "/production"}>{seller ? "Ouvrir la caisse" : "Voir la production"}<Icon name="arrow" size={17}/></Link>
-          <Link className="pg-button pg-button-secondary" href={seller ? "/stocks" : "/caisse"}><Icon name={seller ? "box" : "receipt"} size={17}/>{seller ? "Voir les stocks" : "Ouvrir la caisse"}</Link>
+          <Link className="pg-button pg-button-secondary" href={seller ? "/cloture" : "/caisse"}><Icon name={seller ? "check" : "receipt"} size={17}/>{seller ? "Comptage du soir" : "Ouvrir la caisse"}</Link>
+          {seller && <Link className="pg-button pg-button-secondary" href="/stocks"><Icon name="box" size={17}/>Voir les stocks</Link>}
         </div>
       </div>
       <span className="pg-dash-date"><Icon name="calendar" size={16}/> {dateLisible(today, "full")}</span>
     </header>
-    {seller && <GuidedOnboardingCard role="vendeur" mode={mode} />}
-    <div className="pg-home-cash">
-      <PageIntro title="Le comptoir" label="Boutique" description="Choisissez un produit et sa quantité, puis enregistrez la vente."
-        actions={<Link className="pg-button pg-button-secondary" href="/caisse#ventes-recentes"><Icon name="receipt" size={17}/> Ventes récentes</Link>}/>
-      {caisse}
-    </div>
-    {guide}
-    {!seller && (
-      <section className="pg-home-next pg-card pg-card-pad" aria-label="Votre prochaine action">
-        <span className="pg-badge"><Icon name="guide" size={16}/> Votre journée</span><h2>{premier.nom}</h2><p>{premier.info}</p>
-        <Link className="pg-button" href={premier.lien}><Icon name={premier.icon} size={17}/> {premier.nom}<Icon name="arrow" size={16}/></Link>
-      </section>
-    )}
     <section className="pg-home-kpis" aria-label="Indicateurs du jour">
       {!seller ? (
         <>
@@ -73,6 +61,18 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
       )}
       <Metric label="Articles à surveiller" value={alertes?.length} hint={alertes ? "Rupture, seuil ou date limite" : "Lecture indisponible"} href="/stocks?filtre=alerte" icon="alert"/>
     </section>
+    <div className="pg-home-cash">
+      <PageIntro title="Le comptoir" label="Boutique" description="Choisissez un produit et sa quantité, puis enregistrez la vente."
+        actions={<Link className="pg-button pg-button-secondary" href="/caisse#ventes-recentes"><Icon name="receipt" size={17}/> Ventes récentes</Link>}/>
+      {caisse}
+    </div>
+    {guide}
+    {!seller && (
+      <section className="pg-home-next pg-card pg-card-pad" aria-label="Votre prochaine action">
+        <span className="pg-badge"><Icon name="guide" size={16}/> Votre journée</span><h2>{premier.nom}</h2><p>{premier.info}</p>
+        <Link className="pg-button" href={premier.lien}><Icon name={premier.icon} size={17}/> {premier.nom}<Icon name="arrow" size={16}/></Link>
+      </section>
+    )}
     {!seller && <div className="pg-home-board"><ProductionBoard orders={orders} preview/></div>}
     <div className="pg-home-panels">
       {!seller && <SalesChart series={series}/>}
@@ -102,5 +102,6 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
         </Link></li>)}</ul>
       </section>
     )}
+    {seller && <GuidedOnboardingCard role="vendeur" mode={mode} />}
   </div>;
 }
