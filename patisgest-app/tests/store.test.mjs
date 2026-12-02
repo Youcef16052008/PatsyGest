@@ -1,13 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seed, receive, sell, fefo, recipeCost } from '../src/lib/patisgest-store.ts';
+import { seed, receive, sell, fefo, recipeCost, __todayBoutique } from '../src/lib/patisgest-store.ts';
 
-// Horloge boutique (même fuseau que le moteur) : `sell` et `transferStock`
-// jugent la péremption à la date du jour, donc les DLC créées dans ces tests
-// sont calculées à partir d'aujourd'hui — éligibles et ordonnées, hier comme
-// dans un an. Les quantités et les assertions restent inchangées.
-const jourBoutique = () =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+// Date boutique effective (figée au 2026-11-15 par register-hooks sous
+// `npm test`, horloge réelle sinon) : `sell` et `transferStock` jugent la
+// péremption à cette date, donc les DLC créées dans ces tests en dérivent —
+// éligibles et ordonnées dans les deux modes d'exécution, hier comme dans
+// un an. Les quantités et les assertions restent inchangées.
 const plusJours = (iso, n) => {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
@@ -16,7 +15,7 @@ const plusJours = (iso, n) => {
 
 test('FEFO consumes earliest eligible lots and records shortages without negative stock', () => {
   const state=structuredClone(seed);
-  const ref=jourBoutique();
+  const ref=__todayBoutique();
   // l5 reste éligible mais passe après EARLY ; BLOCK a une DLC future pour
   // prouver que son exclusion vient du blocage, pas de la péremption.
   state.lots=state.lots.map(l=>l.id==='l5'?{...l,dlc:plusJours(ref,365)}:l);
@@ -356,7 +355,7 @@ test('cake monetary parser and input validation reject invalid values', () => {
 import { traceLot, setLotBlocked } from '../src/lib/patisgest-store.ts';
 test('trace follows purchase to production, transfer and sale by lot ID', () => {
   let state=structuredClone(seed);
-  const ref=jourBoutique();
+  const ref=__todayBoutique();
   // l5 reste éligible mais ne passe jamais devant le lot transféré en caisse.
   state.lots=state.lots.map(l=>l.articleId==='farine'?{...l,qte:0}:l.id==='l5'?{...l,dlc:plusJours(ref,365)}:l);
   state=createPurchase(state,seed.suppliers[0],'farine',3,90);

@@ -13,13 +13,30 @@ export type RestockRequest = { id: string; targetDate: string; site: string; art
 /** Site déclaré dans la démo locale : le propriétaire peut en ajouter autant qu'il veut. */
 export type DemoSite = { id: string; nom: string; type: 'boutique' | 'laboratoire'; adresse: string | null };
 export type State = { articles: Article[]; lots: Lot[]; movements: Movement[]; sales: Sale[]; suppliers: string[]; purchases: PurchaseOrder[]; productions: ProductionOrder[]; transfers: Transfer[]; recipes: Recipe[]; closings: DailyClosing[]; temperatures: TemperatureReading[]; cleanings: CleaningRecord[]; incidents: QualityIncident[]; cakes: CakeOrder[]; lotEvents: LotEvent[]; planningTasks: PlanningTask[]; dailyCapacity:number; zImports: ZImport[]; restockRequests?: RestockRequest[]; dailyProductions?: DailyProductionEntry[]; sites?: DemoSite[] };
-const today = () =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Algiers',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+let dateBoutiqueFixe: string | null = null;
+/**
+ * Test seam (suite Node uniquement) : fige la date boutique renvoyée par
+ * `today()` (éligibilité DLC/FEFO des ventes, transferts et productions).
+ * `null` = horloge réelle (production et démo, comportement inchangé).
+ * Le seed porte des DLC 2027 fixes : sans ce verrou, toute la suite couplée
+ * à l'horloge murale échouerait à leur péremption (janvier 2027).
+ */
+export function __setTodayForTests(isoDate: string | null): void {
+  dateBoutiqueFixe = isoDate;
+}
+/** Date boutique effective : figée en tests, réelle (fuseau Alger) sinon. */
+export function __todayBoutique(): string {
+  return (
+    dateBoutiqueFixe ??
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Algiers',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+  );
+}
+const today = () => __todayBoutique();
 const id = () => crypto.randomUUID();
 /** Sites créés par défaut : conserve les identifiants historiques « Labo » / « Boutique ». */
 export const DEMO_SITES_SEED: DemoSite[] = [
