@@ -37,7 +37,7 @@ import {
   removeFreeRecipeFromState,
   syncFreeRecipeToState,
 } from "@/lib/recipe-linkage";
-import type { State } from "@/lib/patisgest-store";
+import { checkRecipeStockAvailability, produceFromFreeRecipe, type State } from "@/lib/patisgest-store";
 import FetesPlanner from "./fetes-planner";
 import RecipeWeighingModal from "./recipe-weighing-modal";
 import PortionEstimator from "./portion-estimator";
@@ -61,7 +61,7 @@ import {
  * notes). Un seul chemin pour créer : nom → ingrédients → prix → enregistrer.
  */
 
-type Tab = "libre" | "calculateur" | "fetes" | "stock";
+type Tab = "libre" | "calculateur" | "fetes";
 
 const UNITS: FreeUnit[] = ["g", "kg", "ml", "cl", "L", "pcs"];
 const money = (n: number) => `${new Intl.NumberFormat("fr-DZ", { maximumFractionDigits: 2 }).format(n)} DA`;
@@ -99,7 +99,6 @@ export default function FreeRecipesWorkspace({
   userName = "Équipe",
   initialCloudRecipes,
   cloudTableAvailable = false,
-  stockLinkedNode,
   demoState = null,
   onDemoStateChange,
 }: {
@@ -112,7 +111,6 @@ export default function FreeRecipesWorkspace({
   userName?: string;
   initialCloudRecipes?: FreeRecipe[];
   cloudTableAvailable?: boolean;
-  stockLinkedNode?: ReactNode;
   demoState?: State | null;
   onDemoStateChange?: (next: State) => boolean | void;
 }) {
@@ -499,6 +497,54 @@ export default function FreeRecipesWorkspace({
     });
   }
 
+  // Guide Étape 5 : disponibilité stock + fournée en 1 clic (FEFO).
+  const [batchCount, setBatchCount] = useState(1);
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  const availability = useMemo(() => {
+    if (!demoState || !editing) return null;
+    const lines = editing.ingredients
+      .filter((l) => l.stockArticleId && l.qty > 0)
+      .map((l) => ({ articleId: l.stockArticleId!, qty: l.qty }));
+    if (!lines.length) return null;
+    return checkRecipeStockAvailability(demoState, lines, Math.max(1, Math.round(batchCount) || 1));
+  }, [demoState, editing, batchCount]);
+
+  function startBatch() {
+    if (!editing || !demoState || !onDemoStateChange || batchBusy) return;
+    const lines = editing.ingredients
+      .filter((l) => l.stockArticleId && l.qty > 0)
+      .map((l) => ({ articleId: l.stockArticleId!, qty: l.qty, unite: l.unite }));
+    if (!lines.length) {
+      setFeedback("Liez au moins un ingrédient à votre stock Labo avant de lancer une fournée.");
+      return;
+    }
+    if (!editing.linkedArticleId) {
+      setFeedback("Enregistrez d'abord la recette pour la relier à un article du catalogue.");
+      return;
+    }
+    const count = Math.max(1, Math.round(batchCount) || 1);
+    setBatchBusy(true);
+    try {
+      const result = produceFromFreeRecipe(
+        demoState,
+        { nom: editing.nom.trim() || "Recette libre", ingredients: lines, linkedArticleId: editing.linkedArticleId },
+        count,
+      );
+      if (onDemoStateChange(result.state) === false) {
+        setFeedback("Fournée impossible : l'état local n'a pas accepté la mise à jour.");
+        return;
+      }
+      setFeedback(
+        `Fournée lancée : ${count} ${count > 1 ? "lots" : "lot"} de « ${editing.nom.trim() || "Recette libre"} » en stock Boutique · ${result.consumed} ingrédient${result.consumed > 1 ? "s" : ""} déduits du stock Labo en FEFO.`,
+      );
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "Fournée impossible.");
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
   function linkIngredientToStock(lineId: string, articleId: string) {
     if (!editing) return;
     if (!articleId) {
@@ -517,11 +563,24 @@ export default function FreeRecipesWorkspace({
     });
   }
 
-  const onglets: { id: Tab; label: string; icon: "book" | "trend" | "cake" | "box" }[] = [
+  // Guide Étape 7 : instantané du stock (démo) pour « En stock vs Reste à acheter ».
+  const stockSnapshotForFetes = useMemo(() => {
+    const snapshot: Record<string, { enStock: number; unite: string }> = {};
+    if (!demoState) return snapshot;
+    for (const article of demoState.articles) {
+      const dispo = demoState.lots
+        .filter((l) => l.articleId === article.id && l.site === "Labo" && !l.bloque && l.qte > 0)
+        .reduce((sum, l) => sum + l.qte, 0);
+      if (dispo > 0) snapshot[article.nom] = { enStock: dispo, unite: article.unite };
+    }
+    return snapshot;
+  }, [demoState]);
+
+  // Guide Étape 5 : l'onglet « Fiches stock / Versions » est supprimé définitivement.
+  const onglets: { id: Tab; label: string; icon: "book" | "trend" | "cake" }[] = [
     { id: "libre", label: "Mes recettes", icon: "book" },
     { id: "calculateur", label: "Taille du moule", icon: "trend" },
     { id: "fetes", label: "Fêtes & Ramadan", icon: "cake" },
-    ...(stockLinkedNode ? [{ id: "stock" as Tab, label: "Fiches stock", icon: "box" as const }] : []),
   ];
 
   return (
@@ -1082,6 +1141,62 @@ export default function FreeRecipesWorkspace({
                       />
                     </label>
 
+                    {availability && (
+                      <div className="pg-stack" data-testid="recette-availability">
+                        <strong className="text-sm">Disponibilité stock Labo</strong>
+                        <div className="pg-stock-check" data-tone={availability.canProduce ? "ok" : "short"}>
+                          <span className="pg-badge" data-tone={availability.canProduce ? "success" : "warning"}>
+                            {availability.canProduce
+                              ? `Stock suffisant pour ${Math.max(1, Math.round(batchCount) || 1)} fournée${(Math.round(batchCount) || 1) > 1 ? "s" : ""}`
+                              : `Manquant pour ${Math.max(1, Math.round(batchCount) || 1)} fournée${(Math.round(batchCount) || 1) > 1 ? "s" : ""}`}
+                          </span>
+                          <label className="pg-field pg-stock-batch">
+                            Nombre de fournées
+                            <input
+                              className="pg-input"
+                              type="number"
+                              min={1}
+                              step={1}
+                              value={batchCount}
+                              onChange={(e) => setBatchCount(Math.max(1, Math.round(Number(e.target.value) || 1)))}
+                            />
+                          </label>
+                        </div>
+                        {!availability.canProduce && (
+                          <>
+                            {availability.shortages.map((sh) => (
+                              <p key={sh.articleId} className="pg-help" data-tone="short">
+                                {sh.nom} : {sh.requis} {sh.unite} requis · {sh.disponible} {sh.unite} en stock Labo (max {availability.maxBatches} fournée{availability.maxBatches > 1 ? "s" : ""}).
+                              </p>
+                            ))}
+                            {availability.maxBatches > 0 && (
+                              <button
+                                type="button"
+                                className="pg-button pg-button-secondary"
+                                onClick={() => setBatchCount(availability.maxBatches)}
+                              >
+                                Préparer {availability.maxBatches} fournée{availability.maxBatches > 1 ? "s" : ""} possible{availability.maxBatches > 1 ? "s" : ""}
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {canEdit && demoState && (
+                          <button
+                            type="button"
+                            className="pg-button pg-batch-button"
+                            disabled={batchBusy || !availability.canProduce}
+                            onClick={startBatch}
+                            data-testid="batch-produce"
+                          >
+                            {batchBusy ? "Fournée en cours…" : `Lancer la fournée (${Math.max(1, Math.round(batchCount) || 1)})`}
+                          </button>
+                        )}
+                        <p className="pg-help">
+                          La fournée déduit les ingrédients du stock Labo (FEFO : péremption la plus proche d'abord) et crée le lot produit en stock Boutique.
+                        </p>
+                      </div>
+                    )}
+
                     {stockSuggestions.length > 0 && (
                       <div className="pg-stack">
                         <strong className="text-sm">Lier un ingrédient à votre stock (facultatif)</strong>
@@ -1394,9 +1509,8 @@ export default function FreeRecipesWorkspace({
         <PortionEstimator sessionMode={sessionMode} canReadCosts={canReadCosts} />
       )}
 
-      {tab === "fetes" && <FetesPlanner />}
+      {tab === "fetes" && <FetesPlanner scopeKey={scopeKey} stockSnapshot={stockSnapshotForFetes} />}
 
-      {tab === "stock" && stockLinkedNode}
       <RecipeWeighingModal recipe={weighingRecipe} onClose={() => setWeighingRecipe(null)} scopeKey={scopeKey} />
     </div>
   );

@@ -1,5 +1,8 @@
 {
   "name": "PâtisGest",
   "description": "Solution de gestion pour boulangeries, viennoiseries, pâtisseries et cake shops.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

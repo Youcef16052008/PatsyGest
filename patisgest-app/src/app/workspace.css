@@ -2020,3 +2020,60 @@ details.pg-recipe-more[open] > summary.pg-stock-plus { text-decoration: underlin
   .pg-settings-grid, .pg-settings-toggles { grid-template-columns: minmax(0, 1fr); }
   .pg-parametres-tab { flex: 1 1 auto; justify-content: center; }
 }
+
+/* ── Guide Étape 4 : « Retour ou avoir client » (cartes + stepper tactile) ── */
+.pg-avoir-cards { border: 0; padding: 0; margin: 0; min-width: 0; }
+.pg-avoir-legend { font-weight: 800; font-size: .9rem; color: var(--pg-ink); margin-bottom: 8px; padding: 0; }
+.pg-avoir-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.pg-avoir-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border-radius: 14px; border: 2px solid var(--pg-line); background: var(--pg-surface); cursor: pointer; text-align: start; min-height: 118px; transition: border-color .15s ease, box-shadow .15s ease, transform .1s ease; }
+.pg-avoir-card:hover { border-color: var(--pg-control); transform: translateY(-1px); }
+.pg-avoir-card b { font-size: .9rem; color: var(--pg-ink); }
+.pg-avoir-card small { font-size: .74rem; color: var(--pg-muted); font-weight: 600; line-height: 1.35; }
+.pg-avoir-card-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--pg-tint); color: var(--pg-link); }
+.pg-avoir-card[data-tone="red"] .pg-avoir-card-icon { background: #fef2f2; color: #dc2626; }
+.pg-avoir-card[data-tone="violet"] .pg-avoir-card-icon { background: #f5f3ff; color: #7c3aed; }
+.pg-avoir-card[data-tone="emerald"] .pg-avoir-card-icon { background: #ecfdf5; color: #059669; }
+.pg-avoir-card-active { border-color: var(--pg-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pg-accent) 22%, transparent); background: var(--pg-tint); }
+.pg-avoir-card-active .pg-avoir-card-icon { background: var(--pg-accent); color: #fff; }
+.pg-stepper { display: flex; align-items: stretch; gap: 8px; }
+.pg-stepper input { flex: 1; min-width: 0; text-align: center; font-size: 1.15rem; font-weight: 800; min-height: 52px; border-radius: 12px; border: 1px solid var(--pg-line); background: var(--pg-surface); padding: 0 10px; }
+.pg-stepper-btn { min-width: 56px; min-height: 52px; border-radius: 12px; border: 1px solid var(--pg-line); background: var(--pg-subtle); font-size: 1.05rem; font-weight: 900; color: var(--pg-ink); cursor: pointer; }
+.pg-stepper-btn:hover { border-color: var(--pg-accent); color: var(--pg-link); }
+.pg-stepper-btn:disabled { opacity: .45; cursor: not-allowed; }
+.pg-stepper-wide { min-width: 72px; }
+.pg-motif-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pg-chip { border: 1px solid var(--pg-line); background: var(--pg-surface); color: var(--pg-muted); border-radius: 999px; padding: 6px 12px; font-size: .76rem; font-weight: 700; cursor: pointer; }
+.pg-chip:hover { border-color: var(--pg-control); color: var(--pg-link); }
+.pg-chip-active { background: var(--pg-tint); border-color: var(--pg-accent); color: var(--pg-link); }
+.pg-avoir-live { font-size: .9rem; font-weight: 700; color: var(--pg-ink); background: var(--pg-subtle); border: 1px dashed var(--pg-control); border-radius: 12px; padding: 10px 14px; }
+.pg-avoir-history { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.pg-avoir-history-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--pg-line); border-radius: 12px; padding: 10px 12px; background: var(--pg-subtle); }
+.pg-avoir-history-row b { display: block; font-size: .86rem; color: var(--pg-ink); }
+.pg-avoir-history-row small { display: block; font-size: .74rem; color: var(--pg-muted); font-weight: 600; margin-top: 2px; }
+.pg-avoir-history-actions { display: flex; gap: 6px; }
+.pg-avoir-history-actions .pg-button { min-height: 38px; font-size: .76rem; padding: 6px 12px; }
+@media (max-width: 720px) {
+  .pg-avoir-card-grid { grid-template-columns: minmax(0, 1fr); }
+  .pg-avoir-card { min-height: 0; }
+}
+
+/* ── Guide Étape 6 : CRUD universel (panneaux Modifier/Supprimer) ── */
+.pg-edit-panel { margin-top: 8px; border: 1px dashed var(--pg-line); border-radius: 11px; background: var(--pg-subtle); padding: 0 10px; }
+.pg-edit-panel > summary { display: flex; align-items: center; gap: 6px; min-height: 36px; cursor: pointer; font-size: .76rem; font-weight: 800; color: var(--pg-link); list-style: none; }
+.pg-edit-panel > summary::-webkit-details-marker { display: none; }
+.pg-edit-panel > summary small { color: var(--pg-muted); font-weight: 600; }
+.pg-edit-panel-body { display: grid; gap: 8px; padding: 6px 0 10px; }
+.pg-edit-panel-body form { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); align-items: end; }
+.pg-edit-panel-body .pg-edit-wide { grid-column: 1 / -1; }
+.pg-edit-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .78rem; font-weight: 700; color: var(--pg-ink); }
+.pg-edit-delete { align-self: start; justify-self: start; }
+.pg-button-danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+.pg-button-danger:hover { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+
+/* ── Guide Étape 5 : jauge de disponibilité stock + fournée 1 clic ── */
+.pg-stock-check { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pg-stock-batch { max-width: 180px; font-size: .76rem; }
+.pg-stock-batch .pg-input { min-height: 40px; }
+.pg-help[data-tone='short'] { color: var(--pg-bad-ink); font-weight: 700; }
+.pg-batch-button { align-self: start; justify-self: start; font-weight: 800; }
+.pg-batch-button:disabled { opacity: .5; cursor: not-allowed; }

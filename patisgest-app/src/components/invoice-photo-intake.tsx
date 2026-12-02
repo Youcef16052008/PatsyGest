@@ -8,6 +8,11 @@ import {
   type CatalogMatchOption,
   type InvoiceDraftLine,
 } from "@/lib/invoice-photo-parser";
+import {
+  normalizeAnalyzedDocument,
+  parseNaturalDeliveryText,
+  type NormalizedDocument,
+} from "@/lib/document-photo-normalizer";
 import { compressImageFileToDataUrl } from "@/lib/pastry-visuals";
 import { dinars } from "@/lib/workspace-data";
 import { useLocale } from "./locale-provider";
@@ -19,18 +24,27 @@ type ReponseOcr = {
   erreur?: string;
 };
 
+export type DemoCreateArticle = (nom: string, unite: string) => void;
+export type DemoRecordExpense = (input: { category: string; provider: string; label: string; amountDa: number; period?: string }) => void;
+
 export default function InvoicePhotoIntake({
   mode,
   canReadCosts = true,
   articles,
   sites,
   onDemoReceiveLines,
+  onDemoCreateArticle,
+  onDemoRecordExpense,
 }: {
   mode: "demo" | "supabase";
   canReadCosts?: boolean;
   articles: CatalogMatchOption[];
   sites: { id: string; label: string }[];
   onDemoReceiveLines?: (lines: { articleId: string; site: string; numero: string; qte: number; pu: number }[]) => void;
+  /** Guide Étape 3 : crée un article de démonstration absent du catalogue. */
+  onDemoCreateArticle?: DemoCreateArticle;
+  /** Guide Étape 3 : enregistre une facture de charges (démo locale). */
+  onDemoRecordExpense?: DemoRecordExpense;
 }) {
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -40,6 +54,14 @@ export default function InvoicePhotoIntake({
   const [lines, setLines] = useState<InvoiceDraftLine[]>([]);
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [ocrPending, setOcrPending] = useState(false);
+  const [aiPending, setAiPending] = useState(false);
+  const [docType, setDocType] = useState<"livraison" | "charges">("livraison");
+  const [naturalText, setNaturalText] = useState("");
+  const [pendingArticles, setPendingArticles] = useState<{ nom: string; qty: number; unite: string }[]>([]);
+  const [expenseCategory, setExpenseCategory] = useState("electricite");
+  const [expenseProvider, setExpenseProvider] = useState("");
+  const [expenseAmount, setExpenseAmount] = useState("");
+  const [expensePeriod, setExpensePeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [pending, startTransition] = useTransition();
   const { t } = useLocale();
 
@@ -135,6 +157,115 @@ export default function InvoicePhotoIntake({
     setLines(parsed);
   }
 
+  /** Guide Étape 3 : saisie en langage naturel (« 20kg de farine, 50kg de miel… »). */
+  function parseNatural() {
+    setFeedback(null);
+    if (!naturalText.trim()) {
+      setFeedback({ kind: "error", text: "Tapez d’abord une saisie comme « 20kg de farine, 50kg de miel »." });
+      return;
+    }
+    const parsed = parseNaturalDeliveryText(naturalText, articles.map((a) => ({ id: a.id, nom: a.nom, unite: a.unite })));
+    if (parsed.length === 0) {
+      setFeedback({ kind: "error", text: "Aucune quantité comprise : utilisez le format « 20kg de farine »." });
+      return;
+    }
+    const matched = parsed.filter((item) => item.matchedArticleId);
+    const missing = parsed.filter((item) => !item.matchedArticleId);
+    setPendingArticles(missing.map((item) => ({ nom: item.nom, qty: item.qty, unite: item.unite })));
+    setLines((prev) => {
+      const next = [...prev];
+      for (const item of matched) {
+        next.push({
+          id: `line-${Date.now()}-${next.length}`,
+          rawText: naturalText,
+          designation: item.nom,
+          articleId: item.matchedArticleId ?? articles[0]?.id ?? "",
+          qte: item.qty,
+          puDa: 0,
+          matched: true,
+        });
+      }
+      return next;
+    });
+    setFeedback({
+      kind: "success",
+      text: `${matched.length} article(s) reconnu(s)${missing.length ? ` · ${missing.length} à créer au stock` : ""}.`,
+    });
+  }
+
+  /** Guide Étape 3 : analyse photo Gemini Vision (route serveur /api/analyze-document-photo). */
+  async function analyzePhotoWithAi(file: File) {
+    setFeedback(null);
+    setAiPending(true);
+    try {
+      const formData = new FormData();
+      formData.set("file", file, file.name || "document.jpg");
+      if (docType === "charges") formData.set("documentType", expenseCategory === "electricite" ? "electricite" : expenseCategory);
+      const response = await fetch("/api/analyze-document-photo", { method: "POST", body: formData, cache: "no-store" });
+      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; document?: NormalizedDocument };
+      if (!response.ok || payload.ok !== true || !payload.document) {
+        setFeedback({ kind: "error", text: payload.error ?? t.intakeAiError });
+        return;
+      }
+      const document = normalizeAnalyzedDocument(payload.document);
+      if (document.documentType !== "livraison") {
+        // Facture de charges : pré-remplit le formulaire de charge.
+        setExpenseCategory(document.documentType === "autre" ? "autre" : document.documentType);
+        setExpenseProvider(document.bill?.provider ?? document.supplierOrProvider ?? "");
+        setExpenseAmount(document.bill?.montantDa != null && document.bill.montantDa > 0 ? String(document.bill.montantDa) : document.totalDa != null ? String(document.totalDa) : "");
+        setExpensePeriod(document.bill?.periode?.slice(0, 7) ?? new Date().toISOString().slice(0, 7));
+        setFeedback({ kind: "success", text: t.intakeAiBill.replace("{type}", document.documentType).replace("{fournisseur}", document.supplierOrProvider).replace("{montant}", document.bill?.montantDa != null ? `${document.bill.montantDa} DA` : "—") });
+        return;
+      }
+      const missing = document.items.filter((item) => !articles.some((a) => a.nom.trim().toLowerCase() === item.nom.trim().toLowerCase()));
+      setPendingArticles(missing.map((item) => ({ nom: item.nom, qty: item.qty, unite: item.unite })));
+      setLines((prev) => {
+        const next = [...prev];
+        for (const item of document.items) {
+          const match = articles.find((a) => a.nom.trim().toLowerCase() === item.nom.trim().toLowerCase());
+          next.push({
+            id: `line-${Date.now()}-${next.length}`,
+            rawText: item.nom,
+            designation: item.nom,
+            articleId: match?.id ?? articles[0]?.id ?? "",
+            qte: item.qty,
+            puDa: item.prixUnitaireDa ?? 0,
+            matched: Boolean(match),
+          });
+        }
+        return next;
+      });
+      setFeedback({ kind: "success", text: t.intakeAiSuccess.replace("{n}", String(document.items.length)) });
+    } catch {
+      setFeedback({ kind: "error", text: t.intakeAiError });
+    } finally {
+      setAiPending(false);
+    }
+  }
+
+  /** Guide Étape 3 : enregistre la facture de charges (démo locale via le store). */
+  function recordExpense() {
+    setFeedback(null);
+    const amount = Number(expenseAmount.replace(",", "."));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setFeedback({ kind: "error", text: "Montant de charge invalide." });
+      return;
+    }
+    if (!onDemoRecordExpense) {
+      setFeedback({ kind: "error", text: "Enregistrement des charges indisponible dans ce contexte." });
+      return;
+    }
+    onDemoRecordExpense({
+      category: expenseCategory,
+      provider: expenseProvider.trim() || "Prestataire",
+      label: `Facture ${expenseCategory} ${expensePeriod}`.trim(),
+      amountDa: amount,
+      period: `${expensePeriod}-01`,
+    });
+    setFeedback({ kind: "success", text: t.intakeChargeRecorded });
+    setExpenseAmount("");
+  }
+
   function addEmptyLine() {
     if (articles.length === 0) return;
     setLines((prev) => {
@@ -212,6 +343,21 @@ export default function InvoicePhotoIntake({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="pg-segment" role="radiogroup" aria-label={t.intakeDocType}>
+            <button type="button" role="radio" aria-checked={docType === "livraison"} aria-pressed={docType === "livraison"} onClick={() => setDocType("livraison")}>{t.intakeDocLivraison}</button>
+            <button type="button" role="radio" aria-checked={docType === "charges"} aria-pressed={docType === "charges"} onClick={() => setDocType("charges")}>{t.intakeDocCharges}</button>
+          </div>
+          {photoFile && photoPreview && (
+            <button
+              type="button"
+              onClick={() => void analyzePhotoWithAi(photoFile)}
+              disabled={aiPending}
+              className="pg-button text-xs"
+              aria-busy={aiPending}
+            >
+              {aiPending ? t.intakeAnalyzing : t.intakeAnalyze}
+            </button>
+          )}
           {photoFile && photoPreview && (
             <button
               type="button"
@@ -310,6 +456,75 @@ export default function InvoicePhotoIntake({
               </button>
             </div>
           </div>
+
+          <div className="space-y-2">
+            <label className="pg-field">
+              {t.intakeNatural}
+              <textarea
+                rows={2}
+                value={naturalText}
+                onChange={(e) => setNaturalText(e.target.value)}
+                placeholder={t.intakeNaturalPlaceholder}
+                className="pg-input"
+              />
+            </label>
+            <button type="button" onClick={parseNatural} className="pg-button pg-button-secondary text-xs">
+              {t.intakeNaturalButton}
+            </button>
+          </div>
+
+          {pendingArticles.length > 0 && onDemoCreateArticle && (
+            <div className="space-y-2 rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+              <div className="text-xs font-bold pg-muted">{t.intakeCreateMissing}</div>
+              {pendingArticles.map((item, idx) => (
+                <div key={`${item.nom}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span>{item.nom} · {item.qty} {item.unite}</span>
+                  <button
+                    type="button"
+                    className="pg-button pg-button-secondary text-xs"
+                    onClick={() => {
+                      onDemoCreateArticle(item.nom, item.unite);
+                      setPendingArticles((prev) => prev.filter((_, j) => j !== idx));
+                    }}
+                  >
+                    {t.intakeNewArticle} +
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {docType === "charges" && (
+            <div className="space-y-3 rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="pg-field">
+                  {t.intakeChargeCategory}
+                  <select value={expenseCategory} onChange={(e) => setExpenseCategory(e.target.value)} className="pg-input">
+                    <option value="gaz">Gaz</option>
+                    <option value="electricite">Électricité (Sonelgaz)</option>
+                    <option value="eau">Eau</option>
+                    <option value="loyer">Loyer</option>
+                    <option value="autre">Autres</option>
+                  </select>
+                </label>
+                <label className="pg-field">
+                  {t.intakeChargeProvider}
+                  <input value={expenseProvider} onChange={(e) => setExpenseProvider(e.target.value)} placeholder="Sonelgaz, Naftal…" className="pg-input" />
+                </label>
+                <label className="pg-field">
+                  {t.intakeChargeAmount}
+                  <input value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} inputMode="decimal" placeholder="24800" className="pg-input" />
+                </label>
+                <label className="pg-field">
+                  {t.intakeChargePeriod}
+                  <input type="month" value={expensePeriod} onChange={(e) => setExpensePeriod(e.target.value)} className="pg-input" />
+                </label>
+              </div>
+              <button type="button" onClick={recordExpense} className="pg-button text-xs">
+                {t.intakeChargeRecord}
+              </button>
+            </div>
+          )}
 
           {lines.length > 0 && (
             <div className="space-y-3">

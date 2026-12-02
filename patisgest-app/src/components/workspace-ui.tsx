@@ -8,8 +8,8 @@ export function PageIntro({ title, description, label, actions }: { title: strin
   </div>{actions && <div className="pg-intro-actions">{actions}</div>}</header>;
 }
 
-export function Disclosure({ title, description, icon = "list", children }: { title: string; description?: string; icon?: IconName; children: ReactNode }) {
-  return <details className="pg-disclosure pg-card"><summary><span className="pg-emblem"><Icon name={icon} size={18}/></span>
+export function Disclosure({ title, description, icon = "list", open = false, children }: { title: string; description?: string; icon?: IconName; open?: boolean; children: ReactNode }) {
+  return <details className="pg-disclosure pg-card" open={open}><summary><span className="pg-emblem"><Icon name={icon} size={18}/></span>
     <span><b>{title}</b>{description && <small>{description}</small>}</span><Icon name="down" size={17}/></summary>
     <div className="pg-disclosure-body">{children}</div>
   </details>;
