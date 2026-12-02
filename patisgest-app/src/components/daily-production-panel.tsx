@@ -1,12 +1,11 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
+import { useMemo, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { discardBoutiqueStockAction, recordDailyProductionAction } from "@/lib/actions-stock";
 import {
   computeDailyProductionAnalytics,
-  DAILY_PROD_STORAGE_KEY_PREFIX,
-  sanitizeDailyProdEntries,
   type DailyProductInput,
   type DailyProductionEntry,
   type DailySaleInput,
@@ -20,30 +19,6 @@ import {
 } from "@/lib/workspace-data";
 import { EmptyState, Notice } from "./workspace-ui";
 import { Icon } from "./workspace-icons";
-
-function readLocalDailyEntries(scopeKey: string): DailyProductionEntry[] {
-  try {
-    return sanitizeDailyProdEntries(
-      window.localStorage.getItem(`${DAILY_PROD_STORAGE_KEY_PREFIX}${scopeKey}`),
-    );
-  } catch {
-    return [];
-  }
-}
-
-function appendLocalDailyEntry(scopeKey: string, entry: DailyProductionEntry) {
-  try {
-    const existing = readLocalDailyEntries(scopeKey);
-    const next = [entry, ...existing].slice(0, 500);
-    window.localStorage.setItem(
-      `${DAILY_PROD_STORAGE_KEY_PREFIX}${scopeKey}`,
-      JSON.stringify(next),
-    );
-    window.dispatchEvent(new Event("patisgest-daily-prod-updated"));
-  } catch {
-    /* ignore storage errors */
-  }
-}
 
 /**
  * Page spéciale « Production du jour » (Gâteaux, Tartes & Viennoiseries).
@@ -86,6 +61,7 @@ export default function DailyProductionPanel({
   onDemoDiscard?: (articleId: string) => void;
   onDemoCreateProduct?: (input: { nom: string; prixTtc: number; seuil: number }) => void;
 }) {
+  const router = useRouter();
   const [selectedDate, setSelectedDate] = useState(today);
   const [siteId, setSiteId] = useState(boutiqueSites[0]?.id ?? "Boutique");
   const [customQtys, setCustomQtys] = useState<Record<string, string>>({});
@@ -99,31 +75,11 @@ export default function DailyProductionPanel({
   const [busyArticleId, setBusyArticleId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const localEntriesRaw = useSyncExternalStore(
-    (cb) => {
-      window.addEventListener("storage", cb);
-      window.addEventListener("patisgest-daily-prod-updated", cb);
-      return () => {
-        window.removeEventListener("storage", cb);
-        window.removeEventListener("patisgest-daily-prod-updated", cb);
-      };
-    },
-    () => {
-      try {
-        return window.localStorage.getItem(`${DAILY_PROD_STORAGE_KEY_PREFIX}${scopeKey}`) ?? "[]";
-      } catch {
-        return "[]";
-      }
-    },
-    () => "[]",
-  );
-
-  const allEntries = useMemo(() => {
-    if (mode === "demo") return entries;
-    const local = sanitizeDailyProdEntries(localEntriesRaw);
-    const seen = new Set(entries.map((e) => e.id));
-    return [...entries, ...local.filter((e) => !seen.has(e.id))];
-  }, [mode, entries, localEntriesRaw]);
+  // En mode démo comme en mode connecté (lots `PROD-%` lus en base), `entries`
+  // est la source de vérité partagée entre appareils sans risque de doublon local.
+  void scopeKey;
+  void authorName;
+  const allEntries = entries;
 
   const boutiqueSiteIds = useMemo(
     () => boutiqueSites.map((s) => s.id),
@@ -187,19 +143,12 @@ export default function DailyProductionPanel({
       if (res.erreur) {
         setFeedback({ kind: "error", text: res.erreur });
       } else {
-        appendLocalDailyEntry(scopeKey, {
-          id: crypto.randomUUID(),
-          date: selectedDate,
-          articleId,
-          qtyProduced: qty,
-          recordedAt: new Date().toISOString(),
-          recordedBy: authorName,
-        });
         setCustomQtys((prev) => ({ ...prev, [articleId]: "" }));
         setFeedback({
           kind: "success",
           text: `+${quantite(qty, unite)} de ${nom} ajouté en boutique — disponible en caisse.`,
         });
+        router.refresh();
       }
     });
   }
@@ -242,6 +191,7 @@ export default function DailyProductionPanel({
             kind: "success",
             text: res.succes ?? `${nom} retiré du comptoir et de la caisse.`,
           });
+          router.refresh();
         }
       } catch {
         setFeedback({ kind: "error", text: "Impossible de retirer ces gâteaux du comptoir." });

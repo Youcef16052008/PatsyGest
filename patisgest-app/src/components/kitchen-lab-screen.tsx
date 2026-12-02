@@ -187,8 +187,8 @@ export default function KitchenLabScreen({
             res.alert?.severite === "critical"
               ? `Prix enregistré (${prixSaisiDa} DA). Le patron a reçu une alerte « prix très bas ».`
               : res.alert
-                ? `Prix de « ${nomProduit} » enregistré et signalé au patron ✓`
-                : `Nouveau produit « ${nomProduit} » enregistré ✓`,
+                ? `Proposition de prix pour « ${nomProduit} » transmise au propriétaire ✓`
+                : `Proposition de prix pour « ${nomProduit} » transmise au propriétaire ✓`,
         });
         e.currentTarget.reset();
         setShowPriceForm(false);

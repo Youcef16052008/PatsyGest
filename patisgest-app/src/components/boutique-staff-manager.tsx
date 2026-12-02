@@ -24,20 +24,24 @@ export default function BoutiqueStaffManager({
   scopeKey,
   boutiques,
   defaultOwnerPhone = "",
+  initialAccounts,
+  mode = "supabase",
 }: {
   scopeKey: string;
   boutiques: BoutiqueOption[];
   defaultOwnerPhone?: string;
+  initialAccounts?: StaffAccount[] | null;
+  mode?: "demo" | "supabase";
 }) {
   const boutiqueList = boutiques.filter((b) => b.type === "boutique");
   const effectiveBoutiques = boutiqueList.length > 0 ? boutiqueList : boutiques;
 
   const [state, setState] = useState<StaffAccessState>(() => ({
     ownerPhone: defaultOwnerPhone,
-    accounts: [],
+    accounts: Array.isArray(initialAccounts) ? initialAccounts : [],
     requests: [],
   }));
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(Boolean(Array.isArray(initialAccounts)));
   const [feedback, setFeedback] = useState("");
   const [ownerPhoneInput, setOwnerPhoneInput] = useState(defaultOwnerPhone);
 
@@ -52,55 +56,75 @@ export default function BoutiqueStaffManager({
   const [requireFirstApproval, setRequireFirstApproval] = useState(true);
 
   useEffect(() => {
-    const sync = () => {
-      const next = loadStaffAccessState(scopeKey);
-      if (!next.ownerPhone && defaultOwnerPhone) {
-        next.ownerPhone = defaultOwnerPhone;
-      }
+    const sync = (fromServer = false) => {
+      const local = loadStaffAccessState(scopeKey);
+      const hasServerAccounts = mode === "supabase" && Array.isArray(initialAccounts);
+      const accounts = fromServer && hasServerAccounts
+        ? initialAccounts
+        : hasServerAccounts && local.accounts.length === 0
+          ? initialAccounts
+          : local.accounts;
+      const ownerPhone = fromServer && defaultOwnerPhone
+        ? defaultOwnerPhone
+        : local.ownerPhone || defaultOwnerPhone;
+      const next: StaffAccessState = {
+        ownerPhone,
+        accounts,
+        requests: local.requests,
+      };
       setState(next);
-      setOwnerPhoneInput(next.ownerPhone || defaultOwnerPhone);
+      setOwnerPhoneInput(ownerPhone);
+      if (fromServer && hasServerAccounts) {
+        saveStaffAccessState(scopeKey, next);
+      }
       setLoaded(true);
     };
-    sync();
-    window.addEventListener("storage", sync);
-    window.addEventListener(STAFF_ACCESS_EVENT, sync);
+    sync(true);
+    const onExternal = () => sync(false);
+    window.addEventListener("storage", onExternal);
+    window.addEventListener(STAFF_ACCESS_EVENT, onExternal);
     return () => {
-      window.removeEventListener("storage", sync);
-      window.removeEventListener(STAFF_ACCESS_EVENT, sync);
+      window.removeEventListener("storage", onExternal);
+      window.removeEventListener(STAFF_ACCESS_EVENT, onExternal);
     };
-  }, [scopeKey, defaultOwnerPhone]);
+  }, [scopeKey, defaultOwnerPhone, initialAccounts, mode]);
 
   /**
    * Enregistre localement (cache d'affichage) PUIS côté base.
    *
    * Le localStorage ne décide plus rien : `patisgest_verifier_acces_equipe()`
-   * (migration 59) est la seule autorité. Sans cet envoi, le propriétaire
-   * croirait avoir suspendu un compte que le serveur continue d'autoriser.
+   * (migration 59) est la seule autorité, et la migration 63 synchronise aussi
+   * la lecture des règles et du téléphone patron sur tous les appareils.
    */
-  function persist(next: StaffAccessState, msg?: string) {
+  function persist(next: StaffAccessState, msg?: string, syncPhone = false) {
     setState(next);
     saveStaffAccessState(scopeKey, next);
-    void enregistrerAccesEquipe(
-      next.accounts.map((a) => ({
-        email: a.email,
-        nom: a.nom,
-        role: a.role,
-        site_id: a.boutiqueId,
-        boutique_nom: a.boutiqueNom,
-        actif: a.active,
-        premiere_connexion_approuvee: a.firstLoginApproved,
-        horaire_actif: a.schedule.enabled,
-        horaire_debut: a.schedule.startTime,
-        horaire_fin: a.schedule.endTime,
-        acces_temporaire_jusqu: a.tempAccessUntil ?? null,
-      })),
-    ).then((res) => {
-      if (!res.ok) {
-        setFeedback(
-          `Enregistrement serveur impossible (${res.erreur ?? "erreur inconnue"}) : la modification n’est PAS appliquée à l’accès réel.`,
-        );
-      }
-    });
+    if (mode === "supabase") {
+      void enregistrerAccesEquipe(
+        next.accounts.map((a) => ({
+          email: a.email,
+          nom: a.nom,
+          role: a.role,
+          site_id: a.boutiqueId,
+          boutique_nom: a.boutiqueNom,
+          actif: a.active,
+          premiere_connexion_approuvee: a.firstLoginApproved,
+          horaire_actif: a.schedule.enabled,
+          horaire_debut: a.schedule.startTime,
+          horaire_fin: a.schedule.endTime,
+          acces_temporaire_jusqu: a.tempAccessUntil ?? null,
+        })),
+        syncPhone ? next.ownerPhone : undefined,
+      ).then((res) => {
+        if (!res.ok) {
+          setFeedback(
+            `Enregistrement serveur impossible (${res.erreur ?? "erreur inconnue"}) : la modification n’est PAS appliquée à l’accès réel.`,
+          );
+        } else if (res.avertissement) {
+          setFeedback(res.avertissement);
+        }
+      });
+    }
     if (msg) setFeedback(msg);
   }
 
@@ -109,6 +133,7 @@ export default function BoutiqueStaffManager({
     persist(
       { ...state, ownerPhone: ownerPhoneInput.trim() },
       "Numéro du propriétaire enregistré pour les demandes WhatsApp / SMS.",
+      true,
     );
   }
 
@@ -195,7 +220,7 @@ export default function BoutiqueStaffManager({
         <div>
           <h2>Équipe &amp; horaires par boutique</h2>
           <p>
-            Ajoutez vos laboratoires et vendeurs par boutique et réglez leurs horaires d’accès.
+            Réglez les horaires d’accès, le verrouillage temporaire et votre numéro de contact pour les employés créés dans « Comptes de l’équipe ».
           </p>
         </div>
         {pendingRequests.length > 0 && (

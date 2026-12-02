@@ -46,6 +46,23 @@ export const ORDRE_RESTAURATION = [
   "nettoyages",
   "non_conformites",
   "taches_planning",
+  // Migrations 41..59 : tables métier reliées aux ventes, articles et équipe
+  "avoirs", // FK vers ventes, sites, articles, lots
+  "credits_clients", // FK vers ventes
+  "recettes_libres", // FK vers articles, recette_familles
+  "notifications_patron",
+  "demandes_donnees",
+  "connectivite_alertes",
+  "acces_equipe", // FK vers sites
+  // Migration 62 (Suite Pro DZ)
+  "sig_configurations",
+  "sig_snapshots",
+  "pointages_avances", // FK vers sites
+  "dettes_fournisseurs",
+  "alertes_vitrine", // FK vers sites, articles
+  "bons_transfert_signes", // FK vers sites
+  "crm_clients",
+  "crm_ventes", // FK vers ventes, crm_clients
 ] as const;
 
 /** Tables volontairement exclues, avec la raison (transparence RG-15.1). */
@@ -59,6 +76,8 @@ export const TABLES_EXCLUES: { table: string; raison: string }[] = [
   { table: "equipe_journal_acces", raison: "journal d'accès non restauré par le format actuel, si la fonctionnalité équipe est installée" },
   { table: "equipe_admission_securite", raison: "état de sécurité de l'admission non restauré par le format actuel, si la fonctionnalité équipe est installée" },
   { table: "equipe_revocations", raison: "historique des identités révoquées non restauré par le format actuel, si la fonctionnalité équipe est installée" },
+  { table: "journal_audit", raison: "piste d'audit immuable (NF-10 / RI-06) non réimportable par conception" },
+  { table: "offline_operations", raison: "journal technique d'idempotence hors-ligne non lisible directement (migration 62)" },
   { table: "vitrine_photos", raison: "photos et métadonnées de vitrine non restaurées par le format actuel, si la vitrine est installée" },
   { table: "sous_domaines_reserves", raison: "liste globale des noms réservés non restaurée par le format actuel, si la vitrine est installée" },
   { table: "storage", raison: "fichiers Supabase Storage non inclus dans cet export JSON" },
@@ -78,6 +97,33 @@ export const COLONNE_TENANT: Record<string, "client_id" | "id"> = {
 
 export function colonneTenant(table: string): "client_id" | "id" {
   return COLONNE_TENANT[table] ?? "client_id";
+}
+
+/**
+ * Colonne de tri stable pour la pagination d'export : certaines tables
+ * Suite Pro DZ n'ont pas de colonne `id` (clés primaires `client_id`, `mois` ou `vente_id`).
+ */
+export const COLONNE_ORDRE: Record<string, string> = {
+  sig_configurations: "client_id",
+  sig_snapshots: "mois",
+  crm_ventes: "vente_id",
+};
+
+export function colonneOrdre(table: string): string {
+  return COLONNE_ORDRE[table] ?? "id";
+}
+
+/**
+ * Relation lue pour l'export : `recettes_libres` n'expose plus `SELECT *`
+ * directement (S03-F003), mais la vue `recettes_libres_visibles` renvoie toutes
+ * les colonnes sans masquage pour le propriétaire.
+ */
+export const SOURCE_LECTURE_EXPORT: Record<string, string> = {
+  recettes_libres: "recettes_libres_visibles",
+};
+
+export function sourceLectureExport(table: string): string {
+  return SOURCE_LECTURE_EXPORT[table] ?? table;
 }
 
 /**

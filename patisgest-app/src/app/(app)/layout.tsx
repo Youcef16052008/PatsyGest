@@ -12,7 +12,7 @@ import NetworkStatusPill from "@/components/network-status-pill";
 import TrialGuardClient from "@/components/trial-guard-client";
 import StaffAccessGuard from "@/components/staff-access-guard";
 import RetourProprietaireForm from "@/components/retour-proprietaire-form";
-import { verifierAccesEquipe } from "@/lib/staff-access-server";
+import { lireTelephoneContactEquipeServeur, verifierAccesEquipe } from "@/lib/staff-access-server";
 import ClientLogout from "@/components/client-logout";
 import GuidedTourOverlay from "@/components/guided-tour-overlay";
 import { Icon } from "@/components/workspace-icons";
@@ -64,6 +64,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const accesEquipe = serverLocked
     ? { autorise: true, raison: "ok" as const, message: "" }
     : await verifierAccesEquipe({ role: ctx.role, demo });
+  const ownerPhoneServer =
+    !serverLocked && !accesEquipe.autorise
+      ? await lireTelephoneContactEquipeServeur({ demo })
+      : null;
   return <div className="pg-shell">
     <a href="#contenu" className="pg-skip">Aller au contenu</a>
     <header className="pg-topbar">
@@ -108,6 +112,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           staffNom={ctx.nom}
           role={ctx.role}
           boutiqueNom={ctx.clientNom ?? "Boutique"}
+          ownerPhoneServer={ownerPhoneServer ?? undefined}
         >
           {children}
         </StaffAccessGuard>

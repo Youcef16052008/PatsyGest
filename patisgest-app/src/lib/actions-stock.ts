@@ -259,14 +259,37 @@ export async function updateArticleAlertAction(
   if (!articleId || !Number.isFinite(seuil) || seuil < 0 || seuil > 1e8) {
     return { erreur: "Article ou seuil minimum invalide (nombre positif ou nul attendu)." };
   }
+  const alerteJoursRaw = formData.get("alerteJours");
+  let alerteJours: number | null = null;
+  if (alerteJoursRaw !== null && String(alerteJoursRaw).trim() !== "") {
+    const parsed = Number(alerteJoursRaw);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 365) {
+      return { erreur: "Délai d’alerte DLC invalide (entier entre 0 et 365 jours attendu)." };
+    }
+    alerteJours = Math.round(parsed);
+  }
+  const cleanSeuil = Math.round(seuil * 10000) / 10000;
   try {
     const supabase = await createClient();
-    const { error } = await supabase
-      .from("articles")
-      .update({ seuil: Math.round(seuil * 10000) / 10000 })
-      .eq("client_id", ctx.clientId)
-      .eq("id", articleId);
-    if (error) return { erreur: message(error) };
+    const rpcRes = await supabase.rpc("definir_alerte_article", {
+      p_article_id: articleId,
+      p_seuil: cleanSeuil,
+      p_alerte_jours: alerteJours,
+    });
+    if (rpcRes.error) {
+      // Repli pré-migration 63 : RPC pas encore installée sur la base.
+      if (rpcRes.error.code === "42883" || rpcRes.error.code === "PGRST202") {
+        const { error } = await supabase
+          .from("articles")
+          .update({ seuil: cleanSeuil })
+          .eq("client_id", ctx.clientId)
+          .eq("id", articleId);
+        if (error) return { erreur: message(error) };
+      } else {
+        if (rpcRes.error.code === "P0001") return { erreur: rpcRes.error.message };
+        return { erreur: message(rpcRes.error) };
+      }
+    }
   } catch {
     return { erreur: "Supabase est inaccessible depuis ce serveur." };
   }
@@ -340,19 +363,35 @@ export async function discardBoutiqueStockAction(
   const articleId = String(formData.get("articleId") ?? "").trim();
   const siteId = String(formData.get("siteId") ?? "").trim();
   if (!articleId) return { erreur: "Produit introuvable." };
+  const validSiteId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(siteId)
+    ? siteId
+    : null;
   try {
     const supabase = await createClient();
-    let query = supabase
-      .from("lots")
-      .update({ qte_rest: 0, bloque: true })
-      .eq("client_id", ctx.clientId)
-      .eq("article_id", articleId)
-      .gt("qte_rest", 0);
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(siteId)) {
-      query = query.eq("site_id", siteId);
+    const rpcRes = await supabase.rpc("retirer_stock_boutique_perte", {
+      p_article_id: articleId,
+      p_site_id: validSiteId,
+      p_motif: "Invendus / retrait comptoir",
+    });
+    if (rpcRes.error) {
+      // Repli pré-migration 63 : RPC pas encore installée sur la base.
+      if (rpcRes.error.code === "42883" || rpcRes.error.code === "PGRST202") {
+        let query = supabase
+          .from("lots")
+          .update({ qte_rest: 0, bloque: true })
+          .eq("client_id", ctx.clientId)
+          .eq("article_id", articleId)
+          .gt("qte_rest", 0);
+        if (validSiteId) {
+          query = query.eq("site_id", validSiteId);
+        }
+        const { error } = await query;
+        if (error) return { erreur: message(error) };
+      } else {
+        if (rpcRes.error.code === "P0001") return { erreur: rpcRes.error.message };
+        return { erreur: message(rpcRes.error) };
+      }
     }
-    const { error } = await query;
-    if (error) return { erreur: message(error) };
   } catch {
     return { erreur: "Supabase est inaccessible depuis ce serveur." };
   }
@@ -360,5 +399,5 @@ export async function discardBoutiqueStockAction(
   revalidatePath("/caisse");
   revalidatePath("/stocks");
   revalidatePath("/tableau-de-bord");
-  return { succes: "Gâteaux retirés du comptoir et de la caisse." };
+  return { succes: "Gâteaux retirés du comptoir et enregistrés en perte." };
 }

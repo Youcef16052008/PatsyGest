@@ -27,7 +27,7 @@ test('62 Suite Pro DZ : transactions réelles, isolement, reprise et agrégats v
   const {db, version} = await creerChaineActive();
   const sql = await readFile(new URL('../supabase/62-suite-pro-dz.sql', import.meta.url),'utf8');
   try {
-    assert.equal(version,62);
+    assert.ok(version >= 62, `version attendue >= 62, reçu ${version}`);
     await db.exec(sql);
     await db.exec(`insert into auth.users(id,email) values ('${OWNER}','${ownerEmail}'),('${SELLER}','${sellerEmail}'),('${BAKER}','suite-baker@example.test'),('${OUTSIDER}','suite-other@example.test');
       insert into clients(id,nom) values ('${C}','Suite Pro DZ'),('${C2}','Autre établissement');
@@ -208,7 +208,7 @@ test('62 Suite Pro DZ : transactions réelles, isolement, reprise et agrégats v
       assert.equal(await n(db,'select count(*) n from recette_versions'),before);
       assert.equal(await n(db,'select sum(points) n from crm_clients where client_id=$1',[C]),points);
       assert.equal(await n(db,'select sum(avance_da) n from pointages_avances where client_id=$1',[C]),500);
-      assert.equal(await n(db,'select version n from app_schema_version'),62);
+      assert.ok((await n(db,'select version n from app_schema_version')) >= 62);
     });
   } finally { await db.close(); }
 });

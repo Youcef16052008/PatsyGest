@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
+import { VERSION_SCHEMA_MINIMALE, VERSION_SCHEMA_REQUISE } from "@/lib/schema-version";
 
 /**
  * Sonde de certification de la pile HÉBERGÉE. Protégée par le secret CRON déjà
@@ -104,9 +105,9 @@ async function handle(request: Request) {
     application: { ok: true, status: 200 },
     auth: { ok: auth.status === 200, status: auth.status },
     postgrest: {
-      ok: postgrest.status === 200 && Number.isFinite(version) && version >= 57,
+      ok: postgrest.status === 200 && Number.isFinite(version) && version >= VERSION_SCHEMA_MINIMALE,
       status: postgrest.status,
-      detail: Number.isFinite(version) ? version : "version-inconnue",
+      detail: Number.isFinite(version) ? `${version}/${VERSION_SCHEMA_REQUISE}` : "version-inconnue",
     },
     storage: {
       ok:

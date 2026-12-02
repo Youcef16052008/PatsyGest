@@ -1,140 +1,3 @@
-
-  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
-end;
-$fn$;
-
-revoke all on function public.restaurer_sauvegarde(jsonb) from public, anon, authenticated;
-grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated, service_role;
-
--- ===== 22-cake-production.sql =====
--- Dossier gâteau : association explicite et création atomique d'un OF.
--- Les anciennes commandes ne sont pas modifiées automatiquement.
-
-alter table public.cakes add column if not exists version_id uuid references public.recette_versions(id);
-alter table public.cakes add column if not exists site_id uuid references public.sites(id);
-alter table public.cakes add column if not exists qte_fabrication numeric(12,3);
-alter table public.cakes add column if not exists of_id uuid references public.ordres_fabrication(id);
--- Empêche les références inter-établissements, y compris lors d'une restauration.
-create unique index if not exists cake_version_tenant_unique on public.recette_versions(client_id,id);
-create unique index if not exists cake_site_tenant_unique on public.sites(client_id,id);
-create unique index if not exists cake_of_tenant_unique on public.ordres_fabrication(client_id,id);
-do $$ begin
-  if not exists(select 1 from pg_constraint where conname='cakes_version_tenant_fk' and conrelid='public.cakes'::regclass) then
-    alter table public.cakes add constraint cakes_version_tenant_fk foreign key(client_id,version_id) references public.recette_versions(client_id,id);
-    alter table public.cakes add constraint cakes_site_tenant_fk foreign key(client_id,site_id) references public.sites(client_id,id);
-    alter table public.cakes add constraint cakes_of_tenant_fk foreign key(client_id,of_id) references public.ordres_fabrication(client_id,id);
-  end if;
-end $$;
-create unique index if not exists cakes_of_id_unique on public.cakes(of_id) where of_id is not null;
-
--- Liste minimale sans ingrédients ni coûts, accessible également au vendeur.
-create or replace function public.cake_options_production()
-returns table(version_id uuid, nom text, version integer, rendement_qte numeric, rendement_unite text)
-language plpgsql security definer set search_path = '' as $$
-declare v_client uuid; v_role text;
-begin
-  select u.client_id, u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
-  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  return query select rv.id, rf.nom::text, rv.version, rv.rendement_qte::numeric, rv.rendement_unite::text
-    from public.recette_versions rv join public.recette_familles rf on rf.id=rv.famille_id and rf.client_id=v_client
-    where rv.client_id=v_client and rv.active and rf.produit_id is not null
-      and case when jsonb_typeof(rv.ingredients)='array' then jsonb_array_length(rv.ingredients)>0 else false end
-    order by rf.nom, rv.version desc;
-end; $$;
-revoke all on function public.cake_options_production() from public, anon;
-grant execute on function public.cake_options_production() to authenticated, service_role;
-
--- Peut aussi compléter un ancien devis avant confirmation ; jamais après.
-create or replace function public.affecter_production_cake(p_id uuid, p_version_id uuid, p_site_id uuid, p_qte numeric)
-returns void language plpgsql security definer set search_path = '' as $$
-declare v_client uuid; v_role text; c record;
-begin
-  select u.client_id,u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
-  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  select * into c from public.cakes where id=p_id and client_id=v_client for update;
-  if not found then raise exception 'Devis introuvable.'; end if;
-  if c.statut not in ('devis','acompte') or c.of_id is not null then raise exception 'Production deja confirmee.'; end if;
-  if p_qte is null or p_qte <= 0 or p_qte > 100000000 or p_qte <> round(p_qte,3) then raise exception 'Quantite invalide (3 decimales maximum).'; end if;
-  if not exists(select 1 from public.sites where id=p_site_id and client_id=v_client) then raise exception 'Site invalide.'; end if;
-  if not exists(select 1 from public.cake_options_production() x where x.version_id=p_version_id) then raise exception 'Version de recette active invalide.'; end if;
-  update public.cakes set version_id=p_version_id, site_id=p_site_id, qte_fabrication=p_qte where id=p_id;
-end; $$;
-revoke all on function public.affecter_production_cake(uuid,uuid,uuid,numeric) from public, anon;
-grant execute on function public.affecter_production_cake(uuid,uuid,uuid,numeric) to authenticated, service_role;
-
-create or replace function public.creer_cake_production(p_client_nom text,p_telephone text,p_date_event date,p_nb_parts int,p_prix_ht numeric,p_options jsonb,p_notes text,p_cgv boolean,p_version_id uuid,p_site_id uuid,p_qte numeric)
-returns jsonb language plpgsql security definer set search_path = '' as $$
-declare r jsonb;
-begin
-  r := public.creer_cake(p_client_nom,p_telephone,p_date_event,p_nb_parts,p_prix_ht,p_options,p_notes,p_cgv);
-  perform public.affecter_production_cake((r->>'cake_id')::uuid,p_version_id,p_site_id,p_qte);
-  return r;
-end; $$;
-revoke all on function public.creer_cake_production(text,text,date,integer,numeric,jsonb,text,boolean,uuid,uuid,numeric) from public, anon;
-grant execute on function public.creer_cake_production(text,text,date,integer,numeric,jsonb,text,boolean,uuid,uuid,numeric) to authenticated, service_role;
-
--- Seulement les identifiants/numéros utiles à la traçabilité ; jamais les coûts.
-create or replace function public.cake_liens_production()
-returns table(cake_id uuid, of_id uuid, of_numero text, lots jsonb)
-language plpgsql security definer set search_path = '' as $$
-declare v_client uuid; v_role text;
-begin
-  select u.client_id,u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
-  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  return query select c.id,o.id,o.numero,coalesce((select jsonb_agg(jsonb_build_object('numero',l->>'numero','lotId',l->>'lotId')) from jsonb_array_elements(o.lots_produits) l),'[]'::jsonb)
-    from public.cakes c join public.ordres_fabrication o on o.id=c.of_id and o.client_id=v_client where c.client_id=v_client;
-end; $$;
-revoke all on function public.cake_liens_production() from public, anon;
-grant execute on function public.cake_liens_production() to authenticated, service_role;
-
-create or replace function public.evoluer_cake(p_id uuid, p_transition text, p_montant numeric)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  c record;
-  v_paid numeric;
-  v_new text;
-  v_type text;
-  v_montant numeric := nullif(p_montant, 0);
-  v_req numeric;
-  v_ttc numeric;
-  v_version record;
-  v_of uuid;
-  v_numero text;
-  v_besoins jsonb;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  if p_transition is null or p_transition not in ('payer','confirme','produit','livre','annule') then
-    raise exception 'Transition invalide.';
-  end if;
-
-  select k.* into c from public.cakes k where k.id = p_id for update;
-  if not found then raise exception 'Devis introuvable.'; end if;
-  if c.client_id <> v_client then raise exception 'Devis hors perimetre.'; end if;
-
-  v_paid := coalesce(c.acompte, 0);
-  v_ttc := round(c.prix_ht * (1 + coalesce(c.tva_pct,0) / 100), 2);
-
-  if p_transition = 'payer' then
-    if c.statut not in ('devis','acompte','confirme','produit') then
-      raise exception 'Paiement impossible depuis le statut %.', c.statut;
-    end if;
-    if v_montant is null or v_montant <= 0 or v_montant > (v_ttc - v_paid) or v_montant <> round(v_montant,2) then
-      raise exception 'Montant de paiement invalide.';
-    end if;
-    v_type := case when c.statut in ('devis','acompte') then 'acompte' else 'solde' end;
-    update public.cakes k
-      set acompte = v_paid + v_montant,
           paiements = coalesce(k.paiements, '[]'::jsonb) || jsonb_build_object(
             'at', now(), 'type', v_type, 'montant', v_montant, 'by', v_auth),
           statut = case when k.statut = 'devis' then 'acompte' else k.statut end
@@ -986,3 +849,287 @@ begin
      and s.publication = 'publiee'
    limit 1;
   if v_site.id is null then
+    raise exception 'Vitrine introuvable ou non publiée.';
+  end if;
+  v_client := v_site.client_id;
+
+  -- ---- 2. la recette : elle doit être réellement publiée sur CETTE
+  -- vitrine. Sans ce contrôle, un visiteur pourrait commander une recette
+  -- masquée en devinant sa clé.
+  v_cle := public.patisgest_cle_nom(p_cle_recette);
+  if v_cle is null then
+    raise exception 'Recette invalide.';
+  end if;
+  select v.nom into v_famille
+    from public.vitrine_catalogue v
+   where v.client_id = v_client
+     and v.subdomain = v_site.subdomain
+     and v.cle_nom = v_cle
+   limit 1;
+  if v_famille is null then
+    raise exception 'Cette recette n''est pas proposée par cette vitrine.';
+  end if;
+
+  -- ---- 3. validations de saisie (mêmes bornes que `creer_cake`).
+  if p_client_nom is null or length(trim(p_client_nom)) < 2
+     or length(trim(p_client_nom)) > 100 then
+    raise exception 'Votre nom est requis (2 à 100 caractères).';
+  end if;
+  if p_telephone is null or length(regexp_replace(p_telephone, '[^0-9]', '', 'g')) < 6
+     or length(p_telephone) > 40 then
+    raise exception 'Un numéro de téléphone joignable est requis.';
+  end if;
+  if p_date_event is null or p_date_event < current_date then
+    raise exception 'La date souhaitée doit être aujourd''hui ou plus tard.';
+  end if;
+  if p_date_event > current_date + 365 then
+    raise exception 'Les commandes se prennent au plus un an à l''avance.';
+  end if;
+  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
+    raise exception 'Nombre de parts invalide (1 à 10000).';
+  end if;
+  if p_note is not null and length(p_note) > 500 then
+    raise exception 'Précisions trop longues (500 caractères maximum).';
+  end if;
+
+  -- ---- 4. idempotence : rejouer le même envoi renvoie la même demande.
+  -- La clé est tirée par le navigateur et unique par établissement
+  -- (index `cakes_cle_vitrine_unique`, migration 26). Un double clic,
+  -- un retour arrière ou un réseau instable ne crée pas de doublon.
+  v_cle := nullif(trim(coalesce(p_cle_navigateur, '')), '');
+  if v_cle is null or length(v_cle) < 8 or length(v_cle) > 64 then
+    raise exception 'Référence de demande invalide.';
+  end if;
+
+  select k.id, k.numero into v_existant
+    from public.cakes k
+   where k.client_id = v_client
+     and k.cle_vitrine = v_cle
+   limit 1;
+  if v_existant.id is not null then
+    return jsonb_build_object(
+      'id', v_existant.id,
+      'numero', v_existant.numero,
+      'deja_enregistree', true);
+  end if;
+
+  -- ---- 5. garde-fou anti-flood, sans stocker d'IP (donnée personnelle
+  -- qu'on n'a aucune raison de conserver). 30 demandes par heure et par
+  -- établissement : au-delà, c'est un robot, pas une pâtisserie.
+  select count(*) into v_flux
+    from public.cakes k
+   where k.client_id = v_client
+     and k.origine = 'vitrine'
+     and k.created_at > now() - interval '1 hour';
+  if v_flux >= 30 then
+    raise exception 'Trop de demandes en peu de temps. Merci de réessayer plus tard ou d''appeler la boutique.';
+  end if;
+
+  -- ---- 6. écriture. Le prix n'est PAS fixé par le visiteur : la demande
+  -- part à 0 et c'est la boutique qui chiffre en l'acceptant.
+  v_numero := 'VIT-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+
+  insert into public.cakes (
+    client_id, numero, client_nom, telephone, date_event, nb_parts,
+    options, prix_ht, acompte, statut, cgv, notes, retro, paiements,
+    site_id, origine, cle_vitrine, statut_note
+  ) values (
+    v_client, v_numero, trim(p_client_nom), trim(p_telephone), p_date_event, p_nb_parts,
+    jsonb_build_array(jsonb_build_object('name', v_famille, 'cout', 0, 'minutes', 0)),
+    0, 0, 'demande', false,
+    nullif(trim(coalesce(p_note, '')), ''),
+    '[]'::jsonb, '[]'::jsonb,
+    v_site.id, 'vitrine', v_cle,
+    'Demande déposée depuis la vitrine en ligne.'
+  )
+  returning id into v_id;
+
+  return jsonb_build_object('id', v_id, 'numero', v_numero, 'deja_enregistree', false);
+end;
+$$;
+
+-- Seule fonction du schéma ouverte à `anon` : `tests/securite.test.mjs`
+-- contient une liste blanche nominative et échouera sur toute autre.
+revoke all on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
+  from public, anon, authenticated;
+grant execute on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
+  to anon, authenticated;
+
+-- ========================================================= 2. traitement
+create or replace function public.patisgest_traiter_demande(
+  p_id uuid,
+  p_decision text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_cake record;
+  v_statut text;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifié.';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+
+  -- Les vendeurs traitent les demandes : c'est explicitement leur rôle.
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then
+    raise exception 'Rôle non autorisé.';
+  end if;
+  if p_decision not in ('accepter', 'refuser') then
+    raise exception 'Décision invalide (accepter ou refuser).';
+  end if;
+
+  select k.* into v_cake
+    from public.cakes k
+   where k.id = p_id
+   for update;
+  if not found then
+    raise exception 'Demande introuvable.';
+  end if;
+  if v_cake.client_id <> v_client then
+    raise exception 'Demande hors périmètre.';
+  end if;
+  if v_cake.statut <> 'demande' then
+    raise exception 'Cette demande a déjà été traitée (statut : %).', v_cake.statut;
+  end if;
+
+  -- Accepter ne veut pas dire vendre : la demande devient un DEVIS, que
+  -- le personnel chiffre ensuite. Aucun prix n'est inventé ici.
+  if p_decision = 'accepter' then
+    v_statut := 'devis';
+  else
+    v_statut := 'annule';
+  end if;
+
+  update public.cakes k
+     set statut = v_statut,
+         statut_note = case
+           when p_decision = 'accepter' then 'Demande de vitrine acceptée — à chiffrer.'
+           else 'Demande de vitrine refusée.'
+         end
+   where k.id = p_id;
+
+  return jsonb_build_object('id', p_id, 'statut', v_statut);
+end;
+$$;
+
+revoke all on function public.patisgest_traiter_demande(uuid, text) from public, anon;
+grant execute on function public.patisgest_traiter_demande(uuid, text) to authenticated;
+
+-- ------------------------------------------------ vérification
+--   -- anon ne peut exécuter qu'une fonction
+--   select p.proname
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public'
+--      and has_function_privilege('anon', p.oid, 'execute');   -- 1 ligne
+
+-- ===== 28-fermeture-anon.sql =====
+-- =====================================================================
+-- Migration 28 — Fermeture des droits `anon` sur les tables internes
+--
+-- Constat mesuré sur la base pilote (2026-11-19) :
+--
+--   select grantee, privilege_type
+--     from information_schema.role_table_grants
+--    where table_schema = 'public' and table_name = 'cakes' and grantee = 'anon';
+--   → INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+--
+-- Autrement dit : `anon` (la clé publique, embarquée dans le navigateur)
+-- possédait les droits DML complets sur `cakes`, `articles`, `sites`,
+-- `recette_familles`, `recette_versions`… Aujourd'hui rien ne fuit, parce
+-- que la RLS est active partout et qu'aucune policy ne vise `anon` ou
+-- `public` : mesuré, `anon` lit 0 ligne. Mais c'est une protection par un
+-- seul verrou. Une policy ajoutée par distraction (`to public`, `to anon`,
+-- ou un oubli de `to authenticated`) ouvrirait immédiatement la table.
+--
+-- La vitrine est le premier écran qui rend la clé `anon` réellement utile
+-- et donc réellement attractive : on ajoute le second verrou AVANT.
+--
+-- Portée : `anon` perd tout droit sur les tables internes. Il conserve :
+--   * `select` sur `public.vitrine_catalogue` (la vue publique, 26) ;
+--   * `execute` sur `public.patisgest_demander_commande` (27).
+-- `authenticated` et `service_role` ne changent pas.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- On boucle sur les tables du schéma public pour ne pas dépendre d'une
+-- liste écrite à la main qui se périmerait à la prochaine table créée.
+-- Les vues sont incluses séparément : `anon` doit les perdre aussi, sauf
+-- `vitrine_catalogue` regrantée explicitement en fin de migration.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.relname, c.relkind
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public'
+       and c.relkind in ('r', 'p', 'v', 'm')
+       and c.relname <> 'vitrine_catalogue'
+  loop
+    execute format('revoke all on public.%I from anon', r.relname);
+  end loop;
+end $$;
+
+-- Les séquences aussi (reconstruites par défaut après un `pg_restore`).
+do $$
+declare
+  r record;
+begin
+  for r in
+    select c.relname
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relkind = 'S'
+  loop
+    execute format('revoke all on sequence public.%I from anon', r.relname);
+  end loop;
+end $$;
+
+-- Les fonctions : `anon` ne garde que la RPC de dépôt de commande et les
+-- fonctions d'aide non sensibles déjà accordées à `authenticated`.
+-- On révoque tout, puis on regrante le strict nécessaire pour que l'état
+-- soit identique après n'importe quel `pg_restore`.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig, p.proname
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.proname <> 'patisgest_demander_commande'
+  loop
+    execute format('revoke all on function %s from anon', r.sig);
+  end loop;
+end $$;
+
+-- La vue publique reste lisible par un visiteur non connecté.
+grant select on public.vitrine_catalogue to anon;
+
+-- ------------------------------------------------ vérification
+--   -- 0 table interne lisible par anon
+--   begin; set local role anon;
+--     select count(*) from public.clients;          -- 0
+--     select count(*) from public.cakes;            -- 0
+--     select count(*) from public.vitrine_catalogue;-- N (dès qu'une vitrine est publiée)
+--   rollback;
+--
+--   -- exactement une fonction exécutable par anon
+--   select p.proname

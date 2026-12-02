@@ -3,6 +3,7 @@ import Link from "next/link";
 import { canWrite, type SessionContext } from "@/lib/auth";
 import { lireArticles, lireLots, lireProduction, lireSites, lireVentesPeriode, type WorkspaceDB } from "@/lib/workspace-read";
 import { jourLocal, plusJours } from "@/lib/workspace-data";
+import { entriesFromProdLots, type ProdLotRow } from "@/lib/daily-production";
 import OfForms from "./of-forms";
 import KitchenLabScreen from "./kitchen-lab-screen";
 import DailyProductionPanel from "./daily-production-panel";
@@ -25,11 +26,18 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
     isOwner ? lireVentesPeriode(db, clientId, plusJours(today, -7), today) : Promise.resolve(null),
     db.rpc("catalogue_liaison"),
   ]);
-  const [orders, labVersions, familles, cakesRes] = await Promise.all([
+  const [orders, labVersions, familles, cakesRes, prodLotsRes] = await Promise.all([
     lireProduction(db, clientId, sites, undefined, ctx.role),
     labo ? db.from("labo_recette_versions").select("id, version, famille_id").eq("client_id", clientId).eq("active",true) : null,
     db.from("recette_familles").select("id, nom, produit_id").eq("client_id", clientId),
     db.from(labo ? "labo_cakes" : "cakes").select("id, numero, client_nom, date_event, nb_parts, statut").eq("client_id", clientId).gte("date_event", today).order("date_event").limit(20),
+    db.from(labo ? "labo_lots" : "lots")
+      .select("id, article_id, numero, qte_init, date_reception, created_at")
+      .eq("client_id", clientId)
+      .like("numero", "PROD-%")
+      .gte("date_reception", plusJours(today, -30))
+      .order("created_at", { ascending: false })
+      .limit(500),
   ]);
   const versions = (versionsRes?.data ?? []).flatMap(v => {
     const famille = Array.isArray(v.recette_familles) ? v.recette_familles[0] : v.recette_familles;
@@ -68,6 +76,7 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
         lignes: v.lignes,
       }))
     : [];
+  const dailyEntries = entriesFromProdLots((prodLotsRes.data ?? []) as ProdLotRow[]);
   return <>
     <PageIntro
       title="Production du jour"
@@ -86,6 +95,7 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
         lots={lots ?? []}
         boutiqueSites={fallbackSites}
         sales={dailySales}
+        entries={dailyEntries}
       />
       <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">
         <KitchenLabScreen

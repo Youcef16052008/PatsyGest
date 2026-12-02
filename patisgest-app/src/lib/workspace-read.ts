@@ -39,26 +39,89 @@ export async function lirePages<T>(page: (debut: number, fin: number) => Promise
   return sonde.data.length > 0 ? null : result;
 }
 
-export type ArticleRow = StockArticle & { pv_ht: number; tva: number; allergenes: string[]; traces: string[]; photo_url?: string | null };
+export type ArticleRow = StockArticle & {
+  alerte_jours?: number | null;
+  pv_ht: number;
+  tva: number;
+  allergenes: string[];
+  traces: string[];
+  photo_url?: string | null;
+};
 export async function lireArticles(db: WorkspaceDB, clientId: string, seulementProduits = false) {
-  const rows = await lirePages<ArticleRow>((start, end) => {
-    let select = db.from("articles").select("id, nom, code, niveau, unite, seuil, pv_ht, tva, allergenes, traces, origine, photo_url").eq("client_id", clientId);
-    if (seulementProduits) select = select.eq("niveau", "produit");
-    return select.order("nom").order("id").range(start, end).overrideTypes<ArticleRow[], { merge: false }>();
+  let withAlerteJours = true;
+  const rows = await lirePages<ArticleRow>(async (start, end) => {
+    const build = (cols: string) => {
+      let select = db.from("articles").select(cols).eq("client_id", clientId);
+      if (seulementProduits) select = select.eq("niveau", "produit");
+      return select.order("nom").order("id").range(start, end).overrideTypes<ArticleRow[], { merge: false }>();
+    };
+    const res = await build(
+      withAlerteJours
+        ? "id, nom, code, niveau, unite, seuil, alerte_jours, pv_ht, tva, allergenes, traces, origine, photo_url"
+        : "id, nom, code, niveau, unite, seuil, pv_ht, tva, allergenes, traces, origine, photo_url",
+    );
+    if (res.error && withAlerteJours && start === 0 && (res.error.code === "42703" || res.error.code === "PGRST204")) {
+      withAlerteJours = false;
+      return build("id, nom, code, niveau, unite, seuil, pv_ht, tva, allergenes, traces, origine, photo_url");
+    }
+    return res;
   });
   if (!rows) return null;
   const { data, error } = await db.rpc("catalogue_liaison");
   if (error) return null;
   const active = new Set((data as {article_id: string; recette_active: boolean}[] ?? []).filter(r => r.recette_active).map(r => r.article_id));
-  return rows.map(a => ({ ...a, recetteActive: active.has(a.id) }));
+  return rows.map(a => ({
+    ...a,
+    ...(a.alerte_jours != null ? { alerteJours: Number(a.alerte_jours) } : {}),
+    recetteActive: active.has(a.id),
+  }));
 }
 /** Lecture sans prix, TVA ni données commerciales pour l'accueil laboratoire. */
-export function lireArticlesQuantites(db: WorkspaceDB, clientId: string, labo = false) {
-  return lirePages<StockArticle>((start,end) => db.from(labo ? "labo_articles" : "articles").select("id, nom, code, niveau, unite, seuil, origine")
-    .eq("client_id",clientId).order("nom").order("id").range(start,end).overrideTypes<StockArticle[], {merge:false}>());
+export async function lireArticlesQuantites(db: WorkspaceDB, clientId: string, labo = false) {
+  type Raw = StockArticle & { alerte_jours?: number | null };
+  let withAlerteJours = true;
+  const source = labo ? "labo_articles" : "articles";
+  const rows = await lirePages<Raw>(async (start, end) => {
+    const build = (cols: string) =>
+      db.from(source).select(cols).eq("client_id", clientId).order("nom").order("id").range(start, end).overrideTypes<Raw[], { merge: false }>();
+    const res = await build(
+      withAlerteJours
+        ? "id, nom, code, niveau, unite, seuil, alerte_jours, origine"
+        : "id, nom, code, niveau, unite, seuil, origine",
+    );
+    if (res.error && withAlerteJours && start === 0 && (res.error.code === "42703" || res.error.code === "PGRST204")) {
+      withAlerteJours = false;
+      return build("id, nom, code, niveau, unite, seuil, origine");
+    }
+    return res;
+  });
+  return rows?.map(a => ({
+    id: a.id,
+    nom: a.nom,
+    code: a.code,
+    niveau: a.niveau,
+    unite: a.unite,
+    seuil: Number(a.seuil),
+    ...(a.alerte_jours != null ? { alerteJours: Number(a.alerte_jours) } : {}),
+    origine: a.origine,
+  })) ?? null;
 }
 
-export const articleAffiche = (a: ArticleRow): StockArticle => ({ id: a.id, nom: a.nom, code: a.code, niveau: a.niveau, unite: a.unite, seuil: Number(a.seuil), origine: a.origine, recetteActive: a.recetteActive });
+export const articleAffiche = (a: ArticleRow): StockArticle => ({
+  id: a.id,
+  nom: a.nom,
+  code: a.code,
+  niveau: a.niveau,
+  unite: a.unite,
+  seuil: Number(a.seuil),
+  ...(a.alerte_jours != null
+    ? { alerteJours: Number(a.alerte_jours) }
+    : a.alerteJours !== undefined
+      ? { alerteJours: a.alerteJours }
+      : {}),
+  origine: a.origine,
+  recetteActive: a.recetteActive,
+});
 export const produitCaisse = (a: ArticleRow): CatalogProduct => ({ id: a.id, label: a.nom, code: a.code, unit: a.unite, prixHT: Number(a.pv_ht), tva: Number(a.tva), origine: a.origine, recetteActive: a.recetteActive, photo: a.photo_url ?? undefined });
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

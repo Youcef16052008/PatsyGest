@@ -223,3 +223,43 @@ export function sanitizeDailyProdEntries(raw: string | null | undefined): DailyP
     return [];
   }
 }
+
+export type ProdLotRow = {
+  id: string;
+  article_id: string;
+  numero: string;
+  qte_init: number | string;
+  date_reception?: string | null;
+  created_at?: string | null;
+};
+
+/**
+ * Convertit les lots `PROD-AAAAMMJJ-XXXX` lus en base en entrées « Production du jour »
+ * afin que tous les appareils voient le même compteur « Fabriqué ce jour », même une fois
+ * les lots entièrement vendus (`qte_rest = 0`).
+ */
+export function entriesFromProdLots(rows: readonly ProdLotRow[]): DailyProductionEntry[] {
+  const out: DailyProductionEntry[] = [];
+  for (const row of rows) {
+    const qty = Number(row.qte_init);
+    if (!row.id || !row.article_id || !Number.isFinite(qty) || qty <= 0) continue;
+    const m = /^PROD-(\d{4})(\d{2})(\d{2})-/i.exec(String(row.numero ?? ""));
+    const parsedFromNum = m ? `${m[1]}-${m[2]}-${m[3]}` : "";
+    const fallbackDate = String(row.date_reception ?? row.created_at ?? "").slice(0, 10);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(parsedFromNum)
+      ? parsedFromNum
+      : /^\d{4}-\d{2}-\d{2}$/.test(fallbackDate)
+        ? fallbackDate
+        : "";
+    if (!date) continue;
+    out.push({
+      id: row.id,
+      date,
+      articleId: row.article_id,
+      qtyProduced: qty,
+      note: row.numero,
+      recordedAt: row.created_at ?? `${date}T00:00:00Z`,
+    });
+  }
+  return out;
+}

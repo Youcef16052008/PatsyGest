@@ -5,7 +5,7 @@ import {
   FORMAT_SAUVEGARDE, VERSION_FORMAT, ORDRE_RESTAURATION, TABLES_EXCLUES,
   empreinte, canonique, construireSauvegarde, validerSauvegarde,
   resumeSauvegarde, totalLignes, nomFichierSauvegarde,
-  colonneTenant, TABLE_RACINE, estTableRacine, lireFichierSauvegarde, MAX_OCTETS_SAUVEGARDE,
+  colonneTenant, colonneOrdre, sourceLectureExport, TABLE_RACINE, estTableRacine, lireFichierSauvegarde, MAX_OCTETS_SAUVEGARDE,
 } from '../src/lib/sauvegarde.ts';
 
 /**
@@ -175,7 +175,8 @@ test('RÉGRESSION : une sauvegarde complète, reçue en multipart, peut être an
   }
   const analyse = await envoyer();
   assert.ok(analyse.dump, analyse.erreur);
-  assert.equal(analyse.dump.tables.length, 23);
+  assert.equal(analyse.dump.tables.length, ORDRE_RESTAURATION.length);
+  assert.equal(ORDRE_RESTAURATION.length, 38);
   assert.equal(totalLignes(analyse.dump), 58);
   const resume = Object.fromEntries(resumeSauvegarde(analyse.dump).map((a) => [a.table, a.lignes]));
   assert.equal(resume.articles, 16);
@@ -265,6 +266,19 @@ test('RÉGRESSION : l’ordre de restauration respecte toutes les FK du schéma'
     ['recette_familles', 'recette_versions'], ['recette_familles', 'ordres_fabrication'],
     ['recette_versions', 'ordres_fabrication'],
     ['ventes', 'z_imports'],
+    ['ventes', 'avoirs'],
+    ['ventes', 'crm_ventes'],
+    ['crm_clients', 'crm_ventes'],
+    ['sites', 'avoirs'],
+    ['sites', 'bons_transfert_signes'],
+    ['sites', 'alertes_vitrine'],
+    ['articles', 'alertes_vitrine'],
+    ['articles', 'recettes_libres'],
+    ['recette_familles', 'recettes_libres'],
+    ['recette_versions', 'recettes_libres'],
+    ['fournisseurs', 'dettes_fournisseurs'],
+    ['bons_commande', 'dettes_fournisseurs'],
+    ['transferts', 'bons_transfert_signes'],
   ];
   for (const [parent, enfant] of fk) {
     const ip = ORDRE_RESTAURATION.indexOf(parent);
@@ -273,4 +287,15 @@ test('RÉGRESSION : l’ordre de restauration respecte toutes les FK du schéma'
     assert.ok(ie >= 0, `${enfant} absent de l'ordre`);
     assert.ok(ip < ie, `${parent} doit précéder ${enfant} (FK)`);
   }
+});
+
+test('RÉGRESSION 63 : helpers d’export colonneOrdre et sourceLectureExport pour les tables sans id / à vue', () => {
+  assert.equal(colonneOrdre('sig_configurations'), 'client_id');
+  assert.equal(colonneOrdre('sig_snapshots'), 'mois');
+  assert.equal(colonneOrdre('crm_ventes'), 'vente_id');
+  assert.equal(colonneOrdre('articles'), 'id');
+  assert.equal(sourceLectureExport('recettes_libres'), 'recettes_libres_visibles');
+  assert.equal(sourceLectureExport('ventes'), 'ventes');
+  assert.ok(TABLES_EXCLUES.some((e) => e.table === 'offline_operations'));
+  assert.ok(TABLES_EXCLUES.some((e) => e.table === 'journal_audit'));
 });

@@ -1344,3 +1344,37 @@ $$;
 
 revoke execute on function public.transferer_article(uuid, uuid, uuid, numeric, text) from public, anon;
 grant execute on function public.transferer_article(uuid, uuid, uuid, numeric, text) to authenticated, service_role;
+
+-- ===== 09-journaux-ecritures.sql =====
+-- =====================================================================
+-- Migration 09 — Journaux : clôture (six flux), qualité/HACCP,
+-- planning, Cake Design. Écritures RLS + RPC sécurisées.
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+-- =====================================================================
+
+-- ------------------------------------------------- colonnes & contraintes
+ALTER TABLE public.clotures ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1; ALTER TABLE public.clotures ADD COLUMN IF NOT EXISTS agent_id uuid; ALTER TABLE public.clotures ALTER COLUMN revision SET DEFAULT 1;
+CREATE UNIQUE INDEX IF NOT EXISTS clotures_revision_unique
+  ON public.clotures (client_id, date_cloture, site_id, revision);
+
+ALTER TABLE public.non_conformites ADD COLUMN IF NOT EXISTS historique jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.cakes ADD COLUMN IF NOT EXISTS paiements jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+-- Statuts NC : valeurs seed 'Ouverte'/'Clôturée' + minuscules (sans accent)
+ALTER TABLE public.non_conformites DROP CONSTRAINT IF EXISTS non_conformites_statut_valid;
+ALTER TABLE public.non_conformites ADD CONSTRAINT non_conformites_statut_valid
+  CHECK (statut IN ('ouverte','cloturee','Ouverte','Clôturée'));
+
+-- Statuts cakes alignés sur les transitions (devis/acompte/confirme/produit/livre/annule)
+ALTER TABLE public.cakes DROP CONSTRAINT IF EXISTS cakes_statut_valid;
+ALTER TABLE public.cakes ADD CONSTRAINT cakes_statut_valid
+  CHECK (statut IN ('devis','acompte','confirme','produit','livre','annule'));
+
+ALTER TABLE public.bons_commande DROP CONSTRAINT IF EXISTS bons_commande_statut_valid;
+ALTER TABLE public.bons_commande ADD CONSTRAINT bons_commande_statut_valid
+  CHECK (statut IN ('commande','partiel','recu'));
+
+-- ------------------------------------------------- politiques RLS
+CREATE POLICY insert_temp ON public.releve_temperatures
+  FOR INSERT TO authenticated WITH CHECK (
+    client_id = public.patisgest_mon_client()

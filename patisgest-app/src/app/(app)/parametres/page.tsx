@@ -30,6 +30,7 @@ import EquipeComptesPanel from "@/components/equipe-comptes-panel";
 import type { StaffAccountSummary } from "@/lib/actions-equipe-comptes";
 import { listDemoSites, listDemoStaff } from "@/lib/demo-staff-store";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { lireAccesEquipeServeur } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Paramètres — PâtisGest" };
@@ -343,7 +344,12 @@ export default async function Parametres() {
   // Lecture utilisée pour le numéro d'alerte : sans objet en mode « tout
   // gratuit » côté verrouillage, mais le téléphone reste utile aux alertes de
   // coupure Internet, donc on interroge quand même la base.
-  const essaiStatut = ctx.mode === "supabase" ? await lireStatutEssaiServeur() : null;
+  const [essaiStatut, accesEquipeData] = await Promise.all([
+    ctx.mode === "supabase" ? lireStatutEssaiServeur() : Promise.resolve(null),
+    ctx.role === "proprietaire" && ctx.mode === "supabase"
+      ? lireAccesEquipeServeur(ctx.clientId)
+      : Promise.resolve(null),
+  ]);
   const paiementOuvert = paiementActif();
 
   return (
@@ -412,12 +418,14 @@ export default async function Parametres() {
             <SitesSettings sites={sites} error={sitesError}/>
             <BoutiqueStaffManager
               scopeKey={ctx.mode === "supabase" ? ctx.clientId : "demo"}
+              mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+              initialAccounts={accesEquipeData?.accounts ?? null}
               boutiques={
                 ctx.mode === "supabase" && sites.length > 0
                   ? sites.map((s) => ({ id: s.id, nom: s.nom, type: s.type }))
                   : [{ id: "boutique-1", nom: ctx.clientNom || "Boutique principale", type: "boutique" }]
               }
-              defaultOwnerPhone={essaiStatut?.utilisateurTelephone ?? etablissement.telephone ?? ""}
+              defaultOwnerPhone={accesEquipeData?.ownerPhone || essaiStatut?.utilisateurTelephone || etablissement.telephone || ""}
             />
             {ctx.mode === 'supabase' && equipeExperimentale && <EquipeSettings data={equipe} sites={sites} error={equipeError}/>}
             <EquipeComptesPanel
@@ -462,6 +470,8 @@ export default async function Parametres() {
               scopeKey={ctx.mode === "supabase" ? ctx.clientId : "demo"}
               shopName={etablissement.nom}
               today={jourLocal()}
+              appMode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+              paiementOuvert={paiementOuvert}
             />
           </>
         ) : (

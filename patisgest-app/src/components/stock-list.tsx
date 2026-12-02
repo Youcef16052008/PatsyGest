@@ -158,12 +158,18 @@ export default function StockList({
       const fd = new FormData();
       fd.set("articleId", article.id);
       fd.set("seuil", String(normalized.seuil));
+      fd.set("alerteJours", String(normalized.alerteJours));
       const res = await updateArticleAlertAction({}, fd);
       setSavingId(null);
       if (res.erreur) {
         setAlertFeedback({ kind: "error", text: res.erreur });
       } else {
         saveAlertDaysLocal(scopeKey, article.id, normalized.alerteJours);
+        setDrafts((prev) => {
+          const next = { ...prev };
+          delete next[article.id];
+          return next;
+        });
         setAlertFeedback({
           kind: "success",
           text: `Alerte enregistrée pour ${article.nom} : minimum ${quantite(normalized.seuil, article.unite)}, DLC J-${normalized.alerteJours}.`,

@@ -1,37 +1,3 @@
-
--- ===== 09-journaux-ecritures.sql =====
--- =====================================================================
--- Migration 09 — Journaux : clôture (six flux), qualité/HACCP,
--- planning, Cake Design. Écritures RLS + RPC sécurisées.
--- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
--- =====================================================================
-
--- ------------------------------------------------- colonnes & contraintes
-ALTER TABLE public.clotures ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1; ALTER TABLE public.clotures ADD COLUMN IF NOT EXISTS agent_id uuid; ALTER TABLE public.clotures ALTER COLUMN revision SET DEFAULT 1;
-CREATE UNIQUE INDEX IF NOT EXISTS clotures_revision_unique
-  ON public.clotures (client_id, date_cloture, site_id, revision);
-
-ALTER TABLE public.non_conformites ADD COLUMN IF NOT EXISTS historique jsonb NOT NULL DEFAULT '[]'::jsonb;
-ALTER TABLE public.cakes ADD COLUMN IF NOT EXISTS paiements jsonb NOT NULL DEFAULT '[]'::jsonb;
-
--- Statuts NC : valeurs seed 'Ouverte'/'Clôturée' + minuscules (sans accent)
-ALTER TABLE public.non_conformites DROP CONSTRAINT IF EXISTS non_conformites_statut_valid;
-ALTER TABLE public.non_conformites ADD CONSTRAINT non_conformites_statut_valid
-  CHECK (statut IN ('ouverte','cloturee','Ouverte','Clôturée'));
-
--- Statuts cakes alignés sur les transitions (devis/acompte/confirme/produit/livre/annule)
-ALTER TABLE public.cakes DROP CONSTRAINT IF EXISTS cakes_statut_valid;
-ALTER TABLE public.cakes ADD CONSTRAINT cakes_statut_valid
-  CHECK (statut IN ('devis','acompte','confirme','produit','livre','annule'));
-
-ALTER TABLE public.bons_commande DROP CONSTRAINT IF EXISTS bons_commande_statut_valid;
-ALTER TABLE public.bons_commande ADD CONSTRAINT bons_commande_statut_valid
-  CHECK (statut IN ('commande','partiel','recu'));
-
--- ------------------------------------------------- politiques RLS
-CREATE POLICY insert_temp ON public.releve_temperatures
-  FOR INSERT TO authenticated WITH CHECK (
-    client_id = public.patisgest_mon_client()
     AND public.patisgest_mon_role() IN ('proprietaire','labo'));
 
 CREATE POLICY insert_nettoyage ON public.nettoyages
@@ -1139,3 +1105,101 @@ begin
   if v_active then
     update public.recette_versions rv set active = false
      where rv.famille_id = p_famille_id and rv.active = true;
+  end if;
+
+  insert into public.recette_versions
+    (client_id, famille_id, version, rendement_qte, rendement_unite,
+     cuisson_perte_pct, mo_min, energie, emballage, frais_generaux,
+     ingredients, notes, active)
+  values
+    (v_client, p_famille_id, v_version, p_rendement_qte, trim(p_rendement_unite),
+     coalesce(p_cuisson_perte_pct, 0), coalesce(p_mo_min, 0), coalesce(p_energie, 0),
+     coalesce(p_emballage, 0), coalesce(p_frais_generaux, 0),
+     v_lignes, nullif(trim(coalesce(p_notes,'')), ''), v_active)
+  returning id into v_id;
+
+  return jsonb_build_object('version_id', v_id, 'version', v_version, 'active', v_active);
+end;
+$fn$;
+revoke execute on function public.creer_version(uuid, numeric, text, jsonb, text, numeric, numeric, numeric, numeric, numeric, boolean) from public, anon;
+grant execute on function public.creer_version(uuid, numeric, text, jsonb, text, numeric, numeric, numeric, numeric, numeric, boolean) to authenticated, service_role;
+
+-- ------------------------------------------------------------ activer_version
+create or replace function public.activer_version(p_version_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_rec record;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+  if p_version_id is null then raise exception 'Version obligatoire.'; end if;
+  select rv.id, rv.client_id, rv.famille_id, rv.version into v_rec
+    from public.recette_versions rv where rv.id = p_version_id;
+  if not found then raise exception 'Version introuvable.'; end if;
+  if v_rec.client_id <> v_client then raise exception 'Version hors perimetre.'; end if;
+  update public.recette_versions rv set active = false
+   where rv.famille_id = v_rec.famille_id and rv.active = true and rv.id <> v_rec.id;
+  update public.recette_versions rv set active = true where rv.id = v_rec.id;
+  return jsonb_build_object('famille_id', v_rec.famille_id, 'version', v_rec.version);
+end;
+$fn$;
+revoke execute on function public.activer_version(uuid) from public, anon;
+grant execute on function public.activer_version(uuid) to authenticated, service_role;
+
+-- ------------------------------------------- patisgest_besoins_de_version
+-- Expansion des besoins d'une version : articles (parage + conversions
+-- d'unités) OU sous-recettes (récursion, profondeur max3), puis fusion
+-- des doublons. Interne uniquement (aucun grant).
+create or replace function public.patisgest_besoins_de_version(
+  p_client uuid, p_version_id uuid, p_scale numeric, p_depth int
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_rec record;
+  v_out jsonb := '[]'::jsonb;
+  l jsonb;
+  v_q numeric;
+  v_u text;
+  v_art record;
+  v_conv numeric;
+  v_qty numeric;
+  v_sr numeric;
+  v_su text;
+  v_child_scale numeric;
+  v_child jsonb;
+  c jsonb;
+begin
+  if p_depth > 3 then
+    raise exception 'Sous-recettes trop profondes (3 generations maximum).';
+  end if;
+  select rv.rendement_qte, rv.rendement_unite, rv.ingredients into v_rec
+    from public.recette_versions rv
+   where rv.id = p_version_id and rv.client_id = p_client;
+  if not found then raise exception 'Version de recette introuvable.'; end if;
+  if v_rec.ingredients is null or jsonb_typeof(v_rec.ingredients) <> 'array'
+     or jsonb_array_length(v_rec.ingredients) = 0 then
+    raise exception 'Recette sans ingredients.';
+  end if;
+
+  for l in select value from jsonb_array_elements(v_rec.ingredients) loop
+    v_q := coalesce((l->>'q')::numeric, 0);
+    v_u := nullif(l->>'u', '');
+    if l->>'articleId' is not null or nullif(l->>'code','') is not null then
+      if l->>'articleId' is not null then
+        select a.id, a.code, a.nom, a.unite into v_art from public.articles a
+         where a.id = (l->>'articleId')::uuid and a.client_id = p_client;
