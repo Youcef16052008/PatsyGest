@@ -7,6 +7,7 @@ import { entriesFromProdLots, type ProdLotRow } from "@/lib/daily-production";
 import OfForms from "./of-forms";
 import KitchenLabScreen from "./kitchen-lab-screen";
 import DailyProductionPanel from "./daily-production-panel";
+import { OvenTimerPanel } from "./recipe-weighing-modal";
 import { Disclosure, PageIntro } from "./workspace-ui";
 
 export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionContext; db: WorkspaceDB }) {
@@ -85,6 +86,7 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
       actions={<Link href="/planning" className="pg-button pg-button-secondary">Demain au labo →</Link>}
     />
     <div className="pg-stack">
+      <OvenTimerPanel scopeKey={clientId} title="Minuteries de four (Production du jour)"/>
       <DailyProductionPanel
         mode="supabase"
         scopeKey={clientId}

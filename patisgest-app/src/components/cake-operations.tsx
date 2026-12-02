@@ -1,7 +1,8 @@
 "use client";
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { assignCakeProduction, createCake, payCake, advanceCake, setCakeTask, cakeTotals, moneyToCents, type CakeStatus, type State } from '@/lib/patisgest-store';
+import { assignCakeProduction, createCake, payCake, advanceCake, setCakeTask, cakeTotals, moneyToCents, updateCake, deleteCake, type CakeStatus, type State } from '@/lib/patisgest-store';
+import { EditPanel } from './demo-crud';
 import { clearEstimatorDraft, loadEstimatorDraft, type EstimatorDraft } from '@/lib/portion-estimator';
 import { whatsappOrderUrl } from '@/lib/whatsapp';
 import { compareCakePriority } from '@/lib/cake-priority';
@@ -12,7 +13,7 @@ const money=(cents:number)=>new Intl.NumberFormat('fr-DZ',{maximumFractionDigits
 const STATUTS:Record<CakeStatus,[string,string]>={devis:['Devis','عرض'],acompte:['Acompte reçu','تسبيق مستلم'],confirme:['Confirmé','مؤكدة'],produit:['Prêt','واجدة'],livre:['Livré','تسلّمت'],annule:['Annulé','ملغاة']};
 const dateFr=(d:string)=>{const v=new Date(`${d}T12:00:00`);return Number.isNaN(v.getTime())?d:v.toLocaleDateString('fr-FR',{day:'2-digit',month:'short',year:'numeric'});};
 type Props={data:State; save:(state:State)=>boolean; notify:(message:string)=>void; canCreateOrEditQuotes?:boolean; role?:'proprietaire'|'labo'|'vendeur'};
-function act(next:()=>State,props:Props,success:string) {try {if(props.save(next())) props.notify(success);} catch(err){props.notify(err instanceof Error?err.message:'Opération impossible.');}}
+function act(next:()=>State,props:Props,success:string):boolean {try {if(props.save(next())) {props.notify(success);return true;}} catch(err){props.notify(err instanceof Error?err.message:'Opération impossible.');} return false;}
 
 /**
  * Démonstration « Commandes & Gâteaux » — même logique que l'écran réel :
@@ -91,6 +92,19 @@ export function CakeOperations(props:Props) {
       <details className="pg-cake-details">
         <summary><Tr fr="Plus" ar="زيادة"/></summary>
         <div className="pg-cake-details-body">
+          {canCreateOrEditQuotes && ['devis','acompte','confirme'].includes(c.status) && (
+            <EditPanel title={<Tr fr="Modifier la commande" ar="عدّل الطلبية"/>} onDelete={()=>{ if(window.confirm('Supprimer cette commande de gâteau ?')) act(()=>deleteCake(data,c.id),props,'Commande supprimée.'); }}>
+              {(close)=><form onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);if(act(()=>updateCake(data,c.id,{client:String(f.get('client')),telephone:String(f.get('telephone')),eventDate:String(f.get('eventDate')),portions:Number(f.get('portions')),priceCents:moneyToCents(String(f.get('price'))),notes:String(f.get('notes'))}),props,'Commande mise à jour.')) close();}}>
+                <label className="pg-field"><Tr fr="Client" ar="الزبون"/><input name="client" defaultValue={c.client} maxLength={120} required className="pg-input"/></label>
+                <label className="pg-field"><Tr fr="Téléphone" ar="الهاتف"/><input name="telephone" defaultValue={c.telephone} maxLength={32} required className="pg-input"/></label>
+                <label className="pg-field"><Tr fr="Date de l'événement" ar="تاريخ المناسبة"/><input name="eventDate" type="date" defaultValue={c.eventDate} required className="pg-input"/></label>
+                <label className="pg-field"><Tr fr="Parts" ar="الحصص"/><input name="portions" type="number" min="1" max="100000" step="1" defaultValue={c.portions} required className="pg-input"/></label>
+                <label className="pg-field"><Tr fr="Prix (DA)" ar="السعر (دج)"/><input name="price" type="number" min="0" step="0.01" defaultValue={(c.priceCents/100).toFixed(2)} required className="pg-input"/></label>
+                <label className="pg-field pg-edit-wide"><Tr fr="Notes" ar="ملاحظات"/><input name="notes" defaultValue={c.notes} maxLength={500} className="pg-input"/></label>
+                <button className="pg-button"><Tr fr="Enregistrer" ar="سجّل"/></button>
+              </form>}
+            </EditPanel>
+          )}
           {canCreateOrEditQuotes && !['livre','annule'].includes(c.status) && (
             cancelId === c.id ? <span><span>Aucun remboursement automatique. </span><button className="pg-button pg-danger" onClick={()=>{act(()=>advanceCake(data,c.id,'annule'),props,'Commande annulée.');setCancelId(null);}}>Confirmer</button><button className="pg-button pg-button-secondary" onClick={()=>setCancelId(null)}>Annuler</button></span> : <button className="pg-button pg-button-secondary pg-danger" onClick={()=>setCancelId(c.id)}><Tr fr="Annuler la commande" ar="ألغي الطلبية"/></button>
           )}

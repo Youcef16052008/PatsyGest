@@ -10,6 +10,8 @@ import { applyLoyaltyPurchase, CRM_KEY_PREFIX, CRM_EVENT, normalizeDzPhone, type
 import { isPaymentMode, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
 import { jourLocal, quantite, stockParSite, stockPerimeParSite } from "@/lib/workspace-data";
 import { useDemoWorkspace } from "./demo-workspace";
+import AvoirForm from "./avoir-form";
+import { demoSales as salesForAvoirs } from "@/lib/demo-workspace";
 import CreditsWorkspace from "./credits-workspace";
 import SaleComposer from "./sale-composer";
 import SaleHistory from "./sale-history";
@@ -211,6 +213,16 @@ export default function DemoCaisse({
             data={data}
             save={save}
             notify={(message) => setFeedback({ message, kind: "success" })}
+          />
+        </Disclosure>
+      )}
+      {!dashboard && canEdit && (
+        <Disclosure title="Retour ou avoir client" description="Remise en stock, destruction ou échange : le geste est tracé et chiffré." icon="receipt">
+          <AvoirForm
+            ventes={salesForAvoirs(data)}
+            sessionMode="demo"
+            demoState={data}
+            onDemoSave={save}
           />
         </Disclosure>
       )}

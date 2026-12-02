@@ -38,12 +38,19 @@ export const PORTION_PROFILES: Record<
   genereuse: { label: "Généreuse (fête)", volumeCm3: 190, note: "190 cm³ · part événementielle" },
 };
 
-export type MoldShape = "rond" | "carre" | "rectangle" | "unites";
+/** Guide Étape 6 : 7 formes de moule (rond, carré, rectangle, cœur, number cake, pièce montée, unités). */
+export type MoldShape = "rond" | "carre" | "rectangle" | "coeur" | "number_cake" | "piece_montee" | "unites";
+
+/** Formes géométriques avec volume calculable (toutes sauf « unités »). */
+export type GeometricShape = Exclude<MoldShape, "unites">;
 
 export type MoldSpec =
   | { forme: "rond"; diametreCm: number; hauteurCm: number }
   | { forme: "carre"; coteCm: number; hauteurCm: number }
   | { forme: "rectangle"; longueurCm: number; largeurCm: number; hauteurCm: number }
+  | { forme: "coeur"; longueurCm: number; largeurCm: number; hauteurCm: number }
+  | { forme: "number_cake"; longueurCm: number; largeurCm: number; hauteurCm: number }
+  | { forme: "piece_montee"; etages: { diametreCm: number; hauteurCm: number }[] }
   | { forme: "unites"; nbUnites: number };
 
 export type MoldPortionResult = {
@@ -96,6 +103,12 @@ export function describeMold(spec: MoldSpec): string {
       return `Cadre carré ${fmtCm(spec.coteCm)} × ${fmtCm(spec.coteCm)} cm × H ${fmtCm(spec.hauteurCm)} cm`;
     case "rectangle":
       return `Cadre rectangle ${fmtCm(spec.longueurCm)} × ${fmtCm(spec.largeurCm)} cm × H ${fmtCm(spec.hauteurCm)} cm`;
+    case "coeur":
+      return `Moule cœur ${fmtCm(spec.longueurCm)} × ${fmtCm(spec.largeurCm)} cm × H ${fmtCm(spec.hauteurCm)} cm`;
+    case "number_cake":
+      return `Number cake ${fmtCm(spec.longueurCm)} × ${fmtCm(spec.largeurCm)} cm × H ${fmtCm(spec.hauteurCm)} cm`;
+    case "piece_montee":
+      return `Pièce montée ${spec.etages.length} étage(s) (${spec.etages.map((e) => `Ø ${fmtCm(e.diametreCm)}`).join(" + ")})`;
     case "unites":
       return `Coffret / série de ${Math.round(spec.nbUnites)} pièces`;
   }
@@ -104,6 +117,15 @@ export function describeMold(spec: MoldSpec): string {
 function cuttingGuide(spec: MoldSpec, parts: number): string {
   if (spec.forme === "unites") {
     return `${parts} pièces individuelles (prévoir caissettes ou intercalaires).`;
+  }
+  if (spec.forme === "coeur") {
+    return `Cœur : découpe en lanières radiales depuis la pointe vers le bord, ou quadrillage doux en ${parts} parts.`;
+  }
+  if (spec.forme === "number_cake") {
+    return `Number cake : parts servies autour du chiffre ; prévoir ${parts} parts et un renfort interne derrière le chiffre.`;
+  }
+  if (spec.forme === "piece_montee") {
+    return `Pièce montée : ${parts} parts réparties sur ${spec.etages.length} étage(s) ; pic central à sécuriser (tiges + colle à chocolat).`;
   }
   if (spec.forme === "rond") {
     if (parts <= 12) return `Découpe rayonnante classique en ${parts} parts égales.`;
@@ -127,8 +149,25 @@ function cuttingGuide(spec: MoldSpec, parts: number): string {
   return `Quadrillage ${cols} × ${rows} (environ ${l} × ${w} cm par part, jusqu’à ${cols * rows} parts).`;
 }
 
+/** Coefficient de remplissage du moule cœur (~0,72 du rectangle englobant). */
+const COEFF_COEUR = 0.72;
+/**Coefficient de remplissage number cake (chiffre + plaque, ~0,85 du rectangle). */
+const COEFF_NUMBER = 0.85;
+
 /** Calcule le volume (cm³) d'un moule géométrique. */
 export function moldVolumeCm3(spec: Exclude<MoldSpec, { forme: "unites" }>): number {
+  if (spec.forme === "piece_montee") {
+    const etages = spec.etages.slice(0, 8);
+    if (!etages.length) throw new Error("Pièce montée : au moins un étage est requis.");
+    return round2(
+      etages.reduce((sum, etage) => {
+        const h = requireRange(etage.hauteurCm, "Hauteur d'étage", 1, 40);
+        const d = requireRange(etage.diametreCm, "Diamètre d'étage", 4, 100);
+        const r = d / 2;
+        return sum + Math.PI * r * r * h;
+      }, 0),
+    );
+  }
   const h = requireRange(spec.hauteurCm, "Hauteur du gâteau", 1, 40);
   if (spec.forme === "rond") {
     const d = requireRange(spec.diametreCm, "Diamètre du moule", 6, 100);
@@ -138,6 +177,16 @@ export function moldVolumeCm3(spec: Exclude<MoldSpec, { forme: "unites" }>): num
   if (spec.forme === "carre") {
     const c = requireRange(spec.coteCm, "Côté du cadre", 6, 100);
     return round2(c * c * h);
+  }
+  if (spec.forme === "coeur") {
+    const l = requireRange(spec.longueurCm, "Longueur du cœur", 6, 150);
+    const w = requireRange(spec.largeurCm, "Largeur du cœur", 6, 150);
+    return round2(l * w * h * COEFF_COEUR);
+  }
+  if (spec.forme === "number_cake") {
+    const l = requireRange(spec.longueurCm, "Longueur du number cake", 6, 150);
+    const w = requireRange(spec.largeurCm, "Largeur du number cake", 6, 150);
+    return round2(l * w * h * COEFF_NUMBER);
   }
   const l = requireRange(spec.longueurCm, "Longueur du cadre", 6, 150);
   const w = requireRange(spec.largeurCm, "Largeur du cadre", 6, 150);
@@ -468,7 +517,7 @@ export function computeEstimationDa(input: EstimatorInput): EstimatorResult {
 }
 
 export type EstimatorPreset = {
-  id: "entremets-20" | "anniversaire" | "coffret";
+  id: "entremets-20" | "anniversaire" | "coffret" | "coeur-sacre" | "number-gateau" | "piece-montee";
   titre: string;
   sousTitre: string;
   mouleBase: MoldSpec;
@@ -560,6 +609,214 @@ export const ESTIMATOR_PRESETS: readonly EstimatorPreset[] = [
       { id: "ruban", nom: "Caissettes & ruban coffret", qteBase: 1, unite: "lot", puHt: 180, paragePct: 0, redimensionnable: false },
     ],
   },
+  {
+    id: "coeur-sacre",
+    titre: "Cœur sacrifié — entremets cœur (fête)",
+    sousTitre: "Moule cœur 26 × 26 cm × H 6 cm · ~18 parts généreuses",
+    mouleBase: { forme: "coeur", longueurCm: 26, largeurCm: 26, hauteurCm: 6 },
+    volumePartCm3: 170,
+    partsBase: 18,
+    pertePct: 6,
+    moMinBase: 110,
+    tauxHoraire: 500,
+    chargesPct: 25,
+    emballageFixe: 520,
+    energie: 190,
+    fraisGeneraux: 280,
+    coefficientCible: 2.6,
+    lignes: [
+      { id: "coeur-choco", nom: "Ganache chocolat noir & cœur praliné", qteBase: 0.9, unite: "kg", puHt: 2350, paragePct: 3, redimensionnable: true },
+      { id: "coeur-biscuit", nom: "Biscuit cuiller (œufs, sucre, farine)", qteBase: 0.85, unite: "kg", puHt: 400, paragePct: 4, redimensionnable: true },
+      { id: "coeur-creme", nom: "Crème légère vanille", qteBase: 0.8, unite: "L", puHt: 980, paragePct: 3, redimensionnable: true },
+      { id: "coeur-decor", nom: "Décor chocolat & perles sucrées", qteBase: 1, unite: "lot", puHt: 350, paragePct: 0, redimensionnable: false },
+    ],
+  },
+  {
+    id: "number-gateau",
+    titre: "Number cake — gâteau chiffre (anniversaire)",
+    sousTitre: "Plaque number cake 34 × 24 cm × H 7 cm · ~24 parts",
+    mouleBase: { forme: "number_cake", longueurCm: 34, largeurCm: 24, hauteurCm: 7 },
+    volumePartCm3: 150,
+    partsBase: 24,
+    pertePct: 5,
+    moMinBase: 130,
+    tauxHoraire: 500,
+    chargesPct: 25,
+    emballageFixe: 600,
+    energie: 210,
+    fraisGeneraux: 300,
+    coefficientCible: 2.5,
+    lignes: [
+      { id: "num-genoise", nom: "Génoise chocolat/cacao (2 plaques)", qteBase: 1.2, unite: "kg", puHt: 420, paragePct: 4, redimensionnable: true },
+      { id: "num-ganache", nom: "Ganache montée & chantilly", qteBase: 1.1, unite: "kg", puHt: 1650, paragePct: 3, redimensionnable: true },
+      { id: "num-fruits", nom: "Fruits rouges frais / compotée", qteBase: 0.5, unite: "kg", puHt: 1250, paragePct: 8, redimensionnable: true },
+      { id: "num-chiffre", nom: "Chiffre décor + renfort interne", qteBase: 1, unite: "pcs", puHt: 450, paragePct: 0, redimensionnable: false },
+    ],
+  },
+  {
+    id: "piece-montee",
+    titre: "Pièce montée — 3 étages (mariage)",
+    sousTitre: "Ø 22 + 16 + 11 cm · ~45 parts · décor sucré",
+    mouleBase: { forme: "piece_montee", etages: [ { diametreCm: 22, hauteurCm: 8 }, { diametreCm: 16, hauteurCm: 7 }, { diametreCm: 11, hauteurCm: 6 } ] },
+    volumePartCm3: 140,
+    partsBase: 45,
+    pertePct: 7,
+    moMinBase: 240,
+    tauxHoraire: 550,
+    chargesPct: 25,
+    emballageFixe: 900,
+    energie: 320,
+    fraisGeneraux: 450,
+    coefficientCible: 2.4,
+    lignes: [
+      { id: "pm-biscuit", nom: "Biscuit joconde 3 étages (amandes, œufs)", qteBase: 2.4, unite: "kg", puHt: 780, paragePct: 5, redimensionnable: true },
+      { id: "pm-ganache", nom: "Ganache montée & beurre de cacao", qteBase: 1.6, unite: "kg", puHt: 1900, paragePct: 3, redimensionnable: true },
+      { id: "pm-decor", nom: "Décor sucré, perles & rubans", qteBase: 1, unite: "lot", puHt: 850, paragePct: 0, redimensionnable: false },
+      { id: "pm-caleage", nom: "Caleage interne & tiges inox", qteBase: 1, unite: "lot", puHt: 600, paragePct: 0, redimensionnable: false },
+    ],
+  },
+];
+
+// ------------------------------------------------ Guide Étape 6 : comparateur & complexité
+
+/** Libellés acceptés : clés de forme (`carre`, `piece_montee`…) ou libellés accentués (`carré`, `pièce_montée`…). */
+export type ComplexityShapeInput = MoldShape | "carré" | "cœur" | "pièce montée" | "pièce_montée";
+
+/** Complexité par défaut (% du coût MO) selon la forme du gâteau. */
+export function defaultComplexityPctForShape(forme: ComplexityShapeInput): number {
+  const normalisee = String(forme)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, "_");
+  switch (normalisee) {
+    case "rond":
+      return 0;
+    case "carre":
+    case "rectangle":
+    case "coeur":
+    case "number_cake":
+      return 15;
+    case "piece_montee":
+      return 25;
+    case "unites":
+      return 10;
+    default:
+      return 0;
+  }
+}
+
+export type MoldComparisonInput = {
+  /** Dimension commune des deux moules comparés (cm). */
+  dimensionCm: number;
+  hauteurCm: number;
+  portions: number;
+  /** Prix matière de base pour 1 portion (DA HT) ; sinon estimation via coefficient. */
+  prixMatiereParPortionDa?: number;
+  /** Coefficient de chargement MO appliqué au carré (lissage des angles). */
+  coefficientLissageCarre?: number;
+};
+
+export type MoldComparisonSide = {
+  forme: MoldShape;
+  label: string;
+  volumeCm3: number;
+  parts: number;
+  coutMatiereDa: number;
+  /** Coût complet estimé (matières + MO + emballage), DA. */
+  totalCostDa: number;
+  prixConseilleDa: number;
+};
+
+export type MoldComparisonResult = {
+  round: MoldComparisonSide;
+  square: MoldComparisonSide;
+  /** Écart de volume du carré vs rond, en % (positif = le carré contient plus). */
+  volumeDiffPct: number;
+  /** Écart de coût total (carré - rond), en DA. */
+  priceDiffDa: number;
+  /** Écart de prix conseillé (carré - rond), en DA. */
+  priceConseilleDiffDa: number;
+  message: string;
+};
+
+/**
+ * Comparateur rond vs carré (guide Étape 6) : à dimensions égales, le carré
+ * contient ~27,3 % de volume en plus (4/π - 1) mais demande ~15 % de MO
+ * supplémentaire pour le lissage des angles.
+ */
+export function compareRoundVsSquare(input: MoldComparisonInput): MoldComparisonResult {
+  const dimensionCm = requireRange(input.dimensionCm, "Dimension du moule", 6, 100);
+  const hauteurCm = requireRange(input.hauteurCm, "Hauteur", 1, 40);
+  const portions = Math.round(requireRange(input.portions, "Portions", 1, 10_000));
+  const volPart = 150;
+  const volumeRond = moldVolumeCm3({ forme: "rond", diametreCm: dimensionCm, hauteurCm });
+  const volumeCarre = moldVolumeCm3({ forme: "carre", coteCm: dimensionCm, hauteurCm });
+  const volumeDiffPct = round2(((volumeCarre - volumeRond) / volumeRond) * 100);
+
+  const matiereParPortion =
+    input.prixMatiereParPortionDa != null && Number.isFinite(input.prixMatiereParPortionDa) && input.prixMatiereParPortionDa > 0
+      ? input.prixMatiereParPortionDa
+      : 120; // estimation par défaut (entremets standard)
+  const coefficientLissage = input.coefficientLissageCarre ?? 1.15;
+  const moParPortion = 18; // DA de main-d'œuvre par portion (chargée)
+
+  const side = (forme: "rond" | "carre", volume: number, coefficientMo: number): MoldComparisonSide => {
+    const parts = Math.max(1, Math.round(volume / volPart));
+    const coutMatiereDa = round2(parts * matiereParPortion);
+    const coutMoDa = round2(parts * moParPortion * coefficientMo);
+    const emballageDa = round2(300 + parts * 12);
+    const coutTotalDa = round2(coutMatiereDa + coutMoDa + emballageDa);
+    const coefficientCible = 2.5;
+    const prixConseilleDa = round2(coutTotalDa * coefficientCible);
+    return {
+      forme,
+      label: forme === "rond" ? `Rond Ø ${fmtCm(dimensionCm)} cm` : `Carré ${fmtCm(dimensionCm)} cm`,
+      volumeCm3: volume,
+      parts,
+      coutMatiereDa,
+      totalCostDa: coutTotalDa,
+      prixConseilleDa,
+    };
+  };
+
+  const round = side("rond", volumeRond, 1);
+  const square = side("carre", volumeCarre, coefficientLissage);
+  return {
+    round,
+    square,
+    volumeDiffPct,
+    priceDiffDa: round2(square.totalCostDa - round.totalCostDa),
+    priceConseilleDiffDa: round2(square.prixConseilleDa - round.prixConseilleDa),
+    message:
+      volumeDiffPct > 0
+        ? `Le carré contient ${fmtCm(volumeDiffPct)} % de volume en plus qu'un rond de même dimension, mais le lissage des angles ajoute ~${Math.round((coefficientLissage - 1) * 100)} % de main-d'œuvre.`
+        : `À dimension égale, le rond contient légèrement plus de volume utile que le carré.`,
+  };
+}
+
+/**
+ * Barème indicatif des tarifs pâtisserie algériens 2025–2026 (DA, hors TVA)
+ * — repères de marché pour devis rapides, pas un barème officiel.
+ */
+export type AlgerianCakeTariff = {
+  id: string;
+  designation: string;
+  prixMinDa: number;
+  prixMaxDa: number;
+  unite: string;
+  note: string;
+};
+
+export const ALGERIAN_CAKE_TARIFFS_DZ: readonly AlgerianCakeTariff[] = [
+  { id: "entremets-part", designation: "Entremets — part (buffet)", prixMinDa: 250, prixMaxDa: 450, unite: "part", note: "Fêtes, réceptions, mariages (portion 100–120 cm³)." },
+  { id: "entremets-cercle-24", designation: "Entremets — cercle Ø 24 cm (12–16 parts)", prixMinDa: 3800, prixMaxDa: 6500, unite: "pièce", note: "Chocolat, fruits rouges, pistache — Oran/algerois 2025." },
+  { id: "entremets-cercle-30", designation: "Entremets — cercle Ø 30 cm (20–26 parts)", prixMinDa: 6500, prixMaxDa: 11000, unite: "pièce", note: "Pièce festive standard, décor chantilly/chocolat." },
+  { id: "layer-cake", designation: "Layer cake / number cake 2 étages", prixMinDa: 5500, prixMaxDa: 9500, unite: "pièce", note: "Génoise, ganache,fruits rouges frais selon saison." },
+  { id: "baklawa-kg", designation: "Baklawa — kg (amandes)", prixMinDa: 2800, prixMaxDa: 4200, unite: "kg", note: "Miels d'origine, pur beurre — Ramadan & fêtes." },
+  { id: "kalb-louz-kg", designation: "Kalb el louz / ghribes — kg", prixMinDa: 2200, prixMaxDa: 3400, unite: "kg", note: "Amandes, smen, eau de fleur d'oranger." },
+  { id: "tarte-fruits", designation: "Tarte aux fruits — Ø 26 cm", prixMinDa: 2500, prixMaxDa: 4500, unite: "pièce", note: "Crème pâtissière + fruits frais selon saison." },
+  { id: "piece-montee", designation: "Pièce montée (chronstollen) 3 étages", prixMinDa: 18000, prixMaxDa: 45000, unite: "pièce", note: "Sur commande, 5–10 jours à l'avance, décor sucré." },
 ];
 
 // ------------------------------------------------ Brouillon explicite (local)
@@ -641,7 +898,14 @@ export function parseEstimatorDraft(raw: unknown): EstimatorDraft | null {
   return {
     version: 1,
     savedAt: typeof d.savedAt === "string" ? d.savedAt : new Date(0).toISOString(),
-    presetId: d.presetId === "anniversaire" || d.presetId === "coffret" ? d.presetId : "entremets-20",
+    presetId:
+      d.presetId === "anniversaire" ||
+      d.presetId === "coffret" ||
+      d.presetId === "coeur-sacre" ||
+      d.presetId === "number-gateau" ||
+      d.presetId === "piece-montee"
+        ? d.presetId
+        : "entremets-20",
     modeleNom: d.modeleNom.slice(0, 100),
     formatLabel: d.formatLabel.slice(0, 120),
     conseilDecoupe: typeof d.conseilDecoupe === "string" ? d.conseilDecoupe.slice(0, 220) : "",
