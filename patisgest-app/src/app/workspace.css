@@ -130,7 +130,7 @@
 .pg-search input { padding-left: 36px; }
 .pg-segment { display: inline-flex; align-items: stretch; padding: 3px; gap: 2px; background: var(--pg-subtle); border: 1px solid var(--pg-line); border-radius: 10px; }
 .pg-segment button, .pg-filter { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--pg-muted); font-size: .8rem; font-weight: 780; cursor: pointer; }
-.pg-segment button[aria-pressed='true'], .pg-segment button[aria-selected='true'] { background: var(--pg-surface); color: var(--pg-link); border-color: var(--pg-tint-border); box-shadow: var(--pg-shadow); }
+.pg-segment button[aria-pressed='true'], .pg-segment button[aria-selected='true'], .pg-segment button[aria-checked='true'] { background: var(--pg-surface); color: var(--pg-link); border-color: var(--pg-tint-border); box-shadow: var(--pg-shadow); }
 .pg-segment button:hover, .pg-filter:hover { color: var(--pg-link); }
 .pg-filter[aria-pressed='true'] { background: var(--pg-tint); color: var(--pg-link); border-color: var(--pg-tint-border); }
 .pg-badge { display: inline-flex; gap: .35rem; align-items: center; width: fit-content; max-width: 100%; padding: .26rem .54rem; border-radius: 999px; font-size: .72rem; font-weight: 800; line-height: 1.2; color: var(--pg-link); background: var(--pg-tint); overflow-wrap: anywhere; }

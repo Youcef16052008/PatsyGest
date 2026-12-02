@@ -212,7 +212,7 @@ export default function AvoirForm({
             );
           })}
         </div>
-        {!mode ? <p className="pg-muted">Choisissez explicitement : aucun devenir n'est appliqué par défaut.</p> : null}
+        {!mode ? <p className="pg-muted">Choisissez explicitement : aucun devenir n’est appliqué par défaut.</p> : null}
         {!isDemo && mode ? <input type="hidden" name="mode" value={mode} /> : null}
       </fieldset>
 
@@ -278,7 +278,7 @@ export default function AvoirForm({
 
       {isDemo ? (
         <button type="button" className="pg-button pg-button-primary" onClick={submitDemo}>
-          Enregistrer l'avoir
+          Enregistrer l’avoir
         </button>
       ) : (
         <button type="submit" className="pg-button pg-button-primary" disabled={pending}>
@@ -337,7 +337,7 @@ export default function AvoirForm({
       ) : null}
 
       <p className="pg-muted">
-        Un avoir ne supprime pas la vente d'origine : il la corrige. C'est ce qui permet de justifier un écart de caisse lors d'un contrôle.
+        Un avoir ne supprime pas la vente d’origine : il la corrige. C’est ce qui permet de justifier un écart de caisse lors d’un contrôle.
       </p>
     </form>
   );

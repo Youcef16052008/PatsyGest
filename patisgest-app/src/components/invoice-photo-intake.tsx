@@ -344,8 +344,8 @@ export default function InvoicePhotoIntake({
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <div className="pg-segment" role="radiogroup" aria-label={t.intakeDocType}>
-            <button type="button" role="radio" aria-checked={docType === "livraison"} aria-pressed={docType === "livraison"} onClick={() => setDocType("livraison")}>{t.intakeDocLivraison}</button>
-            <button type="button" role="radio" aria-checked={docType === "charges"} aria-pressed={docType === "charges"} onClick={() => setDocType("charges")}>{t.intakeDocCharges}</button>
+            <button type="button" role="radio" aria-checked={docType === "livraison"} onClick={() => setDocType("livraison")}>{t.intakeDocLivraison}</button>
+            <button type="button" role="radio" aria-checked={docType === "charges"} onClick={() => setDocType("charges")}>{t.intakeDocCharges}</button>
           </div>
           {photoFile && photoPreview && (
             <button

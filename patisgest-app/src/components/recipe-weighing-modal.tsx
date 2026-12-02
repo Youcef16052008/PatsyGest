@@ -100,6 +100,15 @@ function WeighingDialog({ recipe, onClose }: { recipe: FreeRecipe; onClose: () =
 
 /* ── Panneau minuteries + alarmes (guide Étape 9) ─────────────────────────── */
 
+/**
+ * Horodatage isolé au niveau module : appelé uniquement par les handlers
+ * d'évènement et les effets (jamais pendant le rendu), conforme à la règle
+ * `react-hooks/purity` du lint React Compiler.
+ */
+function horodatage(): number {
+  return Date.now();
+}
+
 export function OvenTimerPanel({ scopeKey, title = "Minuteries de four" }: { scopeKey: string; title?: string }) {
   const key = `patisgest.oven_timers.v1.${scopeKey}`;
   const timers = useSuiteLocal(key, "patisgest-oven-timers-updated", EMPTY);
@@ -110,6 +119,7 @@ export function OvenTimerPanel({ scopeKey, title = "Minuteries de four" }: { sco
   const [now, setNow] = useState(0);
   const [error, setError] = useState("");
   const [testingProfileId, setTestingProfileId] = useState<string | null>(null);
+  const [stoppedAlarmIds, setStoppedAlarmIds] = useState<readonly string[]>([]);
   const audio = useRef<AudioContext | null>(null);
   const handles = useRef(new Map<string, OvenAlarmHandle>());
   const testHandle = useRef<OvenAlarmHandle | null>(null);
@@ -174,53 +184,61 @@ export function OvenTimerPanel({ scopeKey, title = "Minuteries de four" }: { sco
       setError("Nom et durée de 1 à 1 440 min requis, 8 minuteries maximum.");
       return;
     }
-    const ctx = await ensureAudio();
-    if (!ctx) return;
+    // Le son est best-effort : la minuterie DOIT toujours démarrer, même si
+    // l'AudioContext échoue (Chromium headless, lecture automatique bloquée…).
+    // L'alerte visuelle et la sonde à l'échéance restent garanties ;
+    // ensureAudio affiche sinon « Son indisponible ».
+    await ensureAudio();
     write([
       ...timers,
-      { id: crypto.randomUUID(), label: label.trim(), deadline: Date.now() + minutes * 60_000, alarmId, volumeBoost },
+      { id: crypto.randomUUID(), label: label.trim(), deadline: horodatage() + minutes * 60_000, alarmId, volumeBoost },
     ]);
   }
 
   function pauseTimer(id: string) {
     const timer = timers.find((t) => t.id === id);
     if (!timer || timer.paused) return;
-    const remaining = Math.max(0, timer.deadline - Date.now());
+    const remaining = Math.max(0, timer.deadline - horodatage());
     write(timers.map((t) => (t.id === id ? { ...t, paused: true, remainingMs: remaining } : t)));
   }
 
   function resumeTimer(id: string) {
     const timer = timers.find((t) => t.id === id);
     if (!timer || !timer.paused) return;
-    write(timers.map((t) => (t.id === id ? { ...t, paused: false, deadline: Date.now() + (t.remainingMs ?? 60_000), remainingMs: undefined } : t)));
+    setStoppedAlarmIds((current) => current.filter((x) => x !== id));
+    write(timers.map((t) => (t.id === id ? { ...t, paused: false, deadline: horodatage() + (t.remainingMs ?? 60_000), remainingMs: undefined } : t)));
   }
 
   function extendTimer(id: string, ms: number) {
-    write(timers.map((t) => (t.id === id ? { ...t, deadline: Math.max(Date.now() + 1000, t.deadline + ms) } : t)));
+    setStoppedAlarmIds((current) => (current.includes(id) ? current.filter((x) => x !== id) : current));
+    write(timers.map((t) => (t.id === id ? { ...t, deadline: Math.max(horodatage() + 1000, t.deadline + ms) } : t)));
   }
 
   function editTimer(id: string) {
     const timer = timers.find((t) => t.id === id);
     if (!timer) return;
-    const nextMinutes = window.prompt("Nouvelle durée en minutes", String(Math.max(1, Math.round((timer.deadline - Date.now()) / 60_000))));
+    const nextMinutes = window.prompt("Nouvelle durée en minutes", String(Math.max(1, Math.round((timer.deadline - horodatage()) / 60_000))));
     if (nextMinutes === null) return;
     const minutesValue = Number(nextMinutes.replace(",", "."));
     if (!Number.isFinite(minutesValue) || minutesValue <= 0 || minutesValue > 1440) {
       setError("Durée invalide (1 à 1 440 min).");
       return;
     }
-    write(timers.map((t) => (t.id === id ? { ...t, deadline: Date.now() + minutesValue * 60_000, paused: false, remainingMs: undefined } : t)));
+    setStoppedAlarmIds((current) => current.filter((x) => x !== id));
+    write(timers.map((t) => (t.id === id ? { ...t, deadline: horodatage() + minutesValue * 60_000, paused: false, remainingMs: undefined } : t)));
   }
 
   function removeTimer(id: string) {
     handles.current.get(id)?.stop();
     handles.current.delete(id);
+    setStoppedAlarmIds((current) => current.filter((x) => x !== id));
     write(timers.filter((t) => t.id !== id));
   }
 
   function stopAlarm(id: string) {
     handles.current.get(id)?.stop();
     handles.current.delete(id);
+    setStoppedAlarmIds((current) => (current.includes(id) ? current : [...current, id]));
     // La minuterie échu reste affichée jusqu'à suppression explicite.
   }
 
@@ -243,8 +261,8 @@ export function OvenTimerPanel({ scopeKey, title = "Minuteries de four" }: { sco
         ⏱ {title} {timers.length ? `(${timers.length})` : ""}
       </summary>
       <p className="pg-help mt-2">
-        Laissez cet écran ouvert pour le son. L'échéance reste sauvegardée ; l'alarme sonde en boucle
-        jusqu'à stop manuel. Aucun réveil sonore n'est garanti en arrière-plan ou écran verrouillé.
+        Laissez cet écran ouvert pour le son. L’échéance reste sauvegardée ; l’alarme sonde en boucle
+        jusqu’à stop manuel. Aucun réveil sonore n’est garanti en arrière-plan ou écran verrouillé.
       </p>
       <div className="my-3 flex flex-wrap items-end gap-3">
         <label className="pg-field">
@@ -301,7 +319,7 @@ export function OvenTimerPanel({ scopeKey, title = "Minuteries de four" }: { sco
       <div className="grid gap-3 sm:grid-cols-2">
         {timers.map((timer) => {
           const finished = !timer.paused && now > 0 && timer.deadline <= now;
-          const alarming = handles.current.has(timer.id);
+          const alarming = finished && !stoppedAlarmIds.includes(timer.id);
           return (
             <div
               key={timer.id}

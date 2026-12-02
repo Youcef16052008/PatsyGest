@@ -298,7 +298,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
                             <label className="pg-field pg-edit-wide">Nom<input name="nom" defaultValue={a.nom} maxLength={120} required className="pg-input"/></label>
                             <label className="pg-field">Code<input name="code" defaultValue={a.code} maxLength={40} required className="pg-input"/></label>
                             <label className="pg-field">Unité<input name="unite" defaultValue={a.unite} maxLength={12} required className="pg-input"/></label>
-                            <label className="pg-field">Seuil d'alerte<input name="seuil" type="number" min="0" step="any" defaultValue={a.seuil} required className="pg-input"/></label>
+                            <label className="pg-field">Seuil d’alerte<input name="seuil" type="number" min="0" step="any" defaultValue={a.seuil} required className="pg-input"/></label>
                             {isOwner && <label className="pg-field">Prix HT (DA)<input name="prix" type="number" min="0" step="any" defaultValue={a.prix} required className="pg-input"/></label>}
                             {isOwner && <label className="pg-field">TVA %<input name="tva" type="number" min="0" max="100" step="any" defaultValue={a.tva} required className="pg-input"/></label>}
                             <button className="pg-button">Enregistrer</button>
