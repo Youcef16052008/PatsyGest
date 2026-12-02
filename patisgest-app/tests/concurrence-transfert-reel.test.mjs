@@ -117,7 +117,8 @@ lancer('D2/D4/D7/D9 : les garde-fous tenant 39 tiennent sur PostgreSQL réel', a
     };
     await assert.rejects(
       db.query('select public.restaurer_sauvegarde($1::jsonb)', [JSON.stringify(dump)]),
-      /Référence étrangère inter-tenant détectée/,
+      // Libellé sans accents depuis la migration 63 (même contrat que phase1-security-regressions).
+      /Reference etrangere inter-tenant detectee/,
       'D7: le propriétaire A ne restaure pas une famille liée à un article B',
     );
     await db.query('reset role');
