@@ -1,52 +1,3 @@
-      else
-        select a.id, a.code, a.nom, a.unite into v_art from public.articles a
-         where a.client_id = p_client and a.code = nullif(l->>'code','')
-         limit 1;
-      end if;
-      if not found then
-        raise exception '%', 'Article ingredient introuvable : ' || coalesce(l->>'code', '?');
-      end if;
-      v_qty := v_q * (1 + coalesce((l->>'parage')::numeric, 0) / 100);
-      if v_u is not null and v_u <> v_art.unite then
-        v_conv := public.patisgest_convertir(p_client, v_qty, v_u, v_art.unite);
-        if v_conv is null then
-          raise exception '%', 'Conversion d unite manquante : ' || v_u || ' -> ' || v_art.unite || ' (' || v_art.code || ').';
-        end if;
-        v_qty := v_conv;
-      end if;
-      v_qty := round(v_qty * p_scale, 4);
-      v_out := v_out || jsonb_build_object(
-        'articleId', v_art.id, 'code', v_art.code, 'nom', v_art.nom,
-        'qty', v_qty, 'unit', v_art.unite);
-
-    elsif l->>'subVersionId' is not null then
-      select rv.rendement_qte, rv.rendement_unite into v_sr, v_su
-        from public.recette_versions rv
-       where rv.id = (l->>'subVersionId')::uuid and rv.client_id = p_client;
-      if not found then raise exception 'Sous-recette introuvable.'; end if;
-      v_qty := v_q;
-      if v_u is not null and v_u <> v_su then
-        v_conv := public.patisgest_convertir(p_client, v_qty, v_u, v_su);
-        if v_conv is null then
-          raise exception '%', 'Conversion d unite manquante : ' || v_u || ' -> ' || v_su || ' (sous-recette).';
-        end if;
-        v_qty := v_conv;
-      end if;
-      if v_sr is null or v_sr <= 0 then raise exception 'Rendement de sous-recette invalide.'; end if;
-      v_child_scale := (v_qty / v_sr) * p_scale;
-      v_child := public.patisgest_besoins_de_version(p_client, (l->>'subVersionId')::uuid, v_child_scale, p_depth + 1);
-      for c in select value from jsonb_array_elements(v_child) loop
-        v_out := v_out || c;
-      end loop;
-    else
-      raise exception 'Ingredient sans article ni sous-recette.';
-    end if;
-  end loop;
-
-  select coalesce(jsonb_agg(sub.x), '[]'::jsonb) into v_out from (
-    select jsonb_build_object(
-      'articleId', x->>'articleId', 'code', x->>'code', 'nom', x->>'nom',
-      'qty', round(sum((x->>'qty')::numeric), 4), 'unit', x->>'unit') as x
       from jsonb_array_elements(v_out) x
      group by x->>'articleId', x->>'code', x->>'nom', x->>'unit'
   ) sub;
@@ -1163,3 +1114,93 @@ begin
   end if;
   if p_of_id is not null and not exists (
     select 1 from public.ordres_fabrication o where o.id = p_of_id and o.client_id = v_client
+  ) then
+    raise exception 'OF hors perimetre.';
+  end if;
+  if p_transfert_id is not null and not exists (
+    select 1 from public.transferts t where t.id = p_transfert_id and t.client_id = v_client
+  ) then
+    raise exception 'Transfert hors perimetre.';
+  end if;
+
+  update public.demandes_reassort d
+     set statut = p_statut,
+         of_id = coalesce(p_of_id, d.of_id),
+         transfert_id = coalesce(p_transfert_id, d.transfert_id)
+   where d.client_id = v_client
+     and d.id = any(p_ids);
+  get diagnostics v_count = row_count;
+
+  return jsonb_build_object('updated', v_count, 'statut', p_statut);
+end;
+$$;
+
+revoke all on function public.traiter_demandes_reassort(uuid[], text, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.traiter_demandes_reassort(uuid[], text, uuid, uuid) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------
+-- 4. Réception de lot : alimente aussi `historique_prix` quand p_pu > 0
+-- ---------------------------------------------------------------------
+create or replace function public.receptionner_lot(
+  p_article_id uuid,
+  p_site_id uuid,
+  p_numero text,
+  p_qte numeric,
+  p_pu numeric,
+  p_dlc date default null,
+  p_fournisseur_id uuid default null,
+  p_ref text default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_lot uuid;
+  v_numero text := trim(coalesce(p_numero, ''));
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise a receptionner.';
+  end if;
+
+  if p_article_id is null or p_site_id is null then
+    raise exception 'Article et site sont obligatoires.';
+  end if;
+  if length(v_numero) < 1 or length(v_numero) > 80 then
+    raise exception 'Numéro de lot invalide (1 à 80 caractères).';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantité invalide.';
+  end if;
+  if p_pu is null or p_pu < 0 or p_pu > 100000000 then
+    raise exception 'Prix unitaire invalide.';
+  end if;
+  if p_ref is not null and length(trim(p_ref)) > 80 then
+    raise exception 'Référence trop longue.';
+  end if;
+
+  if not exists (select 1 from public.articles a where a.id = p_article_id and a.client_id = v_client) then
+    raise exception 'Article introuvable ou hors perimetre.';
+  end if;
+  if not exists (select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client) then
+    raise exception 'Site introuvable ou hors perimetre.';
+  end if;
+  if p_fournisseur_id is not null and not exists (
+    select 1 from public.fournisseurs f where f.id = p_fournisseur_id and f.client_id = v_client
+  ) then
+    raise exception 'Fournisseur introuvable ou hors perimetre.';
+  end if;
+
+  insert into public.lots (client_id, article_id, site_id, fournisseur_id, numero, qte_init, qte_rest, pu, dlc, ref)
+  values (v_client, p_article_id, p_site_id, p_fournisseur_id, v_numero, p_qte, p_qte, p_pu, p_dlc, nullif(trim(coalesce(p_ref, '')), ''))
+  returning id into v_lot;
+
+  insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)

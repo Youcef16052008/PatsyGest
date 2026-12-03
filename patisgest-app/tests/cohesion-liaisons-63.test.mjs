@@ -56,7 +56,7 @@ test('Migration 63 : alerte_jours, retrait comptoir en perte, téléphone équip
   const { db, version } = await creerChaineActive();
   const sql63 = await readFile(new URL('../supabase/63-cohesion-sauvegarde-et-liaisons.sql', import.meta.url), 'utf8');
   try {
-    assert.equal(version, 63);
+    assert.ok(version >= 63, `version attendue >= 63, reçu ${version}`);
     // Idempotence : rejouer 63 sans erreur.
     await db.exec(sql63);
 
@@ -226,7 +226,7 @@ test('Migration 63 : alerte_jours, retrait comptoir en perte, téléphone équip
       });
     });
 
-    await t.test('sauvegarde & restauration 38 tables : aller-retour fidèle sans duplication recettes_libres et blocage inter-tenant', async () => {
+    await t.test('sauvegarde & restauration complète : aller-retour fidèle sans duplication recettes_libres et blocage inter-tenant', async () => {
       // Peuple les tables ajoutées (41, 45, 46, 48, 51, 59, 62)
       const venteId = randomUUID();
       const avoirId = randomUUID();
@@ -282,7 +282,7 @@ test('Migration 63 : alerte_jours, retrait comptoir en perte, téléphone équip
       const articlesBefore = Number((await db.query('select count(*) n from articles where client_id = $1', [C])).rows[0].n);
       const famillesBefore = Number((await db.query('select count(*) n from recette_familles where client_id = $1', [C])).rows[0].n);
 
-      // Construit un dump complet des 38 tables de ORDRE_RESTAURATION
+      // Construit un dump complet des 39 tables de ORDRE_RESTAURATION
       const dumpTables = [];
       for (const table of ORDRE_RESTAURATION) {
         const col = colonneTenant(table);

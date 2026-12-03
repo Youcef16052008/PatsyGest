@@ -22,6 +22,7 @@ import FreeRecipesWorkspace from './free-recipes-workspace';
 import KitchenLabScreen from './kitchen-lab-screen';
 import ProductPhotoPicker from './product-photo-picker';
 import InvoicePhotoIntake from './invoice-photo-intake';
+import OvenTimerPanel from './oven-timer-panel';
 import SellerBlindClosing from './seller-blind-closing';
 import RestockRequestQuickForm from './restock-request-quick-form';
 import {
@@ -340,6 +341,9 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
             save(discardBoutiqueStock(db, articleId));
           }}
         />
+        <Disclosure title="Minuteurs de cuisson (four)" description="Suivi rapide des fournées en cours (minuteries locales)." icon="clock">
+          <OvenTimerPanel scopeKey="demo" />
+        </Disclosure>
         <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">
           <KitchenLabScreen
             mode="demo"

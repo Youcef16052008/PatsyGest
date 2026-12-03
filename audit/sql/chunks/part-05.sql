@@ -1,81 +1,3 @@
-          paiements = coalesce(k.paiements, '[]'::jsonb) || jsonb_build_object(
-            'at', now(), 'type', v_type, 'montant', v_montant, 'by', v_auth),
-          statut = case when k.statut = 'devis' then 'acompte' else k.statut end
-     where k.id = p_id
-     ;
-    v_new := case when c.statut = 'devis' then 'acompte' else c.statut end;
-
-  elsif p_transition = 'confirme' then
-    if c.statut in ('confirme','produit','livre') and c.of_id is not null then
-      return jsonb_build_object('statut',c.statut,'paid',v_paid,'balance',v_ttc-v_paid,'of_id',c.of_id,'duplicate',true);
-    end if;
-    if c.statut <> 'acompte' then
-      raise exception 'Confirmation possible uniquement depuis l''acompte (statut actuel : %).', c.statut;
-    end if;
-    v_req := ceil(c.prix_ht * 30)::numeric / 100;
-    if v_paid < v_req then
-      raise exception 'Acompte insuffisant : au moins % HT requis (30 %%).', v_req;
-    end if;
-    if c.version_id is null or c.site_id is null or c.qte_fabrication is null then
-      raise exception 'Choisissez une recette, un site et une quantite avant confirmation.';
-    end if;
-    if not exists(select 1 from public.sites where id=c.site_id and client_id=v_client) then raise exception 'Site invalide.'; end if;
-    select rv.id,rv.version,rv.famille_id,rv.rendement_qte,rv.ingredients,rf.nom,rf.produit_id
-      into v_version from public.recette_versions rv join public.recette_familles rf on rf.id=rv.famille_id and rf.client_id=v_client
-      where rv.id=c.version_id and rv.client_id=v_client;
-    if not found or v_version.produit_id is null or coalesce(v_version.rendement_qte,0)<=0 then raise exception 'Version de recette invalide.'; end if;
-    v_besoins := public.patisgest_besoins_de_version(v_client,c.version_id,c.qte_fabrication/v_version.rendement_qte,0);
-    v_numero := 'OF-' || upper(substr(md5(gen_random_uuid()::text),1,8));
-    insert into public.ordres_fabrication(client_id,famille_id,version_id,site_id,numero,qte_prevue,date_prevue,statut,snapshot,besoins,client_ref)
-      values(v_client,v_version.famille_id,c.version_id,c.site_id,v_numero,c.qte_fabrication,c.date_event,'planifie',
-        jsonb_build_object('recette',v_version.nom,'version',v_version.version,'produitId',v_version.produit_id,'scale',c.qte_fabrication/v_version.rendement_qte,'devis',c.numero),
-        v_besoins,'cake:' || c.id::text) returning id into v_of;
-    update public.cakes k set statut = 'confirme', of_id=v_of where k.id = p_id;
-    v_new := 'confirme';
-
-  elsif p_transition = 'produit' then
-    if c.statut <> 'confirme' then
-      raise exception 'Production possible uniquement depuis confirmé (statut actuel : %).', c.statut;
-    end if;
-    if c.of_id is not null and not exists(select 1 from public.ordres_fabrication o where o.id=c.of_id and o.client_id=v_client and o.statut='termine' and jsonb_array_length(o.lots_produits)>0) then
-      raise exception 'Terminez l OF et creez le lot avant de marquer produit.';
-    end if;
-    update public.cakes k set statut = 'produit' where k.id = p_id;
-    v_new := 'produit';
-
-  elsif p_transition = 'livre' then
-    if c.statut <> 'produit' then
-      raise exception 'Livraison possible uniquement depuis produit (statut actuel : %).', c.statut;
-    end if;
-    if v_paid < v_ttc then
-      raise exception 'Le solde doit etre entierement enregistre avant livraison.';
-    end if;
-    update public.cakes k set statut = 'livre' where k.id = p_id;
-    v_new := 'livre';
-
-  else -- annule
-    if c.of_id is not null then raise exception 'Un OF est lie : traitez son devenir au laboratoire avant toute annulation.'; end if;
-    if c.statut not in ('devis','acompte','confirme','produit') then
-      raise exception 'Annulation impossible depuis le statut %.', c.statut;
-    end if;
-    update public.cakes k set statut = 'annule' where k.id = p_id;
-    v_new := 'annule';
-  end if;
-
-  return jsonb_build_object(
-    'statut', v_new,
-    'paid', v_paid + coalesce(case when p_transition = 'payer' then v_montant else 0 end, 0),
-    'balance', v_ttc - (v_paid + coalesce(case when p_transition = 'payer' then v_montant else 0 end, 0)));
-end;
-$$;
-
-revoke execute on function public.evoluer_cake(uuid, text, numeric) from public, anon;
-grant execute on function public.evoluer_cake(uuid, text, numeric) to authenticated, service_role;
-
--- ===== 23-controle-modules.sql =====
--- Appliquée au pilote (controle_modules_23, 20261119045242). Ne pas rejouer.
--- Couverture, compatibilité et parcours réels encore non validés.
--- Accès par compte : l'absence de ligne conserve les droits habituels du rôle.
 -- Le réglage n'accorde jamais de nouveaux privilèges de rôle.
 
 create table if not exists public.acces_modules (
@@ -1133,3 +1055,137 @@ grant select on public.vitrine_catalogue to anon;
 --
 --   -- exactement une fonction exécutable par anon
 --   select p.proname
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute');
+
+-- ===== 29-fermeture-public-fonctions.sql =====
+-- =====================================================================
+-- Migration 29 — Fermeture des fonctions via PUBLIC
+--
+-- Constat mesuré APRÈS la migration 28 (2026-11-19) :
+--
+--   select p.proname from pg_proc p …
+--    where has_function_privilege('anon', p.oid, 'execute');
+--   → patisgest_cle_nom, patisgest_maj_cle_nom,
+--     patisgest_mon_client, patisgest_mon_role, patisgest_demander_commande
+--
+-- La migration 28 révoquait sur `anon`, mais PostgreSQL accorde EXECUTE à
+-- **PUBLIC** par défaut sur toute fonction créée, et `anon` hérite de
+-- PUBLIC. Révoquer sur `anon` seul ne retire donc rien : il faut révoquer
+-- sur PUBLIC. C'est le même piège que celui corrigé en migration 17 pour
+-- `rls_auto_enable()`.
+--
+-- Après cette migration, une seule fonction reste joignable par `anon` :
+-- `patisgest_demander_commande`, la RPC publique de la vitrine (migration
+-- 27), qui ne prend aucun `client_id` et ne fixe aucun prix.
+--
+-- Les trois fonctions d'aide doivent rester exécutables par
+-- `authenticated` : les policies RLS les appellent (`patisgest_mon_client`,
+-- `patisgest_mon_role`) et le trigger `cle_nom` appelle la troisième.
+-- Elles ne sont PAS SECURITY DEFINER : les exécuter ne donne aucun accès.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+do $$
+declare
+  r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.proname <> 'patisgest_demander_commande'
+  loop
+    execute format('revoke all on function %s from public', r.sig);
+  end loop;
+end $$;
+
+-- Redonner explicitement l'exécution au personnel connecté : les policies
+-- et le trigger en dépendent, un `revoke from public` les couperait aussi.
+revoke all on function public.patisgest_cle_nom(text) from public, anon;
+grant execute on function public.patisgest_cle_nom(text) to authenticated, service_role;
+
+revoke all on function public.patisgest_maj_cle_nom() from public, anon;
+grant execute on function public.patisgest_maj_cle_nom() to authenticated, service_role;
+
+revoke all on function public.patisgest_mon_client() from public, anon;
+grant execute on function public.patisgest_mon_client() to authenticated, service_role;
+
+revoke all on function public.patisgest_mon_role() from public, anon;
+grant execute on function public.patisgest_mon_role() to authenticated, service_role;
+
+-- ------------------------------------------------ vérification
+--   -- exactement 1 fonction exécutable par anon
+--   select count(*) as nb,
+--          coalesce(string_agg(p.proname, ', '), 'aucune') as liste
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public'
+--      and has_function_privilege('anon', p.oid, 'execute');   -- 1 / patisgest_demander_commande
+--
+--   -- le personnel connecté garde ses RPC
+--   select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public'
+--      and has_function_privilege('authenticated', p.oid, 'execute');  -- 41
+
+-- ===== 30-edition-vitrine-rpc.sql =====
+-- =====================================================================
+-- Migration 30 — Écriture de la vitrine par RPC (pas par `update` direct)
+--
+-- Constat mesuré sur la base pilote (2026-11-19) :
+--
+--   select relname, count(*) from pg_policy … where polcmd in ('w','a','d','*')
+--   → recette_familles : 0 policy d'écriture
+--   → cakes            : 0 policy d'écriture
+--
+-- C'est volontaire (tout passe par des RPC SECURITY DEFINER), mais cela a
+-- une conséquence : un `supabase.from('recette_familles').update(...)`
+-- renvoie **0 ligne sans erreur** — la RLS ne lève pas d'exception, elle
+-- filtre. Le code aurait affiché « enregistré » sans rien avoir écrit.
+-- Toute l'écriture de la vitrine passe donc par les RPC ci-dessous.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- `creer_famille` exige déjà l'unicité du code par établissement côté
+-- application ; on la garantit aussi par index. La table pilote n'a
+-- aucune contrainte d'unicité sur (client_id, code).
+create unique index if not exists recette_familles_client_code_unique
+  on public.recette_familles (client_id, code);
+
+-- ---------------------------------------- fiche vitrine (photo, nom, ordre)
+create or replace function public.patisgest_enregistrer_fiche_vitrine(
+  p_famille_id uuid,
+  p_visible boolean,
+  p_nom_vitrine text,
+  p_description text,
+  p_photo text,
+  p_ordre integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+
+  -- Fiche et photos : propriétaire et laboratoire. Le vendeur traite les
+  -- commandes, il n'écrit pas le catalogue.
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Rôle non autorisé : la vitrine se modifie au labo ou à la direction.';
+  end if;
+
+  if not exists (
+    select 1 from public.recette_familles f
+     where f.id = p_famille_id and f.client_id = v_client
+  ) then
+    raise exception 'Recette introuvable dans cet établissement.';

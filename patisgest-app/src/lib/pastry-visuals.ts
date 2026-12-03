@@ -3,7 +3,7 @@
  * et compression photo caméra côté navigateur.
  */
 
-import { sanitizeImageDataUrl } from "./recipe-photo";
+import { sanitizeImageDataUrl } from "./recipe-photo.ts";
 
 export const PRODUCT_PHOTOS_KEY_PREFIX = "patisgest.product_photos.v1.";
 

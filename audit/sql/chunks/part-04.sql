@@ -1,93 +1,3 @@
-  ) then
-    raise exception 'OF hors perimetre.';
-  end if;
-  if p_transfert_id is not null and not exists (
-    select 1 from public.transferts t where t.id = p_transfert_id and t.client_id = v_client
-  ) then
-    raise exception 'Transfert hors perimetre.';
-  end if;
-
-  update public.demandes_reassort d
-     set statut = p_statut,
-         of_id = coalesce(p_of_id, d.of_id),
-         transfert_id = coalesce(p_transfert_id, d.transfert_id)
-   where d.client_id = v_client
-     and d.id = any(p_ids);
-  get diagnostics v_count = row_count;
-
-  return jsonb_build_object('updated', v_count, 'statut', p_statut);
-end;
-$$;
-
-revoke all on function public.traiter_demandes_reassort(uuid[], text, uuid, uuid) from public, anon, authenticated;
-grant execute on function public.traiter_demandes_reassort(uuid[], text, uuid, uuid) to authenticated, service_role;
-
--- ---------------------------------------------------------------------
--- 4. Réception de lot : alimente aussi `historique_prix` quand p_pu > 0
--- ---------------------------------------------------------------------
-create or replace function public.receptionner_lot(
-  p_article_id uuid,
-  p_site_id uuid,
-  p_numero text,
-  p_qte numeric,
-  p_pu numeric,
-  p_dlc date default null,
-  p_fournisseur_id uuid default null,
-  p_ref text default null
-)
-returns uuid
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_lot uuid;
-  v_numero text := trim(coalesce(p_numero, ''));
-begin
-  if v_auth is null then raise exception 'Non authentifié.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Role non autorise a receptionner.';
-  end if;
-
-  if p_article_id is null or p_site_id is null then
-    raise exception 'Article et site sont obligatoires.';
-  end if;
-  if length(v_numero) < 1 or length(v_numero) > 80 then
-    raise exception 'Numéro de lot invalide (1 à 80 caractères).';
-  end if;
-  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
-    raise exception 'Quantité invalide.';
-  end if;
-  if p_pu is null or p_pu < 0 or p_pu > 100000000 then
-    raise exception 'Prix unitaire invalide.';
-  end if;
-  if p_ref is not null and length(trim(p_ref)) > 80 then
-    raise exception 'Référence trop longue.';
-  end if;
-
-  if not exists (select 1 from public.articles a where a.id = p_article_id and a.client_id = v_client) then
-    raise exception 'Article introuvable ou hors perimetre.';
-  end if;
-  if not exists (select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client) then
-    raise exception 'Site introuvable ou hors perimetre.';
-  end if;
-  if p_fournisseur_id is not null and not exists (
-    select 1 from public.fournisseurs f where f.id = p_fournisseur_id and f.client_id = v_client
-  ) then
-    raise exception 'Fournisseur introuvable ou hors perimetre.';
-  end if;
-
-  insert into public.lots (client_id, article_id, site_id, fournisseur_id, numero, qte_init, qte_rest, pu, dlc, ref)
-  values (v_client, p_article_id, p_site_id, p_fournisseur_id, v_numero, p_qte, p_qte, p_pu, p_dlc, nullif(trim(coalesce(p_ref, '')), ''))
-  returning id into v_lot;
-
-  insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
   values (v_client, p_article_id, v_lot, p_site_id, 'reception', p_qte, p_pu, v_numero, 'Réception');
 
   if p_pu > 0 then
@@ -1175,3 +1085,81 @@ begin
     v_type := case when c.statut in ('devis','acompte') then 'acompte' else 'solde' end;
     update public.cakes k
       set acompte = v_paid + v_montant,
+          paiements = coalesce(k.paiements, '[]'::jsonb) || jsonb_build_object(
+            'at', now(), 'type', v_type, 'montant', v_montant, 'by', v_auth),
+          statut = case when k.statut = 'devis' then 'acompte' else k.statut end
+     where k.id = p_id
+     ;
+    v_new := case when c.statut = 'devis' then 'acompte' else c.statut end;
+
+  elsif p_transition = 'confirme' then
+    if c.statut in ('confirme','produit','livre') and c.of_id is not null then
+      return jsonb_build_object('statut',c.statut,'paid',v_paid,'balance',v_ttc-v_paid,'of_id',c.of_id,'duplicate',true);
+    end if;
+    if c.statut <> 'acompte' then
+      raise exception 'Confirmation possible uniquement depuis l''acompte (statut actuel : %).', c.statut;
+    end if;
+    v_req := ceil(c.prix_ht * 30)::numeric / 100;
+    if v_paid < v_req then
+      raise exception 'Acompte insuffisant : au moins % HT requis (30 %%).', v_req;
+    end if;
+    if c.version_id is null or c.site_id is null or c.qte_fabrication is null then
+      raise exception 'Choisissez une recette, un site et une quantite avant confirmation.';
+    end if;
+    if not exists(select 1 from public.sites where id=c.site_id and client_id=v_client) then raise exception 'Site invalide.'; end if;
+    select rv.id,rv.version,rv.famille_id,rv.rendement_qte,rv.ingredients,rf.nom,rf.produit_id
+      into v_version from public.recette_versions rv join public.recette_familles rf on rf.id=rv.famille_id and rf.client_id=v_client
+      where rv.id=c.version_id and rv.client_id=v_client;
+    if not found or v_version.produit_id is null or coalesce(v_version.rendement_qte,0)<=0 then raise exception 'Version de recette invalide.'; end if;
+    v_besoins := public.patisgest_besoins_de_version(v_client,c.version_id,c.qte_fabrication/v_version.rendement_qte,0);
+    v_numero := 'OF-' || upper(substr(md5(gen_random_uuid()::text),1,8));
+    insert into public.ordres_fabrication(client_id,famille_id,version_id,site_id,numero,qte_prevue,date_prevue,statut,snapshot,besoins,client_ref)
+      values(v_client,v_version.famille_id,c.version_id,c.site_id,v_numero,c.qte_fabrication,c.date_event,'planifie',
+        jsonb_build_object('recette',v_version.nom,'version',v_version.version,'produitId',v_version.produit_id,'scale',c.qte_fabrication/v_version.rendement_qte,'devis',c.numero),
+        v_besoins,'cake:' || c.id::text) returning id into v_of;
+    update public.cakes k set statut = 'confirme', of_id=v_of where k.id = p_id;
+    v_new := 'confirme';
+
+  elsif p_transition = 'produit' then
+    if c.statut <> 'confirme' then
+      raise exception 'Production possible uniquement depuis confirmé (statut actuel : %).', c.statut;
+    end if;
+    if c.of_id is not null and not exists(select 1 from public.ordres_fabrication o where o.id=c.of_id and o.client_id=v_client and o.statut='termine' and jsonb_array_length(o.lots_produits)>0) then
+      raise exception 'Terminez l OF et creez le lot avant de marquer produit.';
+    end if;
+    update public.cakes k set statut = 'produit' where k.id = p_id;
+    v_new := 'produit';
+
+  elsif p_transition = 'livre' then
+    if c.statut <> 'produit' then
+      raise exception 'Livraison possible uniquement depuis produit (statut actuel : %).', c.statut;
+    end if;
+    if v_paid < v_ttc then
+      raise exception 'Le solde doit etre entierement enregistre avant livraison.';
+    end if;
+    update public.cakes k set statut = 'livre' where k.id = p_id;
+    v_new := 'livre';
+
+  else -- annule
+    if c.of_id is not null then raise exception 'Un OF est lie : traitez son devenir au laboratoire avant toute annulation.'; end if;
+    if c.statut not in ('devis','acompte','confirme','produit') then
+      raise exception 'Annulation impossible depuis le statut %.', c.statut;
+    end if;
+    update public.cakes k set statut = 'annule' where k.id = p_id;
+    v_new := 'annule';
+  end if;
+
+  return jsonb_build_object(
+    'statut', v_new,
+    'paid', v_paid + coalesce(case when p_transition = 'payer' then v_montant else 0 end, 0),
+    'balance', v_ttc - (v_paid + coalesce(case when p_transition = 'payer' then v_montant else 0 end, 0)));
+end;
+$$;
+
+revoke execute on function public.evoluer_cake(uuid, text, numeric) from public, anon;
+grant execute on function public.evoluer_cake(uuid, text, numeric) to authenticated, service_role;
+
+-- ===== 23-controle-modules.sql =====
+-- Appliquée au pilote (controle_modules_23, 20261119045242). Ne pas rejouer.
+-- Couverture, compatibilité et parcours réels encore non validés.
+-- Accès par compte : l'absence de ligne conserve les droits habituels du rôle.

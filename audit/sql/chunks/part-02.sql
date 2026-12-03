@@ -1,31 +1,5 @@
     AND public.patisgest_mon_role() IN ('proprietaire','labo'));
 
-CREATE POLICY insert_nettoyage ON public.nettoyages
-  FOR INSERT TO authenticated WITH CHECK (
-    client_id = public.patisgest_mon_client()
-    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
-
--- Mise à jour du pointeur « fait » (bascule de tâche/nettoyage)
-CREATE POLICY update_nettoyage ON public.nettoyages
-  FOR UPDATE TO authenticated USING (
-    client_id = public.patisgest_mon_client()
-    AND public.patisgest_mon_role() IN ('proprietaire','labo'))
-  WITH CHECK (
-    client_id = public.patisgest_mon_client()
-    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
-
--- NC : le statut est imposé 'ouverte' à l'ouverture (passer par la RPC pour clôturer)
-CREATE POLICY insert_non_conformite ON public.non_conformites
-  FOR INSERT TO authenticated WITH CHECK (
-    client_id = public.patisgest_mon_client()
-    AND public.patisgest_mon_role() IN ('proprietaire','labo')
-    AND statut IN ('ouverte','Ouverte'));
-
-CREATE POLICY insert_tache ON public.taches_planning
-  FOR INSERT TO authenticated WITH CHECK (
-    client_id = public.patisgest_mon_client()
-    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
-
 CREATE POLICY update_tache ON public.taches_planning
   FOR UPDATE TO authenticated USING (
     client_id = public.patisgest_mon_client()
@@ -1203,3 +1177,52 @@ begin
       if l->>'articleId' is not null then
         select a.id, a.code, a.nom, a.unite into v_art from public.articles a
          where a.id = (l->>'articleId')::uuid and a.client_id = p_client;
+      else
+        select a.id, a.code, a.nom, a.unite into v_art from public.articles a
+         where a.client_id = p_client and a.code = nullif(l->>'code','')
+         limit 1;
+      end if;
+      if not found then
+        raise exception '%', 'Article ingredient introuvable : ' || coalesce(l->>'code', '?');
+      end if;
+      v_qty := v_q * (1 + coalesce((l->>'parage')::numeric, 0) / 100);
+      if v_u is not null and v_u <> v_art.unite then
+        v_conv := public.patisgest_convertir(p_client, v_qty, v_u, v_art.unite);
+        if v_conv is null then
+          raise exception '%', 'Conversion d unite manquante : ' || v_u || ' -> ' || v_art.unite || ' (' || v_art.code || ').';
+        end if;
+        v_qty := v_conv;
+      end if;
+      v_qty := round(v_qty * p_scale, 4);
+      v_out := v_out || jsonb_build_object(
+        'articleId', v_art.id, 'code', v_art.code, 'nom', v_art.nom,
+        'qty', v_qty, 'unit', v_art.unite);
+
+    elsif l->>'subVersionId' is not null then
+      select rv.rendement_qte, rv.rendement_unite into v_sr, v_su
+        from public.recette_versions rv
+       where rv.id = (l->>'subVersionId')::uuid and rv.client_id = p_client;
+      if not found then raise exception 'Sous-recette introuvable.'; end if;
+      v_qty := v_q;
+      if v_u is not null and v_u <> v_su then
+        v_conv := public.patisgest_convertir(p_client, v_qty, v_u, v_su);
+        if v_conv is null then
+          raise exception '%', 'Conversion d unite manquante : ' || v_u || ' -> ' || v_su || ' (sous-recette).';
+        end if;
+        v_qty := v_conv;
+      end if;
+      if v_sr is null or v_sr <= 0 then raise exception 'Rendement de sous-recette invalide.'; end if;
+      v_child_scale := (v_qty / v_sr) * p_scale;
+      v_child := public.patisgest_besoins_de_version(p_client, (l->>'subVersionId')::uuid, v_child_scale, p_depth + 1);
+      for c in select value from jsonb_array_elements(v_child) loop
+        v_out := v_out || c;
+      end loop;
+    else
+      raise exception 'Ingredient sans article ni sous-recette.';
+    end if;
+  end loop;
+
+  select coalesce(jsonb_agg(sub.x), '[]'::jsonb) into v_out from (
+    select jsonb_build_object(
+      'articleId', x->>'articleId', 'code', x->>'code', 'nom', x->>'nom',
+      'qty', round(sum((x->>'qty')::numeric), 4), 'unit', x->>'unit') as x

@@ -42,6 +42,12 @@ export async function GET(request: Request) {
   if (!estProprietaireSeul(ctx.role)) {
     return NextResponse.json({ erreur: "Export comptable réservé au propriétaire." }, { status: 403 });
   }
+  if (ctx.mode !== "supabase") {
+    return NextResponse.json(
+      { erreur: "Export comptable serveur indisponible en mode démonstration locale : connectez une base Supabase pour exporter les écritures certifiées." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
   const params = new URL(request.url).searchParams;
   const periode = interpreterPeriode(params.get("du"), params.get("au"));

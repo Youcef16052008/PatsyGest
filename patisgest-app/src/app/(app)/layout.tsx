@@ -14,6 +14,7 @@ import StaffAccessGuard from "@/components/staff-access-guard";
 import RetourProprietaireForm from "@/components/retour-proprietaire-form";
 import { lireTelephoneContactEquipeServeur, verifierAccesEquipe } from "@/lib/staff-access-server";
 import ClientLogout from "@/components/client-logout";
+import { LanguageToggle } from "@/components/locale-provider";
 import GuidedTourOverlay from "@/components/guided-tour-overlay";
 import { Icon } from "@/components/workspace-icons";
 import { createClient } from "@/lib/supabase/server";
@@ -93,6 +94,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       <div className="pg-top-actions">
         {demo && <span className="pg-demo-pill" title="Données fictives enregistrées dans ce navigateur">Démo locale</span>}
         <span className="pg-user" title={`${ctx.nom} · ${ROLE_LABELS[ctx.role]}`}><span className="pg-avatar" aria-hidden="true">{ctx.nom.trim().slice(0, 1).toLocaleUpperCase("fr")}</span><span><b>{ctx.nom.split(" (")[0]}</b><small>{ROLE_LABELS[ctx.role]}</small></span></span>
+        <LanguageToggle />
         <ClientLogout ariaLabel="Déconnexion" title="Déconnexion" className="pg-icon-button"><Icon name="logout" size={18}/></ClientLogout>
       </div>
     </header>
@@ -119,7 +121,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <span>
             <b>Mode accès compte :</b> vous utilisez <b>{ctx.nom.split(" (")[0]}</b> ({ROLE_LABELS[ctx.role]}) depuis votre compte Propriétaire.
           </span>
-          <RetourProprietaireForm nomProprietaire={ctx.email} />
+          <RetourProprietaireForm nomProprietaire={ctx.actingAsOwner.ownerNom} isDemo={demo} />
         </div>
       )}
       {serverLocked ? null : (

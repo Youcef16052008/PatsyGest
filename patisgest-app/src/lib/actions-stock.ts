@@ -32,6 +32,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
   const isOwner = canManagePrices(ctx.role);
   const suggestedTtc = Number(formData.get("prix_ttc") ?? 0);
   let insertedId: string | null = null;
+  let notifFailed = false;
   try {
     const supabase = await createClient();
     const { data, error } = await supabase
@@ -66,7 +67,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
         auteurRole: ctx.role,
       });
       if (alert) {
-        await supabase.from("notifications_patron").insert({
+        const { error: notifError } = await supabase.from("notifications_patron").insert({
           client_id: ctx.clientId,
           type: alert.type,
           severite: alert.severite,
@@ -81,6 +82,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
           auteur_nom: alert.auteurNom,
           message: alert.message,
         });
+        if (notifError) notifFailed = true;
       }
     }
   } catch {
@@ -94,7 +96,9 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
   revalidatePath("/recettes");
   if (!isOwner && Number.isFinite(suggestedTtc) && suggestedTtc > 0) {
     return {
-      succes: `Article « ${input.nom} » créé (prix suggéré ${Math.round(suggestedTtc)} DA envoyé au propriétaire — non vendable en caisse avant validation).`,
+      succes: notifFailed
+        ? `Article « ${input.nom} » créé sans prix, mais l’alerte de prix suggéré n’a pas pu être transmise au propriétaire : prévenez-le directement.`
+        : `Article « ${input.nom} » créé (prix suggéré ${Math.round(suggestedTtc)} DA envoyé au propriétaire — non vendable en caisse avant validation).`,
     };
   }
   return { succes: `Article « ${input.nom} » créé${!isOwner ? " (sans prix tant que le propriétaire ne l’a pas validé)" : ""}.` };

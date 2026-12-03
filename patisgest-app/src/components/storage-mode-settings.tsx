@@ -179,21 +179,19 @@ export default function StorageModeSettings({
     <section className="pg-card pg-card-pad pg-stack" aria-label="Mode de stockage et sauvegarde des données">
       <div className="pg-card-head">
         <div>
-          <h2>Stockage &amp; sauvegarde des données</h2>
+          <h2>Stockage actif &amp; copie de sauvegarde</h2>
           <p>
             {appMode === "supabase"
-              ? "Votre boutique est connectée en ligne à Supabase. Choisissez votre fréquence de copie locale sur ce PC."
-              : "Choisissez où enregistrer les données de votre boutique : sur ce PC, en ligne (Supabase), ou les deux (Hybride)."}
+              ? "Votre boutique enregistre automatiquement ses données en ligne sur Supabase. Les options ci-dessous règlent uniquement votre préférence de copie locale (.json) sur cet appareil."
+              : "En mode démonstration, vos données sont enregistrées localement dans ce navigateur. Téléchargez une copie JSON à tout moment ou connectez Supabase pour synchroniser plusieurs appareils."}
           </p>
         </div>
-        <span className="pg-badge" data-tone={price === 0 ? "success" : "warning"}>
+        <span className="pg-badge" data-tone={appMode === "supabase" ? "success" : "warning"}>
           {appMode === "supabase"
             ? price === 0
-              ? "Supabase actif · Gratuit"
-              : `${price.toLocaleString("fr-FR")} DA / mois`
-            : price === 0
-              ? "Gratuit · Local PC"
-              : `${price.toLocaleString("fr-FR")} DA / mois`}
+              ? "Stockage actif : Supabase (en ligne)"
+              : `Supabase actif · ${price.toLocaleString("fr-FR")} DA / mois`
+            : "Mode démo : stockage navigateur"}
         </span>
       </div>
 
@@ -208,13 +206,13 @@ export default function StorageModeSettings({
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <b className="text-sm">Copie locale (Ce PC)</b>
+            <b className="text-sm">Rappel copie PC quotidienne</b>
             <span className="pg-badge" data-tone="success">Gratuit</span>
           </div>
           <p className="mt-2 text-xs pg-muted">
             {appMode === "supabase"
-              ? "Active un rappel de sauvegarde quotidienne sur cet ordinateur en complément de votre base Supabase."
-              : "Données enregistrées sur cet ordinateur avec sauvegarde automatique chaque jour."}
+              ? "Garde un suivi quotidien des téléchargements de sauvegarde JSON sur cet ordinateur (votre base Supabase reste active)."
+              : "Sauvegarde locale dans ce navigateur avec rappel de téléchargement JSON chaque jour."}
           </p>
         </button>
 
@@ -226,11 +224,13 @@ export default function StorageModeSettings({
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <b className="text-sm">En ligne (Supabase)</b>
+            <b className="text-sm">En ligne uniquement (Supabase)</b>
             <span className="pg-badge" data-tone={paiementOuvert ? "warning" : "success"}>{cloudBadge}</span>
           </div>
           <p className="mt-2 text-xs pg-muted">
-            Synchronisation en ligne sur Supabase, accessible depuis votre téléphone ou n’importe quel ordinateur.
+            {appMode === "supabase"
+              ? "Synchronisation en ligne active sans rappel de copie locale quotidienne."
+              : "Requiert un projet Supabase configuré (.env) pour synchroniser téléphone, labo et boutiques."}
           </p>
         </button>
 
@@ -242,11 +242,11 @@ export default function StorageModeSettings({
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <b className="text-sm">Mode Hybride (PC + Net)</b>
+            <b className="text-sm">Recommandé : En ligne + Copie PC</b>
             <span className="pg-badge" data-tone={paiementOuvert ? "warning" : "success"}>{cloudBadge}</span>
           </div>
           <p className="mt-2 text-xs pg-muted">
-            Les deux à la fois : téléchargement de copie JSON sur ce PC + synchronisation en ligne sur Supabase.
+            Base en ligne Supabase pour le travail multi-appareils + copie JSON régulière téléchargée sur ce PC.
           </p>
         </button>
       </div>

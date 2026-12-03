@@ -9,13 +9,14 @@ import StockList from "./stock-list";
 import LabelMaker from "./label-maker";
 import ProductPhotoPicker from "./product-photo-picker";
 import InvoicePhotoIntake from "./invoice-photo-intake";
+import ChargesFacturesList, { type ChargeFactureRow } from "./charges-factures-list";
 import RestockRequestQuickForm from "./restock-request-quick-form";
 import { Disclosure, Notice, PageIntro } from "./workspace-ui";
 
 export default async function StockWorkspace({ ctx, db, filtre }: { ctx: SessionContext; db: WorkspaceDB; filtre?: string }) {
   const { clientId } = ctx;
   const peutEcrire = canWrite(ctx.role);
-  const [articles, lots, sites, fournisseurs, recettes] = await Promise.all([
+  const [articles, lots, sites, fournisseurs, recettes, chargesRes] = await Promise.all([
     ctx.role === "labo"
       ? (async () => {
           let r = await db.from("labo_articles").select("id, nom, code, niveau, unite, seuil, alerte_jours, allergenes, traces, origine").eq("client_id", clientId).order("nom").limit(1000);
@@ -31,7 +32,14 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
     peutEcrire && canReadCosts(ctx.role)
       ? db.from("recette_familles").select("id, produit_id, recette_versions!inner(id, ingredients)").eq("client_id", clientId).eq("recette_versions.active", true)
       : null,
+    ctx.role === "proprietaire"
+      ? db.from("charges_factures").select("id, date_facture, categorie, organisme, reference, periode, montant_da, site_id, note, source").eq("client_id", clientId).order("date_facture", { ascending: false }).limit(200)
+      : null,
   ]);
+  const chargesMigrationMissing = Boolean(
+    chargesRes?.error && (chargesRes.error.code === "42P01" || chargesRes.error.code === "PGRST205"),
+  );
+  const chargesFactures = (chargesRes?.error ? [] : (chargesRes?.data ?? [])) as ChargeFactureRow[];
   const produits = (articles ?? []).filter(a => a.niveau === "produit").map(a => ({ id: a.id, code: a.code, nom: a.nom, allergenes: a.allergenes ?? [], traces: a.traces ?? [] }));
   const versions = (recettes?.data ?? []).flatMap(row => {
     const v = Array.isArray(row.recette_versions) ? row.recette_versions[0] : row.recette_versions;
@@ -59,13 +67,26 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
     <PageIntro title={ctx.role === "vendeur" ? "Ce qu’il y a en boutique" : "Mes stocks"} label="Inventaire" description={ctx.role === "vendeur" ? "Regardez ce qui reste, et demandez au labo ce qui manque." : "Ce qui reste, ce qui manque, et ce qui vient d’arriver. Trois choses, rien de plus."}/>
     <div className="pg-stack">
       {peutEcrire && <div id="gerer-stocks" className="pg-stack">
-        <Disclosure title="Importer une facture / bon fournisseur (photo)" description="Prenez-la en photo : les lignes sont recopiées, vous vérifiez, puis ça entre en stock." icon="store">
+        <Disclosure title="Scanner photo IA : bon fournisseur, gaz ou électricité" description="Prenez une photo : les produits entrent en stock et les factures gaz/électricité sont détectées." icon="store">
           <InvoicePhotoIntake
             mode="supabase"
             articles={(articles ?? []).map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}
             sites={(sites ?? []).map((s) => ({ id: s.id, label: s.label }))}
           />
         </Disclosure>
+        {ctx.role === "proprietaire" && (
+          <Disclosure
+            title={`Factures gaz, électricité, eau & loyer (${chargesFactures.length})`}
+            description="Factures enregistrées via le scanner photo IA ou saisies manuellement (réservé au propriétaire)."
+            icon="receipt"
+          >
+            <ChargesFacturesList
+              bills={chargesFactures}
+              sites={(sites ?? []).map((s) => ({ id: s.id, label: s.label }))}
+              migrationMissing={chargesMigrationMissing}
+            />
+          </Disclosure>
+        )}
         <StockWriteForms role={ctx.role} articles={(articles ?? []).map(a => ({ id: a.id, label: `${a.nom} · ${a.code}`, unite: a.unite }))}
           sites={sites ?? []} fournisseurs={(fournisseurs?.data ?? []).map(f => ({ id: f.id, label: f.nom }))}/>
         {produits.length > 0 && (

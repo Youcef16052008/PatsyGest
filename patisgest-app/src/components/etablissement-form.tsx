@@ -2,7 +2,7 @@
 
 import { useActionState, useState, type FormEvent } from "react";
 import { sauverEtablissement, type EtablissementState } from "@/lib/actions-etablissement";
-import { type Etablissement } from "@/lib/etablissement";
+import { LIBELLES_LEGAUX, type Etablissement, type IdentifiantLegal } from "@/lib/etablissement";
 
 const DEMO_ETABLISSEMENT_KEY = "patisgest.demo_etablissement.v1";
 const field = "pg-input";
@@ -26,9 +26,9 @@ export default function EtablissementForm({
           nom: parsed.nom?.trim() || etablissement.nom,
           adresse: parsed.adresse ?? etablissement.adresse,
           telephone: parsed.telephone ?? etablissement.telephone,
-          nif: null,
-          nis: null,
-          rc: null,
+          nif: parsed.nif ?? etablissement.nif,
+          nis: parsed.nis ?? etablissement.nis,
+          rc: parsed.rc ?? etablissement.rc,
         };
       }
     } catch {
@@ -47,6 +47,9 @@ export default function EtablissementForm({
     const nom = String(fd.get("nom") ?? "").trim();
     const adresse = String(fd.get("adresse") ?? "").trim();
     const telephone = String(fd.get("telephone") ?? "").trim();
+    const nif = String(fd.get("nif") ?? "").trim();
+    const nis = String(fd.get("nis") ?? "").trim();
+    const rc = String(fd.get("rc") ?? "").trim();
     if (!nom) {
       setDemoState({ erreur: "Nom de la boutique requis." });
       return;
@@ -55,9 +58,9 @@ export default function EtablissementForm({
       nom,
       adresse: adresse || null,
       telephone: telephone || null,
-      nif: null,
-      nis: null,
-      rc: null,
+      nif: nif || null,
+      nis: nis || null,
+      rc: rc || null,
     };
     try {
       window.localStorage.setItem(DEMO_ETABLISSEMENT_KEY, JSON.stringify(next));
@@ -73,8 +76,8 @@ export default function EtablissementForm({
     <section className="pg-card pg-card-pad">
       <div className="pg-card-head">
         <div>
-          <h2>Ma boutique</h2>
-          <p>Nom et coordonnées affichés sur vos tickets.</p>
+          <h2>Identité de l’établissement</h2>
+          <p>Nom, coordonnées et mentions légales affichés sur vos tickets.</p>
         </div>
       </div>
 
@@ -95,6 +98,19 @@ export default function EtablissementForm({
           Téléphone <span className="font-normal pg-muted">(facultatif)</span>
           <input name="telephone" maxLength={40} defaultValue={courant.telephone ?? ""} className={field} />
         </label>
+        {(["nif", "nis", "rc"] as const).map((identifiant: IdentifiantLegal) => (
+          <label key={identifiant} className={label}>
+            {LIBELLES_LEGAUX[identifiant]}
+            <input
+              name={identifiant}
+              required={mode !== "demo"}
+              maxLength={identifiant === "rc" ? 40 : 15}
+              inputMode={identifiant === "rc" ? "text" : "numeric"}
+              defaultValue={courant[identifiant] ?? ""}
+              className={field}
+            />
+          </label>
+        ))}
         <div className="sm:col-span-2 flex flex-wrap items-center gap-3 pt-1">
           <button disabled={pending} className="pg-button">
             {pending ? "Enregistrement…" : "Enregistrer"}

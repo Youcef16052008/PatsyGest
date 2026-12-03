@@ -8,6 +8,7 @@
     "src/app/(auth)/rejoindre/page.tsx",
     "src/app/(vitrine)/vitrine/[slug]/page.tsx",
     "src/app/(vitrine)/vitrine/suivi/[code]/page.tsx",
+    "src/app/api/analyze-document-photo/route.ts",
     "src/app/api/cron/connectivite/route.ts",
     "src/app/api/export/comptable/route.ts",
     "src/app/api/export/route.ts",
@@ -49,6 +50,11 @@
       "createCakeReal",
       "editerCakeReal",
       "evolveCakeReal"
+    ],
+    "src/lib/actions-charges.ts": [
+      "createExpenseBillAction",
+      "deleteExpenseBillAction",
+      "updateExpenseBillAction"
     ],
     "src/lib/actions-clotures.ts": [
       "saisirCloture",

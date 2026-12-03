@@ -27,6 +27,12 @@ export async function GET() {
   if (!estProprietaireSeul(ctx.role)) {
     return NextResponse.json({ erreur: "Sauvegarde réservée au propriétaire." }, { status: 403 });
   }
+  if (ctx.mode !== "supabase") {
+    return NextResponse.json(
+      { erreur: "Sauvegarde serveur indisponible en mode démonstration locale : utilisez le bouton « Sauvegarder maintenant sur ce PC (.json) » dans Paramètres." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
   const disabled = await lireModulesDesactives(ctx);
   if (disabled === null || disabled.size > 0) return NextResponse.json({ erreur: "Sauvegarde indisponible : autorisations incomplètes ou modules désactivés." }, { status: 403 });

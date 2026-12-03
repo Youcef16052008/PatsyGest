@@ -242,6 +242,12 @@ export async function returnToOwnerAccount(
   if (realOwner.role !== "proprietaire") {
     return { erreur: "Seul le compte Propriétaire peut revenir à lui-même." };
   }
+  if (realOwner.mode === "pilote-local" && demoEnabled()) {
+    // En mode démonstration locale, aucune base Supabase n'est interrogée :
+    // le retour au compte propriétaire démo retire simplement le cookie d'emprunt.
+    (await cookies()).delete(OWNER_SWITCH_COOKIE);
+    redirect("/parametres");
+  }
   if (!password) {
     return { erreur: "Saisissez le mot de passe du compte Propriétaire." };
   }

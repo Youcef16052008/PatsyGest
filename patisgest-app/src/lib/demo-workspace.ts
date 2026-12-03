@@ -722,6 +722,60 @@ export function createDemoWorkspace(today = jourLocal()): State {
     );
   }
 
+  // Lots sources Labo (épuisés après livraison) + liaison `origin` sur les 3 lots transférés
+  // afin que /tracabilite reconstruise la chaîne complète sans alerte de transfert historique.
+  const transferOriginByLotId: Record<string, { fromLotId: string; transferId: string }> = {
+    l5: { fromLotId: "lot-lab-src-eclair", transferId: "tr-demo-1" },
+    "lot-demo-croissant-b2": { fromLotId: "lot-lab-src-croissant", transferId: "tr-demo-2" },
+    "lot-demo-pain-b3": { fromLotId: "lot-lab-src-pain", transferId: "tr-demo-3" },
+  };
+  state.lots.push(
+    {
+      id: "lot-lab-src-eclair",
+      articleId: "eclair",
+      site: "Labo",
+      numero: "LAB-ECL-01",
+      qte: 0,
+      pu: 100,
+      dlc: plusJours(today, 3),
+      date: plusJours(today, -1),
+      bloque: false,
+      congele: false,
+    },
+    {
+      id: "lot-lab-src-croissant",
+      articleId: "demo-croissant",
+      site: "Labo",
+      numero: "LAB-CRO-01",
+      qte: 0,
+      pu: 45,
+      dlc: plusJours(today, 2),
+      date: plusJours(today, -1),
+      bloque: false,
+      congele: false,
+    },
+    {
+      id: "lot-lab-src-pain",
+      articleId: "demo-pain",
+      site: "Labo",
+      numero: "LAB-PAI-01",
+      qte: 0,
+      pu: 55,
+      dlc: plusJours(today, 2),
+      date: today,
+      bloque: false,
+      congele: false,
+    },
+  );
+  state.lots = state.lots.map((l) => {
+    const link = transferOriginByLotId[l.id];
+    if (!link) return l;
+    return {
+      ...l,
+      origin: { type: "transfer", fromLotId: link.fromLotId, transferId: link.transferId },
+    };
+  });
+
   // Transferts récents depuis le Laboratoire Central vers les 3 boutiques
   state.transfers.push(
     {
