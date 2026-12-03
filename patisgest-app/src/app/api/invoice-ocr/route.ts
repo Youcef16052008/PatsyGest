@@ -1,15 +1,21 @@
 import { NextResponse } from "next/server";
 import { canWrite, getSessionContext } from "@/lib/auth";
-import { recognizeInvoiceImage, validerImageOcr, validerOctetsImageOcr } from "@/lib/ocr-server";
+import {
+  recognizeInvoiceImage,
+  validerImageOcr,
+  validerOctetsImageOcr,
+  type OcrProfile,
+} from "@/lib/ocr-server";
 import { createConcurrencySemaphore, createRateLimiter } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const ENTETE_NO_STORE = { "Cache-Control": "no-store" };
-const ocrUserLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 60_000 });
+const ocrUserLimiter = createRateLimiter({ maxAttempts: 15, windowMs: 60_000 });
 const ocrConcurrency = createConcurrencySemaphore(2);
+const PROFILES = new Set<OcrProfile>(["auto", "bon", "contrat", "difficile"]);
 
 function erreur(code: string, message: string, status: number, extraHeaders?: Record<string, string>) {
   return NextResponse.json(
@@ -19,10 +25,9 @@ function erreur(code: string, message: string, status: number, extraHeaders?: Re
 }
 
 /**
- * Lecture optique d'un bon fournisseur. La photo reste en mémoire : aucun
- * objet Storage, aucune table, aucun journal applicatif ne conserve l'image ou
- * le texte reconnu. La validation humaine et l'entrée en stock restent deux
- * actions explicites du composant.
+ * Lecture optique 100 % locale et hors-ligne (Tesseract.js multi-passes) pour
+ * bons fournisseurs, factures et contrats papier. Aucune IA externe : le texte
+ * est extrait tel qu'écrit sur le document, sans aucune conservation en base.
  */
 export async function POST(request: Request) {
   const ctx = await getSessionContext();
@@ -55,6 +60,16 @@ export async function POST(request: Request) {
     return erreur(validation.code, validation.erreur, validation.status);
   }
 
+  const altEntry = formData.get("altImage");
+  let altFile: File | null = null;
+  if (altEntry instanceof File && altEntry.size > 0) {
+    const altValidation = validerImageOcr({ type: altEntry.type, size: altEntry.size });
+    if (altValidation.ok) altFile = altEntry;
+  }
+
+  const rawProfile = String(formData.get("profile") ?? "auto").trim() as OcrProfile;
+  const profile: OcrProfile = PROFILES.has(rawProfile) ? rawProfile : "auto";
+
   const release = ocrConcurrency.tryAcquire();
   if (!release) {
     return erreur(
@@ -72,12 +87,26 @@ export async function POST(request: Request) {
       return erreur(bytesCheck.code, bytesCheck.erreur, bytesCheck.status);
     }
 
-    const resultat = await recognizeInvoiceImage(image);
+    let altBuffer: Buffer | null = null;
+    if (altFile) {
+      const candidate = Buffer.from(await altFile.arrayBuffer());
+      const altCheck = validerOctetsImageOcr(candidate, altFile.type);
+      if (altCheck.ok) altBuffer = candidate;
+    }
+
+    const resultat = await recognizeInvoiceImage(image, {
+      altImage: altBuffer,
+      profile,
+    });
     return NextResponse.json(
       {
         ok: true,
         text: resultat.text,
         confidence: resultat.confidence,
+        lines: resultat.lines,
+        lowConfidenceLines: resultat.lowConfidenceLines,
+        passesUsed: resultat.passesUsed,
+        selectedPass: resultat.selectedPass,
         engine: resultat.engine,
         languages: resultat.languages,
         offline: resultat.offline,

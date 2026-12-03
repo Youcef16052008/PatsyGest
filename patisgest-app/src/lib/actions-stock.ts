@@ -7,6 +7,8 @@ import { evaluateEmployeePriceSubmission } from "./owner-price-guard";
 import { createClient } from "./supabase/server";
 import { resolveDefaultSiteId } from "./workspace-read";
 import { parseArticleInput, parseReceptionInput, parseTransferInput } from "./stock-input";
+import { convertStockUnitQuantityAndPrice, normalizeStockUnit } from "./document-photo-normalizer";
+import { dateIsoValide } from "./workspace-data";
 
 export type StockState = { erreur?: string; succes?: string };
 
@@ -54,6 +56,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
     if (error) return { erreur: message(error) };
     insertedId = (data as { id?: string } | null)?.id ?? null;
 
+    let notifFailed = false;
     if (!isOwner && Number.isFinite(suggestedTtc) && suggestedTtc > 0 && insertedId) {
       const alert = evaluateEmployeePriceSubmission({
         cibleType: "article",
@@ -66,7 +69,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
         auteurRole: ctx.role,
       });
       if (alert) {
-        await supabase.from("notifications_patron").insert({
+        const { error: notifError } = await supabase.from("notifications_patron").insert({
           client_id: ctx.clientId,
           type: alert.type,
           severite: alert.severite,
@@ -81,23 +84,25 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
           auteur_nom: alert.auteurNom,
           message: alert.message,
         });
+        if (notifError) notifFailed = true;
       }
     }
+    revalidatePath("/stocks");
+    revalidatePath("/tableau-de-bord");
+    revalidatePath("/production");
+    revalidatePath("/caisse");
+    revalidatePath("/recettes");
+    if (!isOwner && Number.isFinite(suggestedTtc) && suggestedTtc > 0) {
+      return {
+        succes: notifFailed
+          ? `Article « ${input.nom} » créé sans prix, mais l’alerte de prix suggéré n’a pas pu être transmise au propriétaire : prévenez-le directement.`
+          : `Article « ${input.nom} » créé (prix suggéré ${Math.round(suggestedTtc)} DA envoyé au propriétaire — non vendable en caisse avant validation).`,
+      };
+    }
+    return { succes: `Article « ${input.nom} » créé${!isOwner ? " (sans prix tant que le propriétaire ne l’a pas validé)" : ""}.` };
   } catch {
     return { erreur: "Supabase est inaccessible depuis ce serveur." };
   }
-
-  revalidatePath("/stocks");
-  revalidatePath("/tableau-de-bord");
-  revalidatePath("/production");
-  revalidatePath("/caisse");
-  revalidatePath("/recettes");
-  if (!isOwner && Number.isFinite(suggestedTtc) && suggestedTtc > 0) {
-    return {
-      succes: `Article « ${input.nom} » créé (prix suggéré ${Math.round(suggestedTtc)} DA envoyé au propriétaire — non vendable en caisse avant validation).`,
-    };
-  }
-  return { succes: `Article « ${input.nom} » créé${!isOwner ? " (sans prix tant que le propriétaire ne l’a pas validé)" : ""}.` };
 }
 
 /** Réception de lot atomique (lot + mouvement) via la fonction RPC de la base. */
@@ -400,4 +405,210 @@ export async function discardBoutiqueStockAction(
   revalidatePath("/stocks");
   revalidatePath("/tableau-de-bord");
   return { succes: "Gâteaux retirés du comptoir et enregistrés en perte." };
+}
+
+type AutoStockDocItemInput = {
+  designation: string;
+  quantity: number;
+  unit: string;
+  unitPriceDa: number;
+  matchedArticleId: string | null;
+  shouldCreateArticle: boolean;
+};
+
+function normNameKey(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Réception automatique en stock depuis une photo analysée (OCR local)
+ * ou une liste dictée : crée les matières premières manquantes dans `articles`
+ * (sans `RETURNING` pour respecter la politique RLS `labo_sans_finance`), convertit
+ * les unités (`g -> kg`, `ml -> L`) et réceptionne chaque lot via `receptionner_lot`.
+ */
+export async function autoStockFromDocumentAction(
+  _prev: StockState,
+  formData: FormData,
+): Promise<StockState> {
+  const ctx = await getSessionContext();
+  if (!ctx || !canWrite(ctx.role)) {
+    return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
+  }
+
+  const rawItems = String(formData.get("items") ?? "").trim();
+  const rawSiteId = String(formData.get("siteId") ?? "").trim();
+  const baseRef = String(formData.get("baseRef") ?? "").trim().slice(0, 60) || "BL-AUTO";
+  const supplierName = String(formData.get("supplierName") ?? "").trim().slice(0, 120);
+  const dlcRaw = String(formData.get("dlc") ?? "").trim();
+  const sourceLabel = String(formData.get("source") ?? "OCR local").trim().slice(0, 24) || "OCR local";
+
+  if (dlcRaw && !dateIsoValide(dlcRaw)) {
+    return { erreur: "DLC invalide (format AAAA-MM-JJ attendu)." };
+  }
+
+  let parsedItems: AutoStockDocItemInput[];
+  try {
+    const arr = JSON.parse(rawItems);
+    if (!Array.isArray(arr) || arr.length === 0 || arr.length > 60) {
+      return { erreur: "Liste de produits invalide (entre 1 et 60 lignes attendues)." };
+    }
+    parsedItems = arr
+      .filter((x) => x && typeof x.designation === "string" && x.designation.trim().length > 0)
+      .map((x) => ({
+        designation: String(x.designation).trim().slice(0, 120),
+        quantity: Number(x.quantity),
+        unit: String(x.unit ?? "kg"),
+        unitPriceDa: Number(x.unitPriceDa ?? 0),
+        matchedArticleId:
+          typeof x.matchedArticleId === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.matchedArticleId.trim())
+            ? x.matchedArticleId.trim()
+            : null,
+        shouldCreateArticle: Boolean(x.shouldCreateArticle),
+      }))
+      .filter((x) => Number.isFinite(x.quantity) && x.quantity > 0 && x.quantity <= 1e7);
+  } catch {
+    return { erreur: "Données de produits illisibles." };
+  }
+
+  if (parsedItems.length === 0) {
+    return { erreur: "Ajoutez au moins un produit avec une quantité positive." };
+  }
+
+  const isOwner = canManagePrices(ctx.role);
+  try {
+    const supabase = await createClient();
+    const siteId = await resolveDefaultSiteId(supabase, ctx.clientId, rawSiteId);
+    if (!siteId) {
+      return { erreur: "Site de réception introuvable." };
+    }
+
+    // Lecture du catalogue existant via la vue autorisée au rôle (évite labo_sans_finance)
+    const tableArticles = ctx.role === "labo" ? "labo_articles" : "articles";
+    const { data: existingRows } = await supabase
+      .from(tableArticles)
+      .select("id, nom, unite")
+      .eq("client_id", ctx.clientId)
+      .limit(1000);
+
+    const byId = new Map<string, { id: string; nom: string; unite: string }>();
+    const byName = new Map<string, { id: string; nom: string; unite: string }>();
+    for (const row of (existingRows ?? []) as Array<{ id: string; nom: string; unite: string }>) {
+      byId.set(row.id, row);
+      byName.set(normNameKey(row.nom), row);
+    }
+
+    // Rapprochement optionnel du fournisseur existant (ne bloque jamais l'entrée en stock)
+    let fournisseurId: string | null = null;
+    if (supplierName && supplierName !== "Fournisseur" && supplierName !== "Fournisseur (OCR local)") {
+      const { data: furnRows } = await supabase
+        .from("fournisseurs")
+        .select("id, nom")
+        .eq("client_id", ctx.clientId)
+        .limit(500);
+      const furnKey = normNameKey(supplierName);
+      const foundFurn = ((furnRows ?? []) as Array<{ id: string; nom: string }>).find(
+        (f) => normNameKey(f.nom) === furnKey,
+      );
+      if (foundFurn) {
+        fournisseurId = foundFurn.id;
+      } else {
+        const { data: createdFurn, error: furnErr } = await supabase
+          .from("fournisseurs")
+          .insert({ client_id: ctx.clientId, nom: supplierName })
+          .select("id")
+          .single();
+        if (!furnErr && createdFurn?.id) fournisseurId = String(createdFurn.id);
+      }
+    }
+
+    let okCount = 0;
+    let createdCount = 0;
+    const errors: string[] = [];
+
+    for (let i = 0; i < parsedItems.length; i++) {
+      const it = parsedItems[i];
+      const itemUnit = normalizeStockUnit(it.unit);
+      let target = !it.shouldCreateArticle && it.matchedArticleId ? byId.get(it.matchedArticleId) ?? null : null;
+
+      if (!target) {
+        const existingByName = byName.get(normNameKey(it.designation));
+        if (existingByName) {
+          target = existingByName;
+        } else {
+          const newId = crypto.randomUUID();
+          const storageUnit = itemUnit === "g" ? "kg" : itemUnit === "ml" ? "L" : itemUnit;
+          const defaultSeuil = storageUnit === "kg" || storageUnit === "L" ? 5 : 10;
+          const code = `MAT-${newId.slice(0, 6).toUpperCase()}`;
+
+          const { error: insertErr } = await supabase.from("articles").insert({
+            id: newId,
+            client_id: ctx.clientId,
+            code,
+            nom: it.designation,
+            niveau: "matiere",
+            unite: storageUnit,
+            seuil: defaultSeuil,
+            pv_ht: 0,
+            tva: isOwner ? 9 : 0,
+            allergenes: [],
+            traces: [],
+          });
+          if (insertErr) {
+            errors.push(`${it.designation} : ${message(insertErr)}`);
+            continue;
+          }
+          target = { id: newId, nom: it.designation, unite: storageUnit };
+          byId.set(newId, target);
+          byName.set(normNameKey(it.designation), target);
+          createdCount++;
+        }
+      }
+
+      const rawPu = isOwner && Number.isFinite(it.unitPriceDa) && it.unitPriceDa >= 0 ? it.unitPriceDa : 0;
+      const converted = convertStockUnitQuantityAndPrice(it.quantity, itemUnit, target.unite, rawPu);
+      const numero = `${baseRef}-${i + 1}`.slice(0, 80);
+      const refText = `${sourceLabel} ${supplierName || baseRef}`.trim().slice(0, 80);
+
+      const { error: rpcErr } = await supabase.rpc("receptionner_lot", {
+        p_article_id: target.id,
+        p_site_id: siteId,
+        p_numero: numero,
+        p_qte: converted.quantity,
+        p_pu: converted.unitPriceDa,
+        p_dlc: dlcRaw || null,
+        p_fournisseur_id: fournisseurId,
+        p_ref: refText,
+      });
+
+      if (rpcErr) {
+        errors.push(`${it.designation} : ${message(rpcErr)}`);
+      } else {
+        okCount++;
+      }
+    }
+
+    revalidatePath("/stocks");
+    revalidatePath("/tableau-de-bord");
+    revalidatePath("/production");
+    revalidatePath("/caisse");
+    revalidatePath("/achats");
+    revalidatePath("/recettes");
+
+    if (errors.length > 0) {
+      return {
+        erreur: `${okCount} lot(s) enregistré(s)${createdCount > 0 ? ` (${createdCount} article(s) créé(s))` : ""}. Erreurs : ${errors.join(" · ")}`,
+      };
+    }
+    return {
+      succes: `${okCount} matière(s) ajoutée(s) automatiquement au stock${createdCount > 0 ? ` (dont ${createdCount} nouvel article créé dans le catalogue)` : ""} !`,
+    };
+  } catch {
+    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+  }
 }

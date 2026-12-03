@@ -102,8 +102,10 @@ test('VAGUE 6 : OCR serveur, tracing, i18n et sonde de pile sont câblés', () =
   assert.match(serveurOcr, /workerBlobURL: false/u);
   assert.match(parseur, /options\?\.ocr/u);
   assert.match(composant, /\/api\/invoice-ocr/u);
-  assert.match(composant, /ocr: true/u);
-  assert.match(composant, /t\.invoiceOcrReading/u);
+  assert.match(composant, /prepareDocumentForLocalOcr/u);
+  assert.doesNotMatch(composant, /\/api\/analyze-document-photo/u);
+  assert.match(composant, /autoStockFromDocumentAction/u);
+  assert.doesNotMatch(composant, /catalog\[0\]\?\.id/u);
   assert.match(routeOcr, /runtime = "nodejs"/u);
   assert.match(routeOcr, /getSessionContext/u);
   assert.match(routeOcr, /recognizeInvoiceImage/u);

@@ -34,10 +34,10 @@ test('H20-07 : surface() reste comparée au JSON, mais le parseur est plus compl
   const attendu = JSON.parse(await lire('./inventaire-surface.json'));
   const reel = await surface();
   assert.deepEqual(reel, attendu);
-  // Suite Pro : +1 fichier d’actions, +4 actions ; projection publique côté serveur.
+  // Suite Pro + auto-stock photo : 33 fichiers d’actions, 105 actions ; projection publique côté serveur.
   assert.equal(Object.keys(reel.actions).length, 33);
   const total = Object.values(reel.actions).reduce((n, a) => n + a.length, 0);
-  assert.equal(total, 104, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
+  assert.equal(total, 105, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
 });
 
 test('H20-11 : les commentaires exécutables ne figent plus « 87 actions »', async () => {
