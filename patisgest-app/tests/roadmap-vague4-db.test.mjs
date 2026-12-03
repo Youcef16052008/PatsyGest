@@ -67,8 +67,8 @@ after(async () => {
 test('profil langue 56 : socle 64, défaut FR et contrainte stricte', async () => {
   const { db, version, fichiers } = etat;
   assert.equal(version, 64);
-  assert.equal(fichiers.length, 63);
-  assert.equal(fichiers.at(-1), '64-charges-factures-et-cohesion.sql');
+  assert.equal(fichiers.length, 64);
+  assert.equal(fichiers.at(-1), '65-terrain-dz-cloud-sync.sql');
 
   await superutilisateur(db);
   const colonne = await db.query(`select data_type, column_default, is_nullable

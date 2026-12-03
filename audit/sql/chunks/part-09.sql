@@ -1,182 +1,3 @@
---
--- `pg_advisory_xact_lock` se libère à la fin de la transaction PostgREST :
--- une requête qui échoue ne laisse donc pas de verrou session bloquant.
--- Le comportement métier et les droits de la fonction restent inchangés.
---
--- Idempotente, rejouable. Prérequis : 38 et 35 (app_schema_version).
--- =====================================================================
-
-do $$
-begin
-  if to_regprocedure('public.patisgest_verifier_source_vitrine(text,text)') is null then
-    raise exception 'Migration 54 : patisgest_verifier_source_vitrine absente (migration 38 requise).';
-  end if;
-  if to_regclass('public.app_schema_version') is null then
-    raise exception 'Migration 54 : table app_schema_version absente (migration 35 requise).';
-  end if;
-end $$;
-
-create or replace function public.patisgest_verifier_source_vitrine(
-  p_sous_domaine text,
-  p_source text
-)
-returns void
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_client uuid;
-  v_nb int;
-begin
-  if p_source is null or p_source !~ '^[0-9a-f]{32,128}$' then
-    raise exception 'Référence de connexion invalide.';
-  end if;
-
-  select s.client_id into v_client
-    from public.sites s
-   where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
-     and s.publication = 'publiee'
-   limit 1;
-  if v_client is null then
-    raise exception 'Vitrine introuvable ou non publiée.';
-  end if;
-
-  -- Sérialise uniquement les vérifications du même couple boutique/source.
-  -- `hashtext` est volontairement qualifié pg_catalog : search_path est vide.
-  perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtext(v_client::text || ':' || p_source)::bigint
-  );
-
-  delete from public.vitrine_sources_recentes r
-   where r.client_id = v_client and r.created_at < now() - interval '2 hours';
-
-  insert into public.vitrine_sources_recentes (client_id, source_hash)
-  values (v_client, p_source);
-
-  select count(*) into v_nb
-    from public.vitrine_sources_recentes r
-   where r.client_id = v_client and r.source_hash = p_source
-     and r.created_at > now() - interval '1 hour';
-  if v_nb > 10 then
-    raise exception 'Trop de demandes depuis votre connexion. Merci de réessayer plus tard ou d''appeler la boutique.';
-  end if;
-end;
-$$;
-
-revoke all on function public.patisgest_verifier_source_vitrine(text, text) from public;
-grant execute on function public.patisgest_verifier_source_vitrine(text, text)
-  to anon, authenticated, service_role;
-
-insert into public.app_schema_version (id, version) values (1, 54)
-on conflict (id) do update
-  set version = greatest(public.app_schema_version.version, excluded.version);
-
--- ===== 55-dates-algiers-rattrapage.sql =====
--- =====================================================================
--- Migration 55 — Rattrapage F-04 : date métier dans les fonctions créées
--- APRÈS la migration 36.
---
--- 36 remplaçait `current_date` par `(now() at time zone 'Africa/Algiers')::date`
--- dans les défauts de colonnes et les fonctions présentes à ce moment-là.
--- Les migrations 41 (`enregistrer_avoir`) et 47/50 (`valider_tiroir_jour`)
--- ont ensuite réintroduit `current_date` : entre 23 h et minuit UTC, un
--- avoir ou un comptage de tiroir prenait la date UTC de la veille.
---
--- Correctif additif et rejouable : on ne réécrit aucune migration appliquée.
--- On reprend la définition installée de chaque fonction publique contenant
--- encore `current_date`, on remplace l'occurrence par la date d'Alger, puis on
--- vérifie qu'il n'en reste aucune. Les droits, `SECURITY DEFINER`,
--- `search_path` et le langage sont conservés par `CREATE OR REPLACE`.
---
--- Prérequis : 36 et 35 (app_schema_version). Aucune vue publique avec
--- `current_date` n'est tolérée : une vue serait figée et exigerait un audit.
--- =====================================================================
-
-do $migration$
-declare
-  r record;
-  n integer := 0;
-  remplacement constant text := '(now() at time zone ''Africa/Algiers'')::date';
-begin
-  if to_regclass('public.app_schema_version') is null then
-    raise exception 'Migration 55 : table app_schema_version absente (migration 35 requise).';
-  end if;
-  if exists (
-    select 1 from pg_views v
-     where v.schemaname = 'public'
-       and pg_get_viewdef(format('%I.%I', v.schemaname, v.viewname)::regclass) ~* '\mcurrent_date\M'
-  ) then
-    raise exception 'Migration 55 : vue publique contenant current_date, audit manuel requis.';
-  end if;
-
-  for r in
-    select p.oid, pg_get_functiondef(p.oid) as def
-      from pg_proc p
-      join pg_namespace ns on ns.oid = p.pronamespace
-     where ns.nspname = 'public'
-       and p.prokind in ('f', 'p')
-       and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
-  loop
-    execute regexp_replace(r.def, '\mcurrent_date\M', remplacement, 'gi');
-    n := n + 1;
-  end loop;
-
-  if exists (
-    select 1 from pg_proc p
-      join pg_namespace ns on ns.oid = p.pronamespace
-     where ns.nspname = 'public'
-       and p.prokind in ('f', 'p')
-       and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
-  ) then
-    raise exception 'Migration 55 : current_date subsiste après réécriture.';
-  end if;
-
-  raise notice 'Migration 55 : % fonction(s) repassées en date Africa/Algiers.', n;
-end $migration$;
-
-insert into public.app_schema_version (id, version) values (1, 55)
-on conflict (id) do update
-  set version = greatest(public.app_schema_version.version, excluded.version);
-
--- ===== 56-profil-langue.sql =====
--- Migration 56 — VAGUE 4 B.2 : langue FR/AR dans le profil utilisateur.
--- Additive only. Idempotente. Prérequis : 01 (utilisateurs) et 35 (app_schema_version).
-
--- Le cookie reste la source immédiate côté navigateur ; cette colonne permet
--- de retrouver la préférence sur un autre appareil après reconnexion.
-alter table public.utilisateurs
-  add column if not exists langue text not null default 'fr';
-
-update public.utilisateurs
-   set langue = 'fr'
- where langue is null or langue not in ('fr', 'ar');
-
-alter table public.utilisateurs
-  drop constraint if exists utilisateurs_langue_check;
-alter table public.utilisateurs
-  add constraint utilisateurs_langue_check check (langue in ('fr', 'ar'));
-
-comment on column public.utilisateurs.langue is
-  'Langue d’interface choisie par l’utilisateur : fr ou ar.';
-
--- Un utilisateur ne peut modifier QUE sa propre ligne, sans dépendre d’une
--- policy UPDATE supplémentaire sur utilisateurs. SECURITY DEFINER + search_path
--- vide + auth.uid() gardent la même isolation multi-tenant que le reste du schéma.
-create or replace function public.enregistrer_langue_utilisateur(p_langue text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.';
-  end if;
-  if p_langue not in ('fr', 'ar') then
     raise exception 'Langue invalide.';
   end if;
 
@@ -1369,3 +1190,176 @@ create policy notifications_patron_insert on public.notifications_patron
 
 -- ---------------------------------------------------------------------------
 -- 4. Vitrine : plus aucune RPC de commande ouverte à `anon`.
+--    L'action Next.js serveur appelle ces RPC avec le client service_role.
+-- ---------------------------------------------------------------------------
+revoke all on function public.patisgest_verifier_source_vitrine(text, text)
+  from public, anon, authenticated;
+grant execute on function public.patisgest_verifier_source_vitrine(text, text)
+  to service_role;
+
+revoke all on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
+  from public, anon, authenticated;
+grant execute on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
+  to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 5. Photo des recettes libres : chemin livré ou data-URL binaire bornée.
+-- ---------------------------------------------------------------------------
+alter table public.recettes_libres
+  drop constraint if exists recettes_libres_photo_url_check;
+alter table public.recettes_libres
+  add constraint recettes_libres_photo_url_check
+  check (
+    photo_url is null
+    or (
+      char_length(photo_url) <= 220000
+      and (
+        photo_url ~ '^/(recettes|apparence)/[a-z0-9-]+\.(webp|jpg|jpeg|png)$'
+        or photo_url ~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$'
+      )
+    )
+  );
+
+-- ---------------------------------------------------------------------------
+-- 6. Unicité des réceptions : insensible à la casse et aux espaces, et
+--    fondée sur une colonne dédiée aux miroirs de transfert (S08-F001).
+--
+-- Avant : l'index excluait les lignes dont `ref` commençait par `TR-`. Or
+-- `ref` est une référence LIBRE saisie à la réception (numéro de bon du
+-- fournisseur) : un lot reçu sous la référence « TR-1A2B3C4D » échappait à
+-- l'unicité, et deux réceptions identiques passaient. Le préfixe est donc
+-- remplacé par la colonne `miroir_transfert`, que seule la RPC de transfert
+-- renseigne.
+-- ---------------------------------------------------------------------------
+alter table public.lots
+  add column if not exists miroir_transfert boolean not null default false;
+
+-- Rattrapage : les miroirs créés par `transferer_article` portent exactement
+-- `TR-` suivi de 8 caractères hexadécimaux (générateur des migrations 08/21).
+update public.lots
+   set miroir_transfert = true
+ where not miroir_transfert
+   and ref ~ '^TR-[0-9A-F]{8}$';
+
+do $$ declare v_doublon int; begin
+  select count(*) into v_doublon from (
+    select 1
+      from public.lots
+     where not miroir_transfert
+     group by client_id, article_id, site_id, lower(btrim(numero))
+    having count(*) > 1
+  ) d;
+  if v_doublon > 0 then
+    raise exception 'Migration 59 refusee : % doublon(s) de lot a la casse pres. Corriger les donnees avant de contraindre.', v_doublon
+      using errcode = 'P0001';
+  end if;
+end $$;
+
+drop index if exists public.lots_reception_unique;
+create unique index lots_reception_unique
+  on public.lots (client_id, article_id, site_id, lower(btrim(numero)))
+  where not miroir_transfert;
+
+comment on index public.lots_reception_unique is
+  'RI-04 : un lot reçu directement est unique par (client, article, site, numéro) — comparaison insensible à la casse et aux espaces depuis la migration 59. Les miroirs de transfert (colonne miroir_transfert) en sont exclus, pas les références commençant par TR-.';
+
+-- ---------------------------------------------------------------------------
+-- 7. `vendre_panier` : contrôle du site autorisé.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.vendre_panier(p_site_id uuid, p_lignes jsonb, p_ticket text, p_mode_paiement text DEFAULT 'especes'::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_ticket text := trim(coalesce(p_ticket, ''));
+  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
+  v_existing record;
+  v_sale_id uuid;
+  v_numero text;
+  v_item record;
+  v_art record;
+  v_remaining numeric;
+  v_line_missing numeric;
+  v_missing_total numeric := 0;
+  v_take numeric;
+  v_line_ht numeric;
+  v_line_ttc numeric;
+  v_total_ht numeric := 0;
+  v_total_ttc numeric := 0;
+  v_consumed jsonb;
+  v_all_lots jsonb := '[]'::jsonb;
+  v_lignes_out jsonb := '[]'::jsonb;
+  v_manquants jsonb := '[]'::jsonb;
+  v_demande jsonb;
+  v_stocke jsonb;
+  r record;
+begin if public.patisgest_mon_role() = 'labo' then raise exception 'Reserve au comptoir.' using errcode = '42501'; end if; perform public.patisgest_exiger_modules(string_to_array('caisse', '|'));
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if length(v_ticket) < 1 or length(v_ticket) > 80 then
+    raise exception 'Ticket invalide.';
+  end if;
+  if v_mode not in ('especes', 'cheque_virement') then
+    raise exception 'Mode de reglement invalide.';
+  end if;
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
+     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
+    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then
+    raise exception 'Role non autorise a vendre.';
+  end if;
+
+  -- Contenu normalisé de la demande : identifiants -> uuid, quantités sommes
+  -- et arrondies à 4 décimales, tri déterministe. Sert à comparer un rejeu.
+  select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
+    into v_demande
+    from (
+      select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+             round(sum((x->>'qte')::numeric), 4) as qte
+        from jsonb_array_elements(p_lignes) x
+       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    ) d;
+
+  -- Idempotence : le rejeu d'un ticket déjà enregistré ne déduit jamais deux fois le stock.
+  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source, v.lignes
+    into v_existing
+    from public.ventes v
+   where v.client_id = v_client and v.ticket = v_ticket
+   limit 1;
+  if v_existing.id is not null then
+    -- 53 : un ticket n'est réutilisable que sur le même site, pour une vente
+    -- de caisse, avec le même règlement et exactement le même panier.
+    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
+    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    return jsonb_build_object(
+      'sale_id', v_existing.id,
+      'numero', v_existing.numero,
+      'duplicate', true,
+      'missing', 0,
+      'totalHT', v_existing.total_ht,
+      'totalTTC', v_existing.total_ttc,
+      'modePaiement', v_existing.mode_paiement,
+      'lots', '[]'::jsonb
+    );
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;

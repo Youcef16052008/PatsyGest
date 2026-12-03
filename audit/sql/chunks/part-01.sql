@@ -1404,3 +1404,20 @@ CREATE POLICY insert_non_conformite ON public.non_conformites
 CREATE POLICY insert_tache ON public.taches_planning
   FOR INSERT TO authenticated WITH CHECK (
     client_id = public.patisgest_mon_client()
+    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
+
+CREATE POLICY update_tache ON public.taches_planning
+  FOR UPDATE TO authenticated USING (
+    client_id = public.patisgest_mon_client()
+    AND public.patisgest_mon_role() IN ('proprietaire','labo'))
+  WITH CHECK (
+    client_id = public.patisgest_mon_client()
+    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
+
+-- clotures / cakes / bons_commande / historique_prix : AUCUNE policy d'écriture
+-- → écritures uniquement via les RPC security definer (clôture, cakes, commandes).
+
+-- =====================================================================
+-- RPC : saisir_cloture — clôture déclarative six flux avec révisions
+-- =====================================================================
+create or replace function public.saisir_cloture(

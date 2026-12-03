@@ -1,103 +1,3 @@
-  end if;
-
-  if p_nom_vitrine is not null and length(p_nom_vitrine) > 80 then
-    raise exception 'Nom de vitrine trop long (80 max).';
-  end if;
-  if p_description is not null and length(p_description) > 400 then
-    raise exception 'Description trop longue (400 max).';
-  end if;
-  if p_photo is not null and length(p_photo) > 500 then
-    raise exception 'Chemin de photo trop long (500 max).';
-  end if;
-  if p_ordre is null or p_ordre < 0 or p_ordre > 9999 then
-    raise exception 'Ordre d''affichage invalide (0 à 9999).';
-  end if;
-
-  update public.recette_familles f
-     set visible_vitrine = coalesce(p_visible, false),
-         nom_vitrine = nullif(trim(coalesce(p_nom_vitrine, '')), ''),
-         description_vitrine = nullif(trim(coalesce(p_description, '')), ''),
-         -- `p_photo` à null conserve la photo existante : une mise à jour
-         -- de l'ordre d'affichage n'efface pas la photo par accident.
-         photo_vitrine = coalesce(nullif(trim(p_photo), ''), f.photo_vitrine),
-         ordre_vitrine = p_ordre
-   where f.id = p_famille_id;
-
-  return jsonb_build_object('id', p_famille_id, 'visible', coalesce(p_visible, false));
-end;
-$$;
-
-revoke all on function public.patisgest_enregistrer_fiche_vitrine(uuid, boolean, text, text, text, integer)
-  from public, anon;
-grant execute on function public.patisgest_enregistrer_fiche_vitrine(uuid, boolean, text, text, text, integer)
-  to authenticated;
-
--- ---------------------------------------------- retirer / supprimer
--- « Seul le propriétaire peut ajouter ou supprimer des recettes. »
--- Retirer de la vitrine = dépublier (réversible, labo autorisé).
--- SUPPRIMER la recette = propriétaire seul.
-create or replace function public.patisgest_supprimer_recette(
-  p_famille_id uuid
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_nom text;
-  v_versions int;
-begin
-  if v_auth is null then raise exception 'Non authentifié.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role <> 'proprietaire' then
-    raise exception 'Seul le propriétaire peut supprimer une recette.';
-  end if;
-
-  select f.nom into v_nom from public.recette_familles f
-   where f.id = p_famille_id and f.client_id = v_client;
-  if v_nom is null then
-    raise exception 'Recette introuvable dans cet établissement.';
-  end if;
-
-  -- Une recette qui porte des versions est le support de la traçabilité
-  -- des lots (RG-15, rappel). On la dépublie, on ne la supprime pas.
-  select count(*) into v_versions from public.recette_versions v
-   where v.famille_id = p_famille_id;
-  if v_versions > 0 then
-    raise exception 'Cette recette a des versions : dépubliez-la de la vitrine au lieu de la supprimer.';
-  end if;
-
-  delete from public.recette_familles f where f.id = p_famille_id;
-  return jsonb_build_object('id', p_famille_id, 'supprimee', true, 'nom', v_nom);
-end;
-$$;
-
-revoke all on function public.patisgest_supprimer_recette(uuid) from public, anon;
-grant execute on function public.patisgest_supprimer_recette(uuid) to authenticated;
-
--- ------------------------------------------------ vérification
---   -- aucune écriture directe possible : 0 policy d'écriture
---   select c.relname,
---          (select count(*) from pg_policy p
---            where p.polrelid = c.oid and p.polcmd in ('w','a','d','*'))
---     from pg_class c join pg_namespace n on n.oid = c.relnamespace
---    where n.nspname = 'public' and c.relname in ('recette_familles', 'cakes');
-
--- ===== 31-publication-vitrine.sql =====
--- =====================================================================
--- Migration 31 — Publication d'une vitrine (propriétaire seul)
---
--- Pourquoi une RPC alors que `sites` a déjà des policies d'écriture :
--- `sites_update_staff` autorise propriétaire **et labo**. Or publier une
--- vitrine engage l'établissement (nom, prix, adresse publique) : la règle
--- métier dit « propriétaire ». Un `update` direct depuis l'interface
--- laisserait donc le laboratoire publier, ce qui n'est pas voulu.
 --
 -- Cette fonction fait aussi les contrôles que la RPC de réservation ne
 -- peut pas faire seule :
@@ -1247,3 +1147,116 @@ begin
   end if;
   -- `client_id` est présent sur toutes les tables auditées (RI-01).
   execute format('select ($1).client_id') into v_client using v_ligne;
+  -- On ne conserve pas les montants ni les coûts dans `details` : le journal
+  -- ne doit pas devenir une seconde base de données financière lisible.
+  if tg_op = 'INSERT' then
+    v_details := jsonb_build_object('operation', 'INSERT');
+  elsif tg_op = 'UPDATE' then
+    v_details := jsonb_build_object('operation', 'UPDATE');
+  else
+    v_details := jsonb_build_object('operation', 'DELETE');
+  end if;
+  perform public.patisgest_journaliser(
+    v_client,
+    lower(tg_table_name) || '.' || lower(tg_op),
+    tg_table_name,
+    v_ligne.id,
+    v_details
+  );
+  return coalesce(new, old);
+end
+$$;
+
+-- Idem pour la fonction de déclencheur métier : elle ne doit pas être exposée
+-- comme RPC. `postgres` conserve EXECUTE, donc les déclencheurs fonctionnent.
+revoke all on function public.patisgest_audit_ligne() from public, anon, authenticated;
+
+do $declencheurs$
+declare
+  v_table text;
+begin
+  foreach v_table in array array['ventes', 'mouvements', 'clotures', 'ordres_fabrication', 'articles', 'lots'] loop
+    if to_regclass('public.' || v_table) is null then
+      continue; -- tableau absent sur une base partielle : ne pas bloquer la migration
+    end if;
+    execute format('drop trigger if exists audit_%1$s on public.%1$I;', v_table);
+    execute format(
+      'create trigger audit_%1$s after insert or update or delete on public.%1$I
+         for each row execute function public.patisgest_audit_ligne();',
+      v_table
+    );
+  end loop;
+end
+$declencheurs$;
+
+-- Connexions / changements de rôle : la table utilisateurs porte l'arrivée d'un
+-- compte et les changements de rôle (c'est là qu'un droit est accordé). Les
+-- vraies connexions Auth vivent chez Supabase ; on trace ce qui est auditable
+-- depuis le schéma public, et on ne prétend pas faire plus.
+drop trigger if exists audit_utilisateurs on public.utilisateurs;
+create trigger audit_utilisateurs
+  after insert or update of role on public.utilisateurs
+  for each row execute function public.patisgest_audit_ligne();
+
+-- ---------- Version de schéma ----------
+insert into public.app_schema_version (id, version)
+values (1, 40)
+on conflict (id) do update
+  set version = excluded.version,
+      applique_le = now()
+  where public.app_schema_version.version < excluded.version;
+
+-- ------------------------------------------------ vérification (lecture seule)
+--   select tgname, c.relname from pg_trigger t join pg_class c on c.oid = t.tgrelid
+--    where not t.tgisinternal and t.tgname like 'audit_%' order by 2;
+--   select count(*) from public.journal_audit;           -- doit croître après une vente
+--   update public.journal_audit set action = 'x';        -- doit échouer (immuable)
+
+-- ===== 41-avoirs-retours.sql =====
+-- Migration 41 — Retours et avoirs (MOD-06 / US-06.4).
+--
+-- « En tant que vendeur, je fais un retour/avoir (motif, remise en stock ou
+--   destruction tracée). »  — Cahier des charges v4.0, US-06.4
+--
+-- Décisions, et pourquoi :
+--
+-- 1. Deux devenirs seulement : `remise_en_stock` ou `destruction`. Pas de
+--    troisième voie implicite, pas de « on verra plus tard ». Un retour dont
+--    le devenir est flou est un risque sanitaire et un écart de stock garanti.
+--
+-- 2. La quantité rendue ne peut jamais dépasser la quantité vendue, avoirs
+--    successifs inclus. Un avoir est une correction, pas une source de stock :
+--    sans ce plafond, un vendeur peut fabriquer de la marchandise avec des
+--    retours fictifs.
+--
+-- 3. Le stock n'est jamais rendu « en vrac » : il retourne dans le lot
+--    d'origine quand il existe encore, sinon dans un lot de retour dédié
+--    traçable. On ne mélange pas la marchandise rendue avec la production du
+--    jour.
+--
+-- 4. La destruction produit un mouvement négatif à hauteur de la quantité
+--    rendue : les pertes restent mesurables (MOD-07, anti-gaspi).
+--
+-- 5. Tout est journalisé par la migration 40 : la table `avoirs` est ajoutée
+--    à la liste des tables auditées, sans code dédié dans cette migration.
+
+-- ---------------------------------------------------------------- table
+create table if not exists public.avoirs (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients (id) on delete cascade,
+  vente_id uuid not null references public.ventes (id) on delete restrict,
+  site_id uuid not null references public.sites (id) on delete restrict,
+  article_id uuid not null references public.articles (id) on delete restrict,
+  numero text not null,
+  qte numeric(12,4) not null check (qte > 0),
+  -- Montants figés au moment de l'avoir : le prix de vente peut changer
+  -- demain, l'avoir déjà émis ne doit pas changer avec lui.
+  pu_ht numeric(12,2) not null default 0,
+  tva_pct numeric(5,2) not null default 0,
+  total_ht numeric(12,2) not null default 0,
+  total_ttc numeric(12,2) not null default 0,
+  mode text not null check (mode in ('remise_en_stock', 'destruction')),
+  motif text not null check (length(btrim(motif)) between 3 and 500),
+  lot_id uuid references public.lots (id) on delete set null,
+  -- Avoir de remise en stock qui ne trouve plus le lot d'origine : on crée un
+  -- lot de retour et on garde le lien. La traçabilité ne dépend pas du hasard.

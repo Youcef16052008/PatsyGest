@@ -1,36 +1,3 @@
-      from jsonb_array_elements(v_out) x
-     group by x->>'articleId', x->>'code', x->>'nom', x->>'unit'
-  ) sub;
-  return coalesce(v_out, '[]'::jsonb);
-end;
-$fn$;
-revoke execute on function public.patisgest_besoins_de_version(uuid, uuid, numeric, int) from public, anon, authenticated;
-
--- ------------------------------------------------------------ creer_of (mis à jour)
--- La boucle d'ingrédients est remplacée par l'appel ci-dessous (voir le
--- corps complet de creer_of dans07-of-production.sql ; seul ce fragment
--- change) :
---
---   v_scale := case when coalesce(v_rendement, 0) > 0 then p_qte_prevue / v_rendement else 1 end;
---   v_besoins := public.patisgest_besoins_de_version(v_client, p_version_id, v_scale, 0);
---
--- Compatibilité : les lignes seed à `code` (sans articleId) restent prises
--- en charge par le helper.
-
--- ===== 13-rappel-blocage-lots.sql =====
--- =====================================================================
--- Migration 13 — Traçabilité : rapport de rappel & blocage en cascade.
--- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
---   * lots.bloque_motif  : motif du blocage
---   * rappel_lot         : rapport en cascade (ventes, OFs consommateurs,
---                          transferts départ/arrivée, lots descendants
---                          produits ou transférés, profondeur max3,
---                          ventes des descendants) — lecture tous rôles
---   * bloquer_lot        : blocage avec motif, propagation facultative
---                          aux descendants ; déblocage jamais propagé
---                          (propriétaire + labo)
--- Rejouable.
--- =====================================================================
 
 alter table public.lots add column if not exists bloque_motif text;
 
@@ -1204,3 +1171,74 @@ begin
   returning id into v_lot;
 
   insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+  values (v_client, p_article_id, v_lot, p_site_id, 'reception', p_qte, p_pu, v_numero, 'Réception');
+
+  if p_pu > 0 then
+    insert into public.historique_prix (client_id, article_id, fournisseur_id, date_prix, pu)
+    values (v_client, p_article_id, p_fournisseur_id, current_date, p_pu);
+  end if;
+
+  return v_lot;
+end;
+$$;
+
+revoke all on function public.receptionner_lot(uuid, uuid, text, numeric, numeric, date, uuid, text) from public, anon, authenticated;
+grant execute on function public.receptionner_lot(uuid, uuid, text, numeric, numeric, date, uuid, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------
+-- 5. Panier caisse multiproduit atomique & FEFO éligible (`vendre_panier`)
+-- ---------------------------------------------------------------------
+create or replace function public.vendre_panier(
+  p_site_id uuid,
+  p_lignes jsonb,
+  p_ticket text,
+  p_mode_paiement text default 'especes'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_ticket text := trim(coalesce(p_ticket, ''));
+  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
+  v_existing record;
+  v_sale_id uuid;
+  v_numero text;
+  v_item record;
+  v_art record;
+  v_remaining numeric;
+  v_line_missing numeric;
+  v_missing_total numeric := 0;
+  v_take numeric;
+  v_line_ht numeric;
+  v_line_ttc numeric;
+  v_total_ht numeric := 0;
+  v_total_ttc numeric := 0;
+  v_consumed jsonb;
+  v_all_lots jsonb := '[]'::jsonb;
+  v_lignes_out jsonb := '[]'::jsonb;
+  v_manquants jsonb := '[]'::jsonb;
+  r record;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if length(v_ticket) < 1 or length(v_ticket) > 80 then
+    raise exception 'Ticket invalide.';
+  end if;
+  if v_mode not in ('especes', 'carte', 'cheque_virement') then
+    raise exception 'Mode de reglement invalide.';
+  end if;
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
+     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
+    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then

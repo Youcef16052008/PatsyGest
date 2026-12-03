@@ -1,143 +1,3 @@
-            coalesce('Transfert · ' || v_resp, 'Transfert'));
-
-    v_lignes := v_lignes || jsonb_build_object(
-      'articleId', p_article_id,
-      'fromLotId', v_lot.id,
-      'toLotId', v_dest_id,
-      'numero', v_lot.numero,
-      'dlc', v_lot.dlc,
-      'qty', v_take
-    );
-  end loop;
-
-  if v_remaining > 0 then
-    raise exception 'Stock eligible insuffisant pour ce transfert.';
-  end if;
-
-  insert into public.transferts
-    (client_id, date_transfert, from_site_id, to_site_id, ref, responsable, motif, lignes)
-  values
-    (v_client, (now() at time zone 'Africa/Algiers')::date, p_from_site_id, p_to_site_id, v_ref, v_resp, v_motif, v_lignes)
-  returning id into v_transfert_id;
-
-  return jsonb_build_object(
-    'transfert_id', v_transfert_id,
-    'ref', v_ref,
-    'responsable', v_resp,
-    'lots', jsonb_array_length(v_lignes),
-    'qte', p_qte
-  );
-end;
-$function$;
-revoke all on function public.transferer_article(uuid, uuid, uuid, numeric, text, text) from public, anon, authenticated;
-grant execute on function public.transferer_article(uuid, uuid, uuid, numeric, text, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 14. Recettes libres : le laboratoire ne lit plus les prix (S03-F003).
---
--- Une politique RLS ne masque pas de COLONNES. Le seul moyen honnête est de
--- retirer la lecture directe de la table et d'exposer une vue qui applique le
--- masquage selon le rôle, tout en n'accordant plus que `id` en colonne pour
--- les `RETURNING id` des écritures.
--- ---------------------------------------------------------------------------
-create or replace view public.recettes_libres_visibles as
-select
-  r.id,
-  r.client_id,
-  r.nom,
-  r.categorie,
-  r.parts,
-  case when public.patisgest_mon_role() = 'labo' then null else r.frais_fixes_da end as frais_fixes_da,
-  case when public.patisgest_mon_role() = 'labo' then null else r.prix_vente_da end as prix_vente_da,
-  r.ingredients,
-  r.statut_prix,
-  r.cree_par,
-  r.modifie_par,
-  r.created_at,
-  r.updated_at,
-  r.photo_url
-from public.recettes_libres r
-where r.client_id = public.patisgest_mon_client()
-  and public.patisgest_mon_role() in ('proprietaire', 'labo', 'vendeur');
-
-revoke all on public.recettes_libres_visibles from public, anon;
-grant select on public.recettes_libres_visibles to authenticated, service_role;
-comment on view public.recettes_libres_visibles is
-  'S03-F003 : lecture des recettes libres avec frais fixes et prix de vente masqués pour le laboratoire.';
-
-revoke select on public.recettes_libres from authenticated;
-grant select (id) on public.recettes_libres to authenticated;
-
--- ---------------------------------------------------------------------------
--- 12. Version de schéma.
--- ---------------------------------------------------------------------------
-insert into public.app_schema_version (id, version) values (1, 59)
-on conflict (id) do update
-  set version = greatest(public.app_schema_version.version, excluded.version),
-      applique_le = now();
-
--- ===== 60-recettes-catalogue-liaison.sql =====
--- Liaison atomique : fiche libre -> catalogue/version. Historique conservé à la suppression.
-
-alter table public.articles add column if not exists origine text check (origine in ('recette','revente'));
-update public.articles a set origine=case when exists(select 1 from public.recette_familles f where f.client_id=a.client_id and f.produit_id=a.id) then 'recette' else 'revente' end where a.niveau='produit' and a.origine is null;
-alter table public.articles alter column origine drop default;
-alter table public.recettes_libres add column if not exists cout_unitaire_da numeric;
-alter table public.recettes_libres add column if not exists linked_article_id uuid references public.articles(id);
-alter table public.recettes_libres add column if not exists linked_recipe_id uuid references public.recette_familles(id);
-create unique index if not exists recettes_libres_article_unique on public.recettes_libres(linked_article_id);
-create unique index if not exists recettes_libres_famille_unique on public.recettes_libres(linked_recipe_id);
-
--- Les anciens ecrans de fiches techniques peuvent encore lier un article non classe.
-create or replace function public.classer_article_recette() returns trigger
-language plpgsql security definer set search_path='' as $$
-begin
- if new.produit_id is not null then
-   perform 1 from public.articles where id=new.produit_id and client_id=new.client_id and origine is distinct from 'revente' for update;
-   if not found then raise exception 'Un achat-revente ne peut pas etre produit au laboratoire'; end if;
-   update public.articles set origine='recette' where id=new.produit_id and client_id=new.client_id and origine is null;
- end if;
- return new;
-end $$;
-revoke all on function public.classer_article_recette() from public,anon,authenticated;
-drop trigger if exists familles_origine on public.recette_familles;
-create trigger familles_origine before insert or update of produit_id on public.recette_familles for each row execute function public.classer_article_recette();
-
-create or replace function public.lier_recette_catalogue() returns trigger
-language plpgsql security definer set search_path='' as $$
-declare a uuid; f uuid; n integer; l jsonb; q numeric; p numeric; c numeric:=0; total numeric:=0; ings jsonb:='[]'; mat public.articles%rowtype;
-begin
-  if auth.uid() is not null and (public.patisgest_mon_client() is distinct from coalesce(new.client_id,old.client_id) or public.patisgest_mon_role() not in ('proprietaire','labo')) then raise exception 'Acces refuse' using errcode='42501'; end if;
-  if tg_op='DELETE' then
-    if auth.uid() is not null and public.patisgest_mon_role()<>'proprietaire' then raise exception 'Suppression reservee au proprietaire' using errcode='42501'; end if;
-    update public.recette_versions set active=false where famille_id=old.linked_recipe_id and client_id=old.client_id;
-    update public.recette_familles set produit_id=null,visible_vitrine=false where id=old.linked_recipe_id and client_id=old.client_id;
-    return old;
-  end if;
-  if tg_op='UPDATE' and (new.client_id<>old.client_id or new.id<>old.id) then raise exception 'Identite immuable'; end if;
-  -- Les liens ne sont jamais choisis par le navigateur.
-  a:=case when tg_op='UPDATE' then old.linked_article_id else null end;
-  f:=case when tg_op='UPDATE' then old.linked_recipe_id else null end;
-  if a is null then
-    insert into public.articles(client_id,code,nom,niveau,unite,tva,origine) values(new.client_id,'REC-'||new.id::text,new.nom,'produit','pcs',0,'recette') returning id into a;
-  end if;
-  if not exists(select 1 from public.articles where id=a and client_id=new.client_id and origine='recette') then raise exception 'Lien article invalide'; end if;
-  if f is null then
-    insert into public.recette_familles(client_id,code,nom,produit_id) values(new.client_id,'REC-'||new.id::text,new.nom,a) returning id into f;
-  end if;
-  if not exists(select 1 from public.recette_familles where id=f and client_id=new.client_id and produit_id=a) then raise exception 'Lien recette invalide'; end if;
-  update public.articles set nom=new.nom,photo_url=new.photo_url,
-    pv_ht=case when auth.uid() is null or public.patisgest_mon_role()='proprietaire' then round(coalesce(new.prix_vente_da,0)/(1+tva/100),2) else pv_ht end where id=a and client_id=new.client_id;
-  update public.recette_familles set nom=new.nom where id=f and client_id=new.client_id;
-  if jsonb_array_length(new.ingredients)>200 then raise exception 'Trop ingredients'; end if;
-  for l in select value from jsonb_array_elements(new.ingredients) loop
-    q:=coalesce((l->>'qty')::numeric,0); p:=coalesce((l->>'prix')::numeric,0);
-    if q<0 or p<0 or q>100000000 or p>100000000 or q::text='NaN' or p::text='NaN' then raise exception 'Ingredient invalide'; end if;
-    total:=total+round(case l->>'basePrix' when 'total' then p when 'par_kg' then p*q/(case when l->>'unite'='g' then 1000 else 1 end) when 'par_L' then p*q/(case l->>'unite' when 'ml' then 1000 when 'cl' then 100 else 1 end) else p*q end,2);
-    select * into mat from public.articles where id=nullif(l->>'stockArticleId','')::uuid and client_id=new.client_id and niveau in ('matiere','sous_recette');
-    if nullif(l->>'stockArticleId','') is not null and not found then raise exception 'Ingredient hors etablissement'; end if;
-    if mat.id is not null and q>0 then
-      ings:=ings||jsonb_build_array(jsonb_build_object('articleId',mat.id,'code',mat.code,'q',q,'u',coalesce(l->>'unite',mat.unite),'parage',0));
     else
       c:=c+round(case l->>'basePrix' when 'total' then p when 'par_kg' then p*q/(case when l->>'unite'='g' then 1000 else 1 end) when 'par_L' then p*q/(case l->>'unite' when 'ml' then 1000 when 'cl' then 100 else 1 end) else p*q end,2);
     end if;
@@ -707,3 +567,119 @@ grant execute on function public.vendre_panier_fidelite(uuid,jsonb,text,text,tex
 create index if not exists credits_clients_vente on public.credits_clients(client_id,vente_id) where vente_id is not null;
 create or replace function public.vendre_panier_carnet(p_site_id uuid,p_lignes jsonb,p_ticket text,p_credit jsonb,p_telephone text default null) returns jsonb
 language plpgsql security definer set search_path='' as $$
+declare c uuid; result jsonb; sale public.ventes%rowtype; debt public.credits_clients%rowtype; debtor text; phone text; account text;
+begin
+ c:=public.suite_exiger(array['proprietaire','vendeur'],array['caisse']);
+ if p_credit is null or jsonb_typeof(p_credit)<>'object' then raise exception 'Fiche carnet requise'; end if;
+ debtor:=btrim(p_credit->>'nomDebiteur'); phone:=btrim(coalesce(p_credit->>'telephone','')); account:=p_credit->>'typeCompte';
+ if debtor is null or length(debtor) not between 1 and 140 or length(phone)>40 or account is null or account not in ('particulier','cafe_entreprise') then raise exception 'Fiche carnet invalide'; end if;
+ if nullif(p_telephone,'') is not null then
+   result:=public.vendre_panier_fidelite(p_site_id,p_lignes,p_ticket,'cheque_virement',p_telephone);
+ else result:=public.vendre_panier(p_site_id,p_lignes,p_ticket,'cheque_virement'); end if;
+ select * into sale from public.ventes where id=(result->>'sale_id')::uuid and client_id=c and site_id=p_site_id for update;
+ if not found or ((result->>'duplicate')::boolean and not sale.vente_a_credit) then raise exception 'Ticket deja utilise hors carnet'; end if;
+ select * into debt from public.credits_clients where client_id=c and vente_id=sale.id order by created_at limit 1 for update;
+ if found then
+   if debt.nom_debiteur<>debtor or debt.telephone<>phone or debt.type_compte<>account then raise exception 'Ticket deja attribue a un autre debiteur'; end if;
+ else
+   insert into public.credits_clients(client_id,vente_id,nom_debiteur,telephone,type_compte,montant_total_da,note,cree_par)
+     values(c,sale.id,debtor,phone,account,sale.total_ttc,'Caisse '||sale.numero,auth.uid()) returning * into debt;
+ end if;
+ update public.ventes set vente_a_credit=true where id=sale.id and client_id=c;
+ return result||jsonb_build_object('creditId',debt.id);
+end $$;
+revoke all on function public.vendre_panier_carnet(uuid,jsonb,text,jsonb,text) from public,anon;
+grant execute on function public.vendre_panier_carnet(uuid,jsonb,text,jsonb,text) to authenticated;
+
+-- Suivi public : jeton non devinable, projection blanche sans nom, téléphone, notes ou montant.
+alter table public.cakes add column if not exists code_suivi text not null default replace(gen_random_uuid()::text,'-','');
+create unique index if not exists cakes_code_suivi_unique on public.cakes(code_suivi);
+create or replace function public.suivi_gateaux_public(p_code text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if p_code is null or p_code !~ '^[a-f0-9]{32}$' then return null; end if;
+ return (select jsonb_build_object('statut',k.statut,'dateEvent',k.date_event,'nbParts',k.nb_parts) from public.cakes k where k.code_suivi=p_code);
+end $$;
+-- Conserver le durcissement 59 : aucun RPC directement ouvert à anon.
+-- Seule la page publique Next appelle cette projection minimale avec la clé
+-- serveur ; aucun client navigateur ni session d'équipe ne lit la table cakes.
+revoke all on function public.suivi_gateaux_public(text) from public,anon,authenticated;
+grant execute on function public.suivi_gateaux_public(text) to service_role;
+
+-- Sous-recettes : rendement fractionnaire + coûts séparés, round-trip sans perte.
+alter table public.recettes_libres add column if not exists rendement_qte numeric(14,4);
+alter table public.recettes_libres add column if not exists unite_portion text not null default 'parts';
+alter table public.recettes_libres add column if not exists emballage_da numeric(14,2);
+alter table public.recettes_libres add column if not exists cuisson_mo_da numeric(14,2);
+alter table public.recettes_libres add column if not exists notes text not null default '';
+create or replace function public.suite_conversion_unite(p_de text,p_vers text) returns numeric
+language plpgsql immutable set search_path='' as $$
+declare a text:=lower(p_de); b text:=lower(p_vers); ga text; gb text; fa numeric; fb numeric;
+begin
+ if a in ('parts','part','pcs','pièce','pièces','piece','pieces','pce','unite','unites','unité','unités') then a:='pcs'; end if;
+ if b in ('parts','part','pcs','pièce','pièces','piece','pieces','pce','unite','unites','unité','unités') then b:='pcs'; end if;
+ ga:=case when a in ('g','kg') then 'm' when a in ('l','ml','cl') then 'v' when a='pcs' then 'c' end;
+ gb:=case when b in ('g','kg') then 'm' when b in ('l','ml','cl') then 'v' when b='pcs' then 'c' end;
+ if ga is null or gb is null or ga<>gb then raise exception 'Unites de sous-recette incompatibles'; end if;
+ fa:=case a when 'kg' then 1000 when 'l' then 1000 when 'cl' then 10 else 1 end;
+ fb:=case b when 'kg' then 1000 when 'l' then 1000 when 'cl' then 10 else 1 end;
+ return fa/fb;
+end $$;
+revoke all on function public.suite_conversion_unite(text,text) from public,anon,authenticated;
+create or replace function public.suite_aplatir_ingredients(p_client uuid,p_lignes jsonb,p_path uuid[] default '{}',p_facteur numeric default 1) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare l jsonb; sub public.recettes_libres%rowtype; ratio numeric; result jsonb:='[]'; sid uuid; fixed numeric;
+begin
+ if cardinality(p_path)>20 then raise exception 'Sous-recettes trop profondes (20 niveaux)'; end if;
+ if jsonb_typeof(p_lignes) is distinct from 'array' or jsonb_array_length(p_lignes)>200 then raise exception 'Ingredients invalides'; end if;
+ for l in select value from jsonb_array_elements(p_lignes) loop
+   if nullif(l->>'subRecipeId','') is null then
+     result:=result||jsonb_build_array(l||jsonb_build_object('qty',public.suite_num(l->'qty')*p_facteur,'prix',public.suite_num(l->'prix')*case when l->>'basePrix'='total' then p_facteur else 1 end));
+   else
+     sid:=(l->>'subRecipeId')::uuid;
+     if sid=any(p_path) then raise exception 'Cycle de sous-recettes interdit'; end if;
+     if nullif(l->>'stockArticleId','') is not null then raise exception 'Choisir un lien stock OU une sous-recette'; end if;
+     select * into sub from public.recettes_libres where id=sid and client_id=p_client;
+     if not found then raise exception 'Sous-recette absente ou hors etablissement'; end if;
+     ratio:=p_facteur*public.suite_num(l->'qty')*public.suite_conversion_unite(l->>'unite',sub.unite_portion)/coalesce(sub.rendement_qte,sub.parts);
+     result:=result||public.suite_aplatir_ingredients(p_client,sub.ingredients,array_append(p_path,sid),ratio);
+     fixed:=sub.frais_fixes_da*ratio;
+     if fixed>0 then result:=result||jsonb_build_array(jsonb_build_object('nom','Frais de base','qty',1,'unite','pcs','prix',fixed,'basePrix','total')); end if;
+   end if;
+   if jsonb_array_length(result)>2000 then raise exception 'Trop de lignes apres resolution des bases'; end if;
+ end loop;
+ return result;
+end $$;
+revoke all on function public.suite_aplatir_ingredients(uuid,jsonb,uuid[],numeric) from public,anon,authenticated;
+create or replace function public.suite_valider_recette() returns trigger
+language plpgsql security definer set search_path='' as $$
+declare leaf jsonb;
+begin
+ perform pg_advisory_xact_lock(hashtextextended(coalesce(new.client_id,old.client_id)::text||':recettes-bases',0));
+ if tg_op='DELETE' then
+   if exists(select 1 from public.recettes_libres r cross join lateral jsonb_array_elements(r.ingredients) l where r.client_id=old.client_id and l->>'subRecipeId'=old.id::text) then raise exception 'Base utilisee : retirez-la des recettes parentes avant suppression'; end if;
+   return old;
+ end if;
+ if auth.uid() is not null then perform public.suite_exiger(array['proprietaire','labo'],array['recettes']); end if;
+ if public.patisgest_mon_role()='labo' then
+   -- Modifier un grammage ne remet jamais à zéro les coûts masqués par la vue.
+   new.ingredients:=(select coalesce(jsonb_agg(l||jsonb_build_object('prix',coalesce((select prev->'prix' from jsonb_array_elements(case when tg_op='UPDATE' then old.ingredients else '[]'::jsonb end) prev where prev->>'id'=l->>'id' limit 1),'0'::jsonb))),'[]'::jsonb) from jsonb_array_elements(new.ingredients) l);
+   new.frais_fixes_da:=case when tg_op='UPDATE' then old.frais_fixes_da else 0 end;
+   new.emballage_da:=case when tg_op='UPDATE' then old.emballage_da else 0 end;
+   new.cuisson_mo_da:=case when tg_op='UPDATE' then old.cuisson_mo_da else 0 end;
+   new.prix_vente_da:=case when tg_op='UPDATE' then old.prix_vente_da else 0 end;
+ end if;
+ for leaf in select value from jsonb_array_elements(new.ingredients) loop
+   if nullif(leaf->>'subRecipeId','') is null and (
+     (leaf->>'basePrix'='par_kg' and leaf->>'unite' not in ('g','kg')) or
+     (leaf->>'basePrix'='par_L' and leaf->>'unite' not in ('ml','cl','L','l')) or
+     (leaf->>'basePrix'='par_unite' and leaf->>'unite' not in ('pcs','pce','piece','pieces','pièce','pièces','parts','part','unite','unites','unité','unités'))
+   ) then raise exception 'Unite incompatible avec la base de prix'; end if;
+ end loop;
+ if coalesce(new.rendement_qte,new.parts)<=0 or coalesce(new.rendement_qte,new.parts)>100000000 then raise exception 'Rendement invalide'; end if;
+ if new.emballage_da is not null and new.cuisson_mo_da is not null then new.frais_fixes_da:=new.emballage_da+new.cuisson_mo_da; end if;
+ if new.frais_fixes_da<0 then raise exception 'Frais invalides'; end if;
+ perform public.suite_aplatir_ingredients(new.client_id,new.ingredients,array[new.id]);
+ return new;
+end $$;
+revoke all on function public.suite_valider_recette() from public,anon,authenticated;

@@ -1,20 +1,3 @@
-    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
-
-CREATE POLICY update_tache ON public.taches_planning
-  FOR UPDATE TO authenticated USING (
-    client_id = public.patisgest_mon_client()
-    AND public.patisgest_mon_role() IN ('proprietaire','labo'))
-  WITH CHECK (
-    client_id = public.patisgest_mon_client()
-    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
-
--- clotures / cakes / bons_commande / historique_prix : AUCUNE policy d'écriture
--- → écritures uniquement via les RPC security definer (clôture, cakes, commandes).
-
--- =====================================================================
--- RPC : saisir_cloture — clôture déclarative six flux avec révisions
--- =====================================================================
-create or replace function public.saisir_cloture(
   p_date date, p_site_id uuid, p_lignes jsonb, p_revise boolean
 )
 returns jsonb
@@ -1226,3 +1209,36 @@ begin
     select jsonb_build_object(
       'articleId', x->>'articleId', 'code', x->>'code', 'nom', x->>'nom',
       'qty', round(sum((x->>'qty')::numeric), 4), 'unit', x->>'unit') as x
+      from jsonb_array_elements(v_out) x
+     group by x->>'articleId', x->>'code', x->>'nom', x->>'unit'
+  ) sub;
+  return coalesce(v_out, '[]'::jsonb);
+end;
+$fn$;
+revoke execute on function public.patisgest_besoins_de_version(uuid, uuid, numeric, int) from public, anon, authenticated;
+
+-- ------------------------------------------------------------ creer_of (mis à jour)
+-- La boucle d'ingrédients est remplacée par l'appel ci-dessous (voir le
+-- corps complet de creer_of dans07-of-production.sql ; seul ce fragment
+-- change) :
+--
+--   v_scale := case when coalesce(v_rendement, 0) > 0 then p_qte_prevue / v_rendement else 1 end;
+--   v_besoins := public.patisgest_besoins_de_version(v_client, p_version_id, v_scale, 0);
+--
+-- Compatibilité : les lignes seed à `code` (sans articleId) restent prises
+-- en charge par le helper.
+
+-- ===== 13-rappel-blocage-lots.sql =====
+-- =====================================================================
+-- Migration 13 — Traçabilité : rapport de rappel & blocage en cascade.
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+--   * lots.bloque_motif  : motif du blocage
+--   * rappel_lot         : rapport en cascade (ventes, OFs consommateurs,
+--                          transferts départ/arrivée, lots descendants
+--                          produits ou transférés, profondeur max3,
+--                          ventes des descendants) — lecture tous rôles
+--   * bloquer_lot        : blocage avec motif, propagation facultative
+--                          aux descendants ; déblocage jamais propagé
+--                          (propriétaire + labo)
+-- Rejouable.
+-- =====================================================================

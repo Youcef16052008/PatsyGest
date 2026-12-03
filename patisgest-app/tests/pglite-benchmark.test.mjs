@@ -25,8 +25,8 @@ test('PGlite 100 000 ventes : chaîne 64, index couvrant et EXPLAIN local', { ti
   const { db, fichiers, version } = await creerChaineActive();
   try {
     assert.equal(version, 64, 'version de chaîne attendue');
-    assert.equal(fichiers.length, 63, 'nombre de fichiers de la chaîne active');
-    assert.equal(fichiers.at(-1), '64-charges-factures-et-cohesion.sql');
+    assert.equal(fichiers.length, 64, 'nombre de fichiers de la chaîne active');
+    assert.equal(fichiers.at(-1), '65-terrain-dz-cloud-sync.sql');
 
     const index = await db.query(
       "select indexname from pg_indexes where schemaname='public' and tablename='ventes' and indexname in ('ventes_client_date_idx','ventes_client_created_idx')",

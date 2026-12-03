@@ -494,7 +494,7 @@
     },
     {
       "file": "65-terrain-dz-cloud-sync.sql",
-      "sha256": "1c90f1d51c16897b91fd339531828b7d49bb6e259fb19288c7b8684a57bd3d0f",
+      "sha256": "9ca902186ace39bbf50114a18783f78191c11dcf0c24ce30b45d27a453bce436",
       "hors_fixture_pilote": true,
       "note": "Synchro cloud + hors-ligne DZ : sorties_tiroir, cake_dz_metadata, pricing_hub_configs (propriétaire seul), pointages_express (propriétaire + labo sans salaires) et dettes_grossistes (propriétaire seul) avec RLS stricte."
     }

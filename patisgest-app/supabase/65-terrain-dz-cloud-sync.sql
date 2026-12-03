@@ -211,4 +211,10 @@ exception when others then
   null;
 end $$;
 
+revoke all on table public.sorties_tiroir from anon;
+revoke all on table public.cake_dz_metadata from anon;
+revoke all on table public.pricing_hub_configs from anon;
+revoke all on table public.pointages_express from anon;
+revoke all on table public.dettes_grossistes from anon;
+
 commit;
