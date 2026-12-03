@@ -1245,8 +1245,8 @@ export default function MonthlyFinancePanel({
                   Taux synchronisé
                 </span>
               )}
-              <Link href="/recettes?sig=1" onClick={publishBridgeNow} className="pg-button text-xs whitespace-nowrap shrink-0">
-                Appliquer aux Recettes &amp; Coûts →
+              <Link href="/simulation" onClick={publishBridgeNow} className="pg-button text-xs whitespace-nowrap shrink-0">
+                Ouvrir Calcul &amp; Prix →
               </Link>
             </div>
           </div>

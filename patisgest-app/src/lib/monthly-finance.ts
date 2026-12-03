@@ -27,7 +27,7 @@ export type LabAllocationMode = "revenue_share" | "equal";
 export type MaterialsMode = "ratio" | "manual";
 
 export type SiteMonthlyCharges = {
-  payrollSource?: "daily" | "attendance";
+  payrollSource?: "daily" | "attendance" | "hub";
   /** Calculé à partir du pointage, jamais multiplié par 26. */
   actualPayrollDa?: number;
   rentDa: number;
@@ -269,7 +269,8 @@ export function sanitizeSiteCharges(raw: unknown): SiteMonthlyCharges {
   if (!raw || typeof raw !== "object") return base;
   const r = raw as Record<string, unknown>;
   return {
-    payrollSource: r.payrollSource === "attendance" ? "attendance" : "daily",
+    payrollSource: r.payrollSource === "attendance" ? "attendance" : r.payrollSource === "hub" ? "hub" : "daily",
+    ...(r.payrollSource === "hub" ? { actualPayrollDa: clampNum(r.actualPayrollDa, 0, 1_000_000_000, 0) } : {}),
     rentDa: Math.round(clampNum(r.rentDa, 0, 100_000_000, 0)),
     utilitiesDa: Math.round(clampNum(r.utilitiesDa, 0, 100_000_000, 0)),
     staffCount: Math.round(clampNum(r.staffCount, 0, 200, 0) * 10) / 10,
@@ -346,7 +347,7 @@ export function injectActualPurchases30Days(
 
 /** Masse salariale mensuelle d'un site = effectif × salaire/jour × jours × (1 + CNAS %). */
 export function computeSitePayrollDa(c: SiteMonthlyCharges): number {
-  if (c.payrollSource === "attendance") return Math.round(Math.max(0, c.actualPayrollDa ?? 0) * (1 + c.socialChargesPct / 100));
+  if (c.payrollSource === "attendance" || c.payrollSource === "hub") return Math.round(Math.max(0, c.actualPayrollDa ?? 0) * (1 + c.socialChargesPct / 100));
   const raw = c.staffCount * c.dailyWageDa * c.workDaysPerMonth * (1 + c.socialChargesPct / 100);
   return Math.round(Math.max(0, raw));
 }

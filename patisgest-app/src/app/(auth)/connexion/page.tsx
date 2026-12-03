@@ -12,7 +12,7 @@ export default function ConnexionPage() {
       <div><p className="pg-kicker">Du labo à la boutique</p><p className="pg-login-tagline">La gestion au service de votre savoir-faire.</p></div>
     </section>
     <section className="pg-login-card">
-      <div className="pg-login-heading"><div><p className="pg-kicker">Bienvenue</p><h1>Votre espace PâtisGest</h1></div><QuickColorMode/></div>
+      <section aria-label="Pour votre pâtisserie"><h2>Votre boutique, vos chiffres, vos décisions</h2><ul><li>Connaître la marge réelle de chaque gâteau.</li><li>Retrouver les acomptes et les retraits à préparer.</li><li>Rapprocher le tiroir de caisse en fin de journée.</li></ul><p>Accès selon les rôles · interface FR / AR · montants en DA. BaridiMob et CIB : suivi des règlements, sans exécution de paiement. Les outils locaux restent sur cet appareil ; les opérations connectées nécessitent Internet.</p></section><div className="pg-login-heading"><div><p className="pg-kicker">Bienvenue</p><h1>Votre espace PâtisGest</h1></div><QuickColorMode/></div>
       <p className="pg-page-description">Connectez-vous pour retrouver vos stocks, vos ventes et vos commandes de gâteaux.</p>
       <LoginForm/>
       <div className="pg-login-demo">

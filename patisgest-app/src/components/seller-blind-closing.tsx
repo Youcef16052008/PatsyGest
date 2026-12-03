@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
+import DrawerCashoutsBar,{useDrawerCashOuts} from "./drawer-cashouts-bar";
+import {summarizeDrawerCashOutsForDay} from "@/lib/dz-terrain-engine";
 import { useSuitePro } from "./suite-pro-provider";
 import { ATTENTE_SERVEUR, snapshotAttenteClotureNavigateur } from "@/lib/file-attente-cloture";
 import { dinars, jourLocal } from "@/lib/workspace-data";
@@ -22,6 +24,8 @@ export default function SellerBlindClosing({
   const [queued, setQueued] = useState(false);
   const attente = useSyncExternalStore(cb => { window.addEventListener("storage",cb); window.addEventListener("patisgest-sale-queue",cb); return () => { window.removeEventListener("storage",cb); window.removeEventListener("patisgest-sale-queue",cb); }; },() => snapshotAttenteClotureNavigateur(suite.identity),() => ATTENTE_SERVEUR);
   const [siteId, setSiteId] = useState(() => sites[0]?.id ?? "");
+  const cashouts=useDrawerCashOuts(suite.scopeKey);
+  const localOut=summarizeDrawerCashOutsForDay(cashouts,today,siteId).totalDa;
   const pendingClosing = suite.queuedOps.some(op => op.kind === "cloture" && op.payload.type !== "produits" && op.payload.siteId === siteId && op.payload.date === today);
   const [fondInitial, setFondInitial] = useState("0");
   const [counts, setCounts] = useState<Record<number, string>>({});
@@ -53,9 +57,10 @@ export default function SellerBlindClosing({
       return;
     }
 
+    if(mode === "supabase" && localOut>0){setNotice({kind:"error",text:"Ce tiroir contient des sorties locales : faites enregistrer la clôture détaillée par le propriétaire sur cet appareil pour les déduire exactement."});return;}
     if (attente.tickets || attente.illisible) { setNotice({kind:"error",text:"Synchronisez les tickets ou faites vérifier la file avant de compter."}); return; }
     startTransition(async () => {
-      const res = await suite.save("cloture", { date: today, siteId, fondInitial: fondDa, especesComptees: countedDa, note: note.trim() }, `Comptage boutique ${today}`);
+      const res = await suite.save("cloture", { date: today, siteId, fondInitial: fondDa, sortiesEspeces:localOut, especesComptees: countedDa, note: note.trim() }, `Comptage boutique ${today}`);
       if (res.ok) { setDone(!res.queued); setQueued(Boolean(res.queued)); setNotice({ kind: "success", text: res.queued ? "Comptage conservé sur cet appareil, transmission en attente du réseau." : mode === "demo" ? "Comptage enregistré localement (démo)." : "Comptage transmis au propriétaire ✓" }); }
       else setNotice({ kind:"error",text:res.erreur ?? "Comptage non enregistré." });
     });
@@ -77,6 +82,8 @@ export default function SellerBlindClosing({
 
       {(queued || pendingClosing) && <p role="status" className="pg-notice" data-kind="warning">Comptage conservé sur cet appareil, confirmation serveur en attente.</p>}
       {(attente.tickets > 0 || attente.illisible) && <p role="alert" className="pg-notice" data-kind="warning">Tickets non synchronisés : vérifiez la caisse avant de clôturer.</p>}
+      <DrawerCashoutsBar scopeKey={suite.scopeKey} date={today} siteId={siteId} sites={sites} readOnly/>
+      {mode === "supabase" && localOut>0 && <p role="alert">Sorties locales présentes : clôture détaillée par le propriétaire nécessaire sur cet appareil. Le comptage rapide ne transmet pas ces sorties au serveur.</p>}
       <form onSubmit={handleSubmit} className="pg-stack">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-xs font-semibold text-slate-700">

@@ -118,7 +118,13 @@ test('sécu : les lectures spécifiques de recettes sont aussi gardées et sans 
     );
     const select = page.slice(lecture.index + lecture[0].length).match(/^\s*\.select\(\s*(['"])([^'"]+)\1/);
     assert.ok(select && !select[2].includes('*'), `liste de colonnes attendue pour ${lecture[1]}`);
-    assert.doesNotMatch(select[2], /\b(mo_min|energie|emballage|frais_generaux|cuisson_perte_pct)\b/);
+    assert.doesNotMatch(select[2], /\b(mo_min|energie|emballage|frais_generaux)\b/);
+    // Le coût matière du hub propriétaire doit tenir compte de la perte cuisson,
+    // sans lire MO/énergie/emballage (réinjectés séparément par le hub).
+    if (select[2].includes('cuisson_perte_pct')) {
+      assert.equal(branche?.[1], 'simulation');
+      assert.match(branche?.[2] ?? '', /&&\s*coutsAutorises\b/);
+    }
   }
 });
 

@@ -55,10 +55,8 @@ await go('recettes');await page.getByRole('button',{name:'Nouvelle recette',exac
 const form=page.getByRole('region',{name:'Fiche de la recette'});
 await form.getByLabel('Nom de la recette',{exact:true}).fill('Fraisier maison validation');
 await form.getByLabel('Combien de parts / pièces ?',{exact:true}).fill('10');
-await form.getByLabel('Prix de vente (DA)',{exact:true}).fill('350');
 await form.getByLabel('Ingrédient 1',{exact:true}).fill('Fraises fraîches');
 await form.getByLabel('Quantité',{exact:true}).fill('500');
-await form.getByLabel(/Prix au kilo/).fill('1000');
 await form.getByRole('button',{name:'Enregistrer la recette',exact:true}).click();
 await page.getByRole('heading',{name:'Fraisier maison validation',exact:true}).waitFor();
 await go('production');assert.equal(await page.locator('li').filter({hasText:'Baklawa royale'}).count(),0);

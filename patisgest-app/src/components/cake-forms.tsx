@@ -1,5 +1,7 @@
 "use client";
 
+import {CakeMorningAndCapacity,CakeOrderDzTools} from "./cake-dz-tools";
+import {useSuitePro} from "./suite-pro-provider";
 import Link from "next/link";
 import { useActionState, useState, useSyncExternalStore } from "react";
 import { accepterCgvReal, assignCakeProductionReal, createCakeReal, editerCakeReal, evolveCakeReal } from "@/lib/actions-cakes";
@@ -71,6 +73,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
   const [opts, setOpts] = useState<Opt[]>([]);
   const [payId, setPayId] = useState("");
   const [editId, setEditId] = useState("");
+  const suite=useSuitePro();
   const [ticketId, setTicketId] = useState("");
   const rawDraft = useSyncExternalStore(subscribeDraft, getDraftRaw, () => null);
   const [draftDismissed, setDraftDismissed] = useState(false);
@@ -85,6 +88,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
     .sort((a, b) => a.dateEvent.localeCompare(b.dateEvent));
   const autres = cakes.filter((c) => c.statut !== "demande");
   const sorted = [...autres].sort((a, b) => compareCakePriority({ status: a.statut, date: a.dateEvent, numero: a.numero }, { status: b.statut, date: b.dateEvent, numero: b.numero }));
+  const isLabo = role === "labo";
   const peutTraiter = peutTraiterDemande(role);
   const canCreateOrEditQuotes = canCreateOrEditCakeQuotes(role);
   const peutEncaisser = canCreateOrEditQuotes || canSellAtPos(role);
@@ -166,10 +170,12 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
         </section>
       )}
 
+        <CakeMorningAndCapacity scopeKey={suite.scopeKey} hideMoney={isLabo} cakes={cakes.map(c=>{const t=cakeConnectedTotals(Number(c.prixHt),Number(c.tvaPct),Number(c.acompte));return {id:c.id,client:c.clientNom,eventDate:c.dateEvent,portions:c.nbParts,totalDa:t.ttc,paidDa:Number(c.acompte),balanceDa:t.balance,status:c.statut};})}/>
       {/* 2 — écrire un gâteau */}
       {canCreateOrEditQuotes && recipes.length === 0 && <section className="pg-card pg-card-pad"><h2>Aucune recette — commandes maison en pause</h2><p>{optionsError ? "Recettes indisponibles : réessayez avant de créer une commande." : "Créez une recette avant de préparer un gâteau."}</p><Link href="/recettes" className="pg-button">Créer une recette</Link></section>}
       {canCreateOrEditQuotes && recipes.length > 0 ? (
-        <section className="pg-card pg-card-pad">
+
+      <section className="pg-card pg-card-pad">
           <div className="pg-card-head">
             <div>
               <h2><Tr fr="Nouveau gâteau sur commande" ar="حلوة جديدة بطلبية" /></h2>
@@ -323,11 +329,11 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
               <strong className="pg-kpi-value">{cakeStats.prets}</strong>
               <span className="pg-kpi-sub"><Tr fr="gâteaux terminés" ar="حلويات واجدة" /></span>
             </div>
-            <div className="pg-kpi">
+            {!isLabo && <div className="pg-kpi">
               <span className="pg-kpi-label"><Tr fr="Reste à encaisser" ar="الباقي للتحصيل" /></span>
               <strong className="pg-kpi-value">{da(cakeStats.reste)}</strong>
               <span className="pg-kpi-sub"><Tr fr="sur les commandes en cours" ar="على الطلبيات الجارية" /></span>
-            </div>
+            </div>}
           </div>
         )}
 
@@ -400,11 +406,11 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                       <span className="pg-badge"><Statut code={c.statut} /></span>
                     </div>
 
-                    <div className="pg-cake-money">
+                    {!isLabo && <div className="pg-cake-money">
                       <div><small><Tr fr="Prix" ar="السعر" /></small><b>{da(totals.ttc)}</b></div>
                       <div><small><Tr fr="Acompte" ar="التسبيق" /></small><b>{da(Number(c.acompte))}</b></div>
                       <div data-reste={totals.balance > 0 || undefined}><small><Tr fr="Reste" ar="الباقي" /></small><b>{da(totals.balance)}</b></div>
-                    </div>
+                    </div>}
 
                     <div className="pg-cake-actions">
                       {peutEncaisser && totals.balance > 0 && c.statut !== "produit" && (
@@ -427,7 +433,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                           <Icon name="check" size={16} /> <Tr fr="Livré" ar="تسلّمت" />
                         </button>
                       )}
-                      {wa && (
+                      {!isLabo && wa && (
                         <a href={wa} target="_blank" rel="noopener noreferrer" className="pg-button pg-button-secondary">
                           WhatsApp
                         </a>
@@ -447,6 +453,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                     )}
                   </form>
 
+                  <CakeOrderDzTools key={`${suite.scopeKey}:${c.id}`} scopeKey={suite.scopeKey} id={c.id} phone={c.telephone} hideMoney={isLabo} readOnly={isLabo} receipt={{client:c.clientNom,numero:c.numero,eventDate:c.dateEvent,parts:c.nbParts,totalDa:totals.ttc,paidDa:Number(c.acompte),balanceDa:totals.balance}}/>
                   <details className="pg-cake-details">
                     <summary><Tr fr="Plus" ar="زيادة" /></summary>
                     <div className="pg-cake-details-body">
@@ -455,9 +462,9 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                           <Tr fr="Changer le prix" ar="بدّل السعر" />
                         </button>
                       )}
-                      <button type="button" onClick={() => setTicketId(ticketId === c.id ? "" : c.id)} className="pg-button pg-button-secondary">
+                      {!isLabo && <button type="button" onClick={() => setTicketId(ticketId === c.id ? "" : c.id)} className="pg-button pg-button-secondary">
                         <Icon name="receipt" size={16} /> <Tr fr="Ticket" ar="التذكرة" />
-                      </button>
+                      </button>}
                       {c.telephone && <a href={`tel:${c.telephone}`} className="pg-button pg-button-secondary">{c.telephone}</a>}
                       {canCreateOrEditQuotes && (
                         <button
@@ -547,7 +554,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                     </form>
                   )}
 
-                  {ticketId === c.id && (
+                  {!isLabo && ticketId === c.id && (
                     <div className="mt-3">
                       <CakeTicket data={{
                         cakeId: c.id, notes: c.notes ?? undefined, numero: c.numero, clientNom: c.clientNom, telephone: c.telephone,
@@ -568,7 +575,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
             <ul className="pg-cake-done-list">
               {termines.map((c) => (
                 <li key={c.id}>
-                  <b>{c.clientNom}</b> · {dateFr(c.dateEvent)} · {da(Number(c.prixHt))}
+                  <b>{c.clientNom}</b> · {dateFr(c.dateEvent)} {!isLabo && <>· {da(Number(c.prixHt))}</>}
                   <span className="pg-badge"><Statut code={c.statut} /></span>
                 </li>
               ))}

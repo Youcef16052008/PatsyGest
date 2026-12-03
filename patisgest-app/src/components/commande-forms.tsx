@@ -19,7 +19,7 @@ const aujourdhui = () => jourLocal();
 
 type Line = { articleId: string; qte: string; pu: string };
 
-function CommandeCreate({ fournisseurs, articles, alerts }: { fournisseurs: Option[]; articles: Option[]; alerts: PriceAlert[] }) {
+function CommandeCreate({ fournisseurs, articles, alerts, voirPrix }: { fournisseurs: Option[]; articles: Option[]; alerts: PriceAlert[]; voirPrix:boolean }) {
   const [state, action, pending] = useActionState(createCommandeReal, {});
   const [fournisseur, setFournisseur] = useState(fournisseurs[0]?.id ?? "");
   const [lines, setLines] = useState<Line[]>([{ articleId: articles[0]?.id ?? "", qte: "", pu: "" }]);
@@ -50,7 +50,7 @@ function CommandeCreate({ fournisseurs, articles, alerts }: { fournisseurs: Opti
             <input name={`line${i}_qte`} type="number" step="any" min={0.0001} required value={line.qte}
               onChange={(e) => upd(i, { qte: e.target.value })} className={field} />
           </label>
-          <label className={label}>Prix unitaire (DA)
+          {voirPrix ? <label className={label}>Prix unitaire (DA)
             <input name={`line${i}_pu`} type="number" step="any" min={0} required value={line.pu}
               onChange={(e) => upd(i, { pu: e.target.value })} className={field} />
             {(() => { const a = alertFor(line.articleId); return a ? (
@@ -58,7 +58,7 @@ function CommandeCreate({ fournisseurs, articles, alerts }: { fournisseurs: Opti
                 Prix bougé de {a.deltaPct > 0 ? "+" : ""}{a.deltaPct} % — dernier connu {a.previous} DA, maintenant {a.latest} DA ({a.dateLatest})
               </span>
             ) : null; })()}
-          </label>
+          </label> : <input type="hidden" name={`line${i}_pu`} value="0" /> }
         </div>
       ))}
       <button disabled={pending || articles.length === 0} className={btn}>{pending ? "…" : "Créer le bon de commande"}</button>
@@ -154,7 +154,7 @@ export default function CommandeForms({ fournisseurs, articles, sites, commandes
       <section className="rounded-2xl border bg-white p-5">
         <h2 className="mb-1 font-bold">Nouveau bon de commande (multi-lignes)</h2>
         <p className="mb-3 text-xs text-slate-500">Chaque ligne : article + quantité + prix unitaire (le prix sert au rapprochement).</p>
-        {alerts.length > 0 && (
+        {voirPrix && alerts.length > 0 && (
           <div role="status" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
             <b>Alertes de variation de prix (&gt; 10 %)</b>
             <ul className="mt-1 list-inside list-disc">
@@ -173,7 +173,7 @@ export default function CommandeForms({ fournisseurs, articles, sites, commandes
             </ul>
           </div>
         )}
-        <CommandeCreate fournisseurs={fournisseurs} articles={articles} alerts={alerts} />
+        <CommandeCreate fournisseurs={fournisseurs} articles={articles} alerts={voirPrix ? alerts : []} voirPrix={voirPrix} />
       </section>
       <section className="rounded-2xl border bg-white p-5">
         <h2 className="mb-1 font-bold">Réceptions fournisseur</h2>

@@ -1,4 +1,5 @@
 "use client";
+import {CakeMorningAndCapacity,CakeOrderDzTools} from './cake-dz-tools';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { assignCakeProduction, createCake, payCake, advanceCake, setCakeTask, cakeTotals, moneyToCents, updateCake, deleteCake, type CakeStatus, type State } from '@/lib/patisgest-store';
@@ -63,6 +64,7 @@ export function CakeOperations(props:Props) {
         </div>
         <span className="pg-badge"><Tr fr={fr} ar={ar}/></span>
       </div>
+      <CakeOrderDzTools scopeKey="demo" id={c.id} phone={c.telephone} hideMoney={isLabo} readOnly={isLabo} receipt={{client:c.client,numero:c.numero,eventDate:c.eventDate,parts:c.portions,totalDa:c.priceCents/100,paidDa:t.paid/100,balanceDa:t.balance/100}}/>
       {!isLabo && (
         <div className="pg-cake-money">
           <div><small><Tr fr="Prix" ar="السعر"/></small><b>{money(c.priceCents)}</b></div>
@@ -80,7 +82,7 @@ export function CakeOperations(props:Props) {
           {!isLabo && c.status==='acompte' && <button className="pg-button" onClick={()=>act(()=>advanceCake(data,c.id,'confirme'),props,'Commande confirmée.')}><Icon name="check" size={16}/> <Tr fr="Confirmer" ar="أكّد"/></button>}
           {(isLabo || canCreateOrEditQuotes) && c.status==='confirme' && <button className="pg-button" onClick={()=>act(()=>advanceCake(data,c.id,'produit'),props,'Commande marquée prête.')}><Icon name="cake" size={16}/> <Tr fr="Gâteau prêt" ar="الحلوة واجدة"/></button>}
           {!isLabo && c.status==='produit' && <button className="pg-button" disabled={t.balance>0} title={t.balance>0?'Reste à payer avant de livrer':undefined} onClick={()=>act(()=>advanceCake(data,c.id,'livre'),props,'Commande livrée / soldée.')}><Icon name="check" size={16}/> <Tr fr="Livré" ar="تسلّمت"/></button>}
-          {wa && <a href={wa} target="_blank" rel="noopener noreferrer" className="pg-button pg-button-secondary">WhatsApp</a>}
+          {!isLabo && wa && <a href={wa} target="_blank" rel="noopener noreferrer" className="pg-button pg-button-secondary">WhatsApp</a>}
         </div>
       )}
       {payId===c.id && (
@@ -136,6 +138,7 @@ export function CakeOperations(props:Props) {
   const termines=tries.filter(c=>['livre','annule'].includes(c.status));
 
   return <div className="pg-stack">
+    <CakeMorningAndCapacity scopeKey="demo" hideMoney={isLabo} cakes={data.cakes.map(c=>{const t=cakeTotals(c);return {id:c.id,client:c.client,eventDate:c.eventDate,portions:c.portions,totalDa:c.priceCents/100,paidDa:t.paid/100,balanceDa:t.balance/100,status:c.status};})}/>
     {canCreateOrEditQuotes && !data.recipes.some(r => r.versions.length && data.articles.some(a => a.id === r.productId && a.niveau === "produit" && a.origine !== "revente")) && <section className="pg-card pg-card-pad"><h2>Aucune recette — commandes maison en pause</h2><p>Créez une recette avant de préparer un nouveau gâteau.</p><Link href="/recettes" className="pg-button">Créer une recette</Link></section>}
     {draft && canCreateOrEditQuotes && (
       <div className="pg-cake-draft">
@@ -203,7 +206,7 @@ export function CakeOperations(props:Props) {
       {termines.length>0 && (
         <details className="pg-cake-more pg-cake-done">
           <summary><Tr fr="Terminés et annulés" ar="المنتهية والملغاة"/> ({termines.length})</summary>
-          <ul className="pg-cake-done-list">{termines.map(c=><li key={c.id}><b>{c.client}</b> · {dateFr(c.eventDate)} · {money(c.priceCents)}<span className="pg-badge"><Tr fr={STATUTS[c.status][0]} ar={STATUTS[c.status][1]}/></span></li>)}</ul>
+          <ul className="pg-cake-done-list">{termines.map(c=><li key={c.id}><b>{c.client}</b> · {dateFr(c.eventDate)} {!isLabo && <>· {money(c.priceCents)}</>}<span className="pg-badge"><Tr fr={STATUTS[c.status][0]} ar={STATUTS[c.status][1]}/></span></li>)}</ul>
         </details>
       )}
     </section>

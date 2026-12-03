@@ -54,6 +54,7 @@ type Props = {
   catalog: CatalogMatchOption[];
   sites: { id: string; label: string }[];
   defaultMode?: ScanDocumentMode | "auto";
+  hidePricingAndBills?: boolean;
   onDemoReceive?: (lines: { articleId: string; siteId: string; qte: number; pu: number; numero: string; dlc: string }[]) => void;
   /** Permet d'ajouter directement au stock même si l'article n'existe pas encore (auto-création). */
   onDemoAutoStock?: (items: DemoAutoStockItem[]) => void;
@@ -90,6 +91,7 @@ export default function InvoicePhotoIntake({
   catalog,
   sites,
   defaultMode = "fournisseur",
+  hidePricingAndBills = false,
   onDemoReceive,
   onDemoAutoStock,
   onDemoRecordExpense,
@@ -101,7 +103,7 @@ export default function InvoicePhotoIntake({
   const ocrAbortRef = useRef<AbortController | null>(null);
 
   const initialMode: ScanDocumentMode =
-    defaultMode === "contrat" || defaultMode === "facture_charge" ? defaultMode : "fournisseur";
+    defaultMode === "contrat" || (defaultMode === "facture_charge" && !hidePricingAndBills) ? defaultMode : "fournisseur";
 
   const [scanMode, setScanMode] = useState<ScanDocumentMode>(initialMode);
   const [preset, setPreset] = useState<OcrEnhancementPreset>("auto");
@@ -651,7 +653,7 @@ export default function InvoicePhotoIntake({
               { id: "contrat", label: "Contrat / Document → Texte exact" },
               { id: "facture_charge", label: "Gaz / Électricité / Eau / Loyer → Charges" },
             ] as const
-          ).map((m) => (
+          ).filter(m => !hidePricingAndBills || m.id !== "facture_charge").map((m) => (
             <button
               key={m.id}
               type="button"
@@ -1047,7 +1049,7 @@ export default function InvoicePhotoIntake({
                           <option value="pcs">pcs</option>
                         </select>
                       </label>
-                      <label className="pg-field">
+                      {!hidePricingAndBills && <label className="pg-field">
                         Prix / u (DA)
                         <input
                           className="pg-input tabular-nums"
@@ -1057,7 +1059,7 @@ export default function InvoicePhotoIntake({
                           value={it.unitPriceDa}
                           onChange={(e) => updateItem(it.id, { unitPriceDa: Number(e.target.value) })}
                         />
-                      </label>
+                      </label>}
                       <button
                         type="button"
                         className="pg-button pg-button-secondary pg-danger text-xs"
@@ -1070,9 +1072,9 @@ export default function InvoicePhotoIntake({
                   ))}
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t">
-                    <span className="text-sm">
+                    {!hidePricingAndBills && <span className="text-sm">
                       Total livraison estimé : <strong className="tabular-nums">{dinars(totalItemsDa, false)}</strong>
-                    </span>
+                    </span>}
                     <button
                       type="button"
                       className="pg-button"
@@ -1092,7 +1094,7 @@ export default function InvoicePhotoIntake({
           )}
 
           {/* Mode Facture de charge (Gaz / Électricité / Eau / Loyer) */}
-          {scanMode === "facture_charge" && (
+          {!hidePricingAndBills && scanMode === "facture_charge" && (
             <div className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <label className="pg-field">

@@ -109,14 +109,7 @@ export default function StockWriteForms({
               Combien {uniteChoisie ? `(${uniteChoisie})` : "?"}
               <input name="qte" type="number" inputMode="decimal" min={0.0001} step="any" required placeholder="0" className={field} />
             </label>
-            {isLabo ? (
-              <input type="hidden" name="pu" value="0" />
-            ) : (
-              <label className={label}>
-                Prix d’achat (DA)
-                <input name="pu" type="number" inputMode="decimal" min={0} step="0.01" required placeholder="0" className={field} />
-              </label>
-            )}
+            <input type="hidden" name="pu" value="0" />
             <label className={label}>
               Où ?
               <select name="siteId" required className={field} defaultValue={sites[0]?.id ?? ""}>
@@ -179,7 +172,7 @@ export default function StockWriteForms({
 
       {modale === "article" && (
         <form action={artAction} className="pg-stock-form">
-          <p className="pg-stock-form-title">Nouvel article</p>
+          <p className="pg-stock-form-title">Nouvel article</p><p className="pg-help">Les prix d’achat et de vente se fixent dans Calcul &amp; Prix.</p>
           <div className="pg-stock-form-row">
             <label className={`${label} pg-stock-form-wide`}>
               Nom
@@ -202,10 +195,7 @@ export default function StockWriteForms({
                 <option value="ml">ml</option>
               </select>
             </label>
-            <label className={label}>
-              {isLabo ? "Prix proposé au patron (DA)" : "Prix de vente (DA)"}
-              <input name="prix_ttc" type="number" inputMode="decimal" min={0} step="0.01" defaultValue={0} className={field} />
-            </label>
+            <input type="hidden" name="prix_ttc" value="0" /><input type="hidden" name="tva" value="0" />
             <label className={label}>
               Seuil d’alerte min. <span className="pg-hint">0 = sans alerte</span>
               <input name="seuil" type="number" min={0} step="any" defaultValue={0} className={field} />
@@ -222,7 +212,7 @@ export default function StockWriteForms({
             aria-expanded={plusArticle}
             onClick={() => setPlusArticle(!plusArticle)}
           >
-            Plus d’options (code, TVA, allergènes)
+            Plus d’options (code, allergènes)
           </button>
           {!plusArticle && <input type="hidden" name="code" value={codeAuto} />}
           {plusArticle && (
@@ -231,16 +221,7 @@ export default function StockWriteForms({
                 Code article <span className="pg-hint">pour vos fiches</span>
                 <input name="code" maxLength={40} value={code} onChange={(e) => setCode(e.target.value)} placeholder={codeAuto} className={field} />
               </label>
-              {!isLabo && (
-                <label className={label}>
-                  TVA
-                  <select name="tva" defaultValue="19" className={field}>
-                    <option value="19">19 % — pâtisserie, gâteaux</option>
-                    <option value="9">9 % — farine, lait, œufs, sucre</option>
-                    <option value="0">0 % — exonéré / artisan</option>
-                  </select>
-                </label>
-              )}
+
               <label className={label}>
                 Allergènes <span className="pg-hint">séparés par des virgules</span>
                 <input name="allergenes" maxLength={500} placeholder="gluten, œufs" className={field} />

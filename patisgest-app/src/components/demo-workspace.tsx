@@ -25,6 +25,8 @@ export function DemoWorkspaceProvider({ children }: { children: ReactNode }) {
           localStorage.setItem(`${FREE_RECIPES_KEY_PREFIX}demo`,JSON.stringify(synced.recipes));
         }
       }
+      // Stabiliser aussi les identifiants des commandes avant toute première mutation.
+      if (!saved) localStorage.setItem(DEMO_STORAGE_KEY,JSON.stringify(initial));
       setData(initial);
     } catch { setData(createDemoWorkspace()); }
     /* eslint-enable react-hooks/set-state-in-effect */

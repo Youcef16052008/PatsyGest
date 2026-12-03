@@ -1,5 +1,8 @@
 "use client";
 
+import {QUICK_WEIGHT_GRAMS,convertGramsToArticleQty} from "@/lib/dz-terrain-engine";
+import DrawerCashoutsBar from "./drawer-cashouts-bar";
+import {jourLocal} from "@/lib/workspace-data";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
@@ -226,6 +229,7 @@ export default function SaleComposer({
 
   return (
     <div className={`pg-pos${rush ? " pg-pos-rush" : ""}`}>
+      <div style={{gridColumn:"1 / -1"}}><DrawerCashoutsBar key={`${scopeKey}:${site?.id}`} scopeKey={scopeKey} date={jourLocal()} siteId={site?.id??""} sites={sites}/></div>
       {/* 1 — les produits */}
       <section className="pg-card pg-card-pad pg-catalog" aria-labelledby={`${id}-catalog`} data-tour="pos-products">
         <div className="pg-card-head">
@@ -441,6 +445,7 @@ export default function SaleComposer({
 
             <ul className="pg-cart-list" aria-label="Produits du ticket">
               {totals.lignes.map((line) => {
+                const weightUnit = articles.find(a=>a.id===line.articleId)?.unit?.toLowerCase();
                 const draftVal = qtyDrafts[line.articleId] ?? (Number.isFinite(line.qte) ? String(line.qte) : "");
                 return (
                   <li key={line.articleId} className="pg-cart-item">
@@ -461,6 +466,7 @@ export default function SaleComposer({
                         <Icon name="close" size={15} />
                       </button>
                     </div>
+                    {["kg","g","gr"].includes(weightUnit??"") && <div className="flex flex-wrap gap-2">{QUICK_WEIGHT_GRAMS.map(g=><button key={g} type="button" className="pg-button pg-button-secondary" disabled={busy} onClick={()=>modifierQte(line.articleId,String(convertGramsToArticleQty(g,weightUnit)))}>{g} g</button>)}<label>Poids personnalisé (g)<input className="pg-input" type="number" min="1" max="100000" step="1" disabled={busy} aria-label={`Poids en grammes ${line.label}`} value={line.qteValide ? Math.round(line.qte*(weightUnit==='kg'?1000:1)) : ''} onChange={e=>{const n=Number(e.target.value);if(n>0&&n<=100000)modifierQte(line.articleId,String(convertGramsToArticleQty(n,weightUnit)));}}/></label></div>}
                     <div className="pg-cart-item-controls">
                       <div className="pg-stepper">
                         <button

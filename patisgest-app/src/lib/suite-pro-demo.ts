@@ -21,7 +21,7 @@ export function applyDemoSuiteClosing(state: State, payload: Record<string, unkn
   const site = String(payload.siteId ?? ""), date = String(payload.date ?? "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !state.sites?.some(s => s.id === site)) throw new Error("Date ou site de clôture invalide.");
   const previous = state.closings.filter(c => c.site === site && c.date === date).sort((a,b) => b.revision-a.revision)[0];
-  const raw = payload.type === "produits" ? payload.caisseBilan : {fondInitial:payload.fondInitial,especesComptees:payload.especesComptees};
+  const raw = payload.type === "produits" ? payload.caisseBilan : {fondInitial:payload.fondInitial,sortiesEspeces:payload.sortiesEspeces,especesComptees:payload.especesComptees};
   const declaration = raw && typeof raw === "object" ? parseCashDrawerDeclaration(raw) : null;
   const advances = computeAdvancesDeductionForSiteDay(attendance,site,date);
   const sales = state.sales.filter(s => (s.site ?? "Boutique") === site && s.date.slice(0,10) === date && !s.venteACredit && (s.modePaiement === "especes" || s.modePaiement == null));

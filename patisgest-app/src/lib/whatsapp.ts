@@ -92,3 +92,10 @@ export function whatsappSaleReceiptUrl(params: {
   ].join("\n");
   return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
 }
+
+export type CakeReceiptInput = {client:string;numero:string;eventDate:string;parts:number;totalDa:number;paidDa:number;balanceDa:number;pickupTime?:string;depositMethod?:string};
+export function cakeReceiptText(p:CakeReceiptInput,language:'fr'|'ar'='fr') {
+  const money=(n:number)=>`${new Intl.NumberFormat(language==='ar'?'ar-DZ':'fr-DZ').format(Math.max(0,Math.round(n*100)/100))} ${language==='ar'?'دج':'DA'}`;
+  return language==='ar' ? `وصل الطلب ${p.numero}\nالزبون: ${p.client}\nالاستلام: ${p.eventDate} ${p.pickupTime??''}\nالحصص: ${p.parts}\nالمجموع: ${money(p.totalDa)}\nالمدفوع: ${money(p.paidDa)}\nالباقي: ${money(p.balanceDa)}${p.depositMethod?`\nطريقة التسبيق: ${p.depositMethod}`:''}` : `Reçu commande ${p.numero}\nClient : ${p.client}\nRetrait : ${p.eventDate} ${p.pickupTime??''}\nParts : ${p.parts}\nTotal : ${money(p.totalDa)}\nPayé : ${money(p.paidDa)}\nSolde : ${money(p.balanceDa)}${p.depositMethod?`\nMode de l’acompte : ${p.depositMethod}`:''}`;
+}
+export function whatsappCakeReceiptUrl(phone:string|null|undefined,p:CakeReceiptInput,language:'fr'|'ar'='fr'){const n=normalizeAlgerianPhone(phone);return n?`https://wa.me/${n}?text=${encodeURIComponent(cakeReceiptText(p,language))}`:null;}
