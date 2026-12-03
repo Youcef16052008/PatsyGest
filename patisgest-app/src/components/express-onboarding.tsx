@@ -1,6 +1,5 @@
 "use client";
 
-import {readStarterFocusMode,writeStarterFocusMode} from "@/lib/dz-terrain-engine";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { importerPackPatisserieDz, sauverBoutiqueExpress } from "@/lib/actions-onboarding";
@@ -9,6 +8,24 @@ import {
   type StarterDzActivity,
   type StarterVatRegime,
 } from "@/lib/pack-patisserie-dz";
+
+import {
+  ALGERIAN_CLASSICS_15,
+  computeClassicShock,
+  readStarterFocusMode,
+  STARTER_FOCUS_EVENT,
+  writeStarterFocusMode,
+} from "@/lib/dz-terrain-engine";
+import { useSyncExternalStore } from "react";
+
+function subscribeStarterFocus(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(STARTER_FOCUS_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(STARTER_FOCUS_EVENT, cb);
+  };
+}
 
 export default function ExpressOnboarding({
   initialShopName,
@@ -19,7 +36,6 @@ export default function ExpressOnboarding({
   mode: "supabase" | "demo";
   onDemoImportPack?: (activity: StarterDzActivity, tvaRegime: StarterVatRegime) => void;
 }) {
-  const [essential,setEssential]=useState(()=>readStarterFocusMode());
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [shopName, setShopName] = useState(initialShopName);
   const [phone, setPhone] = useState("");
@@ -27,6 +43,20 @@ export default function ExpressOnboarding({
   const [tvaRegime, setTvaRegime] = useState<StarterVatRegime>("ifu_0");
   const [feedback, setFeedback] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
+  const starterFocus = useSyncExternalStore(subscribeStarterFocus, readStarterFocusMode, () => true);
+
+  const eclairShock = computeClassicShock(ALGERIAN_CLASSICS_15[0], 26);
+
+  function toggleStarterFocus() {
+    const next = !starterFocus;
+    writeStarterFocusMode(next);
+    setFeedback({
+      kind: "success",
+      text: next
+        ? "Mode Essentiel activé : le menu reste focalisé sur Tableau de bord, Caisse, Commandes gâteaux et Calcul & Prix."
+        : "Mode Atelier complet activé : Stocks, Recettes, Production, Multi-boutiques et SIG sont maintenant visibles.",
+    });
+  }
 
   function saveStep1() {
     setFeedback(null);
@@ -77,17 +107,43 @@ export default function ExpressOnboarding({
   const produitsPack = selectedPack.filter((p) => p.niveau === "produit");
 
   return (
-    <section className="pg-card pg-card-pad pg-stack" aria-label="Démarrage rapide en 2 minutes">
-      <label><input type="checkbox" checked={essential} onChange={e=>{if(writeStarterFocusMode(e.target.checked))setEssential(e.target.checked);}}/> Mode essentiel : caisse, commandes, prix et tableau de bord</label>
+    <section className="pg-card pg-card-pad pg-stack" aria-label="Démarrage rapide en 10 minutes">
       <div className="pg-card-head">
         <div>
-          <span className="pg-kicker">DÉMARRAGE EXPRESS · 2 MINUTES</span>
-          <h2>Préparez votre boutique en 3 étapes simples</h2>
-          <p>Adapté aux boulangeries, viennoiseries, pâtisseries et cake shops algériens.</p>
+          <p className="text-xs font-medium pg-muted">
+            Mode Essentiel actif par défaut · Étape {step} / 3 · Données privées &amp; exportables
+          </p>
+          <h2>Démarrez simplement avec les 4 repères essentiels</h2>
+          <p>
+            Pas besoin de tout saisir aujourd’hui : votre atelier démarre en vue légère (<strong>Tableau de bord</strong>,{" "}
+            <strong>Caisse</strong>, <strong>Commandes gâteaux</strong> et <strong>Calcul &amp; Prix</strong>).
+          </p>
         </div>
-        <span className="pg-badge" data-tone="planned">
-          Étape {step} / 3
-        </span>
+        <button
+          type="button"
+          onClick={toggleStarterFocus}
+          className="pg-button pg-button-secondary text-xs whitespace-nowrap shrink-0"
+        >
+          {starterFocus ? "Afficher tout l’atelier" : "Revenir au Mode Essentiel"}
+        </button>
+      </div>
+
+      {/* Déclic Rentabilité en 5 secondes */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-sm"
+        style={{ background: "var(--pg-subtle)" }}
+      >
+        <div className="space-y-0.5">
+          <strong className="block">Exemple réel · Déclic rentabilité en 5 minutes</strong>
+          <span className="pg-muted tabular-nums">
+            {eclairShock.item.name} vendu {eclairShock.item.typicalSellingPriceDa} DA : avec matières ({eclairShock.item.typicalRawCostDa} DA) + caissette ({eclairShock.packagingDa} DA) + charges fixes/équipe ({eclairShock.overheadDa} DA), coût complet ={" "}
+            <strong>{eclairShock.fullCostDa} DA</strong> (marge nette{" "}
+            <strong>{eclairShock.netMarginDa} DA</strong>).
+          </span>
+        </div>
+        <Link href="/simulation" className="pg-button pg-button-secondary text-xs whitespace-nowrap shrink-0">
+          Vérifier mes 15 classiques DZ →
+        </Link>
       </div>
 
       {feedback && (
@@ -105,7 +161,7 @@ export default function ExpressOnboarding({
               className="pg-input"
               value={shopName}
               onChange={(e) => setShopName(e.target.value)}
-              placeholder="Ex : Boulangerie-Pâtisserie El Bahdja"
+              placeholder="Ex : Pâtisserie El Bahdja"
             />
           </label>
           <label className="pg-field">
@@ -157,19 +213,18 @@ export default function ExpressOnboarding({
               </select>
             </label>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {produitsPack.map((p) => (
-              <span key={p.code} className="pg-badge" data-tone="neutral">
-                {p.nom} · {p.prixDa} DA{tvaRegime === "reel_dz" ? ` (TVA ${p.tva}%)` : ""}
-              </span>
-            ))}
-          </div>
+          <p className="text-xs pg-muted leading-relaxed tabular-nums">
+            <strong>Inclus ({produitsPack.length} produits) :</strong>{" "}
+            {produitsPack
+              .map((p) => `${p.nom} (${p.prixDa} DA${tvaRegime === "reel_dz" ? `, TVA ${p.tva}%` : ""})`)
+              .join(" · ")}
+          </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={pending} onClick={importPack} className="pg-button">
               {pending ? "Import en cours…" : "Importer ce pack en 1 clic"}
             </button>
-            <Link href="/stocks" className="pg-button pg-button-secondary">
-              Ou créer mes produits à la main
+            <Link href="/simulation" className="pg-button pg-button-secondary">
+              Calculer mes prix d’abord
             </Link>
           </div>
         </div>
@@ -178,17 +233,20 @@ export default function ExpressOnboarding({
       {step === 3 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4" style={{ background: "var(--pg-subtle)" }}>
           <div>
-            <strong className="block">Caisse prête !</strong>
+            <strong className="block">Votre atelier est prêt !</strong>
             <span className="text-sm pg-muted">
-              Vos produits sont prêts. Vous pouvez encaisser votre première vente ou ajuster vos tarifs.
+              Encaissez au comptoir, prenez une commande WhatsApp ou vérifiez vos marges réelles dans Calcul &amp; Prix.
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link href="/caisse" className="pg-button">
               Ouvrir la caisse →
             </Link>
-            <Link href="/stocks" className="pg-button pg-button-secondary">
-              Ajuster les prix
+            <Link href="/cake-design" className="pg-button pg-button-secondary">
+              Commandes gâteaux
+            </Link>
+            <Link href="/simulation" className="pg-button pg-button-secondary">
+              Calcul &amp; Prix
             </Link>
           </div>
         </div>

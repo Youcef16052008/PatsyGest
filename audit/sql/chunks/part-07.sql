@@ -1,116 +1,3 @@
-  -- On ne conserve pas les montants ni les coûts dans `details` : le journal
-  -- ne doit pas devenir une seconde base de données financière lisible.
-  if tg_op = 'INSERT' then
-    v_details := jsonb_build_object('operation', 'INSERT');
-  elsif tg_op = 'UPDATE' then
-    v_details := jsonb_build_object('operation', 'UPDATE');
-  else
-    v_details := jsonb_build_object('operation', 'DELETE');
-  end if;
-  perform public.patisgest_journaliser(
-    v_client,
-    lower(tg_table_name) || '.' || lower(tg_op),
-    tg_table_name,
-    v_ligne.id,
-    v_details
-  );
-  return coalesce(new, old);
-end
-$$;
-
--- Idem pour la fonction de déclencheur métier : elle ne doit pas être exposée
--- comme RPC. `postgres` conserve EXECUTE, donc les déclencheurs fonctionnent.
-revoke all on function public.patisgest_audit_ligne() from public, anon, authenticated;
-
-do $declencheurs$
-declare
-  v_table text;
-begin
-  foreach v_table in array array['ventes', 'mouvements', 'clotures', 'ordres_fabrication', 'articles', 'lots'] loop
-    if to_regclass('public.' || v_table) is null then
-      continue; -- tableau absent sur une base partielle : ne pas bloquer la migration
-    end if;
-    execute format('drop trigger if exists audit_%1$s on public.%1$I;', v_table);
-    execute format(
-      'create trigger audit_%1$s after insert or update or delete on public.%1$I
-         for each row execute function public.patisgest_audit_ligne();',
-      v_table
-    );
-  end loop;
-end
-$declencheurs$;
-
--- Connexions / changements de rôle : la table utilisateurs porte l'arrivée d'un
--- compte et les changements de rôle (c'est là qu'un droit est accordé). Les
--- vraies connexions Auth vivent chez Supabase ; on trace ce qui est auditable
--- depuis le schéma public, et on ne prétend pas faire plus.
-drop trigger if exists audit_utilisateurs on public.utilisateurs;
-create trigger audit_utilisateurs
-  after insert or update of role on public.utilisateurs
-  for each row execute function public.patisgest_audit_ligne();
-
--- ---------- Version de schéma ----------
-insert into public.app_schema_version (id, version)
-values (1, 40)
-on conflict (id) do update
-  set version = excluded.version,
-      applique_le = now()
-  where public.app_schema_version.version < excluded.version;
-
--- ------------------------------------------------ vérification (lecture seule)
---   select tgname, c.relname from pg_trigger t join pg_class c on c.oid = t.tgrelid
---    where not t.tgisinternal and t.tgname like 'audit_%' order by 2;
---   select count(*) from public.journal_audit;           -- doit croître après une vente
---   update public.journal_audit set action = 'x';        -- doit échouer (immuable)
-
--- ===== 41-avoirs-retours.sql =====
--- Migration 41 — Retours et avoirs (MOD-06 / US-06.4).
---
--- « En tant que vendeur, je fais un retour/avoir (motif, remise en stock ou
---   destruction tracée). »  — Cahier des charges v4.0, US-06.4
---
--- Décisions, et pourquoi :
---
--- 1. Deux devenirs seulement : `remise_en_stock` ou `destruction`. Pas de
---    troisième voie implicite, pas de « on verra plus tard ». Un retour dont
---    le devenir est flou est un risque sanitaire et un écart de stock garanti.
---
--- 2. La quantité rendue ne peut jamais dépasser la quantité vendue, avoirs
---    successifs inclus. Un avoir est une correction, pas une source de stock :
---    sans ce plafond, un vendeur peut fabriquer de la marchandise avec des
---    retours fictifs.
---
--- 3. Le stock n'est jamais rendu « en vrac » : il retourne dans le lot
---    d'origine quand il existe encore, sinon dans un lot de retour dédié
---    traçable. On ne mélange pas la marchandise rendue avec la production du
---    jour.
---
--- 4. La destruction produit un mouvement négatif à hauteur de la quantité
---    rendue : les pertes restent mesurables (MOD-07, anti-gaspi).
---
--- 5. Tout est journalisé par la migration 40 : la table `avoirs` est ajoutée
---    à la liste des tables auditées, sans code dédié dans cette migration.
-
--- ---------------------------------------------------------------- table
-create table if not exists public.avoirs (
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients (id) on delete cascade,
-  vente_id uuid not null references public.ventes (id) on delete restrict,
-  site_id uuid not null references public.sites (id) on delete restrict,
-  article_id uuid not null references public.articles (id) on delete restrict,
-  numero text not null,
-  qte numeric(12,4) not null check (qte > 0),
-  -- Montants figés au moment de l'avoir : le prix de vente peut changer
-  -- demain, l'avoir déjà émis ne doit pas changer avec lui.
-  pu_ht numeric(12,2) not null default 0,
-  tva_pct numeric(5,2) not null default 0,
-  total_ht numeric(12,2) not null default 0,
-  total_ttc numeric(12,2) not null default 0,
-  mode text not null check (mode in ('remise_en_stock', 'destruction')),
-  motif text not null check (length(btrim(motif)) between 3 and 500),
-  lot_id uuid references public.lots (id) on delete set null,
-  -- Avoir de remise en stock qui ne trouve plus le lot d'origine : on crée un
-  -- lot de retour et on garde le lien. La traçabilité ne dépend pas du hasard.
   lot_retour_cree boolean not null default false,
   acteur_id uuid,
   acteur_email text,
@@ -1272,3 +1159,116 @@ create policy labo_sans_parametres_couts_insert on public.parametres_couts
 
 drop policy if exists labo_sans_parametres_couts_update on public.parametres_couts;
 create policy labo_sans_parametres_couts_update on public.parametres_couts
+  as restrictive for update to authenticated
+  using (public.patisgest_mon_role() = 'proprietaire')
+  with check (public.patisgest_mon_role() = 'proprietaire');
+
+drop policy if exists vendeur_sans_lots_bruts on public.lots;
+create policy vendeur_sans_lots_bruts on public.lots
+  as restrictive for select to authenticated
+  using (public.patisgest_mon_role() <> 'vendeur');
+
+drop policy if exists vendeur_sans_mouvements_bruts on public.mouvements;
+create policy vendeur_sans_mouvements_bruts on public.mouvements
+  as restrictive for select to authenticated
+  using (public.patisgest_mon_role() <> 'vendeur');
+
+drop policy if exists vendeur_sans_of_bruts on public.ordres_fabrication;
+create policy vendeur_sans_of_bruts on public.ordres_fabrication
+  as restrictive for select to authenticated
+  using (public.patisgest_mon_role() <> 'vendeur');
+
+create or replace view public.labo_articles with (security_barrier = true) as
+  select id, client_id, code, nom, niveau, unite, seuil, allergenes, traces, created_at
+    from public.articles
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and (
+       public.patisgest_module_autorise('stocks')
+       or public.patisgest_module_autorise('recettes')
+       or public.patisgest_module_autorise('production')
+       or public.patisgest_module_autorise('planning')
+       or public.patisgest_module_autorise('transferts')
+       or public.patisgest_module_autorise('tracabilite')
+       or public.patisgest_module_autorise('achats')
+       or public.patisgest_module_autorise('cake-design')
+       or public.patisgest_module_autorise('qualite')
+     );
+
+create or replace view public.labo_lots with (security_barrier = true) as
+  select id, client_id, article_id, site_id, fournisseur_id, numero, qte_init, qte_rest,
+         dlc, date_reception, ref, congele, bloque, created_at, bloque_motif
+    from public.lots
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_site_autorise(site_id)
+     and (
+       public.patisgest_module_autorise('stocks')
+       or public.patisgest_module_autorise('recettes')
+       or public.patisgest_module_autorise('production')
+       or public.patisgest_module_autorise('planning')
+       or public.patisgest_module_autorise('transferts')
+       or public.patisgest_module_autorise('tracabilite')
+       or public.patisgest_module_autorise('achats')
+       or public.patisgest_module_autorise('cake-design')
+       or public.patisgest_module_autorise('qualite')
+     );
+
+create or replace view public.labo_recette_versions with (security_barrier = true) as
+  select v.id, v.client_id, v.famille_id, v.version, v.rendement_qte, v.rendement_unite,
+         v.cuisson_perte_pct, v.mo_min, v.active, v.created_at,
+         coalesce((
+           select jsonb_agg(
+             jsonb_strip_nulls(jsonb_build_object(
+               'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,
+               'code', case when jsonb_typeof(x.val->'code') = 'string' and length(x.val->>'code') <= 40 then x.val->>'code' end,
+               'subVersionId', case when jsonb_typeof(x.val->'subVersionId') = 'string' then x.val->>'subVersionId' end,
+               'q', case when jsonb_typeof(x.val->'q') = 'number' then x.val->'q' end,
+               'u', case when jsonb_typeof(x.val->'u') = 'string' then x.val->>'u' end,
+               'parage', case when jsonb_typeof(x.val->'parage') = 'number' then x.val->'parage' end
+             ))
+             order by x.pos
+           )
+           from jsonb_array_elements(case when jsonb_typeof(v.ingredients) = 'array' then v.ingredients else '[]'::jsonb end) with ordinality x(val, pos)
+         ), '[]'::jsonb) as ingredients
+    from public.recette_versions v
+   where v.client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and (
+       public.patisgest_module_autorise('recettes')
+       or public.patisgest_module_autorise('production')
+       or public.patisgest_module_autorise('planning')
+     );
+
+create or replace view public.labo_ventes_quantites with (security_barrier = true) as
+  select v.id, v.client_id, v.site_id, v.date_vente, v.source,
+         coalesce((
+           select jsonb_agg(
+             jsonb_build_object(
+               'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' and x.val->>'articleId' ~* '^[0-9a-f-]{36}$' then x.val->>'articleId' end,
+               'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end
+             )
+             order by x.pos
+           )
+           from jsonb_array_elements(case when jsonb_typeof(v.lignes) = 'array' then v.lignes else '[]'::jsonb end) with ordinality x(val, pos)
+         ), '[]'::jsonb) as lignes
+    from public.ventes v
+   where v.client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_site_autorise(v.site_id)
+     and public.patisgest_module_autorise('planning');
+
+create or replace view public.labo_ordres_fabrication with (security_barrier = true) as
+  select id, client_id, famille_id, version_id, site_id, numero, qte_prevue, qte_realisee,
+         date_prevue, date_lancement, statut, client_ref,
+         jsonb_build_object('recette', snapshot->>'recette', 'version', snapshot->>'version', 'devis', snapshot->>'devis') as snapshot,
+         created_at
+    from public.ordres_fabrication
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_site_autorise(site_id)
+     and (public.patisgest_module_autorise('production') or public.patisgest_module_autorise('planning'));
+
+create or replace view public.labo_cakes with (security_barrier = true) as
+  select id, client_id, numero, client_nom, telephone, date_event, nb_parts, statut,
+         cgv, version_id, site_id, qte_fabrication, of_id, created_at

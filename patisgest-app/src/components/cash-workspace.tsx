@@ -9,6 +9,8 @@ import SignedTransferSlipsPanel from "./signed-transfer-slips-panel";
 import { OfflineOperationsPanel } from "./network-ops-suite-panel";
 import type { CatalogueHorsLigne } from "@/lib/catalogue-cache";
 import SaleHistory from "./sale-history";
+import DrawerCashOutsBar from "./drawer-cashouts-bar";
+import { B2bQuickDeliveryComposer } from "./b2b-wholesaler-ledger";
 import ZImportForm from "./z-import-form";
 import AvoirForm from "./avoir-form";
 import CreditsWorkspace from "./credits-workspace";
@@ -42,7 +44,7 @@ export function CashPanel({ articles, sites, lots, identite, queueIdentity, clie
     catalogueHorsLigne={{ clientId, produits, sites, identite: identite as unknown as CatalogueHorsLigne["identite"] }}/>;
 }
 
-export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; db: WorkspaceDB }) {
+export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; db: SessionContext extends never ? never : WorkspaceDB }) {
   const { clientId } = ctx;
   const today = jourLocal();
   const [articles, sites, lots, identite, creditsRes] = await Promise.all([
@@ -50,10 +52,12 @@ export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; 
   ]);
   const sales = await lireHistoriqueCaisse(db, clientId, (articles ?? []).map(articleAffiche), sites ?? []);
   return <>
-    <PageIntro title="Caisse rapide" label="Boutique" description="Touchez les produits, encaissez : le ticket s’imprime."
+    <PageIntro title="Caisse rapide" label="Boutique" description="Touchez les produits, pesez en grammes, encaissez : le ticket s’imprime."
       actions={<><Link href="/cake-design" className="pg-button pg-button-secondary"><Icon name="cake" size={18}/> Commandes</Link><Link href="/stocks" className="pg-button pg-button-secondary"><Icon name="box" size={18}/> Stocks</Link></>}/>
     <div className="pg-stack">
       <CashPanel queueIdentity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} articles={articles} sites={sites} lots={lots} identite={identite} clientId={ctx.clientId} canProduce={ctx.role === "proprietaire"}/>
+      <DrawerCashOutsBar scopeKey={ctx.clientId} date={today} mode="supabase" />
+      <B2bQuickDeliveryComposer mode="supabase" scopeKey={ctx.clientId} shop={identite.nom} today={today} compact />
       <SignedTransferSlipsPanel receptionOnly />
       <OfflineOperationsPanel />
       <SaleHistory sales={sales}/>

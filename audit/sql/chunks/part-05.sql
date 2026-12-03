@@ -1,60 +1,3 @@
--- Le réglage n'accorde jamais de nouveaux privilèges de rôle.
-
-create table if not exists public.acces_modules (
-  utilisateur_id uuid not null references public.utilisateurs(id) on delete cascade,
-  module text not null check(module in ('stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation')),
-  actif boolean not null,
-  primary key(utilisateur_id,module)
-);
-alter table public.acces_modules enable row level security;
-revoke all on public.acces_modules from public, anon, authenticated;
-
-create or replace function public.patisgest_module_autorise(p_module text)
-returns boolean language sql stable security definer set search_path='' as $$
-  select coalesce((select coalesce(a.actif,true) from public.utilisateurs u
-    left join public.acces_modules a on a.utilisateur_id=u.id and a.module=p_module
-    where u.auth_user_id=auth.uid() limit 1),false)
-$$;
-revoke all on function public.patisgest_module_autorise(text) from public,anon;
-grant execute on function public.patisgest_module_autorise(text) to authenticated,service_role;
-
-create or replace function public.patisgest_exiger_modules(p_modules text[])
-returns void language plpgsql stable security definer set search_path='' as $$
-begin
-  if not exists(select 1 from unnest(p_modules) m where public.patisgest_module_autorise(m)) then
-    raise exception 'Module desactive pour ce compte.' using errcode='42501';
-  end if;
-end $$;
-revoke all on function public.patisgest_exiger_modules(text[]) from public,anon;
-grant execute on function public.patisgest_exiger_modules(text[]) to authenticated,service_role;
-
-create or replace function public.mes_modules_desactives()
-returns text[] language sql stable security definer set search_path='' as $$
-  select coalesce(array_agg(a.module order by a.module),array[]::text[])
-  from public.utilisateurs u join public.acces_modules a on a.utilisateur_id=u.id
-  where u.auth_user_id=auth.uid() and not a.actif
-$$;
-revoke all on function public.mes_modules_desactives() from public,anon;
-grant execute on function public.mes_modules_desactives() to authenticated,service_role;
-
-create or replace function public.lister_acces_modules()
-returns table(utilisateur_id uuid,nom text,role text,modules_desactives text[])
-language plpgsql stable security definer set search_path='' as $$
-declare client uuid; r text;
-begin
- select u.client_id,u.role::text into client,r from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
- if client is null or r is distinct from 'proprietaire' then raise exception 'Reserve au proprietaire.' using errcode='42501'; end if;
- return query select u.id,u.nom::text,u.role::text,coalesce(array_agg(a.module order by a.module) filter(where not a.actif),array[]::text[])
-  from public.utilisateurs u left join public.acces_modules a on a.utilisateur_id=u.id where u.client_id=client group by u.id,u.nom,u.role order by u.nom,u.id;
-end $$;
-revoke all on function public.lister_acces_modules() from public,anon;
-grant execute on function public.lister_acces_modules() to authenticated,service_role;
-
-create or replace function public.modifier_acces_module(p_utilisateur_id uuid,p_module text,p_actif boolean)
-returns void language plpgsql security definer set search_path='' as $$
-declare client uuid; r text;
-begin
- select u.client_id,u.role::text into client,r from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
  if client is null or r is distinct from 'proprietaire' then raise exception 'Reserve au proprietaire.' using errcode='42501'; end if;
  if p_module not in ('stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation') or p_module is null or p_actif is null then raise exception 'Parametre invalide.'; end if;
  if not exists(select 1 from public.utilisateurs u where u.id=p_utilisateur_id and u.client_id=client) then raise exception 'Compte introuvable.'; end if;
@@ -1189,3 +1132,103 @@ begin
      where f.id = p_famille_id and f.client_id = v_client
   ) then
     raise exception 'Recette introuvable dans cet établissement.';
+  end if;
+
+  if p_nom_vitrine is not null and length(p_nom_vitrine) > 80 then
+    raise exception 'Nom de vitrine trop long (80 max).';
+  end if;
+  if p_description is not null and length(p_description) > 400 then
+    raise exception 'Description trop longue (400 max).';
+  end if;
+  if p_photo is not null and length(p_photo) > 500 then
+    raise exception 'Chemin de photo trop long (500 max).';
+  end if;
+  if p_ordre is null or p_ordre < 0 or p_ordre > 9999 then
+    raise exception 'Ordre d''affichage invalide (0 à 9999).';
+  end if;
+
+  update public.recette_familles f
+     set visible_vitrine = coalesce(p_visible, false),
+         nom_vitrine = nullif(trim(coalesce(p_nom_vitrine, '')), ''),
+         description_vitrine = nullif(trim(coalesce(p_description, '')), ''),
+         -- `p_photo` à null conserve la photo existante : une mise à jour
+         -- de l'ordre d'affichage n'efface pas la photo par accident.
+         photo_vitrine = coalesce(nullif(trim(p_photo), ''), f.photo_vitrine),
+         ordre_vitrine = p_ordre
+   where f.id = p_famille_id;
+
+  return jsonb_build_object('id', p_famille_id, 'visible', coalesce(p_visible, false));
+end;
+$$;
+
+revoke all on function public.patisgest_enregistrer_fiche_vitrine(uuid, boolean, text, text, text, integer)
+  from public, anon;
+grant execute on function public.patisgest_enregistrer_fiche_vitrine(uuid, boolean, text, text, text, integer)
+  to authenticated;
+
+-- ---------------------------------------------- retirer / supprimer
+-- « Seul le propriétaire peut ajouter ou supprimer des recettes. »
+-- Retirer de la vitrine = dépublier (réversible, labo autorisé).
+-- SUPPRIMER la recette = propriétaire seul.
+create or replace function public.patisgest_supprimer_recette(
+  p_famille_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_nom text;
+  v_versions int;
+begin
+  if v_auth is null then raise exception 'Non authentifié.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then
+    raise exception 'Seul le propriétaire peut supprimer une recette.';
+  end if;
+
+  select f.nom into v_nom from public.recette_familles f
+   where f.id = p_famille_id and f.client_id = v_client;
+  if v_nom is null then
+    raise exception 'Recette introuvable dans cet établissement.';
+  end if;
+
+  -- Une recette qui porte des versions est le support de la traçabilité
+  -- des lots (RG-15, rappel). On la dépublie, on ne la supprime pas.
+  select count(*) into v_versions from public.recette_versions v
+   where v.famille_id = p_famille_id;
+  if v_versions > 0 then
+    raise exception 'Cette recette a des versions : dépubliez-la de la vitrine au lieu de la supprimer.';
+  end if;
+
+  delete from public.recette_familles f where f.id = p_famille_id;
+  return jsonb_build_object('id', p_famille_id, 'supprimee', true, 'nom', v_nom);
+end;
+$$;
+
+revoke all on function public.patisgest_supprimer_recette(uuid) from public, anon;
+grant execute on function public.patisgest_supprimer_recette(uuid) to authenticated;
+
+-- ------------------------------------------------ vérification
+--   -- aucune écriture directe possible : 0 policy d'écriture
+--   select c.relname,
+--          (select count(*) from pg_policy p
+--            where p.polrelid = c.oid and p.polcmd in ('w','a','d','*'))
+--     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+--    where n.nspname = 'public' and c.relname in ('recette_familles', 'cakes');
+
+-- ===== 31-publication-vitrine.sql =====
+-- =====================================================================
+-- Migration 31 — Publication d'une vitrine (propriétaire seul)
+--
+-- Pourquoi une RPC alors que `sites` a déjà des policies d'écriture :
+-- `sites_update_staff` autorise propriétaire **et labo**. Or publier une
+-- vitrine engage l'établissement (nom, prix, adresse publique) : la règle
+-- métier dit « propriétaire ». Un `update` direct depuis l'interface
+-- laisserait donc le laboratoire publier, ce qui n'est pas voulu.

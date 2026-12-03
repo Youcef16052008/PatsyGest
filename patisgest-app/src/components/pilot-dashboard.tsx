@@ -14,6 +14,7 @@ import {
   dateLisible,
   dinars,
   indexLots,
+  plusJours,
   quantite,
   stockArticle,
   type ProductionItem,
@@ -41,9 +42,11 @@ import {
   TreasuryMixCard,
 } from "./dashboard-charts";
 import { AdvisorEnginePanel } from "./advisor-engine-panel";
+import B2bWholesalerLedger from "./b2b-wholesaler-ledger";
 import CashClosingQuickWidget from "./cash-closing-quick";
-import CreditsWorkspace from "./credits-workspace";
 import DashboardShellTabs from "./dashboard-shell-tabs";
+import EveningZTicketPanel from "./evening-zticket-panel";
+import ExpressAttendancePanel from "./express-attendance-panel";
 import ExpressOnboarding from "./express-onboarding";
 import OwnerPriceAlerts from "./owner-price-alerts";
 import KitchenLabScreen from "./kitchen-lab-screen";
@@ -54,7 +57,6 @@ import { Notice } from "./workspace-ui";
 import OwnerDayOverview from "./owner-day-overview";
 import MultiBoutiqueHub from "./multi-boutique-hub";
 import {
-  EveningWhatsAppDigestCard,
   LabRestockAlerts,
   OfflineOperationsPanel,
 } from "./network-ops-suite-panel";
@@ -111,7 +113,7 @@ export default function PilotDashboard({
   salesTruncated = false,
   actualPurchasesBySite = null,
   onDemoImportPack,
-  accountCreatedAtIso = null,
+  accountCreatedAtIso: _accountCreatedAtIso = null,
 }: {
   nom: string;
   shop: string;
@@ -141,6 +143,7 @@ export default function PilotDashboard({
   progression?: ProgressionOnboarding | null;
   /** Sites du réseau (boutiques + laboratoire) pour le pilotage multi-boutiques. */
   sites?: WorkspaceSite[] | null;
+  accountCreatedAtIso?: string | null;
   multiShopSales?: MultiShopSale[] | null;
   multiShopClosings?: MultiShopClosing[];
   multiShopTransfers?: MultiShopTransfer[];
@@ -151,8 +154,6 @@ export default function PilotDashboard({
     activity: import("@/lib/pack-patisserie-dz").StarterDzActivity,
     tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime,
   ) => void;
-  /** Ancienneté du compte connecté : ancre la règle des 30 jours du Guide. */
-  accountCreatedAtIso?: string | null;
 }) {
   const insight = dashboardInsights(series, articles, lots, today);
   const closingSiteId = shopIds?.[0] ?? "";
@@ -188,7 +189,14 @@ export default function PilotDashboard({
     activeCakes.reduce((sum, c) => sum + Math.max(0, c.resteDa), 0),
   );
   const todayCakesCount = activeCakes.filter((c) => c.eventDate === today).length;
+  const tomorrowIso = plusJours(today, 1);
+  const tomorrowCakes = activeCakes.filter((c) => c.eventDate === tomorrowIso);
+  const tomorrowCakesBalanceDa = Math.round(
+    tomorrowCakes.reduce((sum, c) => sum + Math.max(0, c.resteDa), 0),
+  );
   const todayRevenue = todaySales?.ttc ?? 0;
+  const cashSalesTodayDa = cashToday?.cashDa ?? todayRevenue;
+  const cardOrBaridiSalesTodayDa = (cashToday?.cardDa ?? 0) + (cashToday?.transferDa ?? 0);
 
   const alreadyClosed = Boolean(closing?.find((c) => c.id === closingSiteId)?.closed);
   const openCreditsTotal = sumOpenCreditsDa(initialCredits);
@@ -252,7 +260,6 @@ export default function PilotDashboard({
 
   const boutiqueSites = (sites ?? []).filter((s) => s.type === "boutique");
   const digestSites = boutiqueSites.length > 0 ? boutiqueSites : (sites ?? []);
-  const digestSiteIds = digestSites.map((s) => s.id);
   const hasNetwork = Boolean(sites && sites.length > 0 && articles && lots);
 
   const tabBadges = computeDashboardBadgeCounts({
@@ -705,17 +712,23 @@ export default function PilotDashboard({
 
               {(mode === "demo" || creditsTableAvailable) && (
                 <div id="carnet-credits">
-                  <CreditsWorkspace
+                  <B2bWholesalerLedger
                     mode={mode}
                     scopeKey={scopeKey}
                     shop={shop}
                     today={today}
                     initialCredits={initialCredits}
-                    compact
-                    canManageAdmin={owner}
+                    canSeeWholesalers={owner}
                   />
                 </div>
               )}
+
+              <ExpressAttendancePanel
+                scopeKey={scopeKey}
+                todayIso={today}
+                mode={mode}
+                role="proprietaire"
+              />
 
               <LabRestockAlerts />
             </div>
@@ -790,23 +803,24 @@ export default function PilotDashboard({
                 <DailyProductionFlowChart summary={dailyProdSummary} />
               )}
 
-              <GuidedOnboardingCard role="proprietaire" mode={mode} progression={progression} accountCreatedAtIso={accountCreatedAtIso} />
+              <GuidedOnboardingCard role="proprietaire" mode={mode} progression={progression} scopeKey={scopeKey} />
             </div>
           }
           utilityFooterSlot={
             <div className="grid gap-3 lg:grid-cols-2">
-              {sites && sites.length > 0 && articles && (
-                <EveningWhatsAppDigestCard
-                  sites={sites}
-                  selectedSiteIds={digestSiteIds}
-                  sales={multiShopSales ?? []}
-                  closings={multiShopClosings}
-                  articles={articles}
-                  today={today}
-                  shopName={shop}
-                  ownerPhoneDefault={ownerPhoneDefault}
-                />
-              )}
+              <EveningZTicketPanel
+                scopeKey={scopeKey}
+                cashOutScopeId={mode === "demo" ? "demo" : scopeKey}
+                shopName={shop}
+                todayIso={today}
+                ownerPhoneDefault={ownerPhoneDefault}
+                revenueTodayDa={todayRevenue}
+                cashSalesDa={cashSalesTodayDa}
+                cardOrBaridiSalesDa={cardOrBaridiSalesTodayDa}
+                tomorrowCakesCount={tomorrowCakes.length}
+                tomorrowCakesBalanceDa={tomorrowCakesBalanceDa}
+                openB2bCreditsDa={openCreditsTotal}
+              />
               <OfflineOperationsPanel />
             </div>
           }
@@ -883,6 +897,13 @@ export default function PilotDashboard({
             />
           </div>
 
+          <ExpressAttendancePanel
+            scopeKey={scopeKey}
+            todayIso={today}
+            mode={mode}
+            role="labo"
+          />
+
           <section className="pg-card pg-card-pad">
             <div className="pg-card-head">
               <h2>Stocks à vérifier</h2>
@@ -908,7 +929,7 @@ export default function PilotDashboard({
             )}
           </section>
 
-          <GuidedOnboardingCard role="labo" mode={mode} accountCreatedAtIso={accountCreatedAtIso} />
+          <GuidedOnboardingCard role="labo" mode={mode} scopeKey={scopeKey} />
         </div>
       )}
     </div>

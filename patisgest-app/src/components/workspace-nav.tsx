@@ -1,21 +1,42 @@
 "use client";
 
-import {readStarterFocusMode,writeStarterFocusMode,STARTER_FOCUS_EVENT,STARTER_FOCUS_HREFS} from "@/lib/dz-terrain-engine";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useSyncExternalStore } from "react";
 import { NAV_LABELS_AR, NAV_LABELS_EN } from "@/lib/i18n";
 import { splitWorkspaceLinks, type WorkspaceLink } from "@/lib/workspace-nav";
+import {
+  readStarterFocusMode,
+  STARTER_FOCUS_EVENT,
+  STARTER_FOCUS_HREFS,
+  writeStarterFocusMode,
+} from "@/lib/dz-terrain-engine";
 import { useLocale } from "./locale-provider";
 import { Icon } from "./workspace-icons";
 
-function subscribeFocus(cb:()=>void){window.addEventListener(STARTER_FOCUS_EVENT,cb);window.addEventListener("storage",cb);return ()=>{window.removeEventListener(STARTER_FOCUS_EVENT,cb);window.removeEventListener("storage",cb);};}
+function subscribeStarterFocus(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(STARTER_FOCUS_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(STARTER_FOCUS_EVENT, cb);
+  };
+}
+
 export default function WorkspaceNav({ links, advancedMode = false }: { links: readonly WorkspaceLink[]; advancedMode?: boolean }) {
   const path = usePathname();
   const more = useRef<HTMLDetailsElement>(null);
   const { locale } = useLocale();
-  const focus = useSyncExternalStore(subscribeFocus,readStarterFocusMode,()=>false);
-  const { core, extra } = splitWorkspaceLinks(focus ? links.filter(l=>STARTER_FOCUS_HREFS.has(l.href)) : links, advancedMode);
+  const starterFocus = useSyncExternalStore(subscribeStarterFocus, readStarterFocusMode, () => true);
+  const split = splitWorkspaceLinks(links, advancedMode);
+  const isOwnerNav = links.some((link) => link.href === "/simulation");
+  const applyEssential = starterFocus && isOwnerNav;
+  const core = applyEssential
+    ? split.core.filter((link) => STARTER_FOCUS_HREFS.has(link.href))
+    : split.core;
+  const extra = applyEssential
+    ? [...split.core.filter((link) => !STARTER_FOCUS_HREFS.has(link.href)), ...split.extra]
+    : split.extra;
   const secondaryActive = extra.find((link) => link.href === path);
 
   function item(link: WorkspaceLink) {
@@ -44,13 +65,17 @@ export default function WorkspaceNav({ links, advancedMode = false }: { links: r
     );
   }
 
-  const caption = locale === "ar" ? "القائمة الرئيسية" : locale === "en" ? "Main menu" : "Menu principal";
+  const caption =
+    locale === "ar"
+      ? applyEssential ? "الوضع الأساسي" : "القائمة الرئيسية"
+      : locale === "en"
+        ? applyEssential ? "Essential mode" : "Main menu"
+        : applyEssential ? "Mode Essentiel" : "Menu principal";
   const moreLabel = locale === "ar" ? "المزيد" : locale === "en" ? "More" : "Plus";
 
   return (
     <nav className="pg-nav" aria-label="Navigation principale" data-tour="workspace-nav">
       <p className="pg-nav-caption">{caption}</p>
-      <button type="button" className="pg-button pg-button-secondary" aria-pressed={focus} onClick={()=>writeStarterFocusMode(!focus)}>{locale === "ar" ? "الوضع الأساسي" : locale === "en" ? "Essential mode" : "Mode essentiel"}</button>
       <div className="pg-nav-primary">{core.map(item)}</div>
       {extra.length > 0 && (
         <details
@@ -68,7 +93,27 @@ export default function WorkspaceNav({ links, advancedMode = false }: { links: r
             <span>{moreLabel}</span>
             <Icon name="down" size={13} />
           </summary>
-          <div className="pg-more-links">{extra.map(item)}</div>
+          <div className="pg-more-links">
+            {extra.map(item)}
+            {isOwnerNav && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !starterFocus;
+                  writeStarterFocusMode(next);
+                  if (more.current) more.current.open = false;
+                }}
+                className="pg-nav-link w-full text-left border-t pt-2 mt-1 text-xs opacity-85"
+              >
+                <Icon name="layers" size={16} />
+                <span>
+                  {starterFocus
+                    ? locale === "ar" ? "عرض كل الورشة" : "Afficher tout l’atelier"
+                    : locale === "ar" ? "الوضع الأساسي (4 أدوات)" : "Revenir au Mode Essentiel"}
+                </span>
+              </button>
+            )}
+          </div>
         </details>
       )}
     </nav>

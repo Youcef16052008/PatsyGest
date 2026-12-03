@@ -1,8 +1,6 @@
 "use client";
 
 import { useActionState, useState, useSyncExternalStore } from "react";
-import DrawerCashoutsBar from "./drawer-cashouts-bar";
-import {loadDrawerCashOuts,summarizeDrawerCashOutsForDay} from "@/lib/dz-terrain-engine";
 import { parseClosingInput } from "@/lib/journal-input";
 import { useSuitePro } from "./suite-pro-provider";
 import {
@@ -11,6 +9,8 @@ import {
   snapshotAttenteClotureNavigateur,
 } from "@/lib/file-attente-cloture";
 import { jourLocal } from "@/lib/workspace-data";
+import DrawerCashOutsBar from "./drawer-cashouts-bar";
+import EveningZTicketPanel from "./evening-zticket-panel";
 
 type Option = { id: string; label: string };
 type Row = {
@@ -60,8 +60,6 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
     try {
       const queuedSales = snapshotAttenteClotureNavigateur(suite.identity);
       if (queuedSales.tickets || queuedSales.illisible) return { erreur: "Synchronisez les tickets avant de clôturer." };
-      const cashouts=summarizeDrawerCashOutsForDay(loadDrawerCashOuts(suite.scopeKey),String(fd.get("date")),String(fd.get("siteId")));
-      if(String(fd.get("especesComptees")??"").trim()!==""){fd.set("sortiesEspeces",String(Number(fd.get("sortiesEspeces")||0)+cashouts.totalDa));fd.set("motifSortie",`${String(fd.get("motifSortie")??"")} · Journal tiroir local inclus : ${cashouts.totalDa} DA`.slice(0,160));}
       const input = parseClosingInput(fd);
       const res = await suite.save("cloture", { ...input, type: "produits" }, `Clôture produits ${input.date}`);
       if (res.ok) setDurable(`${input.siteId}:${input.date}`);
@@ -97,7 +95,9 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
         Déclaratif : ne modifie ni stocks ni ventes. Les corrections passent par une nouvelle révision
         (case « correction »). Les quantités produits et le comptage du tiroir-caisse sont enregistrés séparément.
       </p>
-      <DrawerCashoutsBar scopeKey={suite.scopeKey} date={date} siteId={siteId} sites={sites} />
+      <div className="mb-4">
+        <DrawerCashOutsBar scopeKey={suite.identity.clientId} date={date} mode="supabase" compact reconcileMode />
+      </div>
       <form action={action} className="space-y-4">
         <input type="hidden" name="lineCount" value={rows.length} />
         <div className="flex flex-wrap items-end gap-3">
@@ -205,7 +205,7 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
               />
             </label>
             <label className={label}>
-              Autres sorties manuelles (hors journal local et pointage)
+              Sorties d&apos;espèces (DA)
               <input
                 name="sortiesEspeces"
                 type="number"
@@ -254,6 +254,18 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
         {state.erreur && <p role="alert" className="text-sm text-red-700">{state.erreur}</p>}
         {state.succes && <p role="status" className="text-sm text-emerald-700">{state.succes}</p>}
       </form>
+      <div className="mt-5">
+        <EveningZTicketPanel
+          scopeKey={suite.identity.clientId}
+          cashOutScopeId={suite.identity.clientId}
+          shopName={sites.find((s) => s.id === siteId)?.label ?? "Boutique"}
+          todayIso={date}
+          revenueTodayDa={0}
+          cashSalesDa={0}
+          cardOrBaridiSalesDa={0}
+          compact
+        />
+      </div>
     </section>
   );
 }

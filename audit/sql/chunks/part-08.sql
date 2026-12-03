@@ -1,116 +1,3 @@
-  as restrictive for update to authenticated
-  using (public.patisgest_mon_role() = 'proprietaire')
-  with check (public.patisgest_mon_role() = 'proprietaire');
-
-drop policy if exists vendeur_sans_lots_bruts on public.lots;
-create policy vendeur_sans_lots_bruts on public.lots
-  as restrictive for select to authenticated
-  using (public.patisgest_mon_role() <> 'vendeur');
-
-drop policy if exists vendeur_sans_mouvements_bruts on public.mouvements;
-create policy vendeur_sans_mouvements_bruts on public.mouvements
-  as restrictive for select to authenticated
-  using (public.patisgest_mon_role() <> 'vendeur');
-
-drop policy if exists vendeur_sans_of_bruts on public.ordres_fabrication;
-create policy vendeur_sans_of_bruts on public.ordres_fabrication
-  as restrictive for select to authenticated
-  using (public.patisgest_mon_role() <> 'vendeur');
-
-create or replace view public.labo_articles with (security_barrier = true) as
-  select id, client_id, code, nom, niveau, unite, seuil, allergenes, traces, created_at
-    from public.articles
-   where client_id = public.patisgest_mon_client()
-     and public.patisgest_mon_role() = 'labo'
-     and (
-       public.patisgest_module_autorise('stocks')
-       or public.patisgest_module_autorise('recettes')
-       or public.patisgest_module_autorise('production')
-       or public.patisgest_module_autorise('planning')
-       or public.patisgest_module_autorise('transferts')
-       or public.patisgest_module_autorise('tracabilite')
-       or public.patisgest_module_autorise('achats')
-       or public.patisgest_module_autorise('cake-design')
-       or public.patisgest_module_autorise('qualite')
-     );
-
-create or replace view public.labo_lots with (security_barrier = true) as
-  select id, client_id, article_id, site_id, fournisseur_id, numero, qte_init, qte_rest,
-         dlc, date_reception, ref, congele, bloque, created_at, bloque_motif
-    from public.lots
-   where client_id = public.patisgest_mon_client()
-     and public.patisgest_mon_role() = 'labo'
-     and public.patisgest_site_autorise(site_id)
-     and (
-       public.patisgest_module_autorise('stocks')
-       or public.patisgest_module_autorise('recettes')
-       or public.patisgest_module_autorise('production')
-       or public.patisgest_module_autorise('planning')
-       or public.patisgest_module_autorise('transferts')
-       or public.patisgest_module_autorise('tracabilite')
-       or public.patisgest_module_autorise('achats')
-       or public.patisgest_module_autorise('cake-design')
-       or public.patisgest_module_autorise('qualite')
-     );
-
-create or replace view public.labo_recette_versions with (security_barrier = true) as
-  select v.id, v.client_id, v.famille_id, v.version, v.rendement_qte, v.rendement_unite,
-         v.cuisson_perte_pct, v.mo_min, v.active, v.created_at,
-         coalesce((
-           select jsonb_agg(
-             jsonb_strip_nulls(jsonb_build_object(
-               'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,
-               'code', case when jsonb_typeof(x.val->'code') = 'string' and length(x.val->>'code') <= 40 then x.val->>'code' end,
-               'subVersionId', case when jsonb_typeof(x.val->'subVersionId') = 'string' then x.val->>'subVersionId' end,
-               'q', case when jsonb_typeof(x.val->'q') = 'number' then x.val->'q' end,
-               'u', case when jsonb_typeof(x.val->'u') = 'string' then x.val->>'u' end,
-               'parage', case when jsonb_typeof(x.val->'parage') = 'number' then x.val->'parage' end
-             ))
-             order by x.pos
-           )
-           from jsonb_array_elements(case when jsonb_typeof(v.ingredients) = 'array' then v.ingredients else '[]'::jsonb end) with ordinality x(val, pos)
-         ), '[]'::jsonb) as ingredients
-    from public.recette_versions v
-   where v.client_id = public.patisgest_mon_client()
-     and public.patisgest_mon_role() = 'labo'
-     and (
-       public.patisgest_module_autorise('recettes')
-       or public.patisgest_module_autorise('production')
-       or public.patisgest_module_autorise('planning')
-     );
-
-create or replace view public.labo_ventes_quantites with (security_barrier = true) as
-  select v.id, v.client_id, v.site_id, v.date_vente, v.source,
-         coalesce((
-           select jsonb_agg(
-             jsonb_build_object(
-               'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' and x.val->>'articleId' ~* '^[0-9a-f-]{36}$' then x.val->>'articleId' end,
-               'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end
-             )
-             order by x.pos
-           )
-           from jsonb_array_elements(case when jsonb_typeof(v.lignes) = 'array' then v.lignes else '[]'::jsonb end) with ordinality x(val, pos)
-         ), '[]'::jsonb) as lignes
-    from public.ventes v
-   where v.client_id = public.patisgest_mon_client()
-     and public.patisgest_mon_role() = 'labo'
-     and public.patisgest_site_autorise(v.site_id)
-     and public.patisgest_module_autorise('planning');
-
-create or replace view public.labo_ordres_fabrication with (security_barrier = true) as
-  select id, client_id, famille_id, version_id, site_id, numero, qte_prevue, qte_realisee,
-         date_prevue, date_lancement, statut, client_ref,
-         jsonb_build_object('recette', snapshot->>'recette', 'version', snapshot->>'version', 'devis', snapshot->>'devis') as snapshot,
-         created_at
-    from public.ordres_fabrication
-   where client_id = public.patisgest_mon_client()
-     and public.patisgest_mon_role() = 'labo'
-     and public.patisgest_site_autorise(site_id)
-     and (public.patisgest_module_autorise('production') or public.patisgest_module_autorise('planning'));
-
-create or replace view public.labo_cakes with (security_barrier = true) as
-  select id, client_id, numero, client_nom, telephone, date_event, nb_parts, statut,
-         cgv, version_id, site_id, qte_fabrication, of_id, created_at
     from public.cakes
    where client_id = public.patisgest_mon_client()
      and public.patisgest_mon_role() = 'labo'
@@ -1287,3 +1174,182 @@ on conflict (id) do update
 -- version qui prend un verrou advisory de transaction, borné au couple
 -- (établissement, source), AVANT la purge/insertion/comptage. Les autres
 -- sources et les autres boutiques ne partagent pas ce verrou.
+--
+-- `pg_advisory_xact_lock` se libère à la fin de la transaction PostgREST :
+-- une requête qui échoue ne laisse donc pas de verrou session bloquant.
+-- Le comportement métier et les droits de la fonction restent inchangés.
+--
+-- Idempotente, rejouable. Prérequis : 38 et 35 (app_schema_version).
+-- =====================================================================
+
+do $$
+begin
+  if to_regprocedure('public.patisgest_verifier_source_vitrine(text,text)') is null then
+    raise exception 'Migration 54 : patisgest_verifier_source_vitrine absente (migration 38 requise).';
+  end if;
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 54 : table app_schema_version absente (migration 35 requise).';
+  end if;
+end $$;
+
+create or replace function public.patisgest_verifier_source_vitrine(
+  p_sous_domaine text,
+  p_source text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_client uuid;
+  v_nb int;
+begin
+  if p_source is null or p_source !~ '^[0-9a-f]{32,128}$' then
+    raise exception 'Référence de connexion invalide.';
+  end if;
+
+  select s.client_id into v_client
+    from public.sites s
+   where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
+     and s.publication = 'publiee'
+   limit 1;
+  if v_client is null then
+    raise exception 'Vitrine introuvable ou non publiée.';
+  end if;
+
+  -- Sérialise uniquement les vérifications du même couple boutique/source.
+  -- `hashtext` est volontairement qualifié pg_catalog : search_path est vide.
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext(v_client::text || ':' || p_source)::bigint
+  );
+
+  delete from public.vitrine_sources_recentes r
+   where r.client_id = v_client and r.created_at < now() - interval '2 hours';
+
+  insert into public.vitrine_sources_recentes (client_id, source_hash)
+  values (v_client, p_source);
+
+  select count(*) into v_nb
+    from public.vitrine_sources_recentes r
+   where r.client_id = v_client and r.source_hash = p_source
+     and r.created_at > now() - interval '1 hour';
+  if v_nb > 10 then
+    raise exception 'Trop de demandes depuis votre connexion. Merci de réessayer plus tard ou d''appeler la boutique.';
+  end if;
+end;
+$$;
+
+revoke all on function public.patisgest_verifier_source_vitrine(text, text) from public;
+grant execute on function public.patisgest_verifier_source_vitrine(text, text)
+  to anon, authenticated, service_role;
+
+insert into public.app_schema_version (id, version) values (1, 54)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 55-dates-algiers-rattrapage.sql =====
+-- =====================================================================
+-- Migration 55 — Rattrapage F-04 : date métier dans les fonctions créées
+-- APRÈS la migration 36.
+--
+-- 36 remplaçait `current_date` par `(now() at time zone 'Africa/Algiers')::date`
+-- dans les défauts de colonnes et les fonctions présentes à ce moment-là.
+-- Les migrations 41 (`enregistrer_avoir`) et 47/50 (`valider_tiroir_jour`)
+-- ont ensuite réintroduit `current_date` : entre 23 h et minuit UTC, un
+-- avoir ou un comptage de tiroir prenait la date UTC de la veille.
+--
+-- Correctif additif et rejouable : on ne réécrit aucune migration appliquée.
+-- On reprend la définition installée de chaque fonction publique contenant
+-- encore `current_date`, on remplace l'occurrence par la date d'Alger, puis on
+-- vérifie qu'il n'en reste aucune. Les droits, `SECURITY DEFINER`,
+-- `search_path` et le langage sont conservés par `CREATE OR REPLACE`.
+--
+-- Prérequis : 36 et 35 (app_schema_version). Aucune vue publique avec
+-- `current_date` n'est tolérée : une vue serait figée et exigerait un audit.
+-- =====================================================================
+
+do $migration$
+declare
+  r record;
+  n integer := 0;
+  remplacement constant text := '(now() at time zone ''Africa/Algiers'')::date';
+begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 55 : table app_schema_version absente (migration 35 requise).';
+  end if;
+  if exists (
+    select 1 from pg_views v
+     where v.schemaname = 'public'
+       and pg_get_viewdef(format('%I.%I', v.schemaname, v.viewname)::regclass) ~* '\mcurrent_date\M'
+  ) then
+    raise exception 'Migration 55 : vue publique contenant current_date, audit manuel requis.';
+  end if;
+
+  for r in
+    select p.oid, pg_get_functiondef(p.oid) as def
+      from pg_proc p
+      join pg_namespace ns on ns.oid = p.pronamespace
+     where ns.nspname = 'public'
+       and p.prokind in ('f', 'p')
+       and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
+  loop
+    execute regexp_replace(r.def, '\mcurrent_date\M', remplacement, 'gi');
+    n := n + 1;
+  end loop;
+
+  if exists (
+    select 1 from pg_proc p
+      join pg_namespace ns on ns.oid = p.pronamespace
+     where ns.nspname = 'public'
+       and p.prokind in ('f', 'p')
+       and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
+  ) then
+    raise exception 'Migration 55 : current_date subsiste après réécriture.';
+  end if;
+
+  raise notice 'Migration 55 : % fonction(s) repassées en date Africa/Algiers.', n;
+end $migration$;
+
+insert into public.app_schema_version (id, version) values (1, 55)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 56-profil-langue.sql =====
+-- Migration 56 — VAGUE 4 B.2 : langue FR/AR dans le profil utilisateur.
+-- Additive only. Idempotente. Prérequis : 01 (utilisateurs) et 35 (app_schema_version).
+
+-- Le cookie reste la source immédiate côté navigateur ; cette colonne permet
+-- de retrouver la préférence sur un autre appareil après reconnexion.
+alter table public.utilisateurs
+  add column if not exists langue text not null default 'fr';
+
+update public.utilisateurs
+   set langue = 'fr'
+ where langue is null or langue not in ('fr', 'ar');
+
+alter table public.utilisateurs
+  drop constraint if exists utilisateurs_langue_check;
+alter table public.utilisateurs
+  add constraint utilisateurs_langue_check check (langue in ('fr', 'ar'));
+
+comment on column public.utilisateurs.langue is
+  'Langue d’interface choisie par l’utilisateur : fr ou ar.';
+
+-- Un utilisateur ne peut modifier QUE sa propre ligne, sans dépendre d’une
+-- policy UPDATE supplémentaire sur utilisateurs. SECURITY DEFINER + search_path
+-- vide + auth.uid() gardent la même isolation multi-tenant que le reste du schéma.
+create or replace function public.enregistrer_langue_utilisateur(p_langue text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  if p_langue not in ('fr', 'ar') then

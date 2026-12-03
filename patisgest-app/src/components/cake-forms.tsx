@@ -1,6 +1,6 @@
 "use client";
 
-import {CakeMorningAndCapacity,CakeOrderDzTools} from "./cake-dz-tools";
+import {CakeDzMetaBar,CakeDzMorningAndSeasonPanel} from "./cake-dz-tools";
 import {useSuitePro} from "./suite-pro-provider";
 import Link from "next/link";
 import { useActionState, useState, useSyncExternalStore } from "react";
@@ -170,7 +170,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
         </section>
       )}
 
-        <CakeMorningAndCapacity scopeKey={suite.scopeKey} hideMoney={isLabo} cakes={cakes.map(c=>{const t=cakeConnectedTotals(Number(c.prixHt),Number(c.tvaPct),Number(c.acompte));return {id:c.id,client:c.clientNom,eventDate:c.dateEvent,portions:c.nbParts,totalDa:t.ttc,paidDa:Number(c.acompte),balanceDa:t.balance,status:c.statut};})}/>
+        <CakeDzMorningAndSeasonPanel scopeKey={suite.scopeKey} hideMoney={isLabo} cakes={cakes.map(c=>{const t=cakeConnectedTotals(Number(c.prixHt),Number(c.tvaPct),Number(c.acompte));return {id:c.id,client:c.clientNom,eventDate:c.dateEvent,portions:c.nbParts,totalDa:t.ttc,paidDa:Number(c.acompte),balanceDa:t.balance,status:c.statut};})}/>
       {/* 2 — écrire un gâteau */}
       {canCreateOrEditQuotes && recipes.length === 0 && <section className="pg-card pg-card-pad"><h2>Aucune recette — commandes maison en pause</h2><p>{optionsError ? "Recettes indisponibles : réessayez avant de créer une commande." : "Créez une recette avant de préparer un gâteau."}</p><Link href="/recettes" className="pg-button">Créer une recette</Link></section>}
       {canCreateOrEditQuotes && recipes.length > 0 ? (
@@ -453,7 +453,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                     )}
                   </form>
 
-                  <CakeOrderDzTools key={`${suite.scopeKey}:${c.id}`} scopeKey={suite.scopeKey} id={c.id} phone={c.telephone} hideMoney={isLabo} readOnly={isLabo} receipt={{client:c.clientNom,numero:c.numero,eventDate:c.dateEvent,parts:c.nbParts,totalDa:totals.ttc,paidDa:Number(c.acompte),balanceDa:totals.balance}}/>
+                  <CakeDzMetaBar key={`${suite.scopeKey}:${c.id}`} scopeKey={suite.scopeKey} cakeId={c.id} client={c.clientNom} phone={c.telephone} numero={c.numero} eventDate={c.dateEvent} parts={c.nbParts} totalDa={totals.ttc} paidDa={Number(c.acompte)} resteDa={totals.balance} notes={c.notes} hideMoney={isLabo} readOnly={isLabo}/>
                   <details className="pg-cake-details">
                     <summary><Tr fr="Plus" ar="زيادة" /></summary>
                     <div className="pg-cake-details-body">

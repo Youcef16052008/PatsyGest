@@ -1,74 +1,3 @@
-  values (v_client, p_article_id, v_lot, p_site_id, 'reception', p_qte, p_pu, v_numero, 'Réception');
-
-  if p_pu > 0 then
-    insert into public.historique_prix (client_id, article_id, fournisseur_id, date_prix, pu)
-    values (v_client, p_article_id, p_fournisseur_id, current_date, p_pu);
-  end if;
-
-  return v_lot;
-end;
-$$;
-
-revoke all on function public.receptionner_lot(uuid, uuid, text, numeric, numeric, date, uuid, text) from public, anon, authenticated;
-grant execute on function public.receptionner_lot(uuid, uuid, text, numeric, numeric, date, uuid, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------
--- 5. Panier caisse multiproduit atomique & FEFO éligible (`vendre_panier`)
--- ---------------------------------------------------------------------
-create or replace function public.vendre_panier(
-  p_site_id uuid,
-  p_lignes jsonb,
-  p_ticket text,
-  p_mode_paiement text default 'especes'
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site_client uuid;
-  v_ticket text := trim(coalesce(p_ticket, ''));
-  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
-  v_existing record;
-  v_sale_id uuid;
-  v_numero text;
-  v_item record;
-  v_art record;
-  v_remaining numeric;
-  v_line_missing numeric;
-  v_missing_total numeric := 0;
-  v_take numeric;
-  v_line_ht numeric;
-  v_line_ttc numeric;
-  v_total_ht numeric := 0;
-  v_total_ttc numeric := 0;
-  v_consumed jsonb;
-  v_all_lots jsonb := '[]'::jsonb;
-  v_lignes_out jsonb := '[]'::jsonb;
-  v_manquants jsonb := '[]'::jsonb;
-  r record;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-  if length(v_ticket) < 1 or length(v_ticket) > 80 then
-    raise exception 'Ticket invalide.';
-  end if;
-  if v_mode not in ('especes', 'carte', 'cheque_virement') then
-    raise exception 'Mode de reglement invalide.';
-  end if;
-  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
-     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
-    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'labo', 'vendeur') then
     raise exception 'Role non autorise a vendre.';
   end if;
 
@@ -1163,3 +1092,60 @@ grant execute on function public.evoluer_cake(uuid, text, numeric) to authentica
 -- Appliquée au pilote (controle_modules_23, 20261119045242). Ne pas rejouer.
 -- Couverture, compatibilité et parcours réels encore non validés.
 -- Accès par compte : l'absence de ligne conserve les droits habituels du rôle.
+-- Le réglage n'accorde jamais de nouveaux privilèges de rôle.
+
+create table if not exists public.acces_modules (
+  utilisateur_id uuid not null references public.utilisateurs(id) on delete cascade,
+  module text not null check(module in ('stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation')),
+  actif boolean not null,
+  primary key(utilisateur_id,module)
+);
+alter table public.acces_modules enable row level security;
+revoke all on public.acces_modules from public, anon, authenticated;
+
+create or replace function public.patisgest_module_autorise(p_module text)
+returns boolean language sql stable security definer set search_path='' as $$
+  select coalesce((select coalesce(a.actif,true) from public.utilisateurs u
+    left join public.acces_modules a on a.utilisateur_id=u.id and a.module=p_module
+    where u.auth_user_id=auth.uid() limit 1),false)
+$$;
+revoke all on function public.patisgest_module_autorise(text) from public,anon;
+grant execute on function public.patisgest_module_autorise(text) to authenticated,service_role;
+
+create or replace function public.patisgest_exiger_modules(p_modules text[])
+returns void language plpgsql stable security definer set search_path='' as $$
+begin
+  if not exists(select 1 from unnest(p_modules) m where public.patisgest_module_autorise(m)) then
+    raise exception 'Module desactive pour ce compte.' using errcode='42501';
+  end if;
+end $$;
+revoke all on function public.patisgest_exiger_modules(text[]) from public,anon;
+grant execute on function public.patisgest_exiger_modules(text[]) to authenticated,service_role;
+
+create or replace function public.mes_modules_desactives()
+returns text[] language sql stable security definer set search_path='' as $$
+  select coalesce(array_agg(a.module order by a.module),array[]::text[])
+  from public.utilisateurs u join public.acces_modules a on a.utilisateur_id=u.id
+  where u.auth_user_id=auth.uid() and not a.actif
+$$;
+revoke all on function public.mes_modules_desactives() from public,anon;
+grant execute on function public.mes_modules_desactives() to authenticated,service_role;
+
+create or replace function public.lister_acces_modules()
+returns table(utilisateur_id uuid,nom text,role text,modules_desactives text[])
+language plpgsql stable security definer set search_path='' as $$
+declare client uuid; r text;
+begin
+ select u.client_id,u.role::text into client,r from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
+ if client is null or r is distinct from 'proprietaire' then raise exception 'Reserve au proprietaire.' using errcode='42501'; end if;
+ return query select u.id,u.nom::text,u.role::text,coalesce(array_agg(a.module order by a.module) filter(where not a.actif),array[]::text[])
+  from public.utilisateurs u left join public.acces_modules a on a.utilisateur_id=u.id where u.client_id=client group by u.id,u.nom,u.role order by u.nom,u.id;
+end $$;
+revoke all on function public.lister_acces_modules() from public,anon;
+grant execute on function public.lister_acces_modules() to authenticated,service_role;
+
+create or replace function public.modifier_acces_module(p_utilisateur_id uuid,p_module text,p_actif boolean)
+returns void language plpgsql security definer set search_path='' as $$
+declare client uuid; r text;
+begin
+ select u.client_id,u.role::text into client,r from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;

@@ -15,12 +15,12 @@ import {
   type ClosingRecord,
   type SaleRecord,
 } from "@/lib/reconciliation";
-import DrawerCashoutsBar from "./drawer-cashouts-bar";
-import {loadDrawerCashOuts,summarizeDrawerCashOutsForDay} from "@/lib/dz-terrain-engine";
 import ReconPanel from "./recon-panel";
 import { useSuitePro } from "./suite-pro-provider";
 import { computeAdvancesDeductionForSiteDay } from "@/lib/suite-pro-dz";
 import { jourLocal } from "@/lib/workspace-data";
+import DrawerCashOutsBar from "./drawer-cashouts-bar";
+import EveningZTicketPanel from "./evening-zticket-panel";
 
 const box = "pg-card pg-card-pad";
 const field = "pg-input";
@@ -114,7 +114,6 @@ function Detail({ entry }: { entry: DailyClosing }) {
 export function ClosingOperations(props: Props) {
   const { data, save, notify } = props;
   const suite = useSuitePro();
-  const [date,setDate]=useState(jourLocal),[siteId,setSiteId]=useState("Boutique");
   const products = data.articles.filter((a) => a.niveau === "produit");
   const [rows, setRows] = useState([0]);
   const [nextKey, setNextKey] = useState(1);
@@ -177,10 +176,9 @@ export function ClosingOperations(props: Props) {
       offert: Number(arrays.offert[i]),
     }));
     try {
-      const localOut=summarizeDrawerCashOutsForDay(loadDrawerCashOuts(suite.scopeKey),String(f.get("date")),String(f.get("site"))).totalDa;
       const declaration = parseCashDrawerDeclaration({
         fondInitial: f.get("fondInitial"),
-        sortiesEspeces: localOut ? Number(f.get("sortiesEspeces")||0)+localOut : f.get("sortiesEspeces"),
+        sortiesEspeces: f.get("sortiesEspeces"),
         especesComptees: f.get("especesComptees"),
         motifSortie: f.get("motifSortie"),
       });
@@ -213,6 +211,14 @@ export function ClosingOperations(props: Props) {
     .map((group) => group.slice().sort((a, b) => b.revision - a.revision))
     .sort((a, b) => b[0].date.localeCompare(a[0].date));
 
+  const todayDate = jourLocal();
+  const todayDemoSales = data.sales.filter((s) => s.date.slice(0, 10) === todayDate);
+  const demoRevenueTodayDa = todayDemoSales.reduce((acc, s) => acc + (Number(s.totalTTC) || 0), 0);
+  const demoCashSalesDa = todayDemoSales
+    .filter((s) => !s.modePaiement || s.modePaiement === "especes")
+    .reduce((acc, s) => acc + (Number(s.totalTTC) || 0), 0);
+  const demoCardOrBaridiDa = Math.max(0, demoRevenueTodayDa - demoCashSalesDa);
+
   return (
     <>
       <section className={box}>
@@ -221,7 +227,9 @@ export function ClosingOperations(props: Props) {
           1) Quantités produits (fabriqué, vendu, reporté, jeté, casse, offert) · 2) Comptage facultatif du
           tiroir-caisse en DA. Saisie déclarative : ne modifie ni les stocks ni les ventes.
         </p>
-        <DrawerCashoutsBar scopeKey={suite.scopeKey} date={date} siteId={siteId} sites={[{id:"Boutique",label:"Boutique"},{id:"Labo",label:"Labo"}]}/>
+        <div className="mt-3">
+          <DrawerCashOutsBar scopeKey="demo" date={todayDate} mode="demo" compact reconcileMode />
+        </div>
         <form onSubmit={submit} className="mt-4 space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-xs font-semibold text-slate-600">
@@ -230,13 +238,13 @@ export function ClosingOperations(props: Props) {
                 name="date"
                 type="date"
                 required
-                value={date} onChange={e=>setDate(e.target.value)}
+                defaultValue={jourLocal()}
                 className={field}
               />
             </label>
             <label className="text-xs font-semibold text-slate-600">
               Site
-              <select name="site" className={field} value={siteId} onChange={e=>setSiteId(e.target.value)}>
+              <select name="site" className={field}>
                 <option>Boutique</option>
                 <option>Labo</option>
               </select>
@@ -305,7 +313,7 @@ export function ClosingOperations(props: Props) {
                 <input name="fondInitial" type="number" min="0" step="0.01" placeholder="Ex. 5000" className={field} />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Autres sorties manuelles (hors journal local et pointage)
+                Sorties d&apos;espèces (DA)
                 <input name="sortiesEspeces" type="number" min="0" step="0.01" placeholder="Ex. 0" className={field} />
               </label>
               <label className="text-xs font-semibold text-slate-600">
@@ -328,6 +336,18 @@ export function ClosingOperations(props: Props) {
           </button>
           {!products.length && <p className="text-sm text-red-700">Créez d’abord un produit fini.</p>}
         </form>
+        <div className="mt-5">
+          <EveningZTicketPanel
+            scopeKey="demo"
+            cashOutScopeId="demo"
+            shopName="Boutique"
+            todayIso={todayDate}
+            revenueTodayDa={demoRevenueTodayDa}
+            cashSalesDa={demoCashSalesDa}
+            cardOrBaridiSalesDa={demoCardOrBaridiDa}
+            compact
+          />
+        </div>
       </section>
 
       <ReconPanel

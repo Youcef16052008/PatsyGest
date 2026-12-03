@@ -1,5 +1,5 @@
 "use client";
-import {CakeMorningAndCapacity,CakeOrderDzTools} from './cake-dz-tools';
+import {CakeDzMetaBar,CakeDzMorningAndSeasonPanel} from './cake-dz-tools';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { assignCakeProduction, createCake, payCake, advanceCake, setCakeTask, cakeTotals, moneyToCents, updateCake, deleteCake, type CakeStatus, type State } from '@/lib/patisgest-store';
@@ -64,7 +64,7 @@ export function CakeOperations(props:Props) {
         </div>
         <span className="pg-badge"><Tr fr={fr} ar={ar}/></span>
       </div>
-      <CakeOrderDzTools scopeKey="demo" id={c.id} phone={c.telephone} hideMoney={isLabo} readOnly={isLabo} receipt={{client:c.client,numero:c.numero,eventDate:c.eventDate,parts:c.portions,totalDa:c.priceCents/100,paidDa:t.paid/100,balanceDa:t.balance/100}}/>
+      <CakeDzMetaBar scopeKey="demo" cakeId={c.id} client={c.client} phone={c.telephone} numero={c.numero} eventDate={c.eventDate} parts={c.portions} totalDa={c.priceCents/100} paidDa={t.paid/100} resteDa={t.balance/100} hideMoney={isLabo} readOnly={isLabo}/>
       {!isLabo && (
         <div className="pg-cake-money">
           <div><small><Tr fr="Prix" ar="السعر"/></small><b>{money(c.priceCents)}</b></div>
@@ -138,7 +138,7 @@ export function CakeOperations(props:Props) {
   const termines=tries.filter(c=>['livre','annule'].includes(c.status));
 
   return <div className="pg-stack">
-    <CakeMorningAndCapacity scopeKey="demo" hideMoney={isLabo} cakes={data.cakes.map(c=>{const t=cakeTotals(c);return {id:c.id,client:c.client,eventDate:c.eventDate,portions:c.portions,totalDa:c.priceCents/100,paidDa:t.paid/100,balanceDa:t.balance/100,status:c.status};})}/>
+    <CakeDzMorningAndSeasonPanel scopeKey="demo" hideMoney={isLabo} cakes={data.cakes.map(c=>{const t=cakeTotals(c);return {id:c.id,client:c.client,eventDate:c.eventDate,portions:c.portions,totalDa:c.priceCents/100,paidDa:t.paid/100,balanceDa:t.balance/100,status:c.status};})}/>
     {canCreateOrEditQuotes && !data.recipes.some(r => r.versions.length && data.articles.some(a => a.id === r.productId && a.niveau === "produit" && a.origine !== "revente")) && <section className="pg-card pg-card-pad"><h2>Aucune recette — commandes maison en pause</h2><p>Créez une recette avant de préparer un nouveau gâteau.</p><Link href="/recettes" className="pg-button">Créer une recette</Link></section>}
     {draft && canCreateOrEditQuotes && (
       <div className="pg-cake-draft">

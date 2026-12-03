@@ -491,6 +491,12 @@
       "sha256": "4209220c34889056694f542415bcff17af5be6f687c48c15a8f106861f1ccd89",
       "hors_fixture_pilote": true,
       "note": "Persistance SQL des factures d'énergie, eau et loyer (table charges_factures + RLS stricte par rôle) et extension de la sauvegarde/restauration complète aux 39 tables métier."
+    },
+    {
+      "file": "65-terrain-dz-cloud-sync.sql",
+      "sha256": "9ca902186ace39bbf50114a18783f78191c11dcf0c24ce30b45d27a453bce436",
+      "hors_fixture_pilote": true,
+      "note": "Synchro cloud + hors-ligne DZ : sorties_tiroir, cake_dz_metadata, pricing_hub_configs (propriétaire seul), pointages_express (propriétaire + labo sans salaires) et dettes_grossistes (propriétaire seul) avec RLS stricte."
     }
   ],
   "exclus": [

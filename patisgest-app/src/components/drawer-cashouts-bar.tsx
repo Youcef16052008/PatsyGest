@@ -1,182 +1,445 @@
 "use client";
-import { useState } from "react";
+
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
-  DRAWER_CASHOUTS_STORAGE_PREFIX,
-  DRAWER_CASHOUTS_EVENT,
   DRAWER_CASHOUT_LABELS,
+  DRAWER_CASHOUTS_EVENT,
+  DRAWER_CASHOUTS_STORAGE_PREFIX,
+  loadDrawerCashOuts,
+  mergeDrawerCashOuts,
   sanitizeDrawerCashOuts,
   saveDrawerCashOuts,
-  loadDrawerCashOuts,
   summarizeDrawerCashOutsForDay,
-  type DrawerCashOutKind,
   type DrawerCashOutEntry,
+  type DrawerCashOutKind,
 } from "@/lib/dz-terrain-engine";
 import {
-  parsePricingHubConfig,
-  PRICING_HUB_STORAGE_PREFIX,
+  deleteDrawerCashOutCloudAction,
+  loadDzTerrainCloudAction,
+  upsertDrawerCashOutCloudAction,
+} from "@/lib/actions-dz-terrain";
+import {
   PRICING_HUB_EVENT,
+  PRICING_HUB_STORAGE_PREFIX,
+  type FlexibleWorkerEntry,
 } from "@/lib/pricing-hub-engine";
-import { useSuiteLocal } from "./suite-pro-provider";
-import { dinars, type WorkspaceSite } from "@/lib/workspace-data";
-const EMPTY: DrawerCashOutEntry[] = [];
-export function useDrawerCashOuts(scope: string) {
-  return sanitizeDrawerCashOuts(
-    useSuiteLocal<DrawerCashOutEntry[]>(
-      DRAWER_CASHOUTS_STORAGE_PREFIX + scope,
-      DRAWER_CASHOUTS_EVENT,
-      EMPTY,
-    ),
-  );
+import { dinars, jourLocal, type WorkspaceSite } from "@/lib/workspace-data";
+
+function subscribeCashOuts(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(DRAWER_CASHOUTS_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(DRAWER_CASHOUTS_EVENT, cb);
+  };
 }
-export default function DrawerCashoutsBar({
+
+function subscribeWorkers(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(PRICING_HUB_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(PRICING_HUB_EVENT, cb);
+  };
+}
+
+const EMPTY_CASHOUTS: DrawerCashOutEntry[] = [];
+
+/** Hook réactif historique (Caisse rapide & clôture aveugle vendeur). */
+export function useDrawerCashOuts(scope: string): DrawerCashOutEntry[] {
+  const raw = useSyncExternalStore(
+    subscribeCashOuts,
+    () => {
+      try {
+        return window.localStorage.getItem(`${DRAWER_CASHOUTS_STORAGE_PREFIX}${scope}`) ?? "[]";
+      } catch {
+        return "[]";
+      }
+    },
+    () => "[]",
+  );
+  return useMemo(() => {
+    try {
+      return sanitizeDrawerCashOuts(JSON.parse(raw));
+    } catch {
+      return EMPTY_CASHOUTS;
+    }
+  }, [raw]);
+}
+
+type Props = {
+  scopeKey: string;
+  mode?: "demo" | "supabase";
+  date?: string;
+  compact?: boolean;
+  /** En mode Clôture : affiche le récapitulatif prêt à reporter dans « Sorties espèces ». */
+  reconcileMode?: boolean;
+  /** Boutique ciblée (Caisse rapide / clôture vendeur) : filtre et horodate les sorties par site. */
+  siteId?: string;
+  sites?: WorkspaceSite[];
+  /** Clôture aveugle vendeur : lecture seule, aucune saisie ni suppression. */
+  readOnly?: boolean;
+};
+
+export default function DrawerCashOutsBar({
   scopeKey,
+  mode,
   date,
+  compact = false,
+  reconcileMode = false,
   siteId,
   sites = [],
   readOnly = false,
-}: {
-  scopeKey: string;
-  date: string;
-  siteId: string;
-  sites?: WorkspaceSite[];
-  readOnly?: boolean;
-}) {
-  const entries = useDrawerCashOuts(scopeKey),
-    raw = useSuiteLocal<unknown>(
-      PRICING_HUB_STORAGE_PREFIX + scopeKey,
-      PRICING_HUB_EVENT,
-      null,
-    ),
-    workers = parsePricingHubConfig(
-      raw ? JSON.stringify(raw) : null,
-      sites,
-      scopeKey === "demo",
-    ).workers.filter((w) => w.active && w.siteId === siteId),
-    summary = summarizeDrawerCashOutsForDay(entries, date, siteId);
-  const [kind, setKind] = useState<DrawerCashOutKind>("achat_marche"),
-    [amount, setAmount] = useState(""),
-    [label, setLabel] = useState(""),
-    [workerId, setWorkerId] = useState(""),
-    [message, setMessage] = useState("");
-  function add() {
-    const n = Number(amount),
-      worker = workers.find((w) => w.id === workerId);
-    if (
-      !siteId ||
-      !Number.isFinite(n) ||
-      n <= 0 ||
-      n > 5e7 ||
-      !label.trim() ||
-      (kind === "avance_ouvrier" && !worker)
-    ) {
-      setMessage(
-        "Montant positif, motif, site et employé (pour une avance) requis.",
-      );
+}: Props) {
+  const effectiveMode = mode ?? (scopeKey === "demo" ? "demo" : "supabase");
+  const activeDate = date || jourLocal();
+
+  useEffect(() => {
+    if (effectiveMode !== "supabase") return;
+    let active = true;
+    void loadDzTerrainCloudAction().then((snap) => {
+      if (!active || !snap.ok) return;
+      const local = loadDrawerCashOuts(scopeKey);
+      saveDrawerCashOuts(scopeKey, mergeDrawerCashOuts(snap.drawerCashOuts, local));
+    });
+    return () => {
+      active = false;
+    };
+  }, [effectiveMode, scopeKey]);
+
+  const rawEntries = useSyncExternalStore(
+    subscribeCashOuts,
+    () => {
+      try {
+        return window.localStorage.getItem(`${DRAWER_CASHOUTS_STORAGE_PREFIX}${scopeKey}`) ?? "[]";
+      } catch {
+        return "[]";
+      }
+    },
+    () => "[]",
+  );
+
+  const rawHub = useSyncExternalStore(
+    subscribeWorkers,
+    () => {
+      try {
+        return window.localStorage.getItem(`${PRICING_HUB_STORAGE_PREFIX}${scopeKey}`) ?? "";
+      } catch {
+        return "";
+      }
+    },
+    () => "",
+  );
+
+  const entries = useMemo<DrawerCashOutEntry[]>(() => {
+    try {
+      return sanitizeDrawerCashOuts(JSON.parse(rawEntries));
+    } catch {
+      return [];
+    }
+  }, [rawEntries]);
+
+  const workers = useMemo<Pick<FlexibleWorkerEntry, "id" | "name" | "roleLabel" | "siteId">[]>(() => {
+    if (!rawHub) return [];
+    try {
+      const parsed = JSON.parse(rawHub) as { workers?: FlexibleWorkerEntry[] };
+      if (!Array.isArray(parsed.workers)) return [];
+      return parsed.workers
+        .filter((w) => w && w.active !== false && typeof w.name === "string" && w.name.trim())
+        .filter((w) => !siteId || !w.siteId || w.siteId === siteId)
+        .map((w) => ({ id: w.id, name: w.name, roleLabel: w.roleLabel, siteId: w.siteId }));
+    } catch {
+      return [];
+    }
+  }, [rawHub, siteId]);
+
+  const daySummary = useMemo(
+    () => summarizeDrawerCashOutsForDay(entries, activeDate, siteId),
+    [entries, activeDate, siteId],
+  );
+
+  const [openKind, setOpenKind] = useState<DrawerCashOutKind | null>(null);
+  const [amountVal, setAmountVal] = useState("");
+  const [labelVal, setLabelVal] = useState("");
+  const [selectedWorkerId, setSelectedWorkerId] = useState("");
+  const [customWorkerName, setCustomWorkerName] = useState("");
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  function openForm(kind: DrawerCashOutKind) {
+    setFeedback(null);
+    if (openKind === kind) {
+      setOpenKind(null);
       return;
     }
-    const entry: DrawerCashOutEntry = {
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-      date,
-      siteId,
-      kind,
-      amountDa: n,
-      label: label.trim(),
-      ...(kind === "avance_ouvrier"
-        ? { workerId: worker!.id, workerName: worker!.name }
-        : {}),
-    };
-    if (
-      saveDrawerCashOuts(scopeKey, [...loadDrawerCashOuts(scopeKey), entry])
-    ) {
-      setAmount("");
-      setLabel("");
-      setMessage("Sortie enregistrée localement.");
-    } else setMessage("Échec du stockage : sortie non enregistrée.");
+    setOpenKind(kind);
+    setAmountVal("");
+    setLabelVal(
+      kind === "achat_marche"
+        ? "Œufs / fruits marché"
+        : kind === "retrait_patron"
+          ? "Retrait patron caisse"
+          : "Avance sur salaire",
+    );
+    if (kind === "avance_ouvrier" && workers.length > 0 && !selectedWorkerId) {
+      setSelectedWorkerId(workers[0].id);
+    }
   }
+
+  function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!openKind) return;
+    const amt = Math.round(Number(amountVal));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setFeedback("Indiquez un montant valide en DA.");
+      return;
+    }
+
+    let workerId: string | undefined;
+    let workerName: string | undefined;
+    if (openKind === "avance_ouvrier") {
+      const found = workers.find((w) => w.id === selectedWorkerId);
+      if (found) {
+        workerId = found.id;
+        workerName = found.name;
+      } else if (customWorkerName.trim()) {
+        workerName = customWorkerName.trim().slice(0, 80);
+      } else {
+        setFeedback("Choisissez ou saisissez le nom de l’employé.");
+        return;
+      }
+    }
+
+    const created: DrawerCashOutEntry = {
+      id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `dc-${Date.now()}`,
+      date: activeDate,
+      createdAt: new Date().toISOString(),
+      kind: openKind,
+      amountDa: amt,
+      label:
+        labelVal.trim().slice(0, 120) ||
+        (workerName ? `Avance ${workerName}` : DRAWER_CASHOUT_LABELS[openKind]),
+      workerId,
+      workerName,
+      siteId: siteId || undefined,
+    };
+
+    saveDrawerCashOuts(scopeKey, [created, ...entries]);
+    setOpenKind(null);
+    setAmountVal("");
+    setLabelVal("");
+    setCustomWorkerName("");
+    setFeedback(
+      openKind === "avance_ouvrier"
+        ? `Avance de ${dinars(amt, false)} enregistrée pour ${workerName} (déduite automatiquement dans Calcul & Prix → Équipe).`
+        : `${DRAWER_CASHOUT_LABELS[openKind]} de ${dinars(amt, false)} noté pour la clôture du soir.`,
+    );
+    if (effectiveMode === "supabase") {
+      void upsertDrawerCashOutCloudAction(created);
+    }
+  }
+
+  function handleDelete(id: string) {
+    saveDrawerCashOuts(
+      scopeKey,
+      entries.filter((e) => e.id !== id),
+    );
+    if (effectiveMode === "supabase") {
+      void deleteDrawerCashOutCloudAction(id);
+    }
+  }
+
+  const siteLabel = siteId ? (sites.find((s) => s.id === siteId)?.label ?? siteId) : null;
+
   return (
-    <details className="pg-card pg-card-pad">
-      <summary>
-        Sorties du tiroir · {dinars(summary.totalDa)} · {date}
-      </summary>
-      <p>
-        Journal local à cet appareil et à ce site. Ces montants sont ajoutés
-        automatiquement à la clôture sur cet appareil : ne pas les ressaisir
-        dans les sorties manuelles ni dans les avances de pointage.
-      </p>
+    <section
+      className={compact ? "rounded-xl border p-3.5 space-y-3" : "pg-card pg-card-pad pg-stack"}
+      style={compact ? { background: "var(--pg-subtle)" } : undefined}
+      aria-label="Sorties tiroir rapides"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs pg-muted">
+            Tiroir du {activeDate}{siteLabel ? ` · ${siteLabel}` : ""} · Lié à la clôture du soir et aux salaires
+          </p>
+          <h3 className="text-base font-bold">
+            {reconcileMode
+              ? "Sorties tiroir notées aujourd’hui (justificatifs d’écart)"
+              : "Sorties tiroir rapides (2 clics)"}
+          </h3>
+        </div>
+        <div className="text-right tabular-nums">
+          <span className="text-xs pg-muted block">Total sorties du jour</span>
+          <strong className="text-lg">
+            {dinars(daySummary.totalDa, false)}
+          </strong>
+        </div>
+      </div>
+
+      {/* Les 3 boutons terrain algérien */}
       {!readOnly && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label>
-            Nature
-            <select
-              className="pg-input"
-              value={kind}
-              onChange={(e) => setKind(e.target.value as DrawerCashOutKind)}
-            >
-              {Object.entries(DRAWER_CASHOUT_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Montant DA
-            <input
-              className="pg-input"
-              type="number"
-              min="0.01"
-              max="50000000"
-              step="0.01"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-          </label>
-          <label>
-            Motif
-            <input
-              className="pg-input"
-              maxLength={120}
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </label>
-          {kind === "avance_ouvrier" && (
-            <label>
-              Employé du site
-              <select
-                className="pg-input"
-                value={workerId}
-                onChange={(e) => setWorkerId(e.target.value)}
-              >
-                <option value="">Choisir dans Calcul & Prix</option>
-                {workers.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+        <div className="flex flex-wrap gap-2">
           <button
-            className="pg-button"
             type="button"
-            disabled={!siteId}
-            onClick={add}
+            onClick={() => openForm("achat_marche")}
+            className={openKind === "achat_marche" ? "pg-button text-xs whitespace-nowrap" : "pg-button pg-button-secondary text-xs whitespace-nowrap"}
           >
-            Enregistrer la sortie
+            + Achat marché express
+          </button>
+          <button
+            type="button"
+            onClick={() => openForm("avance_ouvrier")}
+            className={openKind === "avance_ouvrier" ? "pg-button text-xs whitespace-nowrap" : "pg-button pg-button-secondary text-xs whitespace-nowrap"}
+          >
+            + Avance ouvrier (liée paie)
+          </button>
+          <button
+            type="button"
+            onClick={() => openForm("retrait_patron")}
+            className={openKind === "retrait_patron" ? "pg-button text-xs whitespace-nowrap" : "pg-button pg-button-secondary text-xs whitespace-nowrap"}
+          >
+            + Retrait patron
           </button>
         </div>
       )}
-      <ul>
-        {summary.items.map((e) => (
-          <li key={e.id}>
-            {DRAWER_CASHOUT_LABELS[e.kind]} · {e.label} {e.workerName ?? ""} ·{" "}
-            {dinars(e.amountDa)}
-          </li>
-        ))}
-      </ul>
-      <p role="status">{message}</p>
-    </details>
+
+      {!readOnly && openKind && (
+        <form
+          onSubmit={handleSave}
+          className="grid gap-3 rounded-xl border p-3.5 sm:grid-cols-3 items-end"
+          style={{ background: "var(--pg-surface)" }}
+        >
+          <label className="pg-field">
+            Montant pris du tiroir (DA)
+            <input
+              type="number"
+              min={50}
+              max={5000000}
+              step={50}
+              required
+              autoFocus
+              className="pg-input tabular-nums"
+              placeholder="Ex : 2000"
+              value={amountVal}
+              onChange={(e) => setAmountVal(e.target.value)}
+            />
+          </label>
+
+          {openKind === "avance_ouvrier" ? (
+            workers.length > 0 ? (
+              <label className="pg-field">
+                Employé (liste Calcul &amp; Prix)
+                <select
+                  className="pg-input"
+                  value={selectedWorkerId}
+                  onChange={(e) => setSelectedWorkerId(e.target.value)}
+                >
+                  {workers.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} · {w.roleLabel}
+                    </option>
+                  ))}
+                  <option value="__other__">Autre employé…</option>
+                </select>
+              </label>
+            ) : (
+              <label className="pg-field">
+                Nom de l’employé
+                <input
+                  type="text"
+                  required
+                  className="pg-input"
+                  placeholder="Ex : Karim (Aide labo)"
+                  value={customWorkerName}
+                  onChange={(e) => setCustomWorkerName(e.target.value)}
+                />
+              </label>
+            )
+          ) : (
+            <label className="pg-field">
+              Motif court
+              <input
+                type="text"
+                maxLength={120}
+                className="pg-input"
+                value={labelVal}
+                onChange={(e) => setLabelVal(e.target.value)}
+              />
+            </label>
+          )}
+
+          {openKind === "avance_ouvrier" && selectedWorkerId === "__other__" && (
+            <label className="pg-field sm:col-span-2">
+              Prénom / nom de l’employé
+              <input
+                type="text"
+                required
+                className="pg-input"
+                placeholder="Ex : Yacine"
+                value={customWorkerName}
+                onChange={(e) => setCustomWorkerName(e.target.value)}
+              />
+            </label>
+          )}
+
+          <div className="flex gap-2">
+            <button type="submit" className="pg-button text-xs whitespace-nowrap">
+              Enregistrer ({DRAWER_CASHOUT_LABELS[openKind]})
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpenKind(null)}
+              className="pg-button pg-button-secondary text-xs"
+            >
+              Annuler
+            </button>
+          </div>
+        </form>
+      )}
+
+      {feedback && (
+        <p role="status" className="text-xs font-semibold" style={{ color: "var(--pg-ok)" }}>
+          {feedback}
+        </p>
+      )}
+
+      {daySummary.items.length > 0 && (
+        <div className="space-y-1.5 border-t pt-2.5">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs pg-muted tabular-nums">
+            <span>Marché : <strong>{dinars(daySummary.achatMarcheDa, false)}</strong></span>
+            <span>·</span>
+            <span>Avances équipe : <strong>{dinars(daySummary.avanceOuvrierDa, false)}</strong></span>
+            <span>·</span>
+            <span>Retraits patron : <strong>{dinars(daySummary.retraitPatronDa, false)}</strong></span>
+          </div>
+          <ul className="divide-y text-sm">
+            {daySummary.items.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-2 py-1.5">
+                <div className="min-w-0">
+                  <span className="font-semibold">{DRAWER_CASHOUT_LABELS[item.kind]}</span>
+                  <span className="text-xs pg-muted">
+                    {" · "}
+                    {item.workerName ? `${item.workerName} — ` : ""}
+                    {item.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                  <strong>−{dinars(item.amountDa, false)}</strong>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(item.id)}
+                      className="text-xs pg-muted hover:underline"
+                      aria-label={`Supprimer ${item.label}`}
+                    >
+                      Retirer
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }
