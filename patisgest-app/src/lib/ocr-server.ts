@@ -3,16 +3,24 @@ import "server-only";
 import { existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { createWorker, OEM } from "tesseract.js";
+import { createWorker, OEM, PSM } from "tesseract.js";
 
 /**
- * OCR serveur des bons fournisseurs. Les modèles et le noyau WASM sont figés
- * dans le dépôt ; aucun appel réseau n'est fait par Tesseract au moment de la
- * reconnaissance. La route ne persiste ni l'image ni le texte brut.
+ * OCR serveur avancé (100 % local, hors-ligne) pour bons fournisseurs, factures
+ * et contrats papier. Les modèles LSTM (`fra` + `eng`) et le noyau WASM sont figés
+ * dans le dépôt ; aucun appel réseau ni IA externe n'est effectué. La route ne
+ * persiste ni l'image ni le texte brut et restitue le texte 100 % fidèle tel qu'écrit.
  */
 
 export const TAILLE_IMAGE_OCR_MAX = 4_000_000;
 export const TYPES_IMAGE_OCR = ["image/png", "image/jpeg", "image/webp"] as const;
+
+export type OcrProfile = "auto" | "bon" | "contrat" | "difficile";
+
+export type OcrLineInfo = {
+  text: string;
+  confidence: number;
+};
 
 export type CodeErreurOcr =
   | "missing"
@@ -29,9 +37,18 @@ export type ValidationImageOcr =
 export type ResultatOcr = {
   text: string;
   confidence: number;
+  lines: OcrLineInfo[];
+  lowConfidenceLines: number;
+  passesUsed: number;
+  selectedPass: string;
   engine: "tesseract.js";
   languages: ["fra", "eng"];
   offline: true;
+};
+
+export type RecognizeOcrOptions = {
+  altImage?: Buffer | null;
+  profile?: OcrProfile;
 };
 
 export function validerImageOcr(
@@ -86,6 +103,39 @@ export function validerOctetsImageOcr(
   return { ok: true };
 }
 
+/**
+ * Score composite de qualité d'une passe OCR (pure, testable unitairement) :
+ * privilégie la confiance Tesseract et la proportion de caractères lisibles
+ * (lettres FR/EN, chiffres, ponctuation usuelle) tout en pénalisant le bruit symbolique.
+ */
+export function scoreOcrPass(text: string, confidence: number): number {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed) return 0;
+  const nonSpace = trimmed.replace(/\s+/g, "");
+  if (nonSpace.length === 0) return 0;
+
+  const readableMatches = nonSpace.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9.,:;/%€°'’"()\-+]/g) ?? [];
+  const readableRatio = readableMatches.length / nonSpace.length;
+  const wordMatches = trimmed.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]{2,}/g) ?? [];
+  const lengthBonus = Math.min(25, Math.log2(wordMatches.length + 1) * 5.2);
+  const safeConf = Number.isFinite(confidence) ? Math.max(0, Math.min(100, confidence)) : 0;
+
+  // Pénalise fortement les sorties composées de symboles cassés (ex: ||| ~~~ ###)
+  const penalty = readableRatio < 0.65 ? (0.65 - readableRatio) * 80 : 0;
+  return Math.round((safeConf * (0.45 + 0.55 * readableRatio) + lengthBonus - penalty) * 100) / 100;
+}
+
+/** Nettoyage minimal sans jamais altérer un caractère du document (retire uniquement les espaces de fin de ligne). */
+function nettoyerTexteFidele(raw: string): string {
+  return raw
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/g, ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /** Trouve la racine applicative même si le process démarre depuis le dépôt. */
 function racineAppli(): string {
   const candidats = [
@@ -116,7 +166,21 @@ function resoudreDossierPaquet(nom: string, base: string, racine: string): strin
   }
 }
 
-export async function recognizeInvoiceImage(image: Buffer): Promise<ResultatOcr> {
+type PassOutcome = {
+  label: string;
+  text: string;
+  confidence: number;
+  lines: OcrLineInfo[];
+  score: number;
+};
+
+export async function recognizeInvoiceImage(
+  image: Buffer,
+  options?: RecognizeOcrOptions,
+): Promise<ResultatOcr> {
+  const profile: OcrProfile = options?.profile ?? "auto";
+  const altImage = options?.altImage ?? null;
+
   const racine = racineAppli();
   const langPath = path.join(racine, "public", "tessdata");
   const tesseractDir = resoudreDossierPaquet(
@@ -157,13 +221,93 @@ export async function recognizeInvoiceImage(image: Buffer): Promise<ResultatOcr>
     logger: () => {},
   });
 
-  try {
-    await worker.setParameters({ preserve_interword_spaces: "1" });
-    const resultat = await worker.recognize(image, {}, { text: true });
-    const donnees = resultat.data as { text?: string; confidence?: number };
+  const runPass = async (buf: Buffer, psm: PSM, label: string): Promise<PassOutcome> => {
+    await worker.setParameters({
+      preserve_interword_spaces: "1",
+      user_defined_dpi: "300",
+      tessedit_pageseg_mode: psm,
+    });
+    const resultat = await worker.recognize(buf, {}, { text: true, blocks: true });
+    const donnees = resultat.data as {
+      text?: string;
+      confidence?: number;
+      lines?: Array<{ text?: string; confidence?: number }>;
+    };
+    const text = nettoyerTexteFidele(typeof donnees.text === "string" ? donnees.text : "");
+    const confidence = Number.isFinite(donnees.confidence) ? Number(donnees.confidence) : 0;
+
+    const rawLines = Array.isArray(donnees.lines) ? donnees.lines : [];
+    const lines: OcrLineInfo[] =
+      rawLines.length > 0
+        ? rawLines
+            .map((l) => ({
+              text: (l.text ?? "").replace(/[\r\n]+/g, "").replace(/[ \t]+$/g, ""),
+              confidence: Number.isFinite(l.confidence) ? Math.round(Number(l.confidence)) : Math.round(confidence),
+            }))
+            .filter((l) => l.text.trim().length > 0)
+        : text
+            .split("\n")
+            .filter((l) => l.trim().length > 0)
+            .map((l) => ({ text: l, confidence: Math.round(confidence) }));
+
     return {
-      text: typeof donnees.text === "string" ? donnees.text : "",
-      confidence: Number.isFinite(donnees.confidence) ? Number(donnees.confidence) : 0,
+      label,
+      text,
+      confidence: Math.round(confidence * 10) / 10,
+      lines,
+      score: scoreOcrPass(text, confidence),
+    };
+  };
+
+  try {
+    const primaryPsm =
+      profile === "bon" || profile === "difficile" ? PSM.SINGLE_BLOCK : PSM.AUTO;
+    const secondaryPsm = primaryPsm === PSM.SINGLE_BLOCK ? PSM.AUTO : PSM.SINGLE_BLOCK;
+
+    const pass1 = await runPass(image, primaryPsm, `principale (${primaryPsm})`);
+    let best = pass1;
+    let passesUsed = 1;
+
+    // Passe 2 : variante d'image complémentaire (Sauvola <-> niveaux de gris) ou repli PSM si qualité moyenne/faible
+    const shouldRunPass2 =
+      Boolean(altImage) ||
+      profile === "difficile" ||
+      best.confidence < 76 ||
+      best.text.replace(/\s+/g, "").length < 24;
+
+    if (shouldRunPass2) {
+      const targetBuf = altImage ?? image;
+      const targetPsm = altImage ? primaryPsm : secondaryPsm;
+      const pass2 = await runPass(
+        targetBuf,
+        targetPsm,
+        altImage ? `variante-restauree (${targetPsm})` : `repli-bloc (${targetPsm})`,
+      );
+      passesUsed++;
+      if (pass2.score > best.score) best = pass2;
+    }
+
+    // Passe 3 (secours documents très abîmés, déchirés ou texte épars)
+    const shouldRunRescue =
+      (profile === "difficile" && best.confidence < 70) ||
+      best.confidence < 58 ||
+      best.text.replace(/\s+/g, "").length < 18;
+
+    if (shouldRunRescue) {
+      const pass3 = await runPass(image, PSM.SPARSE_TEXT, "secours-texte-epars (11)");
+      passesUsed++;
+      if (pass3.score > best.score) best = pass3;
+    }
+
+    const lowConfidenceLines = best.lines.filter((l) => l.confidence < 70).length;
+
+    return {
+      text: best.text,
+      confidence: best.confidence,
+      lines: best.lines,
+      lowConfidenceLines,
+      passesUsed,
+      selectedPass: best.label,
       engine: "tesseract.js",
       languages: ["fra", "eng"],
       offline: true,

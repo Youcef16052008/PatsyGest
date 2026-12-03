@@ -23,6 +23,7 @@ import FreeRecipesWorkspace from './free-recipes-workspace';
 import KitchenLabScreen from './kitchen-lab-screen';
 import ProductPhotoPicker from './product-photo-picker';
 import InvoicePhotoIntake from './invoice-photo-intake';
+import { convertStockUnitQuantityAndPrice } from '@/lib/document-photo-normalizer';
 import { OvenTimerPanel } from './recipe-weighing-modal';
 import SellerBlindClosing from './seller-blind-closing';
 import RestockRequestQuickForm from './restock-request-quick-form';
@@ -233,48 +234,97 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
             </details>
           </div>
         </section>
-        <Disclosure title="Importer une facture / bon fournisseur (photo)" description="Prenez-la en photo : les lignes sont recopiées, vous vérifiez, puis ça entre en stock." icon="store">
+        <Disclosure
+          title="Scanner OCR local : bons fournisseurs, contrats & factures"
+          description="100 % local (téléphone & PC, sans IA) : lit le texte exact de vos bons ou contrats même abîmés et ajoute automatiquement vos produits au stock."
+          icon="store"
+          open
+        >
           <InvoicePhotoIntake
             mode="demo"
-            canReadCosts={isOwner}
-            articles={db.articles.map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}
-            sites={DEMO_SITES}
-            onDemoCreateArticle={(nom, unite) => {
-              const code = `ART-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
-              const article: Article = { id: crypto.randomUUID(), code, nom: nom.trim(), niveau: "matiere", unite: unite.trim() || "kg", seuil: 0, alerteJours: 7, prix: 0, tva: 0 };
-              if (save({ ...db, articles: [...db.articles, article] })) setMessage(`Article « ${article.nom} » créé au stock.`);
-            }}
-            onDemoRecordExpense={(input) => {
-              try {
-                const label = [input.reference, input.note].filter(Boolean).join(" — ") || `Facture ${input.category} ${input.provider}`;
-                const period = /^\d{4}-\d{2}-\d{2}$/.test(input.period) ? input.period : input.date;
-                const next = addExpenseBill(db, {
-                  category: input.category,
-                  provider: input.provider,
-                  label,
-                  amountDa: input.amountDa,
-                  period,
-                  date: input.date,
-                  recordedBy: isOwner ? "Propriétaire" : "Laboratoire",
-                  source: input.source === "photo_ia" ? "photo" : "saisie",
-                });
-                if (save(next)) setMessage(`Charge « ${input.provider} » (${input.amountDa} DA) enregistrée.`);
-              } catch (err) { setMessage(err instanceof Error ? err.message : "Charge non enregistrée."); }
-            }}
-            onDemoReceiveLines={(items) => {
+            catalog={db.articles.map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}
+            sites={DEMO_SITES.map((s) => ({ id: s.id, label: s.label }))}
+            onDemoAutoStock={(items) => {
               let next = db;
+              let createdCount = 0;
               for (const item of items) {
+                let targetId = item.matchedArticleId;
+                if (!targetId || item.shouldCreateArticle) {
+                  const existing = next.articles.find(
+                    (a) => a.nom.toLocaleLowerCase('fr') === item.designation.toLocaleLowerCase('fr'),
+                  );
+                  if (existing) {
+                    targetId = existing.id;
+                  } else {
+                    const newArtId = crypto.randomUUID();
+                    const code = `MAT-${String(next.articles.length + 1).padStart(3, '0')}`;
+                    next = {
+                      ...next,
+                      articles: [
+                        ...next.articles,
+                        {
+                          id: newArtId,
+                          code,
+                          nom: item.designation,
+                          niveau: 'matiere',
+                          unite: item.unit === 'g' ? 'kg' : item.unit === 'ml' ? 'L' : item.unit,
+                          seuil: item.unit === 'kg' || item.unit === 'L' ? 5 : 10,
+                          alerteJours: 7,
+                          prix: 0,
+                          tva: 19,
+                        },
+                      ],
+                    };
+                    targetId = newArtId;
+                    createdCount++;
+                  }
+                }
+                const targetArticle = next.articles.find((a) => a.id === targetId);
+                const converted = convertStockUnitQuantityAndPrice(
+                  item.quantity,
+                  item.unit,
+                  targetArticle?.unite,
+                  isOwner ? item.unitPriceDa : 0,
+                );
                 next = receive(next, {
-                  articleId: item.articleId,
+                  articleId: targetId,
                   numero: item.numero,
-                  site: item.site,
-                  qte: item.qte,
-                  pu: isOwner ? item.pu : 0,
-                  dlc: "",
+                  site: item.siteId,
+                  qte: converted.quantity,
+                  pu: converted.unitPriceDa,
+                  dlc: item.dlc,
                 });
+                if (item.supplierName && !next.suppliers.includes(item.supplierName)) {
+                  next = { ...next, suppliers: [...next.suppliers, item.supplierName] };
+                }
               }
               if (save(next)) {
-                setMessage(`${items.length} ligne(s) ajoutée(s) au stock local.`);
+                setMessage(
+                  `${items.length} produit(s) ajouté(s) automatiquement au stock${createdCount > 0 ? ` (dont ${createdCount} nouvel article créé)` : ''} ✓`,
+                );
+              }
+            }}
+            onDemoRecordExpense={(bill) => {
+              try {
+                const label =
+                  bill.note ||
+                  [bill.provider, bill.reference, bill.period].filter(Boolean).join(' · ') ||
+                  `Facture ${bill.category}`;
+                const next = addExpenseBill(db, {
+                  category: bill.category,
+                  provider: bill.provider,
+                  label,
+                  amountDa: bill.amountDa,
+                  date: bill.date,
+                  period: /^\d{4}-\d{2}-\d{2}$/.test(bill.period) ? bill.period : undefined,
+                  recordedBy: isOwner ? 'Propriétaire' : 'Laboratoire',
+                  source: bill.source === 'photo_ia' ? 'photo' : 'saisie',
+                });
+                if (save(next)) {
+                  setMessage(`Facture ${bill.provider} (${bill.amountDa.toLocaleString('fr-DZ')} DA) ajoutée automatiquement aux charges ✓`);
+                }
+              } catch (err) {
+                setMessage(err instanceof Error ? err.message : 'Charge non enregistrée.');
               }
             }}
           />

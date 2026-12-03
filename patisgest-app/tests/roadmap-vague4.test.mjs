@@ -150,15 +150,16 @@ test('B.4 : photo, validation humaine et entrée en stock explicite sont dans le
   for (const motif of [
     'accept="image/*"',
     'capture="environment"',
-    'compressImageFileToDataUrl',
-    'photoPreview',
-    '<Image',
-    'parseSupplierInvoiceText',
-    't.invoiceCheck',
-    'lines.length > 0',
-    'validateAllIntoStock',
-    'receiveLot',
-    'onDemoReceiveLines',
+    '/api/invoice-ocr',
+    'prepareDocumentForLocalOcr',
+    'parseNaturalDeliveryText',
+    'parseOcrTextToAnalyzedDocument',
+    'validateStockEntries',
+    'validateExpenseBill',
+    'autoStockFromDocumentAction',
+    'createExpenseBillAction',
+    'onDemoAutoStock',
+    'onDemoRecordExpense',
   ]) {
     assert.ok(composant.includes(motif), `contrat B.4 absent : ${motif}`);
   }

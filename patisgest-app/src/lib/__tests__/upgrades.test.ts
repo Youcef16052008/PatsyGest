@@ -50,7 +50,8 @@ import {
 } from "../portion-estimator.ts";
 import { FETE_SPECIALTIES, FETE_OCCASIONS, computeFeteFinancials, formatMarketListText, type FeteStockSnapshot } from "../fetes-dz.ts";
 import { OVEN_ALARM_PROFILES } from "../oven-alarms.ts";
-import { parseNaturalDeliveryText, type NaturalDeliveryCatalogEntry } from "../document-photo-normalizer.ts";
+import { parseNaturalDeliveryText } from "../document-photo-normalizer.ts";
+import type { CatalogMatchOption } from "../invoice-photo-parser.ts";
 
 function freshState(): State {
   return structuredClone(seed);
@@ -273,7 +274,7 @@ test("É9 12 profils d'alarmes four : 6 fortes audibles, 6 douces", () => {
 /* ── Étape 3 : parseur de livraison en langage naturel ───────────────────── */
 
 test("É3 parseNaturalDeliveryText détecte quantités, unités et articles absents", () => {
-  const catalog: NaturalDeliveryCatalogEntry[] = [
+  const catalog: CatalogMatchOption[] = [
     { id: "art-farine", nom: "Farine pâtissière", unite: "kg" },
     { id: "art-beurre", nom: "Beurre", unite: "kg" },
   ];
@@ -282,16 +283,16 @@ test("É3 parseNaturalDeliveryText détecte quantités, unités et articles abse
     catalog,
   );
   assert.equal(items.length, 4);
-  assert.equal(items[0].qty, 20);
-  assert.equal(items[0].unite, "kg");
+  assert.equal(items[0].quantity, 20);
+  assert.equal(items[0].unit, "kg");
   assert.equal(items[0].matchedArticleId, "art-farine");
-  assert.equal(items[0].shouldCreate, false);
-  assert.equal(items[1].qty, 50);
-  assert.equal(items[1].unite, "kg");
-  assert.equal(items[1].shouldCreate, true);
-  assert.equal(items[2].qty, 30);
+  assert.equal(items[0].shouldCreateArticle, false);
+  assert.equal(items[1].quantity, 50);
+  assert.equal(items[1].unit, "kg");
+  assert.equal(items[1].shouldCreateArticle, true);
+  assert.equal(items[2].quantity, 30);
   assert.equal(items[2].matchedArticleId, "art-beurre");
-  assert.equal(items[3].qty, 100);
-  assert.equal(items[3].unite, "L");
-  assert.equal(items[3].shouldCreate, true);
+  assert.equal(items[3].quantity, 100);
+  assert.equal(items[3].unit, "L");
+  assert.equal(items[3].shouldCreateArticle, true);
 });
