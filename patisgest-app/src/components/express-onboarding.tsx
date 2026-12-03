@@ -1,5 +1,6 @@
 "use client";
 
+import {readStarterFocusMode,writeStarterFocusMode} from "@/lib/dz-terrain-engine";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { importerPackPatisserieDz, sauverBoutiqueExpress } from "@/lib/actions-onboarding";
@@ -18,6 +19,7 @@ export default function ExpressOnboarding({
   mode: "supabase" | "demo";
   onDemoImportPack?: (activity: StarterDzActivity, tvaRegime: StarterVatRegime) => void;
 }) {
+  const [essential,setEssential]=useState(()=>readStarterFocusMode());
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [shopName, setShopName] = useState(initialShopName);
   const [phone, setPhone] = useState("");
@@ -76,6 +78,7 @@ export default function ExpressOnboarding({
 
   return (
     <section className="pg-card pg-card-pad pg-stack" aria-label="Démarrage rapide en 2 minutes">
+      <label><input type="checkbox" checked={essential} onChange={e=>{if(writeStarterFocusMode(e.target.checked))setEssential(e.target.checked);}}/> Mode essentiel : caisse, commandes, prix et tableau de bord</label>
       <div className="pg-card-head">
         <div>
           <span className="pg-kicker">DÉMARRAGE EXPRESS · 2 MINUTES</span>

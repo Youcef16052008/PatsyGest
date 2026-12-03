@@ -1,3 +1,8 @@
+import { computeConnectedRecipeUnitCosts, type ConnectedCostVersion } from "@/lib/connected-recipe-costs";
+import { lireLotsPourArticles, type ClientLots } from "@/lib/lots-batch";
+import { PricingHubWorkspace } from '@/components/pricing-hub-workspace';
+import InvoicePhotoIntake from '@/components/invoice-photo-intake';
+import ChargesFacturesList, { type ChargeFactureRow } from '@/components/charges-factures-list';
 import LabWorkspace from "@/components/lab-workspace";
 import { lireModulesDesactives } from "@/lib/modules-access";
 import { notFound, redirect } from "next/navigation";
@@ -45,10 +50,10 @@ import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
 const modules = {
   stocks: { title:'Articles & stocks', tables:[['articles','Articles'],['lots','Lots']] },
   achats: { title:'Achats & fournisseurs', tables:[['fournisseurs','Fournisseurs'],['bons_commande','Bons de commande']] },
-  recettes: { title:'Mes recettes & mes prix', tables:[['recette_familles','Recettes']] },
+  recettes: { title:'Mes recettes', tables:[['recette_familles','Recettes']] },
   production: { title:'Production', tables:[['ordres_fabrication','Ordres de fabrication']] },
   transferts: { title:'Transferts', tables:[['transferts','Transferts']] },
-  simulation: { title:'Simulation de prix', tables:[['recette_familles','Recettes'],['recette_versions','Versions'],['lots','Lots']] },
+  simulation: { title:'Calcul & Prix', tables:[['recette_familles','Recettes'],['recette_versions','Versions'],['lots','Lots']] },
   planning: { title:'Planning de production', tables:[['taches_planning','Tâches'],['ordres_fabrication','Ordres de fabrication']] },
   tracabilite: { title:'Traçabilité des lots', tables:[['lots','Lots'],['mouvements','Mouvements']] },
   'cake-design': { title:'Commandes & Gâteaux', tables:[['cakes','Devis et commandes']] },
@@ -187,16 +192,20 @@ export default async function ModulePage({ params, searchParams }: {
   let writeForms: ReactNode = null;
   if (key==='simulation' && coutsAutorises) {
     // Impact d'une hausse matière + fiche RC-01..RC-10 + simulation globale.
-    const [famRes, sArtRes, histRes, fourRes]=await Promise.all([
-      supabase.from('recette_familles').select('produit_id').eq('client_id',ctx.clientId),
-      supabase.from('articles').select('id, code, nom, niveau, unite').eq('client_id',ctx.clientId).order('nom').limit(300),
+    const [famRes, sArtRes, histRes, fourRes, hubLots, hubSitesRes, hubBills, hubSales]=await Promise.all([
+      supabase.from('recette_familles').select('id, produit_id').eq('client_id',ctx.clientId),
+      supabase.from('articles').select('id, code, nom, niveau, unite, pv_ht, tva').eq('client_id',ctx.clientId).order('nom').limit(300),
       supabase.from('historique_prix').select('article_id, fournisseur_id, date_prix, pu').eq('client_id',ctx.clientId).order('date_prix',{ascending:false}).limit(300),
       supabase.from('fournisseurs').select('id, nom').eq('client_id',ctx.clientId),
+      supabase.from('lots').select('article_id,qte_rest,pu,bloque,date_reception').eq('client_id',ctx.clientId).gt('qte_rest',0).order('date_reception',{ascending:false}).limit(2000),
+      supabase.from('sites').select('id,nom,type').eq('client_id',ctx.clientId),
+      supabase.from('charges_factures').select('id,date_facture,categorie,organisme,reference,periode,montant_da,site_id,note,source').eq('client_id',ctx.clientId).order('date_facture',{ascending:false}).limit(100),
+      lireVentesPeriode(supabase,ctx.clientId,plusJours(jourLocal(),-29),jourLocal()),
     ]);
-    const allArts=(sArtRes.data??[]) as {id:string;code:string;nom:string;niveau:string;unite:string}[];
+    const allArts=(sArtRes.data??[]) as {id:string;code:string;nom:string;niveau:string;unite:string;pv_ht:number;tva:number}[];
     const artById=new Map(allArts.map(a=>[a.id,a]));
     const fourById=new Map(((fourRes.data??[]) as {id:string;nom:string}[]).map(f=>[f.id,f.nom]));
-    const famProds=new Set(((famRes.data??[]) as {produit_id:string}[]).map(f=>f.produit_id));
+    const famProds=new Set(((famRes.data??[]) as {id:string;produit_id:string}[]).map(f=>f.produit_id));
     const sProduits=allArts
       .filter(a=>famProds.has(a.id))
       .map(a=>({id:a.id,label:`${a.code} · ${a.nom}`}));
@@ -229,17 +238,36 @@ export default async function ModulePage({ params, searchParams }: {
       });
     const pAnc = Number(firstParam(recherche.ancien));
     const pNouv = Number(firstParam(recherche.nouveau));
-    writeForms=<>
-      <IngredientImpactConnected
+    const [versionsRes, conversionsRes, costingLots] = await Promise.all([
+      supabase.from('recette_versions').select('id,famille_id,version,active,rendement_qte,cuisson_perte_pct,ingredients').eq('client_id',ctx.clientId).limit(1000),
+      supabase.from('conversions').select('unite_from,unite_to,facteur').eq('client_id',ctx.clientId).limit(1000),
+      lireLotsPourArticles(supabase as unknown as ClientLots,ctx.clientId,allArts.map(a=>a.id)),
+    ]);
+    const materialCosts = !versionsRes.error && !costingLots.erreur ? computeConnectedRecipeUnitCosts({
+      today:jourLocal(),articles:allArts,families:famRes.data??[],versions:(versionsRes.data??[]).map(v=>({...v,mo_min:0,energie:0,emballage:0,frais_generaux:0})) as ConnectedCostVersion[],lotsByArticle:costingLots.lots,
+      hourlyRate:null,chargesPct:0,costScope:'materials',conversions:(conversionsRes.data??[]).map(c=>({from:c.unite_from,to:c.unite_to,factor:Number(c.facteur)})),
+    }) : {};
+    const hubSites=(hubSitesRes.data??[]).map(s=>({id:s.id,label:s.nom,type:s.type}));
+    const lotRows=hubLots.data??[];
+    const hubMaterials=allArts.filter(a=>a.niveau!=='produit').map(a=>({id:a.id,code:a.code,nom:a.nom,unite:a.unite,niveau:a.niveau==='sous_recette'?'sous_recette' as const:'matiere' as const,unitCostDa:lotRows.find(l=>l.article_id===a.id&&!l.bloque)?.pu??latestByArt.get(a.id)?.pu??0,stockQty:lotRows.filter(l=>l.article_id===a.id&&!l.bloque).reduce((n,l)=>n+Number(l.qte_rest),0)}));
+    if(sArtRes.error||hubLots.error||hubSitesRes.error)return <p role="alert">Catalogue Calcul &amp; Prix indisponible. Rechargez la page.</p>;
+    return <><PageIntro title="Calcul & Prix" description="Charges multi-fréquences, salaires flexibles et prix de vente."/><PricingHubWorkspace mode="supabase" scopeKey={ctx.clientId} sites={hubSites}
+      products={allArts.filter(a=>a.niveau==='produit').map(a=>({id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:Number(a.pv_ht??0),tva:Number(a.tva??0),directCostDa:famProds.has(a.id)?materialCosts[a.id]??0:Number(lotRows.find(l=>l.article_id===a.id&&!l.bloque)?.pu??0),costSource:famProds.has(a.id)?'Recette FEFO':'Lot actif'}))}
+      materials={hubMaterials} liveMonthlyRevenueDa={hubSales?.rows.reduce((n,v)=>n+Number(v.totalTTC),0)??0}
+      stockSuggestions={hubMaterials.map(m=>({id:m.id,nom:m.nom,unite:m.unite,prixUnitaireDa:m.unitCostDa||null,availableQty:m.stockQty}))}
+      priceHikes={rawAlerts.flatMap(h=>{const a=artById.get(h.articleId);return a&&a.niveau!=='produit'?[{articleId:a.id,articleNom:a.nom,unite:a.unite,oldPu:h.previous,newPu:h.latest,pct:h.deltaPct}]:[];})}
+      chargesScannerSlot={<InvoicePhotoIntake mode="supabase" defaultMode="facture_charge" catalog={allArts} sites={hubSites}/>}
+      chargesHistorySlot={<ChargesFacturesList bills={(hubBills.data??[]) as ChargeFactureRow[]} sites={hubSites} migrationMissing={Boolean(hubBills.error)}/>}
+      fefoCostSheetSlot={<><CostSheetForm produits={sProduits}/><SimulationForm produits={sProduits}/></>}
+      ingredientImpactSlot={<>      <IngredientImpactConnected
         ingredients={ingredients}
         alerts={quickAlerts}
         initialArticleId={firstParam(recherche.matiere)}
         initialAncien={Number.isFinite(pAnc) && pAnc >= 0 ? pAnc : undefined}
         initialNouveau={Number.isFinite(pNouv) && pNouv >= 0 ? pNouv : undefined}
       />
-      <CostSheetForm produits={sProduits}/>
-      <SimulationForm produits={sProduits} />
-    </>;
+</>}
+    /></>;
   } else if (key==='transferts' && canWrite(ctx.role)) {
     const [tArtRes, tSitesRes] = await Promise.all([
       supabase.from('articles').select('id, code, nom, unite').eq('client_id', ctx.clientId).order('nom').limit(300),
@@ -275,7 +303,8 @@ export default async function ModulePage({ params, searchParams }: {
         stockSuggestions={stockSuggestions}
         canEdit={canWrite(ctx.role)}
         sessionMode="supabase"
-        canReadCosts={coutsAutorises}
+        canReadCosts={false}
+        hidePricingUi
         userRole={ctx.role}
         userName={ctx.nom.split(" (")[0]}
         initialCloudRecipes={cloudRes.recipes}
@@ -289,7 +318,8 @@ export default async function ModulePage({ params, searchParams }: {
         scopeKey={ctx.clientId}
         canEdit={false}
         sessionMode="supabase"
-        canReadCosts={coutsAutorises}
+        canReadCosts={false}
+        hidePricingUi
         userRole={ctx.role}
         userName={ctx.nom.split(" (")[0]}
         initialCloudRecipes={cloudRes.recipes}
@@ -446,7 +476,8 @@ export default async function ModulePage({ params, searchParams }: {
       <ListeCoursesPanel donnees={courses} peutVoir={canReadCosts(ctx.role)} />
       <FournisseurForm />
       <CommandeForms
-        alerts={priceAlerts}
+        voirPrix={false}
+        alerts={[]}
         fournisseurs={fourRows.map(f=>({id:f.id,label:f.nom}))}
         articles={artList.map(a=>({id:a.id,label:a.pv_ht&&Number(a.pv_ht)>0?`${a.code} — ${a.nom} (${Number(a.pv_ht).toLocaleString('fr-FR')} DA)`:`${a.code} — ${a.nom}`}))}
         sites={((sitesRes.data??[]) as {id:string;nom:string}[]).map(s=>({id:s.id,label:s.nom}))}

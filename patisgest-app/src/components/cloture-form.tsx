@@ -1,6 +1,8 @@
 "use client";
 
 import { useActionState, useState, useSyncExternalStore } from "react";
+import DrawerCashoutsBar from "./drawer-cashouts-bar";
+import {loadDrawerCashOuts,summarizeDrawerCashOutsForDay} from "@/lib/dz-terrain-engine";
 import { parseClosingInput } from "@/lib/journal-input";
 import { useSuitePro } from "./suite-pro-provider";
 import {
@@ -58,6 +60,8 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
     try {
       const queuedSales = snapshotAttenteClotureNavigateur(suite.identity);
       if (queuedSales.tickets || queuedSales.illisible) return { erreur: "Synchronisez les tickets avant de clôturer." };
+      const cashouts=summarizeDrawerCashOutsForDay(loadDrawerCashOuts(suite.scopeKey),String(fd.get("date")),String(fd.get("siteId")));
+      if(String(fd.get("especesComptees")??"").trim()!==""){fd.set("sortiesEspeces",String(Number(fd.get("sortiesEspeces")||0)+cashouts.totalDa));fd.set("motifSortie",`${String(fd.get("motifSortie")??"")} · Journal tiroir local inclus : ${cashouts.totalDa} DA`.slice(0,160));}
       const input = parseClosingInput(fd);
       const res = await suite.save("cloture", { ...input, type: "produits" }, `Clôture produits ${input.date}`);
       if (res.ok) setDurable(`${input.siteId}:${input.date}`);
@@ -93,6 +97,7 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
         Déclaratif : ne modifie ni stocks ni ventes. Les corrections passent par une nouvelle révision
         (case « correction »). Les quantités produits et le comptage du tiroir-caisse sont enregistrés séparément.
       </p>
+      <DrawerCashoutsBar scopeKey={suite.scopeKey} date={date} siteId={siteId} sites={sites} />
       <form action={action} className="space-y-4">
         <input type="hidden" name="lineCount" value={rows.length} />
         <div className="flex flex-wrap items-end gap-3">
@@ -200,7 +205,7 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
               />
             </label>
             <label className={label}>
-              Sorties d&apos;espèces (DA)
+              Autres sorties manuelles (hors journal local et pointage)
               <input
                 name="sortiesEspeces"
                 type="number"

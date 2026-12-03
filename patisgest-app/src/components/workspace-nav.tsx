@@ -1,18 +1,21 @@
 "use client";
 
+import {readStarterFocusMode,writeStarterFocusMode,STARTER_FOCUS_EVENT,STARTER_FOCUS_HREFS} from "@/lib/dz-terrain-engine";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { NAV_LABELS_AR, NAV_LABELS_EN } from "@/lib/i18n";
 import { splitWorkspaceLinks, type WorkspaceLink } from "@/lib/workspace-nav";
 import { useLocale } from "./locale-provider";
 import { Icon } from "./workspace-icons";
 
+function subscribeFocus(cb:()=>void){window.addEventListener(STARTER_FOCUS_EVENT,cb);window.addEventListener("storage",cb);return ()=>{window.removeEventListener(STARTER_FOCUS_EVENT,cb);window.removeEventListener("storage",cb);};}
 export default function WorkspaceNav({ links, advancedMode = false }: { links: readonly WorkspaceLink[]; advancedMode?: boolean }) {
   const path = usePathname();
   const more = useRef<HTMLDetailsElement>(null);
   const { locale } = useLocale();
-  const { core, extra } = splitWorkspaceLinks(links, advancedMode);
+  const focus = useSyncExternalStore(subscribeFocus,readStarterFocusMode,()=>false);
+  const { core, extra } = splitWorkspaceLinks(focus ? links.filter(l=>STARTER_FOCUS_HREFS.has(l.href)) : links, advancedMode);
   const secondaryActive = extra.find((link) => link.href === path);
 
   function item(link: WorkspaceLink) {
@@ -47,6 +50,7 @@ export default function WorkspaceNav({ links, advancedMode = false }: { links: r
   return (
     <nav className="pg-nav" aria-label="Navigation principale" data-tour="workspace-nav">
       <p className="pg-nav-caption">{caption}</p>
+      <button type="button" className="pg-button pg-button-secondary" aria-pressed={focus} onClick={()=>writeStarterFocusMode(!focus)}>{locale === "ar" ? "الوضع الأساسي" : locale === "en" ? "Essential mode" : "Mode essentiel"}</button>
       <div className="pg-nav-primary">{core.map(item)}</div>
       {extra.length > 0 && (
         <details

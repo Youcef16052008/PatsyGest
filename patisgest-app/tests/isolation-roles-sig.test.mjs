@@ -67,7 +67,7 @@ test('la passerelle SIG de Recettes & Coûts est réservée au propriétaire qui
   const recettes = lire('src/components/free-recipes-workspace.tsx');
   assert.match(
     recettes,
-    /const isOwnerCosts = canReadCosts && userRole === "proprietaire";/u,
+    /const isOwnerCosts = canReadCosts && !hidePricingUi && userRole === "proprietaire";/u,
     'la garde isOwnerCosts a changé de définition',
   );
   // Le bandeau passerelle et le coût complet réel sont conditionnés par cette garde.

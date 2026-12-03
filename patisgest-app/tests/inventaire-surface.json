@@ -62,7 +62,9 @@
     "src/lib/actions-couts.ts": [
       "analyserHausseMatiereReal",
       "ficheCoutReal",
-      "sauverParamsCoutsReal"
+      "sauverParamsCoutsReal",
+      "updateArticleSellingPriceAction",
+      "updateRawMaterialPurchasePriceAction"
     ],
     "src/lib/actions-credits.ts": [
       "cancelCreditCloud",

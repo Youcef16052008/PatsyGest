@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { canWrite, canReadCosts, getSessionContext } from "./auth";
+import { canManagePrices, canWrite, canReadCosts, getSessionContext } from "./auth";
 import { messageUtilisateur } from "./erreurs-db";
 import {
   aggregatePertes,
@@ -536,4 +536,31 @@ export async function analyserHausseMatiereReal(
   } catch {
     return { erreur: "Supabase est inaccessible depuis ce serveur." };
   }
+}
+
+export type PricingUpdateState = { erreur?:string; succes?:string; articleId?:string; prixTtc?:number; pvHt?:number; tva?:number; pu?:number };
+/** Propriétaire uniquement ; toutes les lectures/écritures sont cloisonnées par client. */
+export async function updateArticleSellingPriceAction(_prev:PricingUpdateState,fd:FormData):Promise<PricingUpdateState>{
+ const ctx=await getSessionContext();if(!ctx)return {erreur:'Session requise.'};
+ if(!canManagePrices(ctx.role))return {erreur:'Réservé au propriétaire.'};
+ const articleId=String(fd.get('articleId')??'').trim(),prixTtc=Number(fd.get('prixTtc')),tva=Number(fd.get('tva'));
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(articleId))return {erreur:'Produit invalide.'};
+ if(!String(fd.get('prixTtc')??'').trim()||!Number.isFinite(prixTtc)||prixTtc<0||prixTtc>1e8||!Number.isFinite(tva)||tva<0||tva>100)return {erreur:'Prix ou TVA invalide.'};
+ const cleanTva=Math.round(tva*100)/100,pvHt=Math.round(prixTtc/(1+cleanTva/100)*100)/100;
+ try{const db=await createClient();const {data,error}=await db.from('articles').update({pv_ht:pvHt,tva:cleanTva}).eq('client_id',ctx.clientId).eq('id',articleId).eq('niveau','produit').select('id').maybeSingle();
+ if(error)return {erreur:messageUtilisateur(error,'Mise à jour refusée')};if(!data)return {erreur:'Produit fini introuvable.'};
+ for(const path of ['/simulation','/caisse','/tableau-de-bord','/cake-design','/cloture'])revalidatePath(path);
+ return {succes:'Prix appliqué en Caisse.',articleId,prixTtc,pvHt,tva:cleanTva};}catch{return {erreur:'Serveur inaccessible.'};}
+}
+export async function updateRawMaterialPurchasePriceAction(_prev:PricingUpdateState,fd:FormData):Promise<PricingUpdateState>{
+ const ctx=await getSessionContext();if(!ctx)return {erreur:'Session requise.'};
+ if(!canManagePrices(ctx.role))return {erreur:'Réservé au propriétaire.'};
+ const articleId=String(fd.get('articleId')??'').trim(),pu=Number(fd.get('pu'));
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(articleId))return {erreur:'Matière invalide.'};
+ if(!String(fd.get('pu')??'').trim()||!Number.isFinite(pu)||pu<0||pu>1e8)return {erreur:'Prix d’achat invalide.'};
+ try{const db=await createClient();const {data:art,error:readError}=await db.from('articles').select('id,niveau').eq('client_id',ctx.clientId).eq('id',articleId).maybeSingle();
+ if(readError)return {erreur:messageUtilisateur(readError,'Lecture impossible')};if(!art||!['matiere','sous_recette'].includes(art.niveau))return {erreur:'Matière introuvable.'};
+ const cleanPu=Math.round(pu*100)/100;const {data,error}=await db.from('lots').update({pu:cleanPu}).eq('client_id',ctx.clientId).eq('article_id',articleId).gt('qte_rest',0).select('id');
+ if(error)return {erreur:messageUtilisateur(error,'Mise à jour refusée')};if(!data?.length)return {erreur:'Aucun lot actif : réceptionnez du stock avant de fixer son coût.'};
+ revalidatePath('/simulation');revalidatePath('/tableau-de-bord');return {succes:`Coût mis à jour sur ${data.length} lot(s) actif(s).`,articleId,pu:cleanPu};}catch{return {erreur:'Serveur inaccessible.'};}
 }

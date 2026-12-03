@@ -15,6 +15,8 @@ import {
   type ClosingRecord,
   type SaleRecord,
 } from "@/lib/reconciliation";
+import DrawerCashoutsBar from "./drawer-cashouts-bar";
+import {loadDrawerCashOuts,summarizeDrawerCashOutsForDay} from "@/lib/dz-terrain-engine";
 import ReconPanel from "./recon-panel";
 import { useSuitePro } from "./suite-pro-provider";
 import { computeAdvancesDeductionForSiteDay } from "@/lib/suite-pro-dz";
@@ -112,6 +114,7 @@ function Detail({ entry }: { entry: DailyClosing }) {
 export function ClosingOperations(props: Props) {
   const { data, save, notify } = props;
   const suite = useSuitePro();
+  const [date,setDate]=useState(jourLocal),[siteId,setSiteId]=useState("Boutique");
   const products = data.articles.filter((a) => a.niveau === "produit");
   const [rows, setRows] = useState([0]);
   const [nextKey, setNextKey] = useState(1);
@@ -174,9 +177,10 @@ export function ClosingOperations(props: Props) {
       offert: Number(arrays.offert[i]),
     }));
     try {
+      const localOut=summarizeDrawerCashOutsForDay(loadDrawerCashOuts(suite.scopeKey),String(f.get("date")),String(f.get("site"))).totalDa;
       const declaration = parseCashDrawerDeclaration({
         fondInitial: f.get("fondInitial"),
-        sortiesEspeces: f.get("sortiesEspeces"),
+        sortiesEspeces: localOut ? Number(f.get("sortiesEspeces")||0)+localOut : f.get("sortiesEspeces"),
         especesComptees: f.get("especesComptees"),
         motifSortie: f.get("motifSortie"),
       });
@@ -217,6 +221,7 @@ export function ClosingOperations(props: Props) {
           1) Quantités produits (fabriqué, vendu, reporté, jeté, casse, offert) · 2) Comptage facultatif du
           tiroir-caisse en DA. Saisie déclarative : ne modifie ni les stocks ni les ventes.
         </p>
+        <DrawerCashoutsBar scopeKey={suite.scopeKey} date={date} siteId={siteId} sites={[{id:"Boutique",label:"Boutique"},{id:"Labo",label:"Labo"}]}/>
         <form onSubmit={submit} className="mt-4 space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-xs font-semibold text-slate-600">
@@ -225,13 +230,13 @@ export function ClosingOperations(props: Props) {
                 name="date"
                 type="date"
                 required
-                defaultValue={jourLocal()}
+                value={date} onChange={e=>setDate(e.target.value)}
                 className={field}
               />
             </label>
             <label className="text-xs font-semibold text-slate-600">
               Site
-              <select name="site" className={field}>
+              <select name="site" className={field} value={siteId} onChange={e=>setSiteId(e.target.value)}>
                 <option>Boutique</option>
                 <option>Labo</option>
               </select>
@@ -300,7 +305,7 @@ export function ClosingOperations(props: Props) {
                 <input name="fondInitial" type="number" min="0" step="0.01" placeholder="Ex. 5000" className={field} />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Sorties d&apos;espèces (DA)
+                Autres sorties manuelles (hors journal local et pointage)
                 <input name="sortiesEspeces" type="number" min="0" step="0.01" placeholder="Ex. 0" className={field} />
               </label>
               <label className="text-xs font-semibold text-slate-600">

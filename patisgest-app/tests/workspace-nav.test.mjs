@@ -6,9 +6,9 @@ import { canAccessModule, canReadCosts } from '../src/lib/permissions.ts';
 
 const hrefs = (links) => links.map((link) => link.href);
 
-test('Navigation : six modules principaux (incluant Production du jour) et les réglages toujours dans Plus', () => {
+test('Navigation : sept modules principaux (incluant Production du jour) et les réglages toujours dans Plus', () => {
   const simple = splitWorkspaceLinks(WORKSPACE_LINKS, false);
-  assert.deepEqual(hrefs(simple.core), ['/tableau-de-bord', '/caisse', '/production', '/cake-design', '/recettes', '/stocks']);
+  assert.deepEqual(hrefs(simple.core), ['/tableau-de-bord', '/caisse', '/production', '/cake-design', '/recettes', '/stocks', '/simulation']);
   assert.deepEqual(hrefs(simple.extra), ['/parametres']);
   const advanced = splitWorkspaceLinks(WORKSPACE_LINKS, true);
   assert.deepEqual(hrefs(advanced.core), hrefs(simple.core));

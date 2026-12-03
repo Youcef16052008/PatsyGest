@@ -91,6 +91,7 @@ function makeEmptyRecipe(): FreeRecipe {
 
 export default function FreeRecipesWorkspace({
   scopeKey,
+  hidePricingUi = false,
   stockSuggestions = [],
   canEdit = true,
   sessionMode = null,
@@ -103,6 +104,7 @@ export default function FreeRecipesWorkspace({
   onDemoStateChange,
 }: {
   scopeKey: string;
+  hidePricingUi?: boolean;
   stockSuggestions?: StockSuggestion[];
   canEdit?: boolean;
   sessionMode?: "supabase" | "demo" | null;
@@ -147,7 +149,7 @@ export default function FreeRecipesWorkspace({
    * laborantin ne doit jamais déduire la structure de coûts de l'établissement
    * depuis l'écran Recettes.
    */
-  const isOwnerCosts = canReadCosts && userRole === "proprietaire";
+  const isOwnerCosts = canReadCosts && !hidePricingUi && userRole === "proprietaire";
   const sigBridgeKey = `${MONTHLY_FINANCE_BRIDGE_PREFIX}${scopeKey}`;
   const rawSigBridge = useSyncExternalStore(
     (cb) => {
@@ -586,8 +588,9 @@ export default function FreeRecipesWorkspace({
   return (
     <div className="pg-stack">
       <div className="pg-recipe-top">
+        {hidePricingUi && userRole === "proprietaire" && <Link href="/simulation" className="pg-button pg-button-secondary">Calcul &amp; Prix →</Link>}
         <div className="pg-segment" role="tablist" aria-label="Outils de recettes">
-          {onglets.map((o) => (
+          {onglets.filter(o=>!hidePricingUi || o.id!=="calculateur").map((o) => (
             <button key={o.id} type="button" role="tab" aria-selected={tab === o.id} onClick={() => setTab(o.id)}>
               <Icon name={o.icon} size={16} /> {o.label}
             </button>
@@ -1351,7 +1354,7 @@ export default function FreeRecipesWorkspace({
                               <span className="pg-badge" data-tone="success">
                                 {money(s.coutParPart)} / {unitsLabel(r.unitePortion)}
                               </span>
-                            ) : r.prixVenteDa > 0 ? (
+                            ) : !hidePricingUi && r.prixVenteDa > 0 ? (
                               <span className="pg-badge" data-tone="planned">
                                 {r.statutPrix === "valide" ? "Prix validé" : "Prix proposé"} : {money(r.prixVenteDa)}
                               </span>
@@ -1505,7 +1508,7 @@ export default function FreeRecipesWorkspace({
         </>
       )}
 
-      {tab === "calculateur" && (
+      {!hidePricingUi && tab === "calculateur" && (
         <PortionEstimator sessionMode={sessionMode} canReadCosts={canReadCosts} />
       )}
 

@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { addExpenseBill, deleteArticle, deleteLot, discardBoutiqueStock, receive, recordDailyProduction, updateArticle, updateArticleAlert, updateLot, addSupplier, updateSupplier, deleteSupplier, type State, type Article } from '@/lib/patisgest-store';
+import { recipeCost, deleteExpenseBill, addExpenseBill, deleteArticle, deleteLot, discardBoutiqueStock, receive, recordDailyProduction, updateArticle, updateArticleAlert, updateLot, addSupplier, updateSupplier, deleteSupplier, type State, type Article } from '@/lib/patisgest-store';
 import { EditPanel } from './demo-crud';
 import { canAccessModule, type Role } from '@/lib/permissions';
 import { PurchaseOperations, ProductionOperations, TransferOperations } from './sprint2-operations';
@@ -11,6 +11,7 @@ import { QualityOperations } from './quality-operations';
 import { CakeOperations } from './cake-operations';
 import { TraceOperations } from './trace-operations';
 import { PlanningOperations } from './planning-operations';
+import { PricingHubWorkspace } from './pricing-hub-workspace';
 import { SimulationOperations } from './simulation-operations';
 import DemoCaisse from './demo-caisse';
 import SignedTransferSlipsPanel from './signed-transfer-slips-panel';
@@ -35,7 +36,7 @@ import {
 import { DEMO_SITES, demoLots, demoOrders } from '@/lib/demo-workspace';
 import { isProducibleInLab } from '@/lib/recipe-linkage';
 import type { CleOnboarding } from '@/lib/onboarding';
-import { jourLocal } from '@/lib/workspace-data';
+import { jourLocal, plusJours } from '@/lib/workspace-data';
 import { Disclosure, Notice, PageIntro } from './workspace-ui';
 import { Icon } from './workspace-icons';
 import DemoModuleGuide from './demo-module-guide';
@@ -138,7 +139,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
     }
   }
   function addLot(e:FormEvent<HTMLFormElement>) {e.preventDefault(); const f=new FormData(e.currentTarget); try {const next=receive(db,{articleId:String(f.get('article')),numero:String(f.get('numero')).trim(),site:String(f.get('site')),qte:Number(f.get('qte')),pu:isOwner?Number(f.get('pu')):0,dlc:String(f.get('dlc'))});if (save(next)) {e.currentTarget.reset();setMessage('Lot réceptionné localement.');}} catch(err){setMessage(err instanceof Error?err.message:'Erreur');}}
-  const title={stocks:isSeller?'Stock produits boutique':'Mes stocks',achats:'Achats & fournisseurs',recettes:isOwner?'Mes recettes & mes prix':'Mes recettes',caisse:'Caisse rapide',production:'Production du jour',transferts:'Transferts',cloture:isSeller?'Comptage de caisse':'Clôture & pertes',qualite:'HACCP & qualité','cake-design':'Commandes & Gâteaux',tracabilite:'Traçabilité des lots',planning:'Planning de production',simulation:'Simulation de prix'}[module];
+  const title={stocks:isSeller?'Stock produits boutique':'Mes stocks',achats:'Achats & fournisseurs',recettes:'Mes recettes',caisse:'Caisse rapide',production:'Production du jour',transferts:'Transferts',cloture:isSeller?'Comptage de caisse':'Clôture & pertes',qualite:'HACCP & qualité','cake-design':'Commandes & Gâteaux',tracabilite:'Traçabilité des lots',planning:'Planning de production',simulation:'Calcul & Prix'}[module];
   const descriptions: Partial<Record<Module, string>> = {
     stocks: isSeller
       ? "Produits finis disponibles en boutique pour la caisse (lecture seule)."
@@ -146,14 +147,14 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
     caisse: "Grosses tuiles visuelles avec quantité en stock en direct pour encaisser vite au comptoir.",
     production: "Gâteaux, tartes et viennoiseries du jour — renouvelé chaque matin et envoyé aussitôt en caisse.",
     recettes: isOwner
-      ? "Écrivez une recette, voyez son coût et choisissez votre prix."
+      ? "Écrivez vos recettes, grammages et étapes de préparation. Les prix se fixent dans Calcul & Prix."
       : "Notez vos recettes et leurs quantités (sans les coûts).",
     "cake-design": "Mariages, anniversaires, acomptes payés, reste à encaisser et WhatsApp client.",
     cloture: isSeller ? "Comptez les espèces de votre tiroir en fin de journée." : undefined,
   };
   const today = jourLocal();
   const lots = demoLots(db);
-  const stockSuggestions = module === 'recettes'
+  const stockSuggestions = (module === 'recettes' || module === 'simulation')
     ? db.articles.filter((a) => a.niveau === 'matiere').map((a) => {
         const latestLot = db.lots.filter((l) => l.articleId === a.id && l.pu > 0).at(-1);
         return { id: a.id, nom: a.nom, unite: a.unite, prixUnitaireDa: latestLot ? latestLot.pu : null };
@@ -190,7 +191,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
                     </select>
                   </label>
                   <label className="pg-field">Combien ?<input name="qte" type="number" inputMode="decimal" min="0.0001" step="any" placeholder="0" required className="pg-input" /></label>
-                  {isOwner && <label className="pg-field">Prix d’achat (DA)<input name="pu" type="number" inputMode="decimal" min="0" step="any" placeholder="0" required className="pg-input" /></label>}
+                  <input type="hidden" name="pu" value="0" />
                   <label className="pg-field">Où ?<select name="site" className="pg-input"><option>Labo</option><option>Boutique</option></select></label>
                 </div>
                 <details className="pg-recipe-more">
@@ -211,22 +212,14 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
                   <label className="pg-field pg-stock-form-wide">Nom<input name="nom" required maxLength={120} placeholder="Ex : Mille-feuille, Farine T45…" className="pg-input" /></label>
                   <label className="pg-field">C’est…<select name="niveau" className="pg-input"><option value="produit">Achat-revente (produit reçu prêt à vendre)</option><option value="matiere">Un ingrédient</option></select></label>
                   <label className="pg-field">Unité<select name="unite" defaultValue="pcs" className="pg-input"><option value="pcs">pièces</option><option value="kg">kg</option><option value="g">g</option><option value="L">litres</option><option value="ml">ml</option></select></label>
-                  <label className="pg-field">{isLabo ? 'Prix proposé au patron (DA)' : 'Prix de vente (DA)'}<input name="prix" type="number" inputMode="decimal" min="0" step="0.01" defaultValue={0} className="pg-input" /></label>
+                  <input type="hidden" name="prix" value="0" /><input type="hidden" name="tva" value="0" />
                   <label className="pg-field">Seuil d’alerte min.<input name="seuil" type="number" min="0" step="any" defaultValue={0} className="pg-input" /></label>
                 </div>
                 <details className="pg-recipe-more">
-                  <summary className="pg-stock-plus"><Icon name="plus" size={14}/> Plus d’options (code, TVA)</summary>
+                  <summary className="pg-stock-plus"><Icon name="plus" size={14}/> Plus d’options (code)</summary>
                   <div className="pg-stock-form-row">
                     <label className="pg-field">Code article <span className="pg-hint">auto si vide</span><input name="code" maxLength={40} placeholder="PF-005" className="pg-input" /></label>
-                    {isOwner && (
-                      <label className="pg-field">TVA
-                        <select name="tva" defaultValue="19" className="pg-input">
-                          <option value="19">19 % — pâtisserie, gâteaux</option>
-                          <option value="9">9 % — farine, lait, œufs</option>
-                          <option value="0">0 % — exonéré / artisan</option>
-                        </select>
-                      </label>
-                    )}
+
                   </div>
                 </details>
                 <div className="pg-stock-form-actions"><button className="pg-button">Ajouter l’article</button></div>
@@ -242,6 +235,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         >
           <InvoicePhotoIntake
             mode="demo"
+            hidePricingAndBills
             catalog={db.articles.map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}
             sites={DEMO_SITES.map((s) => ({ id: s.id, label: s.label }))}
             onDemoAutoStock={(items) => {
@@ -352,16 +346,16 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
                 {db.articles.slice().sort((a,b)=>a.nom.localeCompare(b.nom,"fr")).map((a)=>(
                   <div key={a.id} className="rounded-lg border p-2 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span><b>{a.nom}</b> · {a.code} · {a.unite} · seuil {a.seuil} · {a.prix > 0 && isOwner ? `${a.prix} DA HT` : "prix masqué"}</span>
+                      <span><b>{a.nom}</b> · {a.code} · {a.unite} · seuil {a.seuil}</span>
                       <EditPanel title="Modifier" onDelete={() => { try { save(deleteArticle(db, a.id)); setMessage(`Article « ${a.nom} » supprimé.`); } catch (err) { setMessage(err instanceof Error ? err.message : 'Suppression impossible.'); } }}>
                         {(close) => (
-                          <form onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { const next = updateArticle(db, a.id, { nom: String(f.get('nom')), code: String(f.get('code')), unite: String(f.get('unite')), seuil: Number(f.get('seuil')), ...(isOwner ? { prix: Number(f.get('prix')), tva: Number(f.get('tva')) } : {}) }); if (save(next)) { close(); setMessage('Article mis à jour.'); } } catch (err) { setMessage(err instanceof Error ? err.message : 'Mise à jour impossible.'); } }}>
+                          <form onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { const next = updateArticle(db, a.id, { nom: String(f.get('nom')), code: String(f.get('code')), unite: String(f.get('unite')), seuil: Number(f.get('seuil')) }); if (save(next)) { close(); setMessage('Article mis à jour.'); } } catch (err) { setMessage(err instanceof Error ? err.message : 'Mise à jour impossible.'); } }}>
                             <label className="pg-field pg-edit-wide">Nom<input name="nom" defaultValue={a.nom} maxLength={120} required className="pg-input"/></label>
                             <label className="pg-field">Code<input name="code" defaultValue={a.code} maxLength={40} required className="pg-input"/></label>
                             <label className="pg-field">Unité<input name="unite" defaultValue={a.unite} maxLength={12} required className="pg-input"/></label>
                             <label className="pg-field">Seuil d’alerte<input name="seuil" type="number" min="0" step="any" defaultValue={a.seuil} required className="pg-input"/></label>
-                            {isOwner && <label className="pg-field">Prix HT (DA)<input name="prix" type="number" min="0" step="any" defaultValue={a.prix} required className="pg-input"/></label>}
-                            {isOwner && <label className="pg-field">TVA %<input name="tva" type="number" min="0" max="100" step="any" defaultValue={a.tva} required className="pg-input"/></label>}
+
+
                             <button className="pg-button">Enregistrer</button>
                           </form>
                         )}
@@ -373,14 +367,14 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
                         <div className="space-y-2">
                           {db.lots.filter((l) => l.articleId === a.id).map((l)=>(
                             <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
-                              <span>{l.numero} · {l.site} · {l.qte} {a.unite} · {isOwner ? `${l.pu} DA` : "prix masqué"} · DLC {l.dlc || "—"}{l.bloque ? " · bloqué" : ""}</span>
+                              <span>{l.numero} · {l.site} · {l.qte} {a.unite} · DLC {l.dlc || "—"}{l.bloque ? " · bloqué" : ""}</span>
                               <div className="flex flex-wrap items-center gap-2">
                                 <EditPanel title="Lot" onDelete={() => { try { save(deleteLot(db, l.id)); setMessage(`Lot ${l.numero} supprimé.`); } catch (err) { setMessage(err instanceof Error ? err.message : 'Suppression impossible.'); } }}>
                                   {(close) => (
-                                    <form onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { const next = updateLot(db, l.id, { qte: Number(f.get('qte')), ...(isOwner ? { pu: Number(f.get('pu')) } : {}), dlc: String(f.get('dlc')), numero: String(f.get('numero')), site: String(f.get('site')), bloque: f.get('bloque') === 'oui' }); if (save(next)) { close(); setMessage('Lot mis à jour.'); } } catch (err) { setMessage(err instanceof Error ? err.message : 'Mise à jour impossible.'); } }}>
+                                    <form onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { const next = updateLot(db, l.id, { qte: Number(f.get('qte')), dlc: String(f.get('dlc')), numero: String(f.get('numero')), site: String(f.get('site')), bloque: f.get('bloque') === 'oui' }); if (save(next)) { close(); setMessage('Lot mis à jour.'); } } catch (err) { setMessage(err instanceof Error ? err.message : 'Mise à jour impossible.'); } }}>
                                       <label className="pg-field">N° lot<input name="numero" defaultValue={l.numero} maxLength={40} required className="pg-input"/></label>
                                       <label className="pg-field">Quantité<input name="qte" type="number" min="0" step="any" defaultValue={l.qte} required className="pg-input"/></label>
-                                      {isOwner && <label className="pg-field">PU (DA)<input name="pu" type="number" min="0" step="any" defaultValue={l.pu} required className="pg-input"/></label>}
+
                                       <label className="pg-field">DLC<input name="dlc" type="date" defaultValue={l.dlc} className="pg-input"/></label>
                                       <label className="pg-field">Site<select name="site" defaultValue={l.site} className="pg-input">{(db.sites ?? []).map((s)=><option key={s.id} value={s.id}>{s.nom}</option>)}</select></label>
                                       <label className="pg-field">Bloqué<select name="bloque" defaultValue={l.bloque ? "oui" : "non"} className="pg-input"><option value="non">Non</option><option value="oui">Oui</option></select></label>
@@ -429,7 +423,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
           onDemoUpdateAlert={handleUpdateAlert}
         />
       )}
-      <PurchaseOperations data={db} canEdit={canEdit} canReadCosts={isOwner} save={save} notify={setMessage}/>
+      <PurchaseOperations data={db} canEdit={canEdit} canReadCosts={false} save={save} notify={setMessage}/>
       <section className={box}>
         <h2 className="mb-3 font-bold">Fournisseurs</h2>
         {canEdit && (
@@ -452,7 +446,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
           </div>)}
         </div>
       </section>
-      {canEdit && <section className={box}><h2 className="mb-3 font-bold">Réceptionner un lot</h2><form onSubmit={addLot} className="grid gap-3 sm:grid-cols-3"><select name="article" aria-label="Article" className={field}>{db.articles.map(a=><option value={a.id} key={a.id}>{a.nom}</option>)}</select><input name="numero" placeholder="Numéro de lot" required className={field}/><select name="site" aria-label="Site" className={field}><option>Labo</option><option>Boutique</option></select><input name="qte" type="number" min="0.0001" step="any" placeholder="Quantité" required className={field}/>{isOwner && <input name="pu" type="number" min="0" step="any" placeholder="Prix unitaire (DA)" required className={field}/>}<label className="text-xs text-slate-500">DLC (facultative)<input name="dlc" type="date" className={field}/></label><button className={btn}>Réceptionner</button></form></section>}
+      {canEdit && <section className={box}><h2 className="mb-3 font-bold">Réceptionner un lot</h2><form onSubmit={addLot} className="grid gap-3 sm:grid-cols-3"><select name="article" aria-label="Article" className={field}>{db.articles.map(a=><option value={a.id} key={a.id}>{a.nom}</option>)}</select><input name="numero" placeholder="Numéro de lot" required className={field}/><select name="site" aria-label="Site" className={field}><option>Labo</option><option>Boutique</option></select><input name="qte" type="number" min="0.0001" step="any" placeholder="Quantité" required className={field}/><input type="hidden" name="pu" value="0" /><label className="text-xs text-slate-500">DLC (facultative)<input name="dlc" type="date" className={field}/></label><button className={btn}>Réceptionner</button></form></section>}
     </>}
     {module==='production' && (
       <div className="pg-stack">
@@ -527,7 +521,15 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         <TransferOperations data={db} canEdit={false} save={save} notify={setMessage}/>
       </Disclosure>
     </>}
-    {module==='simulation' && <SimulationOperations data={db}/>}
+    {module==='simulation' && <PricingHubWorkspace mode="demo" scopeKey="demo" sites={DEMO_SITES}
+ products={db.articles.filter(a=>a.niveau==='produit').map(a=>{const r=db.recipes.find(r=>r.productId===a.id);let cost=0;try{cost=r?recipeCost(db,r.id).perUnit:db.lots.filter(l=>l.articleId===a.id&&l.qte>0&&!l.bloque).at(-1)?.pu??0;}catch{}return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:a.prix,tva:a.tva,directCostDa:cost,costSource:r?'Recette FEFO':'Lot actif'};})}
+ materials={db.articles.filter(a=>a.niveau!=='produit').map(a=>{const ls=db.lots.filter(l=>l.articleId===a.id);return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,niveau:a.niveau==='sous_recette'?'sous_recette':'matiere',unitCostDa:ls.filter(l=>l.qte>0).at(-1)?.pu??0,stockQty:ls.filter(l=>!l.bloque).reduce((n,l)=>n+l.qte,0),previousCostDa:ls.at(-2)?.pu};})}
+ liveMonthlyRevenueDa={db.sales.filter(v=>v.date>=plusJours(today,-29)&&v.date<=today).reduce((n,v)=>n+v.totalTTC,0)}
+ stockSuggestions={stockSuggestions} demoExpenses={db.expenses??[]}
+ onDemoUpdateSellingPrice={(id,ttc,tva)=>save({...db,articles:db.articles.map(a=>a.id===id?{...a,prix:Math.round(ttc/(1+tva/100)*100)/100,tva}:a)})}
+ onDemoUpdateMaterialPrice={(id,pu)=>{if(!db.lots.some(l=>l.articleId===id&&l.qte>0))return false;return save({...db,lots:db.lots.map(l=>l.articleId===id&&l.qte>0?{...l,pu}:l)});}}
+ onDemoAddExpense={entry=>save(addExpenseBill(db,entry))} onDemoDeleteExpense={id=>{save(deleteExpenseBill(db,id));}}
+ fefoCostSheetSlot={<SimulationOperations data={db}/>}/> }
     {module==='planning' && <PlanningOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
     {module==='tracabilite' && <TraceOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
     {module==='cake-design' && <CakeOperations data={db} save={save} notify={setMessage} canCreateOrEditQuotes={isOwner} role={role}/>}
@@ -543,7 +545,8 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         stockSuggestions={stockSuggestions}
         canEdit={canEdit}
         sessionMode="demo"
-        canReadCosts={isOwner}
+        canReadCosts={false}
+        hidePricingUi
         userRole={role}
         userName={role === 'labo' ? 'Labo' : 'Équipe'}
 

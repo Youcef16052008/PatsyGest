@@ -29,7 +29,6 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
     const create=page.locator('section').filter({has:page.getByRole('heading',{name:'Créer un bon de commande',exact:true})});
     await create.getByLabel(/^Article/).selectOption({label:'Farine pâtissière'});
     await create.getByLabel('Quantité',{exact:true}).fill('3');
-    await create.getByLabel('Prix unitaire (DA)',{exact:true}).fill('1000');
     await create.getByRole('button',{name:'Créer le bon',exact:true}).click();
     await page.waitForFunction(()=>Boolean(localStorage.getItem('patisgest-demo-v1')));
     let state=await read(page),order=state.purchases.at(-1);
@@ -45,6 +44,14 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
     assert.equal(state.purchases.at(-1).received,2);
     assert.equal(state.lots.at(-1).origin.type,'purchase');
     assert.equal(state.lots.at(-1).qte,2);
+    // Les coûts se règlent désormais dans Calcul & Prix, pas dans Achats.
+    await go(page,'simulation');
+    await page.getByRole('button',{name:'Matières & Hausses',exact:true}).click();
+    const material=page.locator('form').filter({has:page.getByText('Farine pâtissière',{exact:true})});
+    await material.getByLabel('DA / kg',{exact:true}).fill('1000');
+    await material.getByRole('button',{name:'Mettre à jour',exact:true}).click();
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).lots.find(l=>l.numero==='NAV-SUITE-62')?.pu===1000);
+
 
     await go(page,'tableau-de-bord');
     // Fixture : le premier tiroir doit être ouvert pour saisir le pointage.
@@ -188,7 +195,6 @@ test('Suite Pro navigateur : départ signé FEFO, écart reçu sans double stock
     const create=page.locator('section').filter({has:page.getByRole('heading',{name:'Créer un bon de commande',exact:true})});
     await create.getByLabel(/^Article/).selectOption('farine');
     await create.getByLabel('Quantité',{exact:true}).fill('1');
-    await create.getByLabel('Prix unitaire (DA)',{exact:true}).fill('1000');
     await create.getByRole('button',{name:'Créer le bon',exact:true}).click();
     await page.waitForFunction(()=>Boolean(localStorage.getItem('patisgest-demo-v1')));
     await go(page,'transferts');
