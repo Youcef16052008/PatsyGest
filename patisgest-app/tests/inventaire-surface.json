@@ -77,6 +77,16 @@
       "anonymiserCommande",
       "exporterDonnees"
     ],
+    "src/lib/actions-dz-terrain.ts": [
+      "deleteDrawerCashOutCloudAction",
+      "loadDzTerrainCloudAction",
+      "payWholesalerDebtCloudAction",
+      "savePricingHubConfigCloudAction",
+      "upsertCakeDzMetaCloudAction",
+      "upsertDrawerCashOutCloudAction",
+      "upsertExpressAttendanceCloudAction",
+      "upsertWholesalerDebtCloudAction"
+    ],
     "src/lib/actions-equipe-acces.ts": [
       "enregistrerAccesEquipe"
     ],

@@ -1,12 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   DASHBOARD_WORKSPACE_TABS,
   resolveDashboardTabFromHash,
   type DashboardTabBadges,
   type DashboardWorkspaceTab,
 } from "@/lib/dashboard-organizer";
+import {
+  readStarterFocusMode,
+  STARTER_FOCUS_EVENT,
+  writeStarterFocusMode,
+} from "@/lib/dz-terrain-engine";
 import { Icon, type IconName } from "./workspace-icons";
 
 export const DASHBOARD_TAB_EVENT = "patisgest-dashboard-tab";
@@ -21,6 +26,15 @@ export type DashboardTabEventDetail = {
 export function navigateDashboardTab(detail: DashboardTabEventDetail) {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent<DashboardTabEventDetail>(DASHBOARD_TAB_EVENT, { detail }));
+}
+
+function subscribeStarterFocus(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(STARTER_FOCUS_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(STARTER_FOCUS_EVENT, cb);
+  };
 }
 
 const TAB_ICONS: Record<DashboardWorkspaceTab, IconName> = {
@@ -58,6 +72,7 @@ export default function DashboardShellTabs({
   hasNetwork: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<DashboardWorkspaceTab>("jour");
+  const starterFocus = useSyncExternalStore(subscribeStarterFocus, readStarterFocusMode, () => true);
 
   const focusLater = useCallback((elementId: string | null | undefined) => {
     if (!elementId || typeof window === "undefined") return;
@@ -70,6 +85,9 @@ export default function DashboardShellTabs({
 
   const activateTab = useCallback(
     (nextTab: DashboardWorkspaceTab, options?: { openSigFinance?: boolean; focusElementId?: string | null }) => {
+      if ((nextTab === "reseau" || nextTab === "conseils") && readStarterFocusMode()) {
+        writeStarterFocusMode(false);
+      }
       if (options?.openSigFinance && typeof window !== "undefined") {
         try {
           window.history.replaceState(null, "", "#rentabilite-sig");
@@ -98,6 +116,9 @@ export default function DashboardShellTabs({
     const syncFromHash = () => {
       const resolved = resolveDashboardTabFromHash(window.location.hash);
       if (resolved.tab !== "jour" || resolved.openSigFinance) {
+        if ((resolved.tab === "reseau" || resolved.tab === "conseils") && readStarterFocusMode()) {
+          writeStarterFocusMode(false);
+        }
         setActiveTab(resolved.tab);
         if (resolved.openSigFinance) {
           window.requestAnimationFrame(() => {
@@ -126,9 +147,14 @@ export default function DashboardShellTabs({
     };
   }, [activateTab, focusLater]);
 
-  const visibleTabs = hasNetwork
-    ? DASHBOARD_WORKSPACE_TABS
-    : DASHBOARD_WORKSPACE_TABS.filter((t) => t.id !== "reseau");
+  const visibleTabs = starterFocus
+    ? DASHBOARD_WORKSPACE_TABS.filter((t) => t.id === "jour" || t.id === "operations")
+    : hasNetwork
+      ? DASHBOARD_WORKSPACE_TABS
+      : DASHBOARD_WORKSPACE_TABS.filter((t) => t.id !== "reseau");
+
+  const effectiveTab: DashboardWorkspaceTab =
+    starterFocus && (activeTab === "reseau" || activeTab === "conseils") ? "jour" : activeTab;
 
   return (
     <div className="pg-dash-shell space-y-5">
@@ -141,8 +167,12 @@ export default function DashboardShellTabs({
         <div className="pg-dash-tabs-scroll">
           <div className="pg-dash-tablist" role="tablist" aria-label="Espaces du tableau de bord">
             {visibleTabs.map((tab) => {
-              const selected = activeTab === tab.id;
+              const selected = effectiveTab === tab.id;
               const count = badges[tab.id];
+              const displayLabel =
+                tab.id === "operations" ? "Caisse, Crédits & Pointage" : tab.label;
+              const displayShort =
+                tab.id === "operations" ? "Crédits & Pointage" : tab.shortLabel;
               return (
                 <button
                   key={tab.id}
@@ -152,15 +182,15 @@ export default function DashboardShellTabs({
                   aria-selected={selected}
                   aria-controls={`pg-panel-${tab.id}`}
                   onClick={() => activateTab(tab.id)}
-                  className="pg-dash-tab"
+                  className="pg-dash-tab whitespace-nowrap shrink-0"
                   data-active={selected ? "true" : "false"}
                   title={tab.description}
                 >
                   <Icon name={TAB_ICONS[tab.id]} size={15} />
-                  <span className="pg-dash-tab-full">{tab.label}</span>
-                  <span className="pg-dash-tab-short">{tab.shortLabel}</span>
+                  <span className="pg-dash-tab-full">{displayLabel}</span>
+                  <span className="pg-dash-tab-short">{displayShort}</span>
                   {count > 0 && (
-                    <span className="pg-dash-tab-count" aria-label={`${count} éléments`}>
+                    <span className="pg-dash-tab-count tabular-nums" aria-label={`${count} éléments`}>
                       {count}
                     </span>
                   )}
@@ -174,7 +204,14 @@ export default function DashboardShellTabs({
           <span className="pg-dash-status-line" title={statusSummary}>
             {statusSummary}
           </span>
-          {hasNetwork && activeTab !== "reseau" && (
+          <button
+            type="button"
+            onClick={() => writeStarterFocusMode(!starterFocus)}
+            className="pg-dash-sig-trigger whitespace-nowrap shrink-0"
+          >
+            {starterFocus ? "Afficher tout l’atelier" : "Mode Essentiel"}
+          </button>
+          {!starterFocus && hasNetwork && effectiveTab !== "reseau" && (
             <button
               type="button"
               onClick={() =>
@@ -183,7 +220,7 @@ export default function DashboardShellTabs({
                   focusElementId: "intelligence-operationnelle",
                 })
               }
-              className="pg-dash-sig-trigger"
+              className="pg-dash-sig-trigger whitespace-nowrap shrink-0"
             >
               Rentabilité &amp; SIG
             </button>
@@ -192,7 +229,7 @@ export default function DashboardShellTabs({
       </div>
 
       {/* Active workspace panel */}
-      {activeTab === "jour" && (
+      {effectiveTab === "jour" && (
         <div
           id="pg-panel-jour"
           role="tabpanel"
@@ -203,7 +240,7 @@ export default function DashboardShellTabs({
         </div>
       )}
 
-      {activeTab === "operations" && (
+      {effectiveTab === "operations" && (
         <div
           id="pg-panel-operations"
           role="tabpanel"
@@ -218,7 +255,7 @@ export default function DashboardShellTabs({
         </div>
       )}
 
-      {activeTab === "reseau" && hasNetwork && (
+      {effectiveTab === "reseau" && hasNetwork && !starterFocus && (
         <div
           id="pg-panel-reseau"
           role="tabpanel"
@@ -233,7 +270,7 @@ export default function DashboardShellTabs({
         </div>
       )}
 
-      {activeTab === "conseils" && (
+      {effectiveTab === "conseils" && !starterFocus && (
         <div
           id="pg-panel-conseils"
           role="tabpanel"

@@ -4,17 +4,18 @@ import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { DEMO_CREDITS_KEY_PREFIX, starterDemoCredits, type CreditAccountType, type CreditEntry } from "@/lib/credits";
 import { DEMO_SITES, demoLots, demoProducts, demoSales } from "@/lib/demo-workspace";
 import { isSellableInCashier } from "@/lib/recipe-linkage";
-import { sellCart } from "@/lib/patisgest-store";
+import { addAvoir, deleteAvoir, sellCart, updateAvoir } from "@/lib/patisgest-store";
 import { commitLocalBatch } from "@/lib/local-batch";
 import { applyLoyaltyPurchase, CRM_KEY_PREFIX, CRM_EVENT, normalizeDzPhone, type CustomerCrmRecord } from "@/lib/suite-pro-dz";
 import { isPaymentMode, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
 import { jourLocal, quantite, stockParSite, stockPerimeParSite } from "@/lib/workspace-data";
 import { useDemoWorkspace } from "./demo-workspace";
 import AvoirForm from "./avoir-form";
-import { demoSales as salesForAvoirs } from "@/lib/demo-workspace";
 import CreditsWorkspace from "./credits-workspace";
 import SaleComposer from "./sale-composer";
 import SaleHistory from "./sale-history";
+import DrawerCashOutsBar from "./drawer-cashouts-bar";
+import { B2bQuickDeliveryComposer } from "./b2b-wholesaler-ledger";
 import SignedTransferSlipsPanel from "./signed-transfer-slips-panel";
 import SaleTicket, { type SaleTicketData } from "./sale-ticket";
 import { ZImportOperations } from "./z-import-operations";
@@ -200,8 +201,25 @@ export default function DemoCaisse({
       />
       {feedback && <Notice kind={feedback.kind}>{feedback.message}</Notice>}
       {ticket && <SaleTicket data={ticket} />}
+      {!dashboard && <DrawerCashOutsBar scopeKey="demo" date={today} mode="demo" />}
+      {!dashboard && <B2bQuickDeliveryComposer mode="demo" scopeKey="demo" shop={shop} today={today} compact />}
       {!dashboard && <SignedTransferSlipsPanel receptionOnly />}
       {!dashboard && <SaleHistory sales={demoSales(data)} demo />}
+      {!dashboard && (
+        <Disclosure
+          title="Retour ou avoir client"
+          description="Remise en stock, destruction ou échange client avec suivi complet."
+          icon="receipt"
+          open
+        >
+          <AvoirForm
+            ventes={demoSales(data)}
+            sessionMode="demo"
+            demoState={data}
+            onDemoSave={save}
+          />
+        </Disclosure>
+      )}
       {!dashboard && (
         <Disclosure title="Carnet des crédits" description="Qui doit encore payer, et combien." icon="receipt">
           <CreditsWorkspace mode="demo" scopeKey="demo" shop={shop} today={today} canManageAdmin={canManageCreditsAdmin} />
@@ -213,16 +231,6 @@ export default function DemoCaisse({
             data={data}
             save={save}
             notify={(message) => setFeedback({ message, kind: "success" })}
-          />
-        </Disclosure>
-      )}
-      {!dashboard && canEdit && (
-        <Disclosure title="Retour ou avoir client" description="Remise en stock, destruction ou échange : le geste est tracé et chiffré." icon="receipt">
-          <AvoirForm
-            ventes={salesForAvoirs(data)}
-            sessionMode="demo"
-            demoState={data}
-            onDemoSave={save}
           />
         </Disclosure>
       )}
