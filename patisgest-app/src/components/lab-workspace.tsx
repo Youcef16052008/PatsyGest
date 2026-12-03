@@ -1,7 +1,7 @@
 import 'server-only';
 import { createClient } from '@/lib/supabase/server';
 import type { SessionContext } from '@/lib/auth';
-import VersionForm, {type VersionRow} from './version-form';
+
 import LabCakeForm from './lab-cake-form';
 import TransferForm from './transfer-form';
 import RecallForm from './recall-form';
@@ -64,11 +64,10 @@ export default async function LabWorkspace({module,ctx,disabled,requestedDate,to
   }));
   return <><PageIntro title="Achats" description="Seuils d’alerte, commandes et réceptions sans consultation des prix enregistrés."/><div className="pg-stack"><StockAlertManager articles={stockArticles} lots={lotsLabo??[]} today={jourLocal()} mode="supabase" scopeKey={ctx.clientId}/><FournisseurForm/><CommandeForms fournisseurs={opts} articles={articlesOptions} sites={sitesOptions} commandes={orders} voirPrix={false}/></div></>;
  }
- const [articles,familles,versions,cloudRes]=await Promise.all([db.from('labo_articles').select('id,code,nom,niveau,unite').eq('client_id',ctx.clientId).order('nom').limit(300),db.from('recette_familles').select('id,code,nom,produit_id').eq('client_id',ctx.clientId).order('nom').limit(300),db.from('labo_recette_versions').select('id,famille_id,version,active,rendement_qte,rendement_unite').eq('client_id',ctx.clientId).limit(300),loadFreeRecipesCloud()]);
- if(articles.error||familles.error||versions.error) return <Notice kind="warning">Les recettes ne sont pas disponibles sur cette installation. Vérifiez la connexion, puis signalez-le au propriétaire.</Notice>;
- const family=familles.data??[], rows=versions.data??[], arts=articles.data??[];
- const options=family.map(f=>({id:f.id,label:`${f.code} — ${f.nom}`}));
- const versionRows:VersionRow[]=rows.flatMap(v=>{const f=family.find(x=>x.id===v.famille_id);return f?[{id:v.id,familleId:v.famille_id,version:v.version,active:v.active,label:`${f.nom} · v${v.version} (${v.rendement_qte} ${v.rendement_unite})`}]:[];});
+ // Guide Étape 5 : suppression définitive des « Fiches stock / Versions » de la page Recettes.
+ const [articles,cloudRes]=await Promise.all([db.from('labo_articles').select('id,code,nom,niveau,unite').eq('client_id',ctx.clientId).order('nom').limit(300),loadFreeRecipesCloud()]);
+ if(articles.error) return <Notice kind="warning">Les recettes ne sont pas disponibles sur cette installation. Vérifiez la connexion, puis signalez-le au propriétaire.</Notice>;
+ const arts=articles.data??[];
  const stockSuggestions = arts.filter(a=>a.niveau==='matiere').map(a=>({id:a.id,nom:a.nom,unite:a.unite,prixUnitaireDa:null}));
  return <>
    <PageIntro title="Mes recettes" description="Les ingrédients, les quantités et les prix proposés — sans les coûts." />
@@ -82,7 +81,6 @@ export default async function LabWorkspace({module,ctx,disabled,requestedDate,to
      userName={ctx.nom.split(" (")[0]}
      initialCloudRecipes={cloudRes.recipes}
      cloudTableAvailable={cloudRes.tableAvailable}
-     stockLinkedNode={<VersionForm familles={options} articles={arts.map(a=>({id:a.id,label:`${a.code} · ${a.nom} (${a.unite})`}))} produits={arts.map(a=>({id:a.id,label:`${a.code} · ${a.nom}`}))} versions={versionRows} subVersions={versionRows.map(v=>({id:v.id,label:v.label}))}/>}
    />
  </>;
 }

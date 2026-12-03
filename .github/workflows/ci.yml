@@ -99,7 +99,72 @@ jobs:
           tail -70 "$RUNNER_TEMP/suite-pro-app.log"
           exit 1
       - name: Tester les six parcours Suite Pro
-        run: npm run test:e2e:suite-pro
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:e2e:suite-pro 2>&1 | tee /tmp/e2e-suite-pro.log
+      # Les journeaux Actions peuvent être inaccessibles (réseau) : on recopie
+      # l'essentiel des échecs en annotations de workflow, lisibles via l'API
+      # GitHub (check-runs/{id}/annotations), plus le journal du serveur démo.
+      - name: Diagnostic des échecs E2E (annotations)
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          def enc(text):
+              return text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+
+          path = '/tmp/e2e-suite-pro.log'
+          text = ''
+          if os.path.exists(path):
+              with open(path, encoding='utf-8', errors='replace') as fh:
+                  text = fh.read()
+          lines = text.splitlines()
+
+          # Blocs d'échec node:test (TAP) : tout le contenu indenté sous « not ok ».
+          failures = []
+          i = 0
+          while i < len(lines):
+              if lines[i].startswith('not ok'):
+                  block = []
+                  j = i + 1
+                  while j < len(lines):
+                      l = lines[j]
+                      if l and not l[0].isspace():
+                          break
+                      if l.strip():
+                          block.append(l.strip())
+                      j += 1
+                  failures.append((lines[i], block))
+                  i = j
+              else:
+                  i += 1
+
+          KEEP = re.compile(r'location|failureType|^code:|error|Error|expected|actual|[Tt]imeout|waiting|violation|resolved|strict|Locator|locator|assert|TestingLibrary|⚠|✘|❯')
+          emitted = 0
+          for name, block in failures[:4]:
+              kept = [b for b in block if KEEP.search(b)][:24]
+              message = name[:300] + chr(10) + chr(10).join(kept)[:1700]
+              print(f'::error::Échec E2E — {enc(message)}')
+              emitted += 1
+          if emitted == 0:
+              tail = chr(10).join(lines[-30:])[:1500]
+              print(f'::error::E2E sans bloc TAP exploitable — fin du journal :{chr(10)}{enc(tail)}')
+
+          summary = [l for l in lines if re.match(r'^# (tests|pass|fail|cancelled|skipped) ', l)]
+          if summary:
+              print(f"::warning::node:test — {enc('; '.join(s[2:] for s in summary))}")
+
+          app_log = os.path.join(os.environ.get('RUNNER_TEMP', '/tmp'), 'suite-pro-app.log')
+          if os.path.exists(app_log):
+              with open(app_log, encoding='utf-8', errors='replace') as fh:
+                  app_lines = fh.read().splitlines()
+              interesting = [l for l in app_lines if re.search(r'Error|error|⨯|Warning|warn|hydrat|Unhandled|Failed|failed', l)]
+              if interesting:
+                  print(f"::warning::Serveur démo (extraits) — {enc(chr(10).join(interesting[-10:])[:1500])}")
+          PY
       - name: Journal de la démo
         if: failure()
         run: tail -100 "$RUNNER_TEMP/suite-pro-app.log" || true

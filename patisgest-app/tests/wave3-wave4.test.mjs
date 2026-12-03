@@ -33,9 +33,13 @@ test("B.3 Fêtes & Ramadan planner: aggregates quantities across specialties and
   // 4 * 0.35 + 2 * 0.3 = 2.0 kg
   assert.equal(miel.quantiteBase, 2);
   assert.equal(miel.uniteBase, "kg");
-  assert.equal(plan.chiffreAffairesEstimeDa, 4 * 3200 + 2 * 1600);
+  // Guide Étape 7 : tarifs 2025–2026 revus (Baklawa Amandes 4200 DA/kg,
+  // Makrout El Assel 1800 DA/kg) — le CA suit la nouvelle grille.
+  assert.equal(plan.chiffreAffairesEstimeDa, 4 * 4200 + 2 * 1800);
   assert.ok(plan.budgetAchatsDa > 0);
-  assert.equal(plan.beneficeEstimeDa, plan.chiffreAffairesEstimeDa - plan.budgetAchatsDa);
+  // Guide Étape 7 : `beneficeEstimeDa` suit désormais le bénéfice net complet
+  // (matières + MO + boîtes + gaz/huile) du simulateur financier.
+  assert.ok(plan.beneficeEstimeDa <= plan.chiffreAffairesEstimeDa - plan.budgetAchatsDa + 1);
 
   const waUrl = whatsappMarketListUrl({
     phone: "0550123456",

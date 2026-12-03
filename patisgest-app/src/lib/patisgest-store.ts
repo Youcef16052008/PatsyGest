@@ -12,7 +12,37 @@ export type Sale = { id: string; numero?: string; site?: string; articleId: stri
 export type RestockRequest = { id: string; targetDate: string; site: string; articleId: string; qty: number; motif: string; demandeur: string; status: 'ouverte'|'planifiee'|'transferee'|'annulee'; ofId?: string; transferId?: string; createdAt: string };
 /** Site déclaré dans la démo locale : le propriétaire peut en ajouter autant qu'il veut. */
 export type DemoSite = { id: string; nom: string; type: 'boutique' | 'laboratoire'; adresse: string | null };
-export type State = { articles: Article[]; lots: Lot[]; movements: Movement[]; sales: Sale[]; suppliers: string[]; purchases: PurchaseOrder[]; productions: ProductionOrder[]; transfers: Transfer[]; recipes: Recipe[]; closings: DailyClosing[]; temperatures: TemperatureReading[]; cleanings: CleaningRecord[]; incidents: QualityIncident[]; cakes: CakeOrder[]; lotEvents: LotEvent[]; planningTasks: PlanningTask[]; dailyCapacity:number; zImports: ZImport[]; restockRequests?: RestockRequest[]; dailyProductions?: DailyProductionEntry[]; sites?: DemoSite[] };
+/** Retour client (guide Étape 2) : geste tracé sur une vente existante. */
+export type AvoirAction = 'remise_stock' | 'destruction' | 'echange_remboursement';
+export type AvoirEntry = {
+  id: string;
+  saleId: string;
+  articleId: string;
+  qty: number;
+  /** Motif libre (retour client) ou rapide (catégorie). */
+  motif: string;
+  action: AvoirAction;
+  montantDa: number;
+  site?: string;
+  date: string;
+  recordedAt: string;
+  recordedBy?: string;
+};
+/** Facture de charges scannée (guide Étape 2/3) : catégories utilitaires (gaz, électricité, eau, loyer…). */
+export type ExpenseBillCategory = 'gaz' | 'electricite' | 'eau' | 'loyer' | 'autre';
+export type ExpenseBillEntry = {
+  id: string;
+  category: ExpenseBillCategory;
+  provider: string;
+  label: string;
+  period?: string;
+  amountDa: number;
+  date: string;
+  recordedAt: string;
+  recordedBy?: string;
+  source?: 'photo' | 'saisie';
+};
+export type State = { articles: Article[]; lots: Lot[]; movements: Movement[]; sales: Sale[]; suppliers: string[]; purchases: PurchaseOrder[]; productions: ProductionOrder[]; transfers: Transfer[]; recipes: Recipe[]; closings: DailyClosing[]; temperatures: TemperatureReading[]; cleanings: CleaningRecord[]; incidents: QualityIncident[]; cakes: CakeOrder[]; lotEvents: LotEvent[]; planningTasks: PlanningTask[]; dailyCapacity:number; zImports: ZImport[]; restockRequests?: RestockRequest[]; dailyProductions?: DailyProductionEntry[]; sites?: DemoSite[]; avoirs?: AvoirEntry[]; expenses?: ExpenseBillEntry[] };
 let dateBoutiqueFixe: string | null = null;
 /**
  * Test seam (suite Node uniquement) : fige la date boutique renvoyée par
@@ -78,7 +108,7 @@ export const seed: State = {
     { id:'l3',articleId:'beurre',site:'Labo',numero:'BEU-01',qte:8,pu:700,dlc:'2027-01-01',date:'2026-11-01',bloque:false,congele:false },
     { id:'l4',articleId:'sucre',site:'Labo',numero:'SUC-01',qte:30,pu:120,dlc:'2027-06-01',date:'2026-11-01',bloque:false,congele:false },
     { id:'l5',articleId:'eclair',site:'Boutique',numero:'ECL-01',qte:20,pu:100,dlc:'2027-01-02',date:'2026-11-01',bloque:false,congele:false },
-  ], movements: [], sales: [], suppliers: ['Moulins d’Oran', 'Laiterie El Bahdja', 'Épicerie Pro'], purchases:[], productions:[], transfers:[], recipes:[defaultRecipe()], closings:[], temperatures:[], cleanings:[], incidents:[], cakes:[], lotEvents:[], planningTasks:[], dailyCapacity:480, zImports:[], restockRequests:[], dailyProductions:[], sites:structuredClone(DEMO_SITES_SEED)
+  ], movements: [], sales: [], suppliers: ['Moulins d’Oran', 'Laiterie El Bahdja', 'Épicerie Pro'], purchases:[], productions:[], transfers:[], recipes:[defaultRecipe()], closings:[], temperatures:[], cleanings:[], incidents:[], cakes:[], lotEvents:[], planningTasks:[], dailyCapacity:480, zImports:[], restockRequests:[], dailyProductions:[], sites:structuredClone(DEMO_SITES_SEED), avoirs:[], expenses:[]
 };
 /** Lots éligibles FEFO : exclut toujours les bloqués, et exclut les lots périmés (dlc < asOf) dès qu'une date de référence est fournie. */
 export function fefo(lots: Lot[], articleId: string, site?: string, asOf?: string): Lot[] {
@@ -277,7 +307,7 @@ export type Transfer = { id:string; ref?:string; date:string; articleId:string; 
 
 // Existing browser data from the first iteration can be opened without losing edits.
 export function upgradeState(raw: State): State {
-  return {...raw, purchases:raw.purchases ?? [], productions:raw.productions ?? [], transfers:raw.transfers ?? [], recipes:raw.recipes ?? [defaultRecipe()], closings:raw.closings ?? [], temperatures:raw.temperatures ?? [], cleanings:raw.cleanings ?? [], incidents:raw.incidents ?? [], cakes:raw.cakes ?? [], lotEvents:raw.lotEvents ?? [], planningTasks:raw.planningTasks ?? [], dailyCapacity:raw.dailyCapacity ?? 480, zImports:raw.zImports ?? [], restockRequests:raw.restockRequests ?? [], dailyProductions:raw.dailyProductions ?? [], sites:raw.sites && raw.sites.length > 0 ? raw.sites : structuredClone(DEMO_SITES_SEED)};
+  return {...raw, purchases:raw.purchases ?? [], productions:raw.productions ?? [], transfers:raw.transfers ?? [], recipes:raw.recipes ?? [defaultRecipe()], closings:raw.closings ?? [], temperatures:raw.temperatures ?? [], cleanings:raw.cleanings ?? [], incidents:raw.incidents ?? [], cakes:raw.cakes ?? [], lotEvents:raw.lotEvents ?? [], planningTasks:raw.planningTasks ?? [], dailyCapacity:raw.dailyCapacity ?? 480, zImports:raw.zImports ?? [], restockRequests:raw.restockRequests ?? [], dailyProductions:raw.dailyProductions ?? [], sites:raw.sites && raw.sites.length > 0 ? raw.sites : structuredClone(DEMO_SITES_SEED), avoirs:raw.avoirs ?? [], expenses:raw.expenses ?? []};
 }
 const round4 = (n:number) => Math.round(n*10000)/10000;
 const positive = (n:number) => Number.isFinite(n) && n >= 0.0001 && Math.abs(round4(n)-n)<1e-9;
@@ -694,6 +724,582 @@ export function importZ(state:State,date:string,register:string,zNumber:string,c
   return {...next,zImports:[...next.zImports,z]};
 }
 
+/* ─────────────────────────── Guide Étape 2 : CRUD universel ─────────────────────────── */
+
+const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= max;
+
+/** CRUD universel des articles (guide Étape 2) : renommer, recoder, changer d'unité, de niveau, de seuil et de prix. */
+export function updateArticle(
+  state: State,
+  articleId: string,
+  patch: Partial<Pick<Article, 'nom' | 'code' | 'unite' | 'niveau' | 'seuil' | 'prix' | 'tva' | 'origine' | 'alerteJours' | 'photo'>>,
+): State {
+  const article = state.articles.find((a) => a.id === articleId);
+  if (!article) throw new Error('Article introuvable.');
+  const next: Article = { ...article };
+  if (patch.nom !== undefined) {
+    if (!isText(patch.nom, 120)) throw new Error('Le nom de l’article doit contenir entre 1 et 120 caractères.');
+    next.nom = patch.nom.trim();
+  }
+  if (patch.code !== undefined) {
+    if (!isText(patch.code, 40)) throw new Error('Le code article doit contenir entre 1 et 40 caractères.');
+    const code = patch.code.trim();
+    if (state.articles.some((a) => a.id !== articleId && a.code.trim().toLowerCase() === code.toLowerCase())) throw new Error('Ce code article est déjà utilisé.');
+    next.code = code;
+  }
+  if (patch.unite !== undefined) {
+    if (!isText(patch.unite, 12)) throw new Error('Unité invalide.');
+    next.unite = patch.unite.trim();
+  }
+  if (patch.niveau !== undefined) {
+    if (!['matiere', 'sous_recette', 'produit'].includes(patch.niveau)) throw new Error('Niveau d’article invalide.');
+    next.niveau = patch.niveau;
+  }
+  if (patch.origine !== undefined) {
+    if (patch.origine !== null && !['recette', 'revente'].includes(patch.origine)) throw new Error('Origine d’article invalide.');
+    if (patch.origine === null) delete next.origine; else next.origine = patch.origine;
+  }
+  if (patch.seuil !== undefined) {
+    if (!Number.isFinite(patch.seuil) || patch.seuil < 0 || patch.seuil > 1e8) throw new Error('Le seuil minimum doit être un nombre positif ou nul.');
+    next.seuil = round4(patch.seuil);
+  }
+  if (patch.prix !== undefined) {
+    if (!Number.isFinite(patch.prix) || patch.prix < 0 || patch.prix > 1e9) throw new Error('Le prix doit être un nombre positif ou nul.');
+    next.prix = roundMoney(patch.prix);
+  }
+  if (patch.tva !== undefined) {
+    if (!Number.isFinite(patch.tva) || patch.tva < 0 || patch.tva > 100) throw new Error('La TVA doit être comprise entre 0 et 100 %.');
+    next.tva = Math.round(patch.tva * 100) / 100;
+  }
+  if (patch.alerteJours !== undefined) {
+    if (!Number.isFinite(patch.alerteJours) || patch.alerteJours < 0 || patch.alerteJours > 365) throw new Error('Le délai d’alerte DLC doit être compris entre 0 et 365 jours.');
+    next.alerteJours = Math.round(patch.alerteJours);
+  }
+  if (patch.photo !== undefined) next.photo = patch.photo;
+  return { ...state, articles: state.articles.map((a) => (a.id === articleId ? next : a)) };
+}
+
+/** Supprime un article et tous ses lots ; les mouvements et ventes existants restent traçables en lecture seule. */
+export function deleteArticle(state: State, articleId: string): State {
+  const article = state.articles.find((a) => a.id === articleId);
+  if (!article) throw new Error('Article introuvable.');
+  const recipe = state.recipes.find((r) => r.productId === articleId);
+  if (recipe) throw new Error(`La recette « ${recipe.name} » est encore liée à cet article : supprimez-la d’abord.`);
+  if (state.sales.some((s) => s.articleId === articleId)) throw new Error('Cet article a déjà été vendu : le retrait du stock se fait en zero ou en avoir, la vente doit rester traçable.');
+  return { ...state, articles: state.articles.filter((a) => a.id !== articleId), lots: state.lots.filter((l) => l.articleId !== articleId) };
+}
+
+/** Modifie un lot reçu (quantité, prix, DLC, numéro, site, blocage) sans toucher aux mouvements déjà tracés. */
+export function updateLot(state: State, lotId: string, patch: Partial<Pick<Lot, 'qte' | 'pu' | 'dlc' | 'numero' | 'site' | 'bloque' | 'congele'>>): State {
+  const lot = state.lots.find((l) => l.id === lotId);
+  if (!lot) throw new Error('Lot introuvable.');
+  const next: Lot = { ...lot };
+  if (patch.qte !== undefined) {
+    if (!Number.isFinite(patch.qte) || patch.qte < 0 || patch.qte > 1e8) throw new Error('La quantité du lot doit être positive ou nulle.');
+    next.qte = round4(patch.qte);
+  }
+  if (patch.pu !== undefined) {
+    if (!Number.isFinite(patch.pu) || patch.pu < 0 || patch.pu > 1e9) throw new Error('Le prix unitaire doit être positif ou nul.');
+    next.pu = roundMoney(patch.pu);
+  }
+  if (patch.dlc !== undefined) {
+    if (patch.dlc && !isValidDate(patch.dlc)) throw new Error('Date DLC invalide.');
+    next.dlc = patch.dlc;
+  }
+  if (patch.numero !== undefined) {
+    if (!isText(patch.numero, 40)) throw new Error('Le numéro de lot doit contenir entre 1 et 40 caractères.');
+    next.numero = patch.numero.trim();
+  }
+  if (patch.site !== undefined) {
+    if (!isValidDemoSite(patch.site, state)) throw new Error('Site de destination invalide.');
+    next.site = patch.site;
+  }
+  if (patch.bloque !== undefined) next.bloque = patch.bloque;
+  if (patch.congele !== undefined) next.congele = patch.congele;
+  return { ...state, lots: state.lots.map((l) => (l.id === lotId ? next : l)) };
+}
+
+/** Supprime un lot ; la traçabilité des mouvements historiques est conservée. */
+export function deleteLot(state: State, lotId: string): State {
+  if (!state.lots.some((l) => l.id === lotId)) throw new Error('Lot introuvable.');
+  return { ...state, lots: state.lots.filter((l) => l.id !== lotId), lotEvents: state.lotEvents.filter((e) => e.lotId !== lotId) };
+}
+
+/** Ajoute un fournisseur (guide Étape 2) : nom unique, 1–120 caractères. */
+export function addSupplier(state: State, name: string): State {
+  if (!isText(name, 120)) throw new Error('Le nom du fournisseur doit contenir entre 1 et 120 caractères.');
+  const clean = name.trim();
+  if (state.suppliers.some((s) => s.toLocaleLowerCase() === clean.toLocaleLowerCase())) throw new Error('Ce fournisseur existe déjà.');
+  return { ...state, suppliers: [...state.suppliers, clean] };
+}
+
+/** Renomme un fournisseur ; les bons de commande existants suivent le nouveau nom. */
+export function updateSupplier(state: State, from: string, to: string): State {
+  if (!state.suppliers.includes(from)) throw new Error('Fournisseur introuvable.');
+  if (!isText(to, 120)) throw new Error('Le nom du fournisseur doit contenir entre 1 et 120 caractères.');
+  const clean = to.trim();
+  if (clean.toLocaleLowerCase() === from.toLocaleLowerCase()) return state;
+  if (state.suppliers.some((s) => s.toLocaleLowerCase() === clean.toLocaleLowerCase())) throw new Error('Ce fournisseur existe déjà.');
+  return {
+    ...state,
+    suppliers: state.suppliers.map((s) => (s === from ? clean : s)),
+    purchases: state.purchases.map((o) => (o.fournisseur === from ? { ...o, fournisseur: clean } : o)),
+  };
+}
+
+/**
+ * Supprime un fournisseur et TODS ses bons de commande (cascade guide Étape 2) :
+ * les réceptions déjà effectuées conservent leurs lots et mouvements.
+ */
+export function deleteSupplier(state: State, supplier: string): State {
+  if (!state.suppliers.includes(supplier)) throw new Error('Fournisseur introuvable.');
+  return {
+    ...state,
+    suppliers: state.suppliers.filter((s) => s !== supplier),
+    purchases: state.purchases.filter((o) => o.fournisseur !== supplier),
+  };
+}
+
+/** Modifie un bon de commande (fournisseur, article, quantité, prix) tant qu’il n’a rien été reçu. */
+export function updatePurchase(state: State, orderId: string, patch: Partial<Pick<PurchaseOrder, 'fournisseur' | 'articleId' | 'qty' | 'pu'>>): State {
+  const order = state.purchases.find((o) => o.id === orderId);
+  if (!order) throw new Error('Bon de commande introuvable.');
+  if (order.received > 0) throw new Error('Une réception est déjà enregistrée : le bon ne peut plus être modifié.');
+  const next: PurchaseOrder = { ...order };
+  if (patch.fournisseur !== undefined) {
+    if (!state.suppliers.includes(patch.fournisseur)) throw new Error('Fournisseur inconnu.');
+    next.fournisseur = patch.fournisseur;
+  }
+  if (patch.articleId !== undefined) {
+    if (!state.articles.some((a) => a.id === patch.articleId)) throw new Error('Article inconnu.');
+    next.articleId = patch.articleId;
+  }
+  if (patch.qty !== undefined) {
+    if (!positive(patch.qty)) throw new Error('La quantité commandée doit être strictement positive.');
+    if (patch.qty < order.received) throw new Error('La quantité commandée doit rester supérieure à ce qui a déjà été reçu.');
+    next.qty = round4(patch.qty);
+  }
+  if (patch.pu !== undefined) {
+    if (!Number.isFinite(patch.pu) || patch.pu < 0 || patch.pu > 1e9) throw new Error('Le prix unitaire doit être positif ou nul.');
+    next.pu = roundMoney(patch.pu);
+  }
+  return { ...state, purchases: state.purchases.map((o) => (o.id === orderId ? next : o)) };
+}
+
+/** Supprime un bon de commande (les réceptions déjà créées conservent leurs lots). */
+export function deletePurchase(state: State, orderId: string): State {
+  if (!state.purchases.some((o) => o.id === orderId)) throw new Error('Bon de commande introuvable.');
+  return { ...state, purchases: state.purchases.filter((o) => o.id !== orderId) };
+}
+
+/** Supprime un ordre de fabrication ; les lots déjà produits en restent dans le stock. */
+export function deleteProduction(state: State, orderId: string): State {
+  if (!state.productions.some((o) => o.id === orderId)) throw new Error('Ordre de fabrication introuvable.');
+  return { ...state, productions: state.productions.filter((o) => o.id !== orderId) };
+}
+
+/** Modifie une commande de gâteau (client, date, portions, prix, notes…) ; la numerotation est conservée. */
+export function updateCake(state: State, cakeId: string, patch: Partial<Pick<CakeOrder, 'client' | 'telephone' | 'eventDate' | 'portions' | 'priceCents' | 'notes' | 'site'>>): State {
+  const cake = state.cakes.find((c) => c.id === cakeId);
+  if (!cake) throw new Error('Commande de gâteau introuvable.');
+  const next: CakeOrder = { ...cake };
+  if (patch.client !== undefined) {
+    if (!isText(patch.client, 120)) throw new Error('Le nom du client doit contenir entre 1 et 120 caractères.');
+    next.client = patch.client.trim();
+  }
+  if (patch.telephone !== undefined) {
+    if (!isText(patch.telephone, 32)) throw new Error('Numéro de téléphone invalide.');
+    next.telephone = patch.telephone.trim();
+  }
+  if (patch.eventDate !== undefined) {
+    if (!isValidDate(patch.eventDate)) throw new Error('Date de l’événement invalide.');
+    next.eventDate = patch.eventDate;
+  }
+  if (patch.portions !== undefined) {
+    if (!Number.isInteger(patch.portions) || patch.portions < 1 || patch.portions > 100000) throw new Error('Le nombre de portions doit être un entier entre 1 et 100 000.');
+    next.portions = patch.portions;
+  }
+  if (patch.priceCents !== undefined) {
+    if (!Number.isInteger(patch.priceCents) || patch.priceCents < 0) throw new Error('Le prix doit être positif ou nul.');
+    next.priceCents = patch.priceCents;
+  }
+  if (patch.notes !== undefined) {
+    if (patch.notes.length > 500) throw new Error('Les notes ne doivent pas dépasser 500 caractères.');
+    next.notes = patch.notes;
+  }
+  if (patch.site !== undefined) {
+    if (!isValidDemoSite(patch.site, state)) throw new Error('Site invalide.');
+    next.site = patch.site;
+  }
+  return { ...state, cakes: state.cakes.map((c) => (c.id === cakeId ? next : c)) };
+}
+
+/** Supprime une commande de gâteau ; les paiements éventuels ne sont pas remboursés automatiquement. */
+export function deleteCake(state: State, cakeId: string): State {
+  if (!state.cakes.some((c) => c.id === cakeId)) throw new Error('Commande de gâteau introuvable.');
+  return { ...state, cakes: state.cakes.filter((c) => c.id !== cakeId) };
+}
+
+/** Modifie une tâche de planning (date, intitulé, durée, responsable). */
+export function updatePlanningTask(state: State, taskId: string, patch: Partial<Pick<PlanningTask, 'date' | 'name' | 'duration' | 'responsible'>>): State {
+  const task = state.planningTasks.find((t) => t.id === taskId);
+  if (!task) throw new Error('Tâche de planning introuvable.');
+  const next: PlanningTask = { ...task };
+  if (patch.date !== undefined) {
+    if (!isValidDate(patch.date)) throw new Error('Date invalide.');
+    next.date = patch.date;
+  }
+  if (patch.name !== undefined) {
+    if (!isText(patch.name, 200)) throw new Error('L’intitulé de la tâche doit contenir entre 1 et 200 caractères.');
+    next.name = patch.name.trim();
+  }
+  if (patch.duration !== undefined) {
+    if (!Number.isFinite(patch.duration) || patch.duration <= 0 || patch.duration > 1440) throw new Error('La durée doit être comprise entre 1 et 1440 minutes.');
+    next.duration = Math.round(patch.duration);
+  }
+  if (patch.responsible !== undefined) {
+    if (!isText(patch.responsible, 80)) throw new Error('Le responsable doit contenir entre 1 et 80 caractères.');
+    next.responsible = patch.responsible.trim();
+  }
+  return { ...state, planningTasks: state.planningTasks.map((t) => (t.id === taskId ? next : t)) };
+}
+
+/** Modifie un relevé de température HACCP (correction de saisie). */
+export function updateTemperature(state: State, readingId: string, patch: Partial<Pick<TemperatureReading, 'date' | 'equipment' | 'max' | 'temperature' | 'agent'>>): State {
+  const reading = state.temperatures.find((t) => t.id === readingId);
+  if (!reading) throw new Error('Relevé introuvable.');
+  const next: TemperatureReading = { ...reading };
+  if (patch.date !== undefined) {
+    if (!isValidDate(patch.date)) throw new Error('Date invalide.');
+    next.date = patch.date;
+  }
+  if (patch.equipment !== undefined) {
+    if (!isText(patch.equipment, 80)) throw new Error('Équipement invalide.');
+    next.equipment = patch.equipment.trim();
+  }
+  if (patch.agent !== undefined) {
+    if (!isText(patch.agent, 80)) throw new Error('Agent invalide.');
+    next.agent = patch.agent.trim();
+  }
+  if (patch.temperature !== undefined) {
+    if (!Number.isFinite(patch.temperature) || patch.temperature < -100 || patch.temperature > 200) throw new Error('Température invalide (-100 à 200 °C).');
+    next.temperature = patch.temperature;
+  }
+  if (patch.max !== undefined) {
+    if (!Number.isFinite(patch.max) || patch.max < -100 || patch.max > 200) throw new Error('Seuil invalide (-100 à 200 °C).');
+    next.max = patch.max;
+  }
+  return { ...state, temperatures: state.temperatures.map((t) => (t.id === readingId ? next : t)) };
+}
+
+/** Supprime un relevé de température. */
+export function deleteTemperature(state: State, readingId: string): State {
+  if (!state.temperatures.some((t) => t.id === readingId)) throw new Error('Relevé introuvable.');
+  return { ...state, temperatures: state.temperatures.filter((t) => t.id !== readingId) };
+}
+
+/** Modifie un nettoyage HACCP (zone, agent, date, fait ou non). */
+export function updateCleaning(state: State, cleaningId: string, patch: Partial<Pick<CleaningRecord, 'date' | 'zone' | 'agent' | 'done'>>): State {
+  const cleaning = state.cleanings.find((c) => c.id === cleaningId);
+  if (!cleaning) throw new Error('Nettoyage introuvable.');
+  const next: CleaningRecord = { ...cleaning };
+  if (patch.date !== undefined) {
+    if (!isValidDate(patch.date)) throw new Error('Date invalide.');
+    next.date = patch.date;
+  }
+  if (patch.zone !== undefined) {
+    if (!isText(patch.zone, 80)) throw new Error('Zone invalide.');
+    next.zone = patch.zone.trim();
+  }
+  if (patch.agent !== undefined) {
+    if (!isText(patch.agent, 80)) throw new Error('Agent invalide.');
+    next.agent = patch.agent.trim();
+  }
+  if (patch.done !== undefined) next.done = patch.done;
+  return { ...state, cleanings: state.cleanings.map((c) => (c.id === cleaningId ? next : c)) };
+}
+
+/** Supprime un nettoyage. */
+export function deleteCleaning(state: State, cleaningId: string): State {
+  if (!state.cleanings.some((c) => c.id === cleaningId)) throw new Error('Nettoyage introuvable.');
+  return { ...state, cleanings: state.cleanings.filter((c) => c.id !== cleaningId) };
+}
+
+/** Supprime une non-conformité et son historique ; les transferts/lots liés ne sont pas affectés. */
+export function deleteIncident(state: State, incidentId: string): State {
+  if (!state.incidents.some((i) => i.id === incidentId)) throw new Error('Non-conformité introuvable.');
+  return { ...state, incidents: state.incidents.filter((i) => i.id !== incidentId) };
+}
+
+/* ─────────────────────────── Guide Étape 2 : avoirs & charges ─────────────────────────── */
+
+/**
+ * Enregistre un retour/avoir client (guide Étape 4) :
+ * - `remise_stock` : remise en stock Boutique en FEFO inversé (n° lot d’origine si connu) ;
+ * - `destruction` : le produit sort du stock (ou est consigné comme perte) ;
+ * - `echange_remboursement` : aucune sortie de stock, seul le remboursement est tracé.
+ * Le montant par défaut reprend la ligne de vente (TTC) proportionnelle à la quantité.
+ */
+export function addAvoir(
+  state: State,
+  input: {
+    saleId: string;
+    articleId: string;
+    qty: number;
+    motif: string;
+    action: AvoirAction;
+    montantDa?: number;
+    site?: string;
+    date?: string;
+    recordedBy?: string;
+  },
+): State {
+  const sale = state.sales.find((s) => s.id === input.saleId);
+  if (!sale) throw new Error('Vente d’origine introuvable.');
+  if (!['remise_stock', 'destruction', 'echange_remboursement'].includes(input.action)) throw new Error('Type d’avoir invalide.');
+  if (!positive(input.qty) || input.qty > 1e8) throw new Error('La quantité retournée doit être strictement positive.');
+  if (!isText(input.motif, 200)) throw new Error('Le motif doit contenir entre 1 et 200 caractères.');
+  const article = state.articles.find((a) => a.id === (input.articleId || sale.articleId));
+  if (!article) throw new Error('Article introuvable.');
+  const saleDate = input.date && isValidDate(input.date) ? input.date : today();
+  const boutiqueSites = (state.sites ?? DEMO_SITES_SEED).filter((s) => s.type === 'boutique').map((s) => s.id);
+  const targetSite = input.site && isValidBoutiqueSite(input.site, state) ? input.site : input.site === undefined || boutiqueSites.includes(input.site) ? (input.site ?? 'Boutique') : null;
+  if (targetSite === null) throw new Error('Boutique invalide.');
+
+  // Montant par défaut : part TTC de la vente proportionnelle à la quantité retournée.
+  let montantDa = input.montantDa;
+  if (montantDa === undefined || montantDa === null || !Number.isFinite(montantDa) || montantDa < 0 || montantDa > 1e9) {
+    const saleQty = Math.max(1, Number(sale.qty) || 0);
+    montantDa = roundMoney((Number(sale.totalTTC) || 0) * Math.min(input.qty, saleQty) / saleQty);
+  } else {
+    montantDa = roundMoney(montantDa);
+  }
+
+  const entryId = id();
+  const entry: AvoirEntry = {
+    id: entryId,
+    saleId: sale.id,
+    articleId: article.id,
+    qty: round4(input.qty),
+    motif: input.motif.trim(),
+    action: input.action,
+    montantDa,
+    site: targetSite,
+    date: saleDate,
+    recordedAt: new Date().toISOString(),
+    recordedBy: (input.recordedBy ?? '').trim().slice(0, 80) || undefined,
+  };
+
+  let next: State = { ...state, avoirs: [entry, ...(state.avoirs ?? [])] };
+  if (input.action === 'remise_stock') {
+    // Remise en stock : lot neuf (ou réappro du lot d’origine) à la boutique, prix = prix de vente HT du produit.
+    const lotNumero = `AV-${saleDate.replace(/-/g, '')}-${entryId.slice(0, 4).toUpperCase()}`;
+    const unitCost = article.prix > 0 ? roundMoney(article.prix / (1 + article.tva / 100)) : 0;
+    const lot: Lot = {
+      id: id(),
+      articleId: article.id,
+      site: targetSite,
+      numero: lotNumero,
+      qte: entry.qty,
+      pu: unitCost,
+      dlc: '',
+      date: saleDate,
+      bloque: false,
+      congele: false,
+      costEstimated: unitCost <= 0,
+    };
+    const movement: Movement = {
+      id: id(),
+      lotId: lot.id,
+      articleId: article.id,
+      qte: entry.qty,
+      reference: `Retour client ${lotNumero} · ${entry.motif}`,
+      date: saleDate,
+    };
+    next = { ...next, lots: [...next.lots, lot], movements: [...next.movements, movement] };
+  } else if (input.action === 'destruction') {
+    // Destruction : sortie FEFO du stock Boutique, traçabilité conservée.
+    const referenceLot = sale.lotDetails?.[0]?.lotId;
+    const consumed = consume(next, article.id, entry.qty, targetSite, `Destruction avoir ${referenceLot ?? sale.numero ?? ''} · ${entry.motif}`, saleDate);
+    next = consumed.next;
+  }
+  return next;
+}
+
+/** Modifie un avoir enregistré (motif, quantité, montant) sans rejouer le geste de stock. */
+export function updateAvoir(state: State, avoirId: string, patch: Partial<Pick<AvoirEntry, 'motif' | 'qty' | 'montantDa' | 'date'>>): State {
+  const entry = (state.avoirs ?? []).find((a) => a.id === avoirId);
+  if (!entry) throw new Error('Avoir introuvable.');
+  const next: AvoirEntry = { ...entry };
+  if (patch.motif !== undefined) {
+    if (!isText(patch.motif, 200)) throw new Error('Le motif doit contenir entre 1 et 200 caractères.');
+    next.motif = patch.motif.trim();
+  }
+  if (patch.qty !== undefined) {
+    if (!positive(patch.qty) || patch.qty > 1e8) throw new Error('La quantité doit être strictement positive.');
+    next.qty = round4(patch.qty);
+  }
+  if (patch.montantDa !== undefined) {
+    if (!Number.isFinite(patch.montantDa) || patch.montantDa < 0 || patch.montantDa > 1e9) throw new Error('Le montant doit être positif ou nul.');
+    next.montantDa = roundMoney(patch.montantDa);
+  }
+  if (patch.date !== undefined) {
+    if (!isValidDate(patch.date)) throw new Error('Date invalide.');
+    next.date = patch.date;
+  }
+  return { ...state, avoirs: (state.avoirs ?? []).map((a) => (a.id === avoirId ? next : a)) };
+}
+
+/** Supprime un avoir de l’historique (le geste de stock déjà réalisé n’est pas annulé). */
+export function deleteAvoir(state: State, avoirId: string): State {
+  if (!(state.avoirs ?? []).some((a) => a.id === avoirId)) throw new Error('Avoir introuvable.');
+  return { ...state, avoirs: (state.avoirs ?? []).filter((a) => a.id !== avoirId) };
+}
+
+/** Enregistre une facture de charges (gaz, Sonelgaz, eau, loyer, autre) dans les charges du mois. */
+export function addExpenseBill(
+  state: State,
+  input: { category: ExpenseBillCategory; provider: string; label: string; amountDa: number; period?: string; date?: string; recordedBy?: string; source?: 'photo' | 'saisie' },
+): State {
+  if (!['gaz', 'electricite', 'eau', 'loyer', 'autre'].includes(input.category)) throw new Error('Catégorie de charges invalide.');
+  if (!isText(input.provider, 120)) throw new Error('Le fournisseur / prestataire est requis.');
+  if (!Number.isFinite(input.amountDa) || input.amountDa <= 0 || input.amountDa > 1e9) throw new Error('Le montant doit être strictement positif.');
+  const billDate = input.date && isValidDate(input.date) ? input.date : today();
+  const entry: ExpenseBillEntry = {
+    id: id(),
+    category: input.category,
+    provider: input.provider.trim(),
+    label: (input.label ?? '').trim().slice(0, 160),
+    period: input.period && isValidDate(input.period) ? input.period : undefined,
+    amountDa: roundMoney(input.amountDa),
+    date: billDate,
+    recordedAt: new Date().toISOString(),
+    recordedBy: (input.recordedBy ?? '').trim().slice(0, 80) || undefined,
+    source: input.source ?? 'saisie',
+  };
+  return { ...state, expenses: [entry, ...(state.expenses ?? [])] };
+}
+
+/** Modifie une facture de charges (montant, catégorie, libellé, période). */
+export function updateExpenseBill(state: State, billId: string, patch: Partial<Pick<ExpenseBillEntry, 'category' | 'provider' | 'label' | 'amountDa' | 'period' | 'date'>>): State {
+  const entry = (state.expenses ?? []).find((e) => e.id === billId);
+  if (!entry) throw new Error('Facture de charges introuvable.');
+  const next: ExpenseBillEntry = { ...entry };
+  if (patch.category !== undefined) {
+    if (!['gaz', 'electricite', 'eau', 'loyer', 'autre'].includes(patch.category)) throw new Error('Catégorie de charges invalide.');
+    next.category = patch.category;
+  }
+  if (patch.provider !== undefined) {
+    if (!isText(patch.provider, 120)) throw new Error('Le fournisseur / prestataire est requis.');
+    next.provider = patch.provider.trim();
+  }
+  if (patch.label !== undefined) next.label = patch.label.trim().slice(0, 160);
+  if (patch.amountDa !== undefined) {
+    if (!Number.isFinite(patch.amountDa) || patch.amountDa <= 0 || patch.amountDa > 1e9) throw new Error('Le montant doit être strictement positif.');
+    next.amountDa = roundMoney(patch.amountDa);
+  }
+  if (patch.period !== undefined) {
+    if (!isValidDate(patch.period)) throw new Error('Période invalide.');
+    next.period = patch.period;
+  }
+  if (patch.date !== undefined) {
+    if (!isValidDate(patch.date)) throw new Error('Date invalide.');
+    next.date = patch.date;
+  }
+  return { ...state, expenses: (state.expenses ?? []).map((e) => (e.id === billId ? next : e)) };
+}
+
+/** Supprime une facture de charges. */
+export function deleteExpenseBill(state: State, billId: string): State {
+  if (!(state.expenses ?? []).some((e) => e.id === billId)) throw new Error('Facture de charges introuvable.');
+  return { ...state, expenses: (state.expenses ?? []).filter((e) => e.id !== billId) };
+}
+
+/** Stock éligible FEFO d’un article (tous sites confondus), hors lots bloqués et périmés. */
+export function getAvailableStock(state: State, articleId: string, asOf = today(), site?: string): number {
+  return round4(fefo(state.lots, articleId, site, asOf).reduce((sum, l) => sum + l.qte, 0));
+}
+
+/** Contrôle de disponibilité d’une recette libre du stock Labo (guide Étape 5). */
+export function checkRecipeStockAvailability(
+  state: State,
+  ingredients: readonly { articleId: string; qty: number; unite?: string; basePrix?: string }[],
+  batchCount = 1,
+  asOf = today(),
+): { canProduce: boolean; maxBatches: number; shortages: { articleId: string; nom: string; unite: string; requis: number; disponible: number }[] } {
+  if (!Number.isFinite(batchCount) || batchCount < 1) throw new Error('Le nombre de fournées doit être positif.');
+  const shortages: { articleId: string; nom: string; unite: string; requis: number; disponible: number }[] = [];
+  let maxBatches = Infinity;
+  for (const ing of ingredients) {
+    const article = state.articles.find((a) => a.id === ing.articleId);
+    if (!article) continue;
+    const requis = round4(Math.max(0, ing.qty) * batchCount);
+    const disponible = getAvailableStock(state, ing.articleId, asOf, 'Labo');
+    if (disponible < requis) {
+      shortages.push({ articleId: ing.articleId, nom: article.nom, unite: article.unite, requis, disponible });
+      if (ing.qty > 0) maxBatches = Math.min(maxBatches, Math.floor(disponible / ing.qty));
+    }
+  }
+  return { canProduce: shortages.length === 0, maxBatches: Number.isFinite(maxBatches) ? Math.max(0, maxBatches) : Infinity, shortages };
+}
+
+/**
+ * Lance `batchCount` fournée(s) d’une recette libre : déstocke FEFO les ingrédients
+ * du Labo et crée le lot produit en Boutique (guide Étape 5).
+ */
+export function produceFromFreeRecipe(
+  state: State,
+  recipe: { nom: string; ingredients: readonly { articleId: string; qty: number; unite?: string }[]; linkedArticleId?: string | null },
+  batchCount = 1,
+  opts: { asOf?: string; site?: string; dlc?: string; recordedBy?: string } = {},
+): { state: State; lotId: string | null; shortages: { articleId: string; nom: string; unite: string; requis: number; disponible: number }[]; consumed: number } {
+  if (!Number.isFinite(batchCount) || batchCount < 1 || batchCount > 1000) throw new Error('Nombre de fournées invalide.');
+  const asOf = opts.asOf && isValidDate(opts.asOf) ? opts.asOf : today();
+  const lines = recipe.ingredients.filter((i) => Number.isFinite(i.qty) && i.qty > 0);
+  if (!lines.length) throw new Error('Ajoutez au moins un ingrédient lié au stock.');
+  const availability = checkRecipeStockAvailability(state, lines, batchCount, asOf);
+  if (availability.shortages.length > 0) {
+    const names = availability.shortages.map((s) => `${s.nom} (${s.disponible} ${s.unite} / ${s.requis} ${s.unite})`).join(', ');
+    throw new Error(`Stock Labo insuffisant : ${names}.`);
+  }
+  let next = state;
+  const consumedIds: string[] = [];
+  for (const line of lines) {
+    const result = consume(next, line.articleId, round4(line.qty * batchCount), 'Labo', `Fournée ${recipe.nom}`, asOf);
+    next = result.next;
+    consumedIds.push(...result.used.map((u) => u.articleId));
+  }
+  const product = recipe.linkedArticleId ? state.articles.find((a) => a.id === recipe.linkedArticleId && a.niveau === 'produit') : null;
+  const lotId = id();
+  if (product) {
+    const materialCost = lines.reduce((sum, line) => {
+      const art = state.articles.find((a) => a.id === line.articleId);
+      const factor = unitFactor(line.unite ?? art?.unite, art?.unite);
+      return sum + line.qty * batchCount * (fefo(state.lots, line.articleId, 'Labo', asOf).find((l) => l.pu > 0)?.pu ?? 0) * factor;
+    }, 0);
+    const unitCost = materialCost > 0 ? roundMoney(materialCost / batchCount) : 0;
+    const lot: Lot = {
+      id: lotId,
+      articleId: product.id,
+      site: opts.site ?? 'Boutique',
+      numero: `FOU-${asOf.replace(/-/g, '')}-${lotId.slice(0, 4).toUpperCase()}`,
+      qte: batchCount,
+      pu: unitCost,
+      dlc: opts.dlc ?? '',
+      date: asOf,
+      bloque: false,
+      congele: false,
+      costEstimated: unitCost <= 0,
+    };
+    next = {
+      ...next,
+      lots: [...next.lots, lot],
+      movements: [...next.movements, { id: id(), lotId, articleId: product.id, qte: batchCount, reference: `Fournée ${recipe.nom}`, date: asOf }],
+    };
+  }
+  return { state: next, lotId: product ? lotId : null, shortages: [], consumed: consumedIds.length };
+}
+
 /** Met à jour le seuil minimum et le délai d'alerte DLC d'un article (propriétaire & labo). */
 export function updateArticleAlert(
   state: State,
@@ -717,12 +1323,21 @@ export function updateArticleAlert(
  * Mise en production du jour (gâteaux, tartes, viennoiseries) :
  * enregistre la quantité produite pour `date` et alimente immédiatement le stock
  * de la Boutique (caisse) pour éviter les produits à 0.
+ *
+ * Guide Étape 5 : quand l'article dispose d'une recette active (version de
+ * catalogage ou recette libre liée), les ingrédients sont déduits du stock Labo
+ * en FEFO et le coût unitaire du lot reprend le coût matière réel consommé.
+ * Sans recette exploitable, le comportement historique (estimation 40 % du prix)
+ * est conservé pour ne jamais bloquer une production.
  */
 export function recordDailyProduction(
   state: State,
   input: {
     articleId: string;
+    /** Quantité produite (clé d'entrée historique acceptée par les tests et la démo). */
     qty: number;
+    /** Alias acceptés par l'API-guide ; `qty` reste prioritaire. */
+    qtyProduced?: number;
     date?: string;
     recordedBy?: string;
     dlcDays?: number;
@@ -738,7 +1353,8 @@ export function recordDailyProduction(
   if (article.origine === "revente" || !state.recipes.some(r => r.productId === article.id && r.versions.length > 0)) {
     throw new Error("Une recette active est requise pour produire un article maison. Les achats-revente se gèrent en stock.");
   }
-  if (!positive(input.qty) || input.qty > 1e6) {
+  const qtyProduite = input.qty ?? input.qtyProduced;
+  if (!positive(qtyProduite) || qtyProduite > 1e6) {
     throw new Error("La quantité produite doit être strictement positive.");
   }
   const prodDate = input.date && isValidDate(input.date) ? input.date : today();
@@ -753,30 +1369,58 @@ export function recordDailyProduction(
   const entryId = id();
   const numero = `PROD-${prodDate.replace(/-/g, "")}-${entryId.slice(0, 4).toUpperCase()}`;
   const existingLot = state.lots.find((l) => l.articleId === article.id && l.pu > 0);
-  const unitCost = existingLot ? existingLot.pu : Math.round(article.prix * 0.4 * 100) / 100;
 
   const targetSite =
     input.site && isValidBoutiqueSite(input.site, state)
       ? input.site
       : (state.sites ?? DEMO_SITES_SEED).find((s) => s.type === "boutique")?.id ?? "Boutique";
+
+  // Recette active liée à l'article : déduction FEFO du stock Labo (guide Étape 5).
+  const recipe = state.recipes.find((r) => r.productId === article.id && r.versions.length > 0) ?? null;
+  const version = recipe ? recipe.versions.at(-1) ?? null : null;
+  let next = state;
+  let unitCost = existingLot ? existingLot.pu : Math.round(article.prix * 0.4 * 100) / 100;
+  let costEstimated = unitCost <= 0;
+  if (recipe && version) {
+    const perUnit = version.baseYield > 0 ? qtyProduite / version.baseYield : 0;
+    if (perUnit > 0) {
+      let materialTotal = 0;
+      let anyEstimated = false;
+      for (const ing of version.ingredients) {
+        const art = next.articles.find((a) => a.id === ing.articleId);
+        const qty = round4(ing.qty * unitFactor(ing.unite, art?.unite) * perUnit * (1 + Math.max(0, ing.parage ?? 0) / 100));
+        if (qty <= 0) continue;
+        const result = consume(next, ing.articleId, qty, "Labo", `Production du jour ${numero}`, prodDate);
+        next = result.next;
+        materialTotal += result.used.reduce((sum, u) => sum + u.qty * u.pu, 0);
+        anyEstimated = anyEstimated || result.missing > 0 || result.used.some((u) => u.costEstimated);
+      }
+      if (materialTotal > 0) {
+        unitCost = roundMoney(materialTotal / qtyProduite);
+        costEstimated = anyEstimated;
+      }
+    }
+  }
+
   const lot: Lot = {
     id: id(),
     articleId: article.id,
     site: targetSite,
     numero,
-    qte: input.qty,
+    qte: round4(qtyProduite),
     pu: unitCost,
     dlc,
     date: prodDate,
     bloque: false,
     congele: false,
+    ...(costEstimated ? { costEstimated: true } : {}),
     origin: { type: "production", productionId: entryId },
   };
   const movement: Movement = {
     id: id(),
     lotId: lot.id,
     articleId: article.id,
-    qte: input.qty,
+    qte: round4(qtyProduite),
     reference: `Production du jour ${prodDate} · ${numero}`,
     date: prodDate,
   };
@@ -784,17 +1428,17 @@ export function recordDailyProduction(
     id: entryId,
     date: prodDate,
     articleId: article.id,
-    qtyProduced: input.qty,
+    qtyProduced: round4(qtyProduite),
     note: (input.note ?? "").trim().slice(0, 160) || undefined,
     recordedAt: new Date().toISOString(),
     recordedBy: (input.recordedBy ?? "").trim().slice(0, 80) || undefined,
   };
 
   return {
-    ...state,
-    lots: [...state.lots, lot],
-    movements: [...state.movements, movement],
-    dailyProductions: [entry, ...(state.dailyProductions ?? [])],
+    ...next,
+    lots: [...next.lots, lot],
+    movements: [...next.movements, movement],
+    dailyProductions: [entry, ...(next.dailyProductions ?? [])],
   };
 }
 

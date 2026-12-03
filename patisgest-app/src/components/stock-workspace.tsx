@@ -67,7 +67,7 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
     <PageIntro title={ctx.role === "vendeur" ? "Ce qu’il y a en boutique" : "Mes stocks"} label="Inventaire" description={ctx.role === "vendeur" ? "Regardez ce qui reste, et demandez au labo ce qui manque." : "Ce qui reste, ce qui manque, et ce qui vient d’arriver. Trois choses, rien de plus."}/>
     <div className="pg-stack">
       {peutEcrire && <div id="gerer-stocks" className="pg-stack">
-        <Disclosure title="Scanner photo IA : bon fournisseur, gaz ou électricité" description="Prenez une photo : les produits entrent en stock et les factures gaz/électricité sont détectées." icon="store">
+        <Disclosure title="Importer une facture / bon fournisseur (photo)" description="Bon de livraison ou facture de charges (Gaz, Sonelgaz, Eau, Loyer) : analyse photo IA, vérification, puis entrée en stock ou en charges." icon="store">
           <InvoicePhotoIntake
             mode="supabase"
             articles={(articles ?? []).map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}

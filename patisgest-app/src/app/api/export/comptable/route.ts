@@ -42,6 +42,8 @@ export async function GET(request: Request) {
   if (!estProprietaireSeul(ctx.role)) {
     return NextResponse.json({ erreur: "Export comptable réservé au propriétaire." }, { status: 403 });
   }
+  // Mode démo / pilote local : pas de base Supabase à exporter — message
+  // explicite plutôt qu'une erreur implicite de createClient().
   if (ctx.mode !== "supabase") {
     return NextResponse.json(
       { erreur: "Export comptable serveur indisponible en mode démonstration locale : connectez une base Supabase pour exporter les écritures certifiées." },

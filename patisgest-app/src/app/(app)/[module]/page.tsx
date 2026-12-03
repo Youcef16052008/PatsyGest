@@ -19,7 +19,7 @@ import { lireLots, lireVentesPeriode } from "@/lib/workspace-read";
 import { lireDemainAuLabo } from "@/lib/tomorrow-lab-server";
 import { jourLocal, plusJours } from "@/lib/workspace-data";
 import ReconPanel from "@/components/recon-panel";
-import VersionForm, { type VersionRow } from "@/components/version-form";
+
 import RecallForm from "@/components/recall-form";
 import SimulationForm from "@/components/simulation-form";
 import CostSheetForm from "@/components/cost-sheet-form";
@@ -45,7 +45,7 @@ import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
 const modules = {
   stocks: { title:'Articles & stocks', tables:[['articles','Articles'],['lots','Lots']] },
   achats: { title:'Achats & fournisseurs', tables:[['fournisseurs','Fournisseurs'],['bons_commande','Bons de commande']] },
-  recettes: { title:'Mes recettes & mes prix', tables:[['recette_familles','Recettes'],['recette_versions','Versions']] },
+  recettes: { title:'Mes recettes & mes prix', tables:[['recette_familles','Recettes']] },
   production: { title:'Production', tables:[['ordres_fabrication','Ordres de fabrication']] },
   transferts: { title:'Transferts', tables:[['transferts','Transferts']] },
   simulation: { title:'Simulation de prix', tables:[['recette_familles','Recettes'],['recette_versions','Versions'],['lots','Lots']] },
@@ -259,25 +259,13 @@ export default async function ModulePage({ params, searchParams }: {
     const lotRows=(lotRes.data??[]).flatMap(l=>{const a=arts.get(l.article_id); return a?[{id:l.id,label:`${l.numero} · ${a.code} ${a.nom}`}]:[];});
     writeForms=lotRes.error||artRes.error ? <p role="alert">Les lots de traçabilité sont indisponibles.</p> : <RecallForm lots={lotRows} />;
   } else if (key==='recettes' && coutsAutorises && canWrite(ctx.role)) {
-    // Versions immuables : articles ou sous-recettes figées + activation.
-    const [artRes, verRes, cloudRes] = await Promise.all([
+    // Guide Étape 5 : les « Fiches stock / Versions » sont supprimées de la page Recettes.
+    // Les recettes libres (cloud) restent, avec les suggestions d'ingrédients du stock.
+    const [artRes, cloudRes] = await Promise.all([
       supabase.from('articles').select('id, code, nom, niveau, unite').eq('client_id',ctx.clientId).order('nom').limit(150),
-      supabase.from('recette_versions')
-        .select('id, famille_id, version, active, rendement_qte, rendement_unite, recette_familles!inner(nom, code, produit_id)')
-        .eq('client_id',ctx.clientId).order('version',{ascending:false}),
       loadFreeRecipesCloud(),
     ]);
     const artRows=((artRes.data??[]) as {id:string;code:string;nom:string;niveau:string;unite:string}[]);
-    const articles=artRows.map(a=>({id:a.id,label:`${a.code} · ${a.nom} (${a.unite})`}));
-    const produits=artRows.map(a=>({id:a.id,label:`${a.code} · ${a.nom} — ${a.niveau}`}));
-    type FamEmbed={nom:string;code:string;produit_id:string};
-    const verRows=((verRes.data??[]) as {id:string;famille_id:string;version:number;active:boolean;rendement_qte:number;rendement_unite:string;recette_familles:FamEmbed|FamEmbed[]}[])
-      .map(v=>({...v,fam:Array.isArray(v.recette_familles)?v.recette_familles[0]:v.recette_familles}))
-      .filter(v=>v.fam);
-    const famRows=((results.find(r=>r.label==='Recettes')?.data??[]) as {id:string;code:string;nom:string;produit_id:string}[]);
-    const familles=famRows.map(f=>({id:f.id,label:`${f.code} — ${f.nom}`}));
-    const subVersions=verRows.map(v=>({id:v.id,label:`${v.fam.nom} · v${v.version} (${v.rendement_qte} ${v.rendement_unite})`}));
-    const versionRows: VersionRow[]=verRows.map(v=>({id:v.id,familleId:v.famille_id,version:v.version,active:v.active,label:`${v.fam.nom} · v${v.version} (${v.rendement_qte} ${v.rendement_unite})`}));
     const stockSuggestions = artRows
       .filter((a) => a.niveau === 'matiere')
       .map((a) => ({ id: a.id, nom: a.nom, unite: a.unite, prixUnitaireDa: null }));
@@ -292,7 +280,6 @@ export default async function ModulePage({ params, searchParams }: {
         userName={ctx.nom.split(" (")[0]}
         initialCloudRecipes={cloudRes.recipes}
         cloudTableAvailable={cloudRes.tableAvailable}
-        stockLinkedNode={<VersionForm familles={familles} articles={articles} subVersions={subVersions} versions={versionRows} produits={produits} />}
       />
     );
   } else if (key==='recettes') {

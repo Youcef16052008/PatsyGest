@@ -57,6 +57,9 @@ function categorieDepuisDocument(type: AnalyzedDocumentType): CategorieCharge {
   return "autre";
 }
 
+export type DemoCreateArticle = (nom: string, unite: string) => void;
+export type DemoRecordExpense = (bill: DemoExpenseBillInput) => void;
+
 export default function InvoicePhotoIntake({
   mode,
   canReadCosts = true,
@@ -64,6 +67,7 @@ export default function InvoicePhotoIntake({
   sites,
   onDemoReceiveLines,
   onDemoAutoStock,
+  onDemoCreateArticle,
   onDemoRecordExpense,
 }: {
   mode: "demo" | "supabase";
@@ -72,7 +76,8 @@ export default function InvoicePhotoIntake({
   sites: { id: string; label: string }[];
   onDemoReceiveLines?: (lines: { articleId: string; site: string; numero: string; qte: number; pu: number }[]) => void;
   onDemoAutoStock?: (lines: { articleId: string; site: string; numero: string; qte: number; pu: number }[]) => void;
-  onDemoRecordExpense?: (bill: DemoExpenseBillInput) => void;
+  onDemoCreateArticle?: DemoCreateArticle;
+  onDemoRecordExpense?: DemoRecordExpense;
 }) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -87,6 +92,9 @@ export default function InvoicePhotoIntake({
   const [ocrPending, setOcrPending] = useState(false);
   const [aiPending, setAiPending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [docType, setDocType] = useState<"livraison" | "charges">("livraison");
+  const [naturalText, setNaturalText] = useState("");
+  const [pendingArticles, setPendingArticles] = useState<{ nom: string; qty: number; unite: string }[]>([]);
   const [pending, startTransition] = useTransition();
   const { t } = useLocale();
 
@@ -197,6 +205,8 @@ export default function InvoicePhotoIntake({
       const fd = new FormData();
       fd.set("photo", blob, file.name || "document.jpg");
       fd.set("modeHint", modeHint);
+      if (modeHint === "fournisseur") fd.set("documentType", "livraison");
+      if (modeHint === "facture_charge") fd.set("documentType", billCategory);
       fd.set(
         "catalog",
         JSON.stringify(articles.slice(0, 150).map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))),
@@ -227,8 +237,14 @@ export default function InvoicePhotoIntake({
       }
 
       if (resultat.documentType === "fournisseur") {
+        setDocType("livraison");
         const converties = convertirLignesAnalysees(resultat.items);
         if (converties.length > 0) setLines(converties);
+        setPendingArticles(
+          resultat.items
+            .filter((item) => !item.matched)
+            .map((item) => ({ nom: item.designation, qty: item.quantite, unite: item.unite })),
+        );
         setFeedback({
           kind: "success",
           text:
@@ -236,6 +252,7 @@ export default function InvoicePhotoIntake({
             `${converties.length} produit(s) détecté(s) sur le bon fournisseur. Vérifiez puis validez l'entrée en stock.`,
         });
       } else {
+        setDocType("charges");
         setBillCategory(categorieDepuisDocument(resultat.documentType));
         setBillProvider(resultat.supplierOrProvider);
         setBillAmountDa(resultat.totalDa > 0 ? String(resultat.totalDa) : "");
@@ -284,6 +301,45 @@ export default function InvoicePhotoIntake({
     const naturel = parseNaturalDeliveryText(rawText);
     const converties = convertirLignesAnalysees(naturel);
     setLines(converties);
+  }
+
+  /** Saisie en langage naturel avec rapprochement du catalogue. */
+  function parseNatural() {
+    setFeedback(null);
+    if (!naturalText.trim()) {
+      setFeedback({ kind: "error", text: "Tapez d’abord une saisie comme « 20kg de farine, 50kg de miel »." });
+      return;
+    }
+    const parsed = parseNaturalDeliveryText(
+      naturalText,
+      articles.map((a) => ({ id: a.id, nom: a.nom, unite: a.unite })),
+    );
+    if (parsed.length === 0) {
+      setFeedback({ kind: "error", text: "Aucune quantité comprise : utilisez le format « 20kg de farine »." });
+      return;
+    }
+    const matched = parsed.filter((item) => item.matchedArticleId);
+    const missing = parsed.filter((item) => !item.matchedArticleId);
+    setPendingArticles(missing.map((item) => ({ nom: item.nom, qty: item.qty, unite: item.unite })));
+    setLines((prev) => {
+      const next = [...prev];
+      for (const item of matched) {
+        next.push({
+          id: `line-${Date.now()}-${next.length}`,
+          rawText: naturalText,
+          designation: item.nom,
+          articleId: item.matchedArticleId ?? "",
+          qte: item.qty,
+          puDa: 0,
+          matched: true,
+        });
+      }
+      return next;
+    });
+    setFeedback({
+      kind: "success",
+      text: `${matched.length} article(s) reconnu(s)${missing.length ? ` · ${missing.length} à créer au stock` : ""}.`,
+    });
   }
 
   function addEmptyLine() {
@@ -476,6 +532,30 @@ export default function InvoicePhotoIntake({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="pg-segment" role="radiogroup" aria-label={t.intakeDocType}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={docType === "livraison"}
+              onClick={() => {
+                setDocType("livraison");
+                setModeHint("fournisseur");
+              }}
+            >
+              {t.intakeDocLivraison}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={docType === "charges"}
+              onClick={() => {
+                setDocType("charges");
+                setModeHint("facture_charge");
+              }}
+            >
+              {t.intakeDocCharges}
+            </button>
+          </div>
           {photoFile && photoPreview && (
             <button
               type="button"
@@ -525,7 +605,11 @@ export default function InvoicePhotoIntake({
           <select
             className="pg-input"
             value={modeHint}
-            onChange={(e) => setModeHint(e.target.value as "auto" | "fournisseur" | "facture_charge")}
+            onChange={(e) => {
+              const next = e.target.value as "auto" | "fournisseur" | "facture_charge";
+              setModeHint(next);
+              if (next !== "auto") setDocType(next === "facture_charge" ? "charges" : "livraison");
+            }}
           >
             <option value="auto">Détection automatique (bon fournisseur ou facture)</option>
             <option value="fournisseur">Bon de livraison / facture fournisseur</option>
@@ -603,6 +687,43 @@ export default function InvoicePhotoIntake({
               </button>
             </div>
           </div>
+
+          <div className="space-y-2">
+            <label className="pg-field">
+              {t.intakeNatural}
+              <textarea
+                rows={2}
+                value={naturalText}
+                onChange={(e) => setNaturalText(e.target.value)}
+                placeholder={t.intakeNaturalPlaceholder}
+                className="pg-input"
+              />
+            </label>
+            <button type="button" onClick={parseNatural} className="pg-button pg-button-secondary text-xs">
+              {t.intakeNaturalButton}
+            </button>
+          </div>
+
+          {pendingArticles.length > 0 && onDemoCreateArticle && (
+            <div className="space-y-2 rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+              <div className="text-xs font-bold pg-muted">{t.intakeCreateMissing}</div>
+              {pendingArticles.map((item, idx) => (
+                <div key={`${item.nom}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span>{item.nom} · {item.qty} {item.unite}</span>
+                  <button
+                    type="button"
+                    className="pg-button pg-button-secondary text-xs"
+                    onClick={() => {
+                      onDemoCreateArticle(item.nom, item.unite);
+                      setPendingArticles((prev) => prev.filter((_, j) => j !== idx));
+                    }}
+                  >
+                    {t.intakeNewArticle} +
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {lines.length > 0 && (
             <div className="space-y-3">
@@ -698,7 +819,7 @@ export default function InvoicePhotoIntake({
             </div>
           )}
 
-          {(estFactureCharge || analyzed === null) && (
+          {(docType === "charges" || estFactureCharge) && (
             <div className="pg-stack rounded-xl border p-3.5">
               <div>
                 <b className="text-sm">Facture de charge détectée (gaz, électricité, eau, loyer)</b>

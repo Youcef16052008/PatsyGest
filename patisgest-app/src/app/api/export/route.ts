@@ -24,6 +24,8 @@ export async function GET(request: Request) {
   // Les tables dites non « coût » contiennent aussi des coûts et des JSON
   // financiers. Aucun export brut employé sans projection expurgée validée.
   if (!estProprietaireSeul(ctx.role)) return NextResponse.json({ erreur: "Export non autorisé." }, { status: 403 });
+  // Mode démo / pilote local : pas de base Supabase à exporter — message
+  // explicite et conseil de sauvegarde locale plutôt qu'une erreur implicite.
   if (ctx.mode !== "supabase") {
     return NextResponse.json(
       { erreur: "Export CSV serveur indisponible en mode démonstration locale : connectez une base Supabase ou utilisez la sauvegarde JSON locale dans Paramètres." },

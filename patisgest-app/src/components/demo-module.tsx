@@ -1,10 +1,11 @@
 "use client";
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { discardBoutiqueStock, receive, recordDailyProduction, updateArticleAlert, type State, type Article } from '@/lib/patisgest-store';
+import { addExpenseBill, deleteArticle, deleteLot, discardBoutiqueStock, receive, recordDailyProduction, updateArticle, updateArticleAlert, updateLot, addSupplier, updateSupplier, deleteSupplier, type State, type Article } from '@/lib/patisgest-store';
+import { EditPanel } from './demo-crud';
 import { canAccessModule, type Role } from '@/lib/permissions';
 import { PurchaseOperations, ProductionOperations, TransferOperations } from './sprint2-operations';
-import { RecipeOperations } from './recipe-operations';
+
 import { ClosingOperations } from './closing-operations';
 import { QualityOperations } from './quality-operations';
 import { CakeOperations } from './cake-operations';
@@ -22,7 +23,7 @@ import FreeRecipesWorkspace from './free-recipes-workspace';
 import KitchenLabScreen from './kitchen-lab-screen';
 import ProductPhotoPicker from './product-photo-picker';
 import InvoicePhotoIntake from './invoice-photo-intake';
-import OvenTimerPanel from './oven-timer-panel';
+import { OvenTimerPanel } from './recipe-weighing-modal';
 import SellerBlindClosing from './seller-blind-closing';
 import RestockRequestQuickForm from './restock-request-quick-form';
 import {
@@ -238,6 +239,28 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
             canReadCosts={isOwner}
             articles={db.articles.map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}
             sites={DEMO_SITES}
+            onDemoCreateArticle={(nom, unite) => {
+              const code = `ART-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+              const article: Article = { id: crypto.randomUUID(), code, nom: nom.trim(), niveau: "matiere", unite: unite.trim() || "kg", seuil: 0, alerteJours: 7, prix: 0, tva: 0 };
+              if (save({ ...db, articles: [...db.articles, article] })) setMessage(`Article « ${article.nom} » créé au stock.`);
+            }}
+            onDemoRecordExpense={(input) => {
+              try {
+                const label = [input.reference, input.note].filter(Boolean).join(" — ") || `Facture ${input.category} ${input.provider}`;
+                const period = /^\d{4}-\d{2}-\d{2}$/.test(input.period) ? input.period : input.date;
+                const next = addExpenseBill(db, {
+                  category: input.category,
+                  provider: input.provider,
+                  label,
+                  amountDa: input.amountDa,
+                  period,
+                  date: input.date,
+                  recordedBy: isOwner ? "Propriétaire" : "Laboratoire",
+                  source: input.source === "photo_ia" ? "photo" : "saisie",
+                });
+                if (save(next)) setMessage(`Charge « ${input.provider} » (${input.amountDa} DA) enregistrée.`);
+              } catch (err) { setMessage(err instanceof Error ? err.message : "Charge non enregistrée."); }
+            }}
             onDemoReceiveLines={(items) => {
               let next = db;
               for (const item of items) {
@@ -270,6 +293,64 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         scopeKey="demo"
         onDemoUpdateAlert={handleUpdateAlert}
       />
+      {canEdit && !isSeller && (
+        <Disclosure title="Modifier ou supprimer un article / un lot" description="CRUD universel : renommer, recoder, ajuster un lot, supprimer un article ou un lot." icon="settings">
+          <div className="pg-stack">
+            <section className={box}>
+              <h2 className="mb-2 font-bold">Articles</h2>
+              <div className="space-y-2">
+                {db.articles.slice().sort((a,b)=>a.nom.localeCompare(b.nom,"fr")).map((a)=>(
+                  <div key={a.id} className="rounded-lg border p-2 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span><b>{a.nom}</b> · {a.code} · {a.unite} · seuil {a.seuil} · {a.prix > 0 && isOwner ? `${a.prix} DA HT` : "prix masqué"}</span>
+                      <EditPanel title="Modifier" onDelete={() => { try { save(deleteArticle(db, a.id)); setMessage(`Article « ${a.nom} » supprimé.`); } catch (err) { setMessage(err instanceof Error ? err.message : 'Suppression impossible.'); } }}>
+                        {(close) => (
+                          <form onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { const next = updateArticle(db, a.id, { nom: String(f.get('nom')), code: String(f.get('code')), unite: String(f.get('unite')), seuil: Number(f.get('seuil')), ...(isOwner ? { prix: Number(f.get('prix')), tva: Number(f.get('tva')) } : {}) }); if (save(next)) { close(); setMessage('Article mis à jour.'); } } catch (err) { setMessage(err instanceof Error ? err.message : 'Mise à jour impossible.'); } }}>
+                            <label className="pg-field pg-edit-wide">Nom<input name="nom" defaultValue={a.nom} maxLength={120} required className="pg-input"/></label>
+                            <label className="pg-field">Code<input name="code" defaultValue={a.code} maxLength={40} required className="pg-input"/></label>
+                            <label className="pg-field">Unité<input name="unite" defaultValue={a.unite} maxLength={12} required className="pg-input"/></label>
+                            <label className="pg-field">Seuil d’alerte<input name="seuil" type="number" min="0" step="any" defaultValue={a.seuil} required className="pg-input"/></label>
+                            {isOwner && <label className="pg-field">Prix HT (DA)<input name="prix" type="number" min="0" step="any" defaultValue={a.prix} required className="pg-input"/></label>}
+                            {isOwner && <label className="pg-field">TVA %<input name="tva" type="number" min="0" max="100" step="any" defaultValue={a.tva} required className="pg-input"/></label>}
+                            <button className="pg-button">Enregistrer</button>
+                          </form>
+                        )}
+                      </EditPanel>
+                    </div>
+                    {db.lots.filter((l) => l.articleId === a.id).length > 0 && (
+                      <details className="pg-order-details">
+                        <summary>{db.lots.filter((l) => l.articleId === a.id).length} lot(s)</summary>
+                        <div className="space-y-2">
+                          {db.lots.filter((l) => l.articleId === a.id).map((l)=>(
+                            <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
+                              <span>{l.numero} · {l.site} · {l.qte} {a.unite} · {isOwner ? `${l.pu} DA` : "prix masqué"} · DLC {l.dlc || "—"}{l.bloque ? " · bloqué" : ""}</span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <EditPanel title="Lot" onDelete={() => { try { save(deleteLot(db, l.id)); setMessage(`Lot ${l.numero} supprimé.`); } catch (err) { setMessage(err instanceof Error ? err.message : 'Suppression impossible.'); } }}>
+                                  {(close) => (
+                                    <form onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); try { const next = updateLot(db, l.id, { qte: Number(f.get('qte')), ...(isOwner ? { pu: Number(f.get('pu')) } : {}), dlc: String(f.get('dlc')), numero: String(f.get('numero')), site: String(f.get('site')), bloque: f.get('bloque') === 'oui' }); if (save(next)) { close(); setMessage('Lot mis à jour.'); } } catch (err) { setMessage(err instanceof Error ? err.message : 'Mise à jour impossible.'); } }}>
+                                      <label className="pg-field">N° lot<input name="numero" defaultValue={l.numero} maxLength={40} required className="pg-input"/></label>
+                                      <label className="pg-field">Quantité<input name="qte" type="number" min="0" step="any" defaultValue={l.qte} required className="pg-input"/></label>
+                                      {isOwner && <label className="pg-field">PU (DA)<input name="pu" type="number" min="0" step="any" defaultValue={l.pu} required className="pg-input"/></label>}
+                                      <label className="pg-field">DLC<input name="dlc" type="date" defaultValue={l.dlc} className="pg-input"/></label>
+                                      <label className="pg-field">Site<select name="site" defaultValue={l.site} className="pg-input">{(db.sites ?? []).map((s)=><option key={s.id} value={s.id}>{s.nom}</option>)}</select></label>
+                                      <label className="pg-field">Bloqué<select name="bloque" defaultValue={l.bloque ? "oui" : "non"} className="pg-input"><option value="non">Non</option><option value="oui">Oui</option></select></label>
+                                      <button className="pg-button">Enregistrer</button>
+                                    </form>
+                                  )}
+                                </EditPanel>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+        </Disclosure>
+      )}
       {isSeller && (
         <RestockRequestQuickForm
           mode="demo"
@@ -299,11 +380,33 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         />
       )}
       <PurchaseOperations data={db} canEdit={canEdit} canReadCosts={isOwner} save={save} notify={setMessage}/>
-      <section className={box}><h2 className="mb-3 font-bold">Fournisseurs de démonstration</h2><div className="grid gap-2 sm:grid-cols-3">{db.suppliers.map(s=><div key={s} className="rounded-lg bg-slate-50 p-3 text-sm">🏭 {s}</div>)}</div></section>
+      <section className={box}>
+        <h2 className="mb-3 font-bold">Fournisseurs</h2>
+        {canEdit && (
+          <form onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget; const f = new FormData(form); try { const next = addSupplier(db, String(f.get('name'))); if (save(next)) { form.reset(); setMessage('Fournisseur ajouté.'); } } catch (err) { setMessage(err instanceof Error ? err.message : 'Ajout impossible.'); } }} className="mb-3 flex flex-wrap items-end gap-2">
+            <label className="pg-field flex-1">Nouveau fournisseur<input name="name" maxLength={120} required placeholder="Ex. : Sonelgaz, boulangerie…" className={field}/></label>
+            <button className={btn}>Ajouter</button>
+          </form>
+        )}
+        <div className="grid gap-2 sm:grid-cols-3">
+          {db.suppliers.map((supplier)=><div key={supplier} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-sm">
+            <span>🏭 {supplier}</span>
+            {canEdit && (
+              <EditPanel title="Gérer" onDelete={()=>{ try { const next = deleteSupplier(db, supplier); if (save(next)) setMessage(`Fournisseur « ${supplier} » supprimé.`); } catch (err) { setMessage(err instanceof Error ? err.message : 'Suppression impossible.'); } }}>
+                {(close)=><form onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);try{const next=updateSupplier(db,supplier,String(f.get('name')));if(save(next)){close();setMessage('Fournisseur renommé.');}}catch(err){setMessage(err instanceof Error?err.message:'Renommage impossible.');}}}>
+                  <label className="pg-field pg-edit-wide">Nouveau nom<input name="name" defaultValue={supplier} maxLength={120} required className={field}/></label>
+                  <button className={btn}>Renommer</button>
+                </form>}
+              </EditPanel>
+            )}
+          </div>)}
+        </div>
+      </section>
       {canEdit && <section className={box}><h2 className="mb-3 font-bold">Réceptionner un lot</h2><form onSubmit={addLot} className="grid gap-3 sm:grid-cols-3"><select name="article" aria-label="Article" className={field}>{db.articles.map(a=><option value={a.id} key={a.id}>{a.nom}</option>)}</select><input name="numero" placeholder="Numéro de lot" required className={field}/><select name="site" aria-label="Site" className={field}><option>Labo</option><option>Boutique</option></select><input name="qte" type="number" min="0.0001" step="any" placeholder="Quantité" required className={field}/>{isOwner && <input name="pu" type="number" min="0" step="any" placeholder="Prix unitaire (DA)" required className={field}/>}<label className="text-xs text-slate-500">DLC (facultative)<input name="dlc" type="date" className={field}/></label><button className={btn}>Réceptionner</button></form></section>}
     </>}
     {module==='production' && (
       <div className="pg-stack">
+        <OvenTimerPanel scopeKey="demo" title="Minuteries de four (Production du jour)"/>
         <DailyProductionPanel
           mode="demo"
           scopeKey="demo"
@@ -341,9 +444,6 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
             save(discardBoutiqueStock(db, articleId));
           }}
         />
-        <Disclosure title="Minuteurs de cuisson (four)" description="Suivi rapide des fournées en cours (minuteries locales)." icon="clock">
-          <OvenTimerPanel scopeKey="demo" />
-        </Disclosure>
         <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">
           <KitchenLabScreen
             mode="demo"
@@ -396,7 +496,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         canReadCosts={isOwner}
         userRole={role}
         userName={role === 'labo' ? 'Labo' : 'Équipe'}
-        stockLinkedNode={<RecipeOperations data={db} canEdit={canEdit} canReadCosts={isOwner} save={save} notify={setMessage}/>}
+
         demoState={db}
         onDemoStateChange={save}
       />
