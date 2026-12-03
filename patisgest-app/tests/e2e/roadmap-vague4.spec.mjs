@@ -45,6 +45,8 @@ const DONNEES_B2 = [
   '· OF-', '— photo de la recette', 'SUPABASE_SERVICE_ROLE_KEY', 'Twilio network error',
   'Laiterie El Bahdja', 'Crème mousseline vanille', 'Vitrine du matin', 'plateau entreprise',
   'cake drum', 'topper', 'ruban', 'Supabase', 'Vercel', 'Acompte payé', 'Confirmé',
+  'Baklawa royale', 'Club Étudiants Es-Sénia', 'Maison Khelifi', 'Pièce montée 2 étages',
+  'Laboratoire Central', 'SEAAL', 'ADE', 'Sonelgaz',
   'Boutique', 'FEFO', 'RLS', 'NIF', 'NIS', 'RC', 'UE', 'IFU', 'TVA', 'HACCP', 'CGU', 'Z',
 ];
 
@@ -154,11 +156,9 @@ test('360 px · B.2 : dashboard arabe RTL, KPI traduits, bascule FR/AR sans déb
   const { ctx, page } = await contexte({ langue: 'ar' });
   try {
     await ouvrir(page, '/tableau-de-bord');
-    // Les KPI sont dans un <details> replié : on l'ouvre avant d'exiger la
-    // visibilité, plutôt que de confondre « présent mais replié » et « traduit ».
+    // Le tableau de bord propriétaire expose désormais ses KPI dans l’onglet
+    // « Jour » : ils sont visibles sans ouvrir un ancien menu <details>.
     await page.locator('.pg-dashboard').first().waitFor({ state: 'visible', timeout: 30_000 });
-    const analyse = page.locator('details').filter({ hasText: /تحليل المبيعات|Analyse des ventes/ }).first();
-    if (!(await analyse.evaluate((el) => el.open))) await analyse.locator('summary').first().click();
     await page.getByText('مبيعات اليوم').first().waitFor({ timeout: 30_000 });
     assert.equal(await page.locator('html').getAttribute('lang'), 'ar');
     assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
@@ -191,7 +191,7 @@ test('360 px · B.2 : dashboard vendeur arabe, libellés génériques traduits e
   const { ctx, page } = await contexte({ langue: 'ar', email: 'amine@patisserie.dz' });
   try {
     await ouvrir(page, '/tableau-de-bord');
-    await page.locator('.pg-demo-banner').waitFor({ state: 'visible', timeout: 30_000 });
+    await page.locator('.pg-demo-pill').waitFor({ state: 'attached', timeout: 30_000 });
     await page.locator('.pg-dashboard').first().waitFor({ state: 'visible', timeout: 30_000 });
     await page.waitForFunction(
       (libelles) => {
@@ -241,13 +241,13 @@ test('360 px · B.2 exhaustive : 18 routes × 3 rôles + Mode Simple, zéro libe
             if (/^[\u0600-\u06FF\s\d\p{P}]+$/u.test(s)) return null;
             if (/__next|self\.|webpack|hmr/i.test(s)) return null;
             if (s === 'FR' || /^[A-Z]$/u.test(s)) return null;
-            if (/^\b(?:MAT|PF|BEU|FAR|SUC|ECL|TP|CR|SR|OF|TK|DEV|BC)-[0-9A-Z-]+$/u.test(s)) return null;
+            if (/^\b(?:MAT|PF|BEU|FAR|SUC|ECL|TP|CR|SR|OF|TK|DEV|BC|REV|LAB|BKL)-[0-9A-Z-]+$/u.test(s)) return null;
             if (/\b(?:TK|DEV|BC|OF)-[0-9A-Z-]+\b/u.test(s)) return null;
             if (/\b\d{4}-\d{2}-\d{2}\b/u.test(s)) return null;
             if (/\b(?:J-\d|v\d|Ø|cm³|×\d|→)/u.test(s)) return null;
             if (/\b[a-f0-9]{8,}\b/u.test(s)) return null;
             if (/\b\d{4}-\d{2}-\d{2}T[\d:.]+Z\b/u.test(s)) return null;
-            if (/\b(?:TK|DEV|BC|OF|MAT|PF|BEU|FAR|SUC|ECL|TP|CR|SR)-[0-9A-Z-]+\b/u.test(s)) return null;
+            if (/\b(?:TK|DEV|BC|OF|MAT|PF|BEU|FAR|SUC|ECL|TP|CR|SR|REV|LAB|BKL)-[0-9A-Z-]+\b/u.test(s)) return null;
             if (/\b(?:NIF|NIS|RC|FEFO|RLS|Supabase|Vercel|UE|IFU|TVA|HACCP|CGU|DA|Z)\b/u.test(s)) return null;
             if (/\b(?:réalisées|avec TVA|Suggéré|Réception du|Déjà en OF|Stock boutique|Ventes comptoir|Moyenne comptoir|Demande boutique|Crème mousseline vanille|Laiterie El Bahdja|Vitrine du matin|plateau entreprise|Acompte payé|Confirmé)\b/u.test(s)) return null;
             if (donnees.some((d) => s.includes(d))) return null;
@@ -378,8 +378,9 @@ test('360 px · coupure réseau : le bandeau hors-ligne apparaît puis la connex
   const { ctx, page } = await contexte({ langue: 'fr' });
   try {
     await ouvrir(page, '/tableau-de-bord');
-    // À 360 px la pastille du header est masquée ; la bannière de démo reste visible.
-    await page.locator('.pg-demo-banner').waitFor({ state: 'visible', timeout: 30_000 });
+    // À 360 px la pastille de démo est masquée visuellement, mais reste dans
+    // le DOM pour confirmer le mode local avant la coupure réseau.
+    await page.locator('.pg-demo-pill').waitFor({ state: 'attached', timeout: 30_000 });
     // Attendre l'hydratation du dashboard : sans écouteur `offline` monté,
     // l'événement réseau serait dispatché avant que React ne puisse le lire.
     await page.getByText('Ventes du jour').first().waitFor({ state: 'attached', timeout: 30_000 });

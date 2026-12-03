@@ -23,11 +23,13 @@ export default function OwnerAccountSwitcher({
   activeRole,
   actingAsOwner,
   accounts,
+  isDemo = false,
 }: {
   shopName: string;
   activeRole: Role;
   actingAsOwner?: { ownerNom: string; ownerEmail: string };
   accounts: ShopAccountItem[];
+  isDemo?: boolean;
 }) {
   const laboAccounts = accounts.filter((a) => a.role === "labo");
   const vendeurAccounts = accounts.filter((a) => a.role === "vendeur");
@@ -64,7 +66,7 @@ export default function OwnerAccountSwitcher({
           <div className="text-sm">
             <b>Vous utilisez actuellement un compte employé.</b> Cliquez pour reprendre immédiatement vos droits complets de propriétaire ({actingAsOwner.ownerNom}).
           </div>
-          <RetourProprietaireForm nomProprietaire={actingAsOwner.ownerNom} />
+          <RetourProprietaireForm nomProprietaire={actingAsOwner.ownerNom} isDemo={isDemo} />
         </div>
       )}
 

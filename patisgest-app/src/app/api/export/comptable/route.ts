@@ -43,9 +43,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ erreur: "Export comptable réservé au propriétaire." }, { status: 403 });
   }
   // Mode démo / pilote local : pas de base Supabase à exporter — message
-  // explicite au lieu d'un 503 implicite renvoyé par createClient().
+  // explicite plutôt qu'une erreur implicite de createClient().
   if (ctx.mode !== "supabase") {
-    return NextResponse.json({ erreur: "Export comptable disponible en mode Supabase uniquement (base connectée requise)." }, { status: 503 });
+    return NextResponse.json(
+      { erreur: "Export comptable serveur indisponible en mode démonstration locale : connectez une base Supabase pour exporter les écritures certifiées." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   const params = new URL(request.url).searchParams;

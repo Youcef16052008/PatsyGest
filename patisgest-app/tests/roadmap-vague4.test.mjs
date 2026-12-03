@@ -157,6 +157,7 @@ test('B.4 : photo, validation humaine et entrée en stock explicite sont dans le
     'validateStockEntries',
     'validateExpenseBill',
     'autoStockFromDocumentAction',
+    'createExpenseBillAction',
     'onDemoAutoStock',
     'onDemoRecordExpense',
   ]) {
@@ -197,6 +198,6 @@ test('Migration D : pack DZ, filtres TVA et RPC SQL 57 sont cohérents', async (
     entree.sha256,
     createHash('sha256').update(await readFile(new URL('../supabase/57-onboarding-pack-dz-rpc.sql', import.meta.url))).digest('hex'),
   );
-  assert.equal(chaineDeploiement().length, 62);
-  assert.equal(chaineDeploiement().at(-1), '63-cohesion-sauvegarde-et-liaisons.sql');
+  assert.equal(chaineDeploiement().length, 63);
+  assert.equal(chaineDeploiement().at(-1), '64-charges-factures-et-cohesion.sql');
 });

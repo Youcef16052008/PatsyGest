@@ -3,6 +3,7 @@
 import { useRef, useState, type DragEvent } from "react";
 import { useRouter } from "next/navigation";
 import { autoStockFromDocumentAction } from "@/lib/actions-stock";
+import { createExpenseBillAction } from "@/lib/actions-charges";
 import {
   parseNaturalDeliveryText,
   parseOcrTextToAnalyzedDocument,
@@ -562,7 +563,7 @@ export default function InvoicePhotoIntake({
     }
   }
 
-  function validateExpenseBill() {
+  async function validateExpenseBill() {
     const amount = Number(billAmountDa);
     if (!billProvider.trim() || !Number.isFinite(amount) || amount <= 0) {
       setFeedback({ kind: "error", text: "Indiquez l’organisme (ex: Sonelgaz) et un montant en DA positif." });
@@ -591,10 +592,36 @@ export default function InvoicePhotoIntake({
       return;
     }
 
-    setFeedback({
-      kind: "info",
-      text: "L’enregistrement direct des factures de charges en base Supabase n’est pas encore activé sur cette installation. Le texte et le montant extraits restent prêts à être copiés.",
-    });
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const fd = new FormData();
+      fd.set("categorie", billCategory);
+      fd.set("organisme", billProvider.trim());
+      fd.set("montantDa", String(amount));
+      fd.set("dateFacture", docDate);
+      fd.set("periode", billPeriod.trim());
+      fd.set("reference", invoiceRef.trim());
+      fd.set("siteId", siteId);
+      fd.set("note", billNote.trim());
+      fd.set("source", selectedFile ? "photo_ia" : "manuel");
+      const res = await createExpenseBillAction({}, fd);
+      if (res.erreur) {
+        setFeedback({ kind: "error", text: res.erreur });
+      } else {
+        setFeedback({
+          kind: "success",
+          text: res.succes ?? `Facture ${billProvider.trim()} (${dinars(amount, false)}) enregistrée en base !`,
+        });
+        setBillAmountDa("");
+        setInvoiceRef("");
+        setBillPeriod("");
+        setBillNote("");
+        router.refresh();
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   const totalItemsDa = Math.round(items.reduce((s, i) => s + i.quantity * i.unitPriceDa, 0) * 100) / 100;
@@ -1136,7 +1163,7 @@ export default function InvoicePhotoIntake({
                 />
               </label>
               <div className="flex justify-end">
-                <button type="button" className="pg-button" disabled={busy} onClick={() => validateExpenseBill()}>
+                <button type="button" className="pg-button" disabled={busy} onClick={() => void validateExpenseBill()}>
                   {busy
                     ? "Enregistrement en cours…"
                     : `Enregistrer automatiquement dans les charges (${billAmountDa ? dinars(Number(billAmountDa), false) : "DA"})`}

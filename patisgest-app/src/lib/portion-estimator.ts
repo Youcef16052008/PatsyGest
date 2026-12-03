@@ -683,7 +683,7 @@ export const ESTIMATOR_PRESETS: readonly EstimatorPreset[] = [
 export type ComplexityShapeInput = MoldShape | "carré" | "cœur" | "pièce montée" | "pièce_montée";
 
 /** Complexité par défaut (% du coût MO) selon la forme du gâteau. */
-export function defaultComplexityPctForShape(forme: ComplexityShapeInput): number {
+export function defaultComplexityPctForShape(forme: ComplexityShapeInput | string): number {
   const normalisee = String(forme)
     .toLowerCase()
     .normalize("NFD")
@@ -745,7 +745,7 @@ export type MoldComparisonResult = {
  * contient ~27,3 % de volume en plus (4/π - 1) mais demande ~15 % de MO
  * supplémentaire pour le lissage des angles.
  */
-export function compareRoundVsSquare(input: MoldComparisonInput): MoldComparisonResult {
+function compareRoundVsSquareModern(input: MoldComparisonInput): MoldComparisonResult {
   const dimensionCm = requireRange(input.dimensionCm, "Dimension du moule", 6, 100);
   const hauteurCm = requireRange(input.hauteurCm, "Hauteur", 1, 40);
   const portions = Math.round(requireRange(input.portions, "Portions", 1, 10_000));
@@ -806,6 +806,9 @@ export type AlgerianCakeTariff = {
   prixMaxDa: number;
   unite: string;
   note: string;
+  /** Anciens champs conservés pour les appelants du guide historique. */
+  label: string;
+  priceDa: number;
 };
 
 export const ALGERIAN_CAKE_TARIFFS_DZ: readonly AlgerianCakeTariff[] = [
@@ -817,7 +820,7 @@ export const ALGERIAN_CAKE_TARIFFS_DZ: readonly AlgerianCakeTariff[] = [
   { id: "kalb-louz-kg", designation: "Kalb el louz / ghribes — kg", prixMinDa: 2200, prixMaxDa: 3400, unite: "kg", note: "Amandes, smen, eau de fleur d'oranger." },
   { id: "tarte-fruits", designation: "Tarte aux fruits — Ø 26 cm", prixMinDa: 2500, prixMaxDa: 4500, unite: "pièce", note: "Crème pâtissière + fruits frais selon saison." },
   { id: "piece-montee", designation: "Pièce montée (chronstollen) 3 étages", prixMinDa: 18000, prixMaxDa: 45000, unite: "pièce", note: "Sur commande, 5–10 jours à l'avance, décor sucré." },
-];
+].map((tarif) => ({ ...tarif, label: tarif.designation, priceDa: tarif.prixMaxDa }));
 
 // ------------------------------------------------ Brouillon explicite (local)
 
@@ -948,4 +951,204 @@ export function clearEstimatorDraft(): void {
   } catch {
     // ignore
   }
+}
+
+// ===========================================================================
+// API historique / guide (compatibilité) — volume géométrique et comparateur
+// rond vs carré. Ces fonctions sont des raccourcis purs au-dessus des briques
+// RC-01..RC-10 déjà exposées ci-dessus.
+// ===========================================================================
+
+export type LegacyMoldSpec =
+  | { shape: "rond"; diameterCm: number; heightCm: number }
+  | { shape: "carre"; sideCm: number; heightCm: number }
+  | { shape: "rectangle"; lengthCm: number; widthCm: number; heightCm: number }
+  | { shape: "coeur"; sizeCm: number; heightCm: number }
+  | { shape: "piece_montee"; tiers: { diameterCm: number; heightCm: number }[] }
+  | { shape: "unites"; count: number };
+
+/** Volume géométrique (cm³) d'un moule exprimé avec les libellés du guide. */
+export function moldMeasure(spec: LegacyMoldSpec): number {
+  if (spec.shape === "unites") return 0;
+  if (spec.shape === "rond") {
+    return round2(Math.PI * Math.pow(spec.diameterCm / 2, 2) * spec.heightCm);
+  }
+  if (spec.shape === "carre") return round2(spec.sideCm * spec.sideCm * spec.heightCm);
+  if (spec.shape === "rectangle") return round2(spec.lengthCm * spec.widthCm * spec.heightCm);
+  if (spec.shape === "coeur") {
+    // Approche atelier : cœur ≈ 88 % du carré de même côté (moule à insert).
+    return round2(spec.sizeCm * spec.sizeCm * spec.heightCm * 0.88);
+  }
+  const total = spec.tiers.reduce(
+    (somme, t) => somme + Math.PI * Math.pow(t.diameterCm / 2, 2) * t.heightCm,
+    0,
+  );
+  return round2(total);
+}
+
+export function estimatePortionsFromMold(spec: LegacyMoldSpec, volumePartCm3 = 150): number {
+  if (spec.shape === "unites") return Math.max(0, Math.round(spec.count));
+  return Math.max(1, Math.round(moldMeasure(spec) / requireRange(volumePartCm3, "Volume par part (cm³)", 40, 1000)));
+}
+
+export function moldScaleFactor(base: LegacyMoldSpec, target: LegacyMoldSpec): number {
+  const a = moldMeasure(base);
+  const b = moldMeasure(target);
+  if (a <= 0) return 1;
+  return round4(b / a);
+}
+
+export function convertEstimatorUnit(value: number, from: string, to: string): number {
+  const f = from.toLowerCase();
+  const t = to.toLowerCase();
+  if (f === t) return value;
+  if (f === "g" && t === "kg") return value / 1000;
+  if (f === "kg" && t === "g") return value * 1000;
+  if (f === "ml" && t === "l") return value / 1000;
+  if (f === "l" && t === "ml") return value * 1000;
+  if (f === "cl" && t === "l") return value / 100;
+  if (f === "cl" && t === "ml") return value * 10;
+  return value;
+}
+
+export type LegacyIngredient = {
+  id: string;
+  name: string;
+  qty: number;
+  unit: string;
+  pricePerBasisDa: number;
+  basisQty: number;
+  basisUnit: string;
+};
+
+export type LegacyCostLine = {
+  scaledQty: number;
+  costDa: number;
+};
+
+/** Coût d'une ligne d'ingrédient avec conversion d'unité et facteur d'échelle. */
+export function ingredientLineCostDa(ingredient: LegacyIngredient, scale: number): LegacyCostLine {
+  const scaledQty = round4(ingredient.qty * scale);
+  const qtyInBasis = convertEstimatorUnit(scaledQty, ingredient.unit, ingredient.basisUnit);
+  const costDa = round2((qtyInBasis / ingredient.basisQty) * ingredient.pricePerBasisDa);
+  return { scaledQty, costDa };
+}
+
+export type LegacyEstimatorCosts = {
+  /** Coût horaire chargé (DA/h). */
+  hourlyCostDa?: number;
+  /** Temps de travail (minutes). */
+  laborMinutes?: number;
+  /** Emballage / frais fixes (DA). */
+  fixedCostsDa?: number;
+  /** Coefficient multiplicateur cible. */
+  coefficient?: number;
+  /** Pertes cuisson/découpe (%). */
+  lossPct?: number;
+};
+
+export type LegacySuggestion = {
+  label: string;
+  totalPriceDa: number;
+  netMarginDa: number;
+};
+
+export type LegacyEstimation = {
+  scale: number;
+  estimatedPortions: number;
+  materialsDa: number;
+  totalCostDa: number;
+  suggestions: LegacySuggestion[];
+  customPriceAnalysis: { sellingPriceDa: number; netMarginDa: number } | null;
+};
+
+function arrondi50(n: number): number {
+  return Math.ceil(n / 50) * 50;
+}
+
+/** Estimation complète compatible avec l'ancien contrat public du guide. */
+export function computeEstimation(input: {
+  baseMold: LegacyMoldSpec;
+  targetMold: LegacyMoldSpec;
+  basePortions: number;
+  ingredients: LegacyIngredient[];
+  costs: LegacyEstimatorCosts;
+  customSellingPriceDa?: number;
+}): LegacyEstimation {
+  const scale = moldScaleFactor(input.baseMold, input.targetMold);
+  const estimatedPortions = Math.max(1, Math.round(input.basePortions * scale));
+  const materialsDa = round2(
+    input.ingredients.reduce((s, ing) => s + ingredientLineCostDa(ing, scale).costDa, 0),
+  );
+  const hourly = Math.max(0, input.costs.hourlyCostDa ?? 0);
+  const minutes = Math.max(0, input.costs.laborMinutes ?? 0);
+  const fixed = Math.max(0, input.costs.fixedCostsDa ?? 0);
+  const laborDa = round2((hourly * minutes) / 60);
+  const totalCostDa = round2(materialsDa + laborDa + fixed);
+  const coeff = input.costs.coefficient && input.costs.coefficient > 0 ? input.costs.coefficient : 2.5;
+
+  const suggestions: LegacySuggestion[] = [
+    { label: "Prix doux", totalPriceDa: arrondi50(totalCostDa * Math.max(1.5, coeff - 0.4)), netMarginDa: 0 },
+    { label: "Prix conseillé", totalPriceDa: arrondi50(totalCostDa * coeff), netMarginDa: 0 },
+    { label: "Prix premium", totalPriceDa: arrondi50(totalCostDa * (coeff + 0.5)), netMarginDa: 0 },
+  ].map((s) => ({ ...s, netMarginDa: round2(s.totalPriceDa - totalCostDa) }));
+
+  let customPriceAnalysis: LegacyEstimation["customPriceAnalysis"] = null;
+  if (input.customSellingPriceDa != null && Number.isFinite(input.customSellingPriceDa) && input.customSellingPriceDa > 0) {
+    customPriceAnalysis = {
+      sellingPriceDa: round2(input.customSellingPriceDa),
+      netMarginDa: round2(input.customSellingPriceDa - totalCostDa),
+    };
+  }
+
+  return { scale, estimatedPortions, materialsDa, totalCostDa, suggestions, customPriceAnalysis };
+}
+
+export type LegacyMoldComparisonInput = {
+  dimensionCm: number;
+  heightCm: number;
+  baseMold: LegacyMoldSpec;
+  basePortions: number;
+  ingredients: LegacyIngredient[];
+  costs: LegacyEstimatorCosts;
+};
+
+export type LegacyMoldComparisonResult = {
+  round: LegacyEstimation;
+  square: LegacyEstimation;
+  volumeDiffPct: number;
+  priceDiffDa: number;
+};
+
+function compareRoundVsSquareLegacy(input: LegacyMoldComparisonInput): LegacyMoldComparisonResult {
+  const roundMold: LegacyMoldSpec = { shape: "rond", diameterCm: input.dimensionCm, heightCm: input.heightCm };
+  const squareMold: LegacyMoldSpec = { shape: "carre", sideCm: input.dimensionCm, heightCm: input.heightCm };
+  const round = computeEstimation({
+    baseMold: input.baseMold,
+    targetMold: roundMold,
+    basePortions: input.basePortions,
+    ingredients: input.ingredients,
+    costs: input.costs,
+  });
+  const square = computeEstimation({
+    baseMold: input.baseMold,
+    targetMold: squareMold,
+    basePortions: input.basePortions,
+    ingredients: input.ingredients,
+    costs: input.costs,
+  });
+  const volRond = moldMeasure(roundMold);
+  const volCarre = moldMeasure(squareMold);
+  const volumeDiffPct = round2(((volCarre - volRond) / volRond) * 100);
+  const priceDiffDa = round2(square.totalCostDa - round.totalCostDa);
+  return { round, square, volumeDiffPct, priceDiffDa };
+}
+
+/** Compatibilité entre le comparateur moderne et l'API géométrique historique. */
+export function compareRoundVsSquare(input: MoldComparisonInput): MoldComparisonResult;
+export function compareRoundVsSquare(input: LegacyMoldComparisonInput): LegacyMoldComparisonResult;
+export function compareRoundVsSquare(
+  input: MoldComparisonInput | LegacyMoldComparisonInput,
+): MoldComparisonResult | LegacyMoldComparisonResult {
+  return "hauteurCm" in input ? compareRoundVsSquareModern(input) : compareRoundVsSquareLegacy(input);
 }

@@ -426,7 +426,7 @@ function normNameKey(s: string): string {
 }
 
 /**
- * Réception automatique en stock depuis une photo analysée (OCR local)
+ * Réception automatique en stock depuis une photo analysée (IA Gemini ou OCR local)
  * ou une liste dictée : crée les matières premières manquantes dans `articles`
  * (sans `RETURNING` pour respecter la politique RLS `labo_sans_finance`), convertit
  * les unités (`g -> kg`, `ml -> L`) et réceptionne chaque lot via `receptionner_lot`.

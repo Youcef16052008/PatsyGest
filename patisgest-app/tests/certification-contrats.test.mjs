@@ -29,14 +29,14 @@ test('VAGUE 6 : la chaîne SQL et ses 12 fragments sont déterministes et sûrs'
     encoding: 'utf8',
   });
   assert.match(sortie, /CHECK OK/u);
-  assert.equal(meta.fichiers, 62);
-  assert.equal(meta.marqueurs, 62);
+  assert.equal(meta.fichiers, 63);
+  assert.equal(meta.marqueurs, 63);
   assert.equal(meta.parts, 12);
   assert.equal(meta.bytes, chaine.length);
   assert.equal(meta.sha256, sha256(chaine));
   const texteChaine = chaine.toString('utf8');
-  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 62);
-  assert.match(texteChaine, /values \(1, 59\)/u);
+  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 63);
+  assert.match(texteChaine, /values \(1, 64\)/u);
   assert.equal(meta.replay_patches, 5, 'correctifs de rejouabilité absents du manifeste');
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1/u);
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS agent_id uuid/u);
@@ -104,6 +104,7 @@ test('VAGUE 6 : OCR serveur, tracing, i18n et sonde de pile sont câblés', () =
   assert.match(composant, /\/api\/invoice-ocr/u);
   assert.match(composant, /prepareDocumentForLocalOcr/u);
   assert.doesNotMatch(composant, /\/api\/analyze-document-photo/u);
+  assert.match(composant, /createExpenseBillAction/u);
   assert.match(composant, /autoStockFromDocumentAction/u);
   assert.doesNotMatch(composant, /catalog\[0\]\?\.id/u);
   assert.match(routeOcr, /runtime = "nodejs"/u);

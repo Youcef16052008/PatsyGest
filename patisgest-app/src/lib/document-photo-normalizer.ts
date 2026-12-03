@@ -1,5 +1,5 @@
 /**
- * Normaliseur pur pour l'analyse de photos de bons fournisseurs,
+ * Normaliseur pur pour l'analyse IA de photos de bons fournisseurs,
  * factures de livraison et factures de charges (gaz, électricité Sonelgaz, eau, loyer).
  */
 

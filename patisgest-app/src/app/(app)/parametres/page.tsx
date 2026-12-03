@@ -466,6 +466,7 @@ export default async function Parametres() {
               activeRole={ctx.role}
               actingAsOwner={ctx.actingAsOwner}
               accounts={shopAccounts}
+              isDemo={ctx.mode === "pilote-local"}
             />
           )}
           <BoutiqueStaffManager

@@ -242,13 +242,11 @@ export async function returnToOwnerAccount(
   if (realOwner.role !== "proprietaire") {
     return { erreur: "Seul le compte Propriétaire peut revenir à lui-même." };
   }
-  if (realOwner.mode === "pilote-local") {
-    // Démo / pilote local : il n'existe pas de compte Supabase réel à
-    // re-authentifier — le cookie de switch n'ouvre que des données locales.
-    // Sans ce court-circuit, signInWithPassword échouerait toujours hors
-    // connexion Supabase et le propriétaire serait piégé en vue Labo/Vendeur.
+  if (realOwner.mode === "pilote-local" && demoEnabled()) {
+    // En mode démonstration locale, aucune base Supabase n'est interrogée :
+    // le retour au compte propriétaire démo retire simplement le cookie d'emprunt.
     (await cookies()).delete(OWNER_SWITCH_COOKIE);
-    redirect("/tableau-de-bord");
+    redirect("/parametres");
   }
   if (!password) {
     return { erreur: "Saisissez le mot de passe du compte Propriétaire." };

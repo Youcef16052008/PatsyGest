@@ -25,9 +25,12 @@ export async function GET(request: Request) {
   // financiers. Aucun export brut employé sans projection expurgée validée.
   if (!estProprietaireSeul(ctx.role)) return NextResponse.json({ erreur: "Export non autorisé." }, { status: 403 });
   // Mode démo / pilote local : pas de base Supabase à exporter — message
-  // explicite au lieu d'un 503 implicite renvoyé par createClient().
+  // explicite et conseil de sauvegarde locale plutôt qu'une erreur implicite.
   if (ctx.mode !== "supabase") {
-    return NextResponse.json({ erreur: "Export CSV disponible en mode Supabase uniquement (base connectée requise)." }, { status: 503 });
+    return NextResponse.json(
+      { erreur: "Export CSV serveur indisponible en mode démonstration locale : connectez une base Supabase ou utilisez la sauvegarde JSON locale dans Paramètres." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   const cle = new URL(request.url).searchParams.get("table") ?? "";

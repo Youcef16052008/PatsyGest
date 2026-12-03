@@ -485,6 +485,12 @@
       "sha256": "09d7d99003f0b2a63db279860c810a3278d1e7db34efae7850b8729be0447791",
       "hors_fixture_pilote": true,
       "note": "Cohésion DB/UI : articles.alerte_jours + labo_articles + definir_alerte_article, retrait comptoir atomique en perte (retirer_stock_boutique_perte), synchronisation equipe/telephone (acces_equipe + clients.telephone_contact_equipe) et sauvegarde/restauration complète sur les 38 tables métier."
+    },
+    {
+      "file": "64-charges-factures-et-cohesion.sql",
+      "sha256": "4209220c34889056694f542415bcff17af5be6f687c48c15a8f106861f1ccd89",
+      "hors_fixture_pilote": true,
+      "note": "Persistance SQL des factures d'énergie, eau et loyer (table charges_factures + RLS stricte par rôle) et extension de la sauvegarde/restauration complète aux 39 tables métier."
     }
   ],
   "exclus": [

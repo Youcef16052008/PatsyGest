@@ -51,6 +51,12 @@ export async function GET() {
   if (!estProprietaireSeul(ctx.role)) {
     return NextResponse.json({ erreur: "Sauvegarde réservée au propriétaire." }, { status: 403 });
   }
+  if (ctx.mode !== "supabase") {
+    return NextResponse.json(
+      { erreur: "Sauvegarde serveur indisponible en mode démonstration locale : utilisez le bouton « Sauvegarder maintenant sur ce PC (.json) » dans Paramètres." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
   // Issue de secours : en mode démo/pilote local il n'y a pas de base à
   // exporter — message explicite plutôt qu'un 503 obscur.
