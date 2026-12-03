@@ -1,137 +1,3 @@
---     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
---    where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute');
-
--- ===== 29-fermeture-public-fonctions.sql =====
--- =====================================================================
--- Migration 29 — Fermeture des fonctions via PUBLIC
---
--- Constat mesuré APRÈS la migration 28 (2026-11-19) :
---
---   select p.proname from pg_proc p …
---    where has_function_privilege('anon', p.oid, 'execute');
---   → patisgest_cle_nom, patisgest_maj_cle_nom,
---     patisgest_mon_client, patisgest_mon_role, patisgest_demander_commande
---
--- La migration 28 révoquait sur `anon`, mais PostgreSQL accorde EXECUTE à
--- **PUBLIC** par défaut sur toute fonction créée, et `anon` hérite de
--- PUBLIC. Révoquer sur `anon` seul ne retire donc rien : il faut révoquer
--- sur PUBLIC. C'est le même piège que celui corrigé en migration 17 pour
--- `rls_auto_enable()`.
---
--- Après cette migration, une seule fonction reste joignable par `anon` :
--- `patisgest_demander_commande`, la RPC publique de la vitrine (migration
--- 27), qui ne prend aucun `client_id` et ne fixe aucun prix.
---
--- Les trois fonctions d'aide doivent rester exécutables par
--- `authenticated` : les policies RLS les appellent (`patisgest_mon_client`,
--- `patisgest_mon_role`) et le trigger `cle_nom` appelle la troisième.
--- Elles ne sont PAS SECURITY DEFINER : les exécuter ne donne aucun accès.
---
--- Idempotent : rejouable.
--- =====================================================================
-
-do $$
-declare
-  r record;
-begin
-  for r in
-    select p.oid::regprocedure as sig
-      from pg_proc p
-      join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public'
-       and p.proname <> 'patisgest_demander_commande'
-  loop
-    execute format('revoke all on function %s from public', r.sig);
-  end loop;
-end $$;
-
--- Redonner explicitement l'exécution au personnel connecté : les policies
--- et le trigger en dépendent, un `revoke from public` les couperait aussi.
-revoke all on function public.patisgest_cle_nom(text) from public, anon;
-grant execute on function public.patisgest_cle_nom(text) to authenticated, service_role;
-
-revoke all on function public.patisgest_maj_cle_nom() from public, anon;
-grant execute on function public.patisgest_maj_cle_nom() to authenticated, service_role;
-
-revoke all on function public.patisgest_mon_client() from public, anon;
-grant execute on function public.patisgest_mon_client() to authenticated, service_role;
-
-revoke all on function public.patisgest_mon_role() from public, anon;
-grant execute on function public.patisgest_mon_role() to authenticated, service_role;
-
--- ------------------------------------------------ vérification
---   -- exactement 1 fonction exécutable par anon
---   select count(*) as nb,
---          coalesce(string_agg(p.proname, ', '), 'aucune') as liste
---     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
---    where n.nspname = 'public'
---      and has_function_privilege('anon', p.oid, 'execute');   -- 1 / patisgest_demander_commande
---
---   -- le personnel connecté garde ses RPC
---   select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
---    where n.nspname = 'public'
---      and has_function_privilege('authenticated', p.oid, 'execute');  -- 41
-
--- ===== 30-edition-vitrine-rpc.sql =====
--- =====================================================================
--- Migration 30 — Écriture de la vitrine par RPC (pas par `update` direct)
---
--- Constat mesuré sur la base pilote (2026-11-19) :
---
---   select relname, count(*) from pg_policy … where polcmd in ('w','a','d','*')
---   → recette_familles : 0 policy d'écriture
---   → cakes            : 0 policy d'écriture
---
--- C'est volontaire (tout passe par des RPC SECURITY DEFINER), mais cela a
--- une conséquence : un `supabase.from('recette_familles').update(...)`
--- renvoie **0 ligne sans erreur** — la RLS ne lève pas d'exception, elle
--- filtre. Le code aurait affiché « enregistré » sans rien avoir écrit.
--- Toute l'écriture de la vitrine passe donc par les RPC ci-dessous.
---
--- Idempotent : rejouable.
--- =====================================================================
-
--- `creer_famille` exige déjà l'unicité du code par établissement côté
--- application ; on la garantit aussi par index. La table pilote n'a
--- aucune contrainte d'unicité sur (client_id, code).
-create unique index if not exists recette_familles_client_code_unique
-  on public.recette_familles (client_id, code);
-
--- ---------------------------------------- fiche vitrine (photo, nom, ordre)
-create or replace function public.patisgest_enregistrer_fiche_vitrine(
-  p_famille_id uuid,
-  p_visible boolean,
-  p_nom_vitrine text,
-  p_description text,
-  p_photo text,
-  p_ordre integer
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-begin
-  if v_auth is null then raise exception 'Non authentifié.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-
-  -- Fiche et photos : propriétaire et laboratoire. Le vendeur traite les
-  -- commandes, il n'écrit pas le catalogue.
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Rôle non autorisé : la vitrine se modifie au labo ou à la direction.';
-  end if;
-
-  if not exists (
-    select 1 from public.recette_familles f
-     where f.id = p_famille_id and f.client_id = v_client
-  ) then
-    raise exception 'Recette introuvable dans cet établissement.';
   end if;
 
   if p_nom_vitrine is not null and length(p_nom_vitrine) > 80 then
@@ -1214,3 +1080,170 @@ $patch$;
 --     aucune politique SQL ne protège d'un superutilisateur. C'est écrit ici
 --     pour que personne ne croie à une garantie qu'on n'a pas donnée.)
 --   * ISOLATION — lecture réservée au propriétaire du même client. Le labo et
+--     le vendeur n'ont pas à lire l'historique global des actions du tenant.
+--
+-- Additive only. Ne modifie aucune migration déjà appliquée. Rejouable.
+-- =====================================================================
+
+do $garde$
+begin
+  if to_regclass('public.clients') is null then
+    raise exception 'Migration 40 : table clients absente (migration 01 requise).';
+  end if;
+  if to_regclass('public.utilisateurs') is null then
+    raise exception 'Migration 40 : table utilisateurs absente (migration 01 requise).';
+  end if;
+  if to_regprocedure('public.patisgest_mon_client()') is null then
+    raise exception 'Migration 40 : patisgest_mon_client() absente (migration 05 requise).';
+  end if;
+end
+$garde$;
+
+-- ---------- Table ----------
+-- `details` reste jsonb volontairement : le journal doit pouvoir enregistrer
+-- une forme qui change (prix avant/après, quantités, motif) sans migration.
+-- Aucune clé étrangère vers `utilisateurs` : supprimer un compte ne doit jamais
+-- effacer l'historique de ses actions (l'email est donc conservé en texte).
+create table if not exists public.journal_audit (
+  id           uuid primary key default gen_random_uuid(),
+  client_id    uuid not null references public.clients (id),
+  acteur_id    uuid,
+  acteur_email text not null default 'inconnu',
+  action       text not null,
+  table_cible  text not null,
+  ligne_id     uuid,
+  details      jsonb not null default '{}'::jsonb,
+  cree_le      timestamptz not null default now()
+);
+
+comment on table public.journal_audit is
+  'Journal d''audit NF-10 : qui, quoi, quand. Immuable, isolation par tenant, conservation 10 ans (RI-06).';
+comment on column public.journal_audit.acteur_email is
+  'Copie de l''email au moment de l''action : survit à la suppression du compte.';
+comment on column public.journal_audit.details is
+  'Charge utile libre (avant/après, motif). Ne jamais y stocker de secret ni de coût fournisseur détaillé.';
+
+create index if not exists journal_audit_client_date_idx
+  on public.journal_audit (client_id, cree_le desc);
+create index if not exists journal_audit_cible_idx
+  on public.journal_audit (client_id, table_cible, ligne_id, cree_le desc);
+create index if not exists journal_audit_acteur_idx
+  on public.journal_audit (client_id, acteur_id, cree_le desc);
+
+-- ---------- Immuabilité ----------
+-- Déclencheur plutôt que simple absence de GRANT : un GRANT oublié sur une
+-- base restaurée ou recréée doit échouer bruyamment, pas silencieusement.
+create or replace function public.patisgest_journal_audit_immuable()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_recent boolean;
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'Journal d''audit immuable : la ligne % ne peut pas être modifiée.', old.id
+      using errcode = 'insufficient_privilege';
+  end if;
+  -- DELETE : refusé dans tous les cas sur une ligne de moins de 10 ans (RI-06).
+  -- Au-delà, seul un rôle de confiance (service_role / propriétaire) peut agir ;
+  -- les rôles applicatifs n'ont de toute façon pas le privilège DELETE.
+  select exists (
+    select 1 from public.journal_audit j
+     where j.id = old.id and j.cree_le > now() - interval '10 years'
+  ) into v_recent;
+  if v_recent then
+    raise exception 'Journal d''audit immuable : purge interdite avant 10 ans (RI-06), ligne %.', old.id
+      using errcode = 'insufficient_privilege';
+  end if;
+  return old;
+end
+$$;
+
+drop trigger if exists journal_audit_immuable on public.journal_audit;
+create trigger journal_audit_immuable
+  before update or delete on public.journal_audit
+  for each row execute function public.patisgest_journal_audit_immuable();
+
+-- Une fonction de déclencheur n'a aucune raison d'être appelable en RPC.
+-- Sans ces révocations, `anon` peut l'invoquer via PostgREST (test droits-execution).
+revoke all on function public.patisgest_journal_audit_immuable() from public, anon, authenticated;
+
+-- ---------- RLS ----------
+alter table public.journal_audit enable row level security;
+
+revoke all on public.journal_audit from public, anon, authenticated;
+-- Insertion réservée aux déclencheurs (SECURITY DEFINER). Aucun droit
+-- d'écriture directe : sinon l'acteur pourrait fabriquer un faux événement.
+-- Lecture : le propriétaire de son tenant, plus la service_role d'exploitation.
+grant select on public.journal_audit to authenticated;
+
+drop policy if exists journal_audit_lecture_proprietaire on public.journal_audit;
+create policy journal_audit_lecture_proprietaire on public.journal_audit
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
+
+-- ---------- Écriture par déclencheur ----------
+-- Une seule fonction d'enregistrement, appelée par les déclencheurs cibles.
+-- Elle impose l'identité depuis la session et ignore toute valeur fournie.
+create or replace function public.patisgest_journaliser(
+  p_client_id uuid,
+  p_action text,
+  p_table text,
+  p_ligne_id uuid default null,
+  p_details jsonb default '{}'::jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_email text := 'inconnu';
+  v_uid   uuid := auth.uid();
+begin
+  if p_client_id is null then
+    return; -- rien à rattacher (contexte de service) : on n'écrit pas de ligne orpheline
+  end if;
+  if v_uid is not null then
+    select u.email into v_email from public.utilisateurs u where u.auth_user_id = v_uid limit 1;
+  end if;
+  insert into public.journal_audit (client_id, acteur_id, acteur_email, action, table_cible, ligne_id, details)
+  values (p_client_id, v_uid, coalesce(v_email, 'inconnu'), p_action, p_table, p_ligne_id, coalesce(p_details, '{}'::jsonb));
+exception
+  when others then
+    -- Invariant produit « alerte, jamais blocage » (RG-01.1) : une panne du
+    -- journal ne doit pas annuler une vente. On journalise l'échec dans les
+    -- journaux PostgreSQL pour qu'il soit visible à l'exploitation.
+    raise warning 'journal_audit : écriture impossible pour %.% (action %) : %',
+      p_table, coalesce(p_ligne_id::text, '-'), p_action, sqlerrm;
+end
+$$;
+
+revoke all on function public.patisgest_journaliser(uuid, text, text, uuid, jsonb) from public, anon, authenticated;
+
+-- ---------- Déclencheurs métier ----------
+-- NF-10 nomme explicitement ventes, stocks, clôtures et connexions.
+
+create or replace function public.patisgest_audit_ligne()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ligne record;
+  v_client uuid;
+  v_details jsonb := '{}'::jsonb;
+begin
+  if tg_op = 'DELETE' then
+    v_ligne := old;
+  else
+    v_ligne := new;
+  end if;
+  -- `client_id` est présent sur toutes les tables auditées (RI-01).
+  execute format('select ($1).client_id') into v_client using v_ligne;

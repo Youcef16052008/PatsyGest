@@ -63,6 +63,8 @@ export const ORDRE_RESTAURATION = [
   "bons_transfert_signes", // FK vers sites
   "crm_clients",
   "crm_ventes", // FK vers ventes, crm_clients
+  // Migration 64 (Factures de charges : gaz, électricité, eau, loyer)
+  "charges_factures", // FK vers sites
 ] as const;
 
 /** Tables volontairement exclues, avec la raison (transparence RG-15.1). */

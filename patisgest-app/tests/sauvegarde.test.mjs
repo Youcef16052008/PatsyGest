@@ -176,7 +176,7 @@ test('RÉGRESSION : une sauvegarde complète, reçue en multipart, peut être an
   const analyse = await envoyer();
   assert.ok(analyse.dump, analyse.erreur);
   assert.equal(analyse.dump.tables.length, ORDRE_RESTAURATION.length);
-  assert.equal(ORDRE_RESTAURATION.length, 38);
+  assert.equal(ORDRE_RESTAURATION.length, 39);
   assert.equal(totalLignes(analyse.dump), 58);
   const resume = Object.fromEntries(resumeSauvegarde(analyse.dump).map((a) => [a.table, a.lignes]));
   assert.equal(resume.articles, 16);
@@ -279,6 +279,8 @@ test('RÉGRESSION : l’ordre de restauration respecte toutes les FK du schéma'
     ['fournisseurs', 'dettes_fournisseurs'],
     ['bons_commande', 'dettes_fournisseurs'],
     ['transferts', 'bons_transfert_signes'],
+    ['clients', 'charges_factures'],
+    ['sites', 'charges_factures'],
   ];
   for (const [parent, enfant] of fk) {
     const ip = ORDRE_RESTAURATION.indexOf(parent);

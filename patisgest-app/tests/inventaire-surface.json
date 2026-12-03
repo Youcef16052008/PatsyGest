@@ -51,6 +51,11 @@
       "editerCakeReal",
       "evolveCakeReal"
     ],
+    "src/lib/actions-charges.ts": [
+      "createExpenseBillAction",
+      "deleteExpenseBillAction",
+      "updateExpenseBillAction"
+    ],
     "src/lib/actions-clotures.ts": [
       "saisirCloture",
       "validerComptageTiroir"

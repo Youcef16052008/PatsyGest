@@ -246,8 +246,19 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
             }}
             onDemoRecordExpense={(input) => {
               try {
-                const next = addExpenseBill(db, { category: input.category as "gaz" | "electricite" | "eau" | "loyer" | "autre", provider: input.provider, label: input.label, amountDa: input.amountDa, period: input.period, recordedBy: isOwner ? "Propriétaire" : "Laboratoire", source: "photo" });
-                if (save(next)) setMessage(`Charge « ${input.label} » (${input.amountDa} DA) enregistrée.`);
+                const label = [input.reference, input.note].filter(Boolean).join(" — ") || `Facture ${input.category} ${input.provider}`;
+                const period = /^\d{4}-\d{2}-\d{2}$/.test(input.period) ? input.period : input.date;
+                const next = addExpenseBill(db, {
+                  category: input.category,
+                  provider: input.provider,
+                  label,
+                  amountDa: input.amountDa,
+                  period,
+                  date: input.date,
+                  recordedBy: isOwner ? "Propriétaire" : "Laboratoire",
+                  source: input.source === "photo_ia" ? "photo" : "saisie",
+                });
+                if (save(next)) setMessage(`Charge « ${input.provider} » (${input.amountDa} DA) enregistrée.`);
               } catch (err) { setMessage(err instanceof Error ? err.message : "Charge non enregistrée."); }
             }}
             onDemoReceiveLines={(items) => {

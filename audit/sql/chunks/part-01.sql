@@ -1378,3 +1378,29 @@ ALTER TABLE public.bons_commande ADD CONSTRAINT bons_commande_statut_valid
 CREATE POLICY insert_temp ON public.releve_temperatures
   FOR INSERT TO authenticated WITH CHECK (
     client_id = public.patisgest_mon_client()
+    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
+
+CREATE POLICY insert_nettoyage ON public.nettoyages
+  FOR INSERT TO authenticated WITH CHECK (
+    client_id = public.patisgest_mon_client()
+    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
+
+-- Mise à jour du pointeur « fait » (bascule de tâche/nettoyage)
+CREATE POLICY update_nettoyage ON public.nettoyages
+  FOR UPDATE TO authenticated USING (
+    client_id = public.patisgest_mon_client()
+    AND public.patisgest_mon_role() IN ('proprietaire','labo'))
+  WITH CHECK (
+    client_id = public.patisgest_mon_client()
+    AND public.patisgest_mon_role() IN ('proprietaire','labo'));
+
+-- NC : le statut est imposé 'ouverte' à l'ouverture (passer par la RPC pour clôturer)
+CREATE POLICY insert_non_conformite ON public.non_conformites
+  FOR INSERT TO authenticated WITH CHECK (
+    client_id = public.patisgest_mon_client()
+    AND public.patisgest_mon_role() IN ('proprietaire','labo')
+    AND statut IN ('ouverte','Ouverte'));
+
+CREATE POLICY insert_tache ON public.taches_planning
+  FOR INSERT TO authenticated WITH CHECK (
+    client_id = public.patisgest_mon_client()

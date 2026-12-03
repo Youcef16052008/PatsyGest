@@ -1,15 +1,16 @@
 /**
- * Guide Étape 3 — Normaliseur de documents scannés (Gemini Vision).
+ * Normalisation des documents analysés par Gemini Vision (bons fournisseurs,
+ * factures de charges) et parseur de saisie textuelle naturelle.
  *
- * Purement fonctionnel : reçoit le JSON déjà extrait par la route serveur
- * `api/analyze-document-photo` (Gemini Vision) et le normalise en objets
- * métier PâtisGest (articles de stock / charges), plus un parseur de saisie
- * textuelle naturelle (« 20kg de farine, 50kg de miel… »).
- *
- * Aucune dépendance navigateur : utilisable côté serveur comme côté client.
+ * Module pur : aucune dépendance réseau ou navigateur. Les deux API historiques
+ * sont conservées : `normalizeAnalyzedDocument(json, catalogue, jour)` pour le
+ * scanner IA et `normalizeAnalyzedDocument(json)` pour l'intake photo ; idem
+ * pour le parseur naturel avec ou sans catalogue.
  */
 
-/** Types de documents reconnus par l'IA et normalisés ici. */
+import type { CatalogMatchOption } from "./invoice-photo-parser";
+
+/** Types canoniques reconnus par l'IA et l'interface d'intake photo. */
 export const DOCUMENT_TYPES = [
   "livraison",
   "electricite",
@@ -19,6 +20,9 @@ export const DOCUMENT_TYPES = [
   "autre",
 ] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
+
+/** Anciens libellés encore acceptés pour compatibilité avec les documents déjà analysés. */
+export type AnalyzedDocumentType = "fournisseur" | "autre_charge" | DocumentType;
 
 const DOCUMENT_TYPE_ALIASES: Record<string, DocumentType> = {
   facture: "livraison",
@@ -30,7 +34,7 @@ const DOCUMENT_TYPE_ALIASES: Record<string, DocumentType> = {
   achat: "livraison",
   stock: "livraison",
   electricite: "electricite",
-  électricite: "electricite",
+  "électricite": "electricite",
   electricity: "electricite",
   sonelgaz: "electricite",
   facture_electricite: "electricite",
@@ -41,16 +45,18 @@ const DOCUMENT_TYPE_ALIASES: Record<string, DocumentType> = {
   eau: "eau",
   water: "eau",
   ade: "eau",
+  seaal: "eau",
   loyer: "loyer",
   rent: "loyer",
   bail: "loyer",
   autre: "autre",
+  autre_charge: "autre",
   autre_facture: "autre",
   ticket: "autre",
   recu: "autre",
 };
 
-/** Normalise un type de document renvoyé par l'IA (ou saisi librement). */
+/** Normalise un type de document renvoyé par l'IA ou saisi librement. */
 export function normalizeDocumentType(raw: unknown): DocumentType {
   if (typeof raw !== "string") return "autre";
   const key = raw
@@ -63,36 +69,103 @@ export function normalizeDocumentType(raw: unknown): DocumentType {
   for (const [alias, type] of Object.entries(DOCUMENT_TYPE_ALIASES)) {
     if (alias.replace(/_/g, "") === squashed) return type;
   }
-  // Heuristique finale : le texte brut contient un mot-clé connu.
   const plain = squashed.replace(/_/g, " ");
   if (/sonelgaz|électricit|electricit/.test(plain)) return "electricite";
   if (/\bgaz\b|butane/.test(plain)) return "gaz";
-  if (/\beau\b|\bagea\b/.test(plain)) return "eau";
-  if (/loyer|bail|rent/.test(plain)) return "loyer";
+  if (/\beau\b|\bagea\b|seaal|\bade\b/.test(plain)) return "eau";
+  if (/loyer|bail|rent|quittance/.test(plain)) return "loyer";
   if (/facture|bon|livraison|achat|fournisseur/.test(plain)) return "livraison";
   return "autre";
 }
 
 const UNIT_ALIASES: Record<string, string> = {
   kg: "kg", kgs: "kg", kilo: "kg", kilos: "kg", kilogramme: "kg", kilogrammes: "kg",
-  g: "g", gr: "g", grs: "g", grammes: "g", gramme: "g",
+  g: "g", gr: "g", grs: "g", gramme: "g", grammes: "g",
   l: "L", lt: "L", ltr: "L", litre: "L", litres: "L", liter: "L", liters: "L",
   ml: "ml", cl: "cl",
-  pcs: "pcs", pc: "pcs", pce: "pcs", piece: "pcs", pieces: "pcs", pièce: "pcs", pièces: "pcs", unit: "pcs", unités: "pcs", unite: "pcs", unité: "pcs",
-  bo: "pcs", boîte: "pcs", boites: "pcs", boîtes: "pcs",
+  pcs: "pcs", pc: "pcs", pce: "pcs", piece: "pcs", pieces: "pcs", "pièce": "pcs", "pièces": "pcs",
+  unit: "pcs", units: "pcs", "unités": "pcs", unite: "pcs", "unité": "pcs",
+  bo: "pcs", "boîte": "pcs", boites: "pcs", "boîtes": "pcs",
 };
 
-/** Normalise une unité mesurée (insensible à la casse, aux pluriels et aux abréviations). */
+/** Normalise une unité mesurée (casse, pluriels et abréviations inclus). */
 export function normalizeStockUnit(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const key = raw.trim().toLowerCase();
   if (!key) return null;
   if (UNIT_ALIASES[key]) return UNIT_ALIASES[key];
-  const squashed = key.replace(/[.\s]/g, "");
-  return UNIT_ALIASES[squashed] ?? null;
+  return UNIT_ALIASES[key.replace(/[.\s]/g, "")] ?? null;
 }
 
-/** Ligne de livraison extraite par l'IA d'un bon/facture fournisseur. */
+function texte(valeur: unknown, max: number): string {
+  return typeof valeur === "string" ? valeur.trim().slice(0, max) : "";
+}
+
+function nombrePositif(valeur: unknown): number {
+  const n = typeof valeur === "number" ? valeur : Number(valeur);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value.replace(/\s/g, "").replace(",", "."));
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function normaliserUnite(valeur: unknown): string {
+  return normalizeStockUnit(valeur) ?? "kg";
+}
+
+function normaliserDate(valeur: unknown, repli: string): string {
+  const brut = texte(valeur, 32);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(brut)) return brut;
+  const fr = brut.match(/^(\d{2})[/. -](\d{2})[/. -](\d{4})$/);
+  if (fr) return `${fr[3]}-${fr[2]}-${fr[1]}`;
+  return repli;
+}
+
+function normaliserNom(valeur: unknown): string {
+  return texte(valeur, 160);
+}
+
+function normaliserDesignation(brut: Record<string, unknown>): string {
+  return normaliserNom(brut.designation ?? brut.nom ?? brut.name ?? brut.label);
+}
+
+function normaliserQuantite(brut: Record<string, unknown>): number {
+  return nombrePositif(brut.quantity ?? brut.qty ?? brut.quantite ?? brut.qte);
+}
+
+function normaliserPrix(brut: Record<string, unknown>): number {
+  return Math.max(0, nombrePositif(brut.unitPriceDa ?? brut.prixUnitaireDa ?? brut.prixUnitaire ?? brut.prix ?? brut.pu));
+}
+
+/** Ligne de livraison du scanner historique, rapprochée du catalogue. */
+export type AnalyzedStockItem = {
+  articleId: string;
+  designation: string;
+  quantite: number;
+  unite: string;
+  prixUnitaireDa: number;
+  matched: boolean;
+};
+
+/** Résultat historique du scanner IA, enrichi des factures de charges. */
+export type AnalyzedDocumentResult = {
+  documentType: AnalyzedDocumentType;
+  supplierOrProvider: string;
+  reference: string;
+  date: string;
+  period: string;
+  totalDa: number;
+  summary: string;
+  items: AnalyzedStockItem[];
+};
+
+/** Ligne de livraison attendue par l'intake photo moderne. */
 export type NormalizedDeliveryItem = {
   nom: string;
   qty: number;
@@ -100,14 +173,12 @@ export type NormalizedDeliveryItem = {
   prixUnitaireDa?: number | null;
 };
 
-/** Facture de charges extraite par l'IA (utilitaire, loyer…). */
 export type NormalizedBillInfo = {
   provider: string;
   montantDa: number;
   periode?: string;
 };
 
-/** Résultat normalisé complet attendu par l'UI d'intake photo. */
 export type NormalizedDocument = {
   documentType: DocumentType;
   supplierOrProvider: string;
@@ -117,64 +188,140 @@ export type NormalizedDocument = {
   bill?: NormalizedBillInfo | null;
 };
 
-const toFiniteNumber = (value: unknown): number | null => {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string") {
-    const parsed = Number(value.replace(/\s/g, "").replace(",", "."));
-    if (Number.isFinite(parsed)) return parsed;
+function normaliseNomComparable(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Rapproche une désignation du catalogue par égalité puis inclusion de libellés. */
+function rapprocherArticle(designation: string, catalogue: CatalogMatchOption[]): CatalogMatchOption | null {
+  const cible = normaliseNomComparable(designation);
+  if (!cible) return null;
+  for (const article of catalogue) {
+    if (normaliseNomComparable(article.nom) === cible) return article;
+  }
+  for (const article of catalogue) {
+    const nom = normaliseNomComparable(article.nom);
+    if (nom && (nom.includes(cible) || cible.includes(nom))) return article;
   }
   return null;
-};
+}
 
-const toText = (value: unknown, max: number): string =>
-  typeof value === "string" ? value.trim().slice(0, max) : "";
+function itemsBruts(source: Record<string, unknown>): Record<string, unknown>[] {
+  const raw = Array.isArray(source.items)
+    ? source.items
+    : Array.isArray(source.lines)
+      ? source.lines
+      : Array.isArray(source.lignes)
+        ? source.lignes
+        : [];
+  return raw.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object");
+}
+
+function totalBrut(source: Record<string, unknown>): number {
+  return Math.max(0, nombrePositif(source.totalDa ?? source.montantDa ?? source.montant ?? source.total));
+}
+
+function periodeBrute(source: Record<string, unknown>): string {
+  return texte(source.period ?? source.periode, 80);
+}
 
 /**
- * Normalise la sortie brute de Gemini Vision en objet métier.
- * Accepte aussi bien un objet complet (facture) qu'un objet partiel.
+ * API historique : conserve `fournisseur` / `autre_charge`, les champs de
+ * référence et le rapprochement catalogue utilisé par le scanner IA.
  */
-export function normalizeAnalyzedDocument(raw: unknown): NormalizedDocument {
-  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const documentType = normalizeDocumentType(source["documentType"] ?? source["type"]);
-  const supplierOrProvider =
-    toText(source["supplierOrProvider"] ?? source["supplier"] ?? source["provider"] ?? source["fournisseur"], 120) ||
-    (documentType === "electricite" ? "Sonelgaz" : documentType === "gaz" ? "Fournisseur de gaz" : documentType === "eau" ? "AGP" : documentType === "loyer" ? "Propriétaire" : "Fournisseur");
-  const totalDa = toFiniteNumber(source["totalDa"] ?? source["montant"] ?? source["total"]);
-  const dateRaw = toText(source["date"], 32);
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : null;
+export function normalizeAnalyzedDocument(
+  raw: unknown,
+  catalogue: CatalogMatchOption[],
+  jourRepli?: string,
+): AnalyzedDocumentResult;
+/** API moderne : formats canoniques `livraison` / `autre` et facture structurée. */
+export function normalizeAnalyzedDocument(raw: unknown): NormalizedDocument;
+export function normalizeAnalyzedDocument(
+  raw: unknown,
+  catalogue?: CatalogMatchOption[],
+  jourRepli = "",
+): AnalyzedDocumentResult | NormalizedDocument {
+  if (catalogue === undefined) return normalizeDocument(raw);
 
-  const rawItems = Array.isArray(source["items"])
-    ? source["items"]
-    : Array.isArray(source["lines"])
-      ? source["lines"]
-      : Array.isArray(source["lignes"])
-        ? source["lignes"]
-        : [];
-  const items: NormalizedDeliveryItem[] = [];
-  for (const entry of rawItems) {
-    const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
-    const nom = toText(row["nom"] ?? row["name"] ?? row["designation"] ?? row["label"], 120);
-    const qty = toFiniteNumber(row["qty"] ?? row["quantite"] ?? row["qte"]);
-    if (!nom || qty === null || qty <= 0) continue;
-    const unite = normalizeStockUnit(row["unite"] ?? row["unit"] ?? row["unité"]) ?? "pcs";
-    const prixUnitaireDa = toFiniteNumber(row["prixUnitaireDa"] ?? row["prix"] ?? row["pu"] ?? row["prixUnitaire"]);
-    items.push({ nom, qty, unite, prixUnitaireDa: prixUnitaireDa !== null && prixUnitaireDa >= 0 ? prixUnitaireDa : null });
-  }
+  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const canonicalType = normalizeDocumentType(source.documentType ?? source.type);
+  const documentType: AnalyzedDocumentType = canonicalType === "livraison"
+    ? "fournisseur"
+    : canonicalType === "autre"
+      ? "autre_charge"
+      : canonicalType;
+  const items: AnalyzedStockItem[] = itemsBruts(source)
+    .map((row) => {
+      const designation = normaliserDesignation(row);
+      const article = rapprocherArticle(designation, catalogue);
+      return {
+        articleId: article?.id ?? "",
+        designation: article?.nom ?? designation,
+        quantite: normaliserQuantite(row),
+        unite: normaliserUnite(row.unit ?? row.unite ?? row["unité"]),
+        prixUnitaireDa: normaliserPrix(row),
+        matched: Boolean(article),
+      };
+    })
+    .filter((ligne) => ligne.designation.length > 0 && ligne.quantite > 0);
+
+  return {
+    documentType,
+    supplierOrProvider: texte(source.supplierOrProvider ?? source.supplier ?? source.provider ?? source.fournisseur, 160),
+    reference: texte(source.reference ?? source.ref, 80),
+    date: normaliserDate(source.date, jourRepli),
+    period: periodeBrute(source),
+    totalDa: totalBrut(source),
+    summary: texte(source.summary, 300),
+    items: documentType === "fournisseur" ? items : [],
+  };
+}
+
+/** API moderne de normalisation, compatible avec les deux schémas Gemini. */
+export function normalizeDocument(raw: unknown): NormalizedDocument {
+  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const documentType = normalizeDocumentType(source.documentType ?? source.type);
+  const supplierOrProvider =
+    texte(source.supplierOrProvider ?? source.supplier ?? source.provider ?? source.fournisseur, 160) ||
+    (documentType === "electricite" ? "Sonelgaz" : documentType === "gaz" ? "Fournisseur de gaz" : documentType === "eau" ? "AGP" : documentType === "loyer" ? "Propriétaire" : "Fournisseur");
+  const totalDa = toFiniteNumber(source.totalDa ?? source.montant ?? source.total);
+  const dateRaw = texte(source.date, 32);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : null;
+  const items: NormalizedDeliveryItem[] = itemsBruts(source)
+    .map((row) => ({
+      nom: normaliserDesignation(row),
+      qty: normaliserQuantite(row),
+      unite: normaliserUnite(row.unite ?? row.unit ?? row["unité"]),
+      prixUnitaireDa: toFiniteNumber(row.prixUnitaireDa ?? row.unitPriceDa ?? row.prixUnitaire ?? row.prix ?? row.pu),
+    }))
+    .filter((item) => item.nom && item.qty > 0);
 
   let bill: NormalizedBillInfo | null = null;
   if (documentType !== "livraison") {
-    const montant =
-      toFiniteNumber(source["montantDa"] ?? source["amountDa"] ?? source["montant"] ?? totalDa) ?? 0;
+    const montant = toFiniteNumber(source.montantDa ?? source.amountDa ?? source.montant ?? totalDa) ?? 0;
     if (montant > 0 || supplierOrProvider) {
       bill = {
         provider: supplierOrProvider,
         montantDa: montant > 0 ? montant : 0,
-        periode: toText(source["periode"] ?? source["period"], 32) || undefined,
+        periode: periodeBrute(source) || undefined,
       };
     }
   }
 
-  return { documentType, supplierOrProvider, totalDa: totalDa !== null ? totalDa : null, date, items, bill };
+  return {
+    documentType,
+    supplierOrProvider,
+    totalDa: totalDa !== null && totalDa >= 0 ? totalDa : null,
+    date,
+    items: documentType === "livraison" ? items : [],
+    bill,
+  };
 }
 
 /* ── Saisie textuelle naturelle (dictée, texte libre) ─────────────────────── */
@@ -193,22 +340,17 @@ export type NaturalDeliveryItem = {
   shouldCreate: boolean;
 };
 
-const WORD_NUMBERS: Record<string, number> = {
-  un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10,
-  douze: 12, quinze: 15, vingt: 20, trente: 30, quarante: 40, cinquante: 50, cent: 100,
-};
-
 const STOPWORDS = new Set([
   "de", "du", "des", "le", "la", "les", "un", "une", "et", "pour", "avec", "kg", "g", "l", "ml", "cl",
-  "pcs", "piece", "pieces", "pièce", "pièces", "litre", "litres", "kilo", "kilos", "de la", "du",
+  "pcs", "piece", "pieces", "pièce", "pièces", "litre", "litres", "kilo", "kilos", "de la",
 ]);
 
 const UNIT_TOKEN_MAP: Record<string, string> = {
   kg: "kg", kgs: "kg", kilo: "kg", kilos: "kg",
-  g: "g", gr: "g", grs: "g", grammes: "g",
+  g: "g", gr: "g", grs: "g", gramme: "g", grammes: "g",
   l: "L", lt: "L", litre: "L", litres: "L",
   ml: "ml", cl: "cl",
-  pcs: "pcs", pieces: "pcs", pièces: "pcs", piece: "pcs",
+  pcs: "pcs", piece: "pcs", pieces: "pcs", "pièce": "pcs", "pièces": "pcs",
 };
 
 function levenshtein(a: string, b: string): number {
@@ -227,27 +369,14 @@ function levenshtein(a: string, b: string): number {
   return prev[n];
 }
 
-function normalizeName(name: string): string {
-  return name
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9 ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** Cherche l'article du catalogue le plus proche d'un nom extrait (seuil de tolérance inclus). */
 function matchCatalog(nom: string, catalog: readonly NaturalDeliveryCatalogEntry[]): string | null {
-  const target = normalizeName(nom);
+  const target = normaliseNomComparable(nom);
   if (!target) return null;
   let best: { id: string; distance: number } | null = null;
   for (const entry of catalog) {
-    const candidate = normalizeName(entry.nom);
+    const candidate = normaliseNomComparable(entry.nom);
     if (!candidate) continue;
-    if (candidate === target || candidate.includes(target) || target.includes(candidate)) {
-      return entry.id;
-    }
+    if (candidate === target || candidate.includes(target) || target.includes(candidate)) return entry.id;
     const words = candidate.split(" ").filter(Boolean);
     const targetWords = target.split(" ").filter(Boolean);
     const shared = targetWords.filter((w) => w.length > 2 && words.some((c) => c.startsWith(w) || w.startsWith(c))).length;
@@ -263,20 +392,9 @@ function matchCatalog(nom: string, catalog: readonly NaturalDeliveryCatalogEntry
   return best?.id ?? null;
 }
 
-/**
- * Parse une saisie textuelle naturelle de livraison :
- * « 20kg de farine, 50kg de miel, 30 kg de beurre, 100L de creme liquide »
- * → une ligne par produit, avec l'article du catalogue assorti ou à créer.
- */
-export function parseNaturalDeliveryText(
-  text: string,
-  catalog: readonly NaturalDeliveryCatalogEntry[],
-): NaturalDeliveryItem[] {
+function parseNaturalWithCatalog(text: string, catalog: readonly NaturalDeliveryCatalogEntry[]): NaturalDeliveryItem[] {
   if (typeof text !== "string" || !text.trim()) return [];
-  const segments = text
-    .split(/[;,\n]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const segments = text.split(/[;,\n]+/).map((s) => s.trim()).filter(Boolean);
   const items: NaturalDeliveryItem[] = [];
   for (const segment of segments) {
     const match = segment.match(/(\d+(?:[.,]\d+)?)\s*(kg|kgs?|kilos?|g|grs?|grammes?|l|lt|litres?|ml|cl|pcs|pieces?|pi[èe]ces?)\b/i);
@@ -293,14 +411,43 @@ export function parseNaturalDeliveryText(
       .replace(/\s+/g, " ")
       .trim();
     if (!rawName) continue;
-    const nom = rawName
-      .split(" ")
-      .filter((w) => w && !STOPWORDS.has(w.toLowerCase()))
-      .join(" ")
-      .trim();
+    const nom = rawName.split(" ").filter((w) => w && !STOPWORDS.has(w.toLowerCase())).join(" ").trim();
     if (!nom) continue;
     const matched = matchCatalog(nom, catalog);
     items.push({ nom, qty, unite, matchedArticleId: matched, shouldCreate: matched === null });
   }
   return items;
+}
+
+const UNITES_TEXTE = "kg|g|L|ml|pcs|piece|pieces|pièce|pièces";
+
+/** API historique sans catalogue : lignes directement convertibles en brouillon de stock. */
+function parseNaturalLegacy(text: string): AnalyzedStockItem[] {
+  const lignes: AnalyzedStockItem[] = [];
+  for (const morceau of text.split(/[\n;,]+/).map((m) => m.trim()).filter(Boolean)) {
+    const match = morceau.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(${UNITES_TEXTE})?\\s+(.+)$`, "i"));
+    if (!match) continue;
+    const quantite = Number(match[1].replace(",", "."));
+    if (!Number.isFinite(quantite) || quantite <= 0) continue;
+    const designation = match[3].trim();
+    if (!designation) continue;
+    lignes.push({
+      articleId: "",
+      designation,
+      quantite,
+      unite: normaliserUnite(match[2] ?? "kg"),
+      prixUnitaireDa: 0,
+      matched: false,
+    });
+  }
+  return lignes;
+}
+
+export function parseNaturalDeliveryText(text: string, catalog: readonly NaturalDeliveryCatalogEntry[]): NaturalDeliveryItem[];
+export function parseNaturalDeliveryText(text: string): AnalyzedStockItem[];
+export function parseNaturalDeliveryText(
+  text: string,
+  catalog?: readonly NaturalDeliveryCatalogEntry[],
+): NaturalDeliveryItem[] | AnalyzedStockItem[] {
+  return catalog === undefined ? parseNaturalLegacy(text) : parseNaturalWithCatalog(text, catalog);
 }

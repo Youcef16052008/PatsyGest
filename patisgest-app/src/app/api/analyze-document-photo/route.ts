@@ -1,216 +1,226 @@
 /**
- * Guide Étape 3 — Route serveur d'analyse photo (Gemini Vision).
- *
- * Reçoit une photo (bon de livraison fournisseur OU facture de charges :
- * Gaz, Électricité Sonelgaz, Eau, Loyer, Autres), la fait analyser par
- * Gemini Vision et renvoie un JSON normalisé par
- * `document-photo-normalizer.ts`.
- *
- * Sécurité :
- *  - `GEMINI_API_KEY` est lue côté serveur uniquement (jamais NEXT_PUBLIC_) ;
- *  - la session PâtisGest doit exister (même en mode démo) ;
- *  - taille et type d'image bornés, réponse JSON strictement schématisée.
+ * Analyse photo serveur (Gemini Vision) : bons fournisseurs et factures de
+ * charges. La clé API reste côté serveur ; la réponse est normalisée puis
+ * renvoyée dans les deux formats historiques de l'application.
  */
 import { NextResponse } from "next/server";
-import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
-import { getSessionContext } from "@/lib/auth";
-import { createConcurrencySemaphore, createRateLimiter } from "@/lib/rate-limit";
-import { journalErreurRoute } from "@/lib/observabilite-route";
+import { GoogleGenAI, Type } from "@google/genai";
+import { canWrite, getSessionContext } from "@/lib/auth";
 import {
   DOCUMENT_TYPES,
   normalizeAnalyzedDocument,
-  type NormalizedDocument,
 } from "@/lib/document-photo-normalizer";
+import type { CatalogMatchOption } from "@/lib/invoice-photo-parser";
+import { journalErreurRoute } from "@/lib/observabilite-route";
+import { createConcurrencySemaphore, createRateLimiter } from "@/lib/rate-limit";
+import { jourLocal } from "@/lib/workspace-data";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 Mo
-const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif"]);
+const ENTETE_NO_STORE = { "Cache-Control": "no-store" };
+const aiDocUserLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 60_000 });
+const aiDocConcurrency = createConcurrencySemaphore(2);
 
-// Même durcissement que /api/invoice-ocr : quota par utilisateur et plafond de
-// concurrence (chaque analyse appelle l'API Gemini payante).
-const photoLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 60_000 });
-const photoConcurrency = createConcurrencySemaphore(2);
+function jsonError(message: string, status: number, extraHeaders?: Record<string, string>) {
+  return NextResponse.json(
+    { erreur: message, error: message },
+    { status, headers: { ...ENTETE_NO_STORE, ...extraHeaders } },
+  );
+}
 
-/** Vérifie les octets magiques : le contenu doit correspondre au MIME déclaré. */
-function signatureImageOk(buf: Buffer, mime: string): boolean {
-  if (mime === "image/jpeg") {
-    return buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-  }
-  if (mime === "image/png") {
-    return (
-      buf.length > 8 &&
-      buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-    );
-  }
-  if (mime === "image/webp") {
-    return (
-      buf.length > 12 &&
-      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
-      buf.subarray(8, 12).toString("ascii") === "WEBP"
-    );
-  }
-  if (mime === "image/heic" || mime === "image/heif") {
-    if (buf.length < 12 || buf.subarray(4, 8).toString("ascii") !== "ftyp") return false;
-    const brand = buf.subarray(8, 12).toString("ascii");
-    return ["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"].includes(brand);
-  }
+/** Vérifie la signature binaire réelle contre le type MIME déclaré. */
+function validerSignatureImage(octets: Uint8Array, mime: string): boolean {
+  if (!octets || octets.length < 12) return false;
+  const png =
+    octets[0] === 0x89 && octets[1] === 0x50 && octets[2] === 0x4e && octets[3] === 0x47 &&
+    octets[4] === 0x0d && octets[5] === 0x0a && octets[6] === 0x1a && octets[7] === 0x0a;
+  const jpeg = octets[0] === 0xff && octets[1] === 0xd8 && octets[2] === 0xff;
+  const webp =
+    octets[0] === 0x52 && octets[1] === 0x49 && octets[2] === 0x46 && octets[3] === 0x46 &&
+    octets[8] === 0x57 && octets[9] === 0x45 && octets[10] === 0x42 && octets[11] === 0x50;
+  const heif = octets[4] === 0x66 && octets[5] === 0x74 && octets[6] === 0x79 && octets[7] === 0x70;
+
+  if (mime === "image/png") return png;
+  if (mime === "image/jpeg" || mime === "image/jpg") return jpeg;
+  if (mime === "image/webp") return webp;
+  if (mime === "image/heic" || mime === "image/heif") return heif;
   return false;
 }
 
-const SYSTEM_INSTRUCTION = `Tu es l'assistant de saisie documentaire de PâtisGest, une application de gestion pour pâtisseries algériennes.
-Analyse la photo envoyée et renvoie UNIQUEMENT un objet JSON valide, sans texte autour, avec cette structure :
-{
-  "documentType": "livraison" | "electricite" | "gaz" | "eau" | "loyer" | "autre",
-  "supplierOrProvider": string,
-  "totalDa": number | null,
-  "date": "AAAA-MM-JJ" | null,
-  "periode": "AAAA-MM-JJ" | null,
-  "montantDa": number | null,
-  "items": [ { "nom": string, "qty": number, "unite": "kg" | "g" | "L" | "ml" | "cl" | "pcs", "prixUnitaireDa": number | null } ]
-}
-Règles :
-- "livraison" = bon ou facture de fournisseur de matières premières (farine, beurre, miel, crème, sucre, œufs…). Dans ce cas remplis "items" avec chaque ligne (quantité et unité lisibles sur le document, prix unitaire si lisible).
-- "electricite" = facture Sonelgaz ; "gaz" = facture de gaz (butane) ; "eau" = facture d'eau (AGP/ADE) ; "loyer" = quittance de loyer ; "autre" = toute autre charge (télécom, assurance…). Dans ces cas, remplis "supplierOrProvider", "montantDa", "periode" et laisse "items" vide.
-- Les montants sont en dinars algériens (DA), nombres décimaux sans espace ni symbole.
-- N'invente aucune donnée illisible : mets null ou une chaîne vide plutôt que de deviner.
-- Pour "documentType", déduis-le du contenu même si le document n'est pas libellé.`;
+const SYSTEM_INSTRUCTION = `Tu es l'assistant de saisie documentaire de PâtisGest pour les pâtisseries algériennes.
+Analyse la photo et renvoie uniquement un JSON valide, sans texte autour.
+- "livraison" (ou "fournisseur") = bon/facture de matières premières : remplis items avec nom, qty, unite et prixUnitaireDa si lisible.
+- "electricite" = Sonelgaz ; "gaz" = gaz/butane ; "eau" = AGP/ADE/SEAAL ; "loyer" = quittance ; "autre" = toute autre charge. Pour ces factures, remplis supplierOrProvider, totalDa, period et laisse items vide.
+- Déduis le type du document même sans libellé explicite. Les montants sont en dinars algériens (DA), nombres décimaux sans espace ni symbole.
+- N'invente aucune donnée illisible : utilise null ou une chaîne vide.`;
 
 const RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
-    documentType: { type: Type.STRING },
-    supplierOrProvider: { type: Type.STRING },
-    totalDa: { type: Type.NUMBER, nullable: true },
-    date: { type: Type.STRING, nullable: true },
-    periode: { type: Type.STRING, nullable: true },
-    montantDa: { type: Type.NUMBER, nullable: true },
+    documentType: {
+      type: Type.STRING,
+      description: "livraison/fournisseur, electricite, gaz, eau, loyer ou autre.",
+    },
+    supplierOrProvider: { type: Type.STRING, description: "Fournisseur ou organisme facturé." },
+    reference: { type: Type.STRING, nullable: true, description: "Numéro de bon, facture ou référence client." },
+    date: { type: Type.STRING, nullable: true, description: "Date du document au format YYYY-MM-DD." },
+    period: { type: Type.STRING, nullable: true, description: "Période facturée (ex. Mars 2026)." },
+    totalDa: { type: Type.NUMBER, nullable: true, description: "Montant total TTC en DA." },
+    summary: { type: Type.STRING, nullable: true, description: "Résumé français en une phrase." },
     items: {
       type: Type.ARRAY,
       items: {
         type: Type.OBJECT,
         properties: {
-          nom: { type: Type.STRING },
-          qty: { type: Type.NUMBER },
-          unite: { type: Type.STRING },
-          prixUnitaireDa: { type: Type.NUMBER, nullable: true },
+          nom: { type: Type.STRING, description: "Nom du produit livré." },
+          qty: { type: Type.NUMBER, description: "Quantité exacte livrée." },
+          unite: { type: Type.STRING, description: "kg, g, L, ml, cl ou pcs." },
+          prixUnitaireDa: { type: Type.NUMBER, nullable: true, description: "Prix unitaire en DA si visible." },
         },
         required: ["nom", "qty", "unite"],
       },
     },
   },
   required: ["documentType", "supplierOrProvider", "items"],
-} as const;
+};
 
-function jsonError(message: string, status: number) {
-  return NextResponse.json({ error: message }, { status });
+function typeDepuisIndice(formData: FormData): string {
+  const declared = String(formData.get("documentType") ?? "").trim();
+  if ((DOCUMENT_TYPES as readonly string[]).includes(declared)) return declared;
+  const mode = String(formData.get("modeHint") ?? "auto").trim();
+  if (mode === "fournisseur") return "livraison";
+  if (mode === "facture_charge") return "autre";
+  return "auto";
 }
 
 export async function POST(request: Request) {
-  let session: Awaited<ReturnType<typeof getSessionContext>> = null;
+  let ctx: Awaited<ReturnType<typeof getSessionContext>> = null;
   try {
-    session = await getSessionContext();
+    ctx = await getSessionContext();
   } catch {
-    session = null;
+    ctx = null;
   }
-  if (!session) {
-    return jsonError("Session requise pour analyser une photo.", 401);
+  if (!ctx) return jsonError("Session requise.", 401);
+  if (!canWrite(ctx.role)) {
+    return jsonError("Accès réservé au propriétaire et au laboratoire pour analyser un document.", 403);
   }
 
-  // Quota par compte : 10 analyses / minute, comme la lecture OCR locale.
-  const quota = photoLimiter.consume(`photo:${session.clientId}:${session.authUserId}`);
+  const quota = aiDocUserLimiter.consume(`ai-doc:${ctx.clientId}:${ctx.authUserId}`);
   if (!quota.allowed) {
     const retrySec = Math.max(1, Math.ceil(quota.retryAfterMs / 1000));
-    return NextResponse.json(
-      { error: "Trop d'analyses photo rapprochées. Patientez quelques secondes." },
-      { status: 429, headers: { "Retry-After": String(retrySec) } },
-    );
+    return jsonError("Trop d’analyses photo rapprochées. Patientez quelques secondes.", 429, { "Retry-After": String(retrySec) });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    return jsonError(
-      "Analyse photo indisponible : renseignez GEMINI_API_KEY côté serveur (.env.local).",
-      503,
-    );
+    return jsonError("Clé serveur GEMINI_API_KEY absente. Configurez-la côté serveur pour activer l’analyse IA par photo.", 503);
   }
 
   let formData: FormData;
   try {
     formData = await request.formData();
   } catch {
-    return jsonError("Requête invalide (FormData attendue).", 400);
+    return jsonError("Requête multipart invalide.", 400);
   }
+
   const file = formData.get("file") ?? formData.get("photo");
-  if (!(file instanceof File)) {
-    return jsonError("Aucune image reçue (champ « file »).", 400);
+  if (!(file instanceof File)) return jsonError("Aucune image reçue.", 400);
+  if (file.size <= 0) return jsonError("Photo vide.", 400);
+  if (file.size > MAX_FILE_BYTES) return jsonError("Photo trop lourde (maximum 8 Mo).", 413);
+  const mimeType = (file.type || "image/jpeg").toLowerCase();
+  if (!ALLOWED_MIMES.has(mimeType)) {
+    return jsonError("Format d’image non supporté. Utilisez JPG, PNG, WebP ou HEIC.", 415);
   }
-  if (!ALLOWED_MIME.has(file.type)) {
-    return jsonError("Format d'image non pris en charge (JPEG, PNG, WebP ou HEIC).", 415);
-  }
-  if (file.size > MAX_IMAGE_BYTES) {
-    return jsonError("Image trop lourde (8 Mo maximum).", 413);
-  }
-  const hint = String(formData.get("documentType") ?? "").trim();
 
-  const buffer = Buffer.from(await file.arrayBuffer());
-  // Le MIME déclaré ne suffit pas : un fichier arbitraire renommé en .png ne
-  // doit jamais atteindre l'API Gemini (ni être traité inutilement).
-  if (!signatureImageOk(buffer, file.type)) {
-    return jsonError("Fichier illisible : l'image ne correspond pas à son format déclaré.", 415);
+  let catalog: CatalogMatchOption[] = [];
+  const catalogRaw = formData.get("catalog");
+  if (typeof catalogRaw === "string" && catalogRaw.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(catalogRaw);
+      if (Array.isArray(parsed)) {
+        catalog = parsed
+          .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object" && typeof x.id === "string" && typeof x.nom === "string")
+          .slice(0, 150)
+          .map((x) => ({ id: String(x.id), nom: String(x.nom), unite: String(x.unite ?? "kg") }));
+      }
+    } catch {
+      // Indice catalogue invalide : l'analyse reste possible sans rapprochement.
+    }
   }
-  const base64 = buffer.toString("base64");
 
-  // Plafond de concurrence : 2 analyses Gemini simultanées par instance.
-  const release = photoConcurrency.tryAcquire();
+  const release = aiDocConcurrency.tryAcquire();
   if (!release) {
-    return jsonError("Trop d'analyses en cours sur le serveur. Réessayez dans un instant.", 429);
+    return jsonError("Service d’analyse photo momentanément saturé. Réessayez dans un instant.", 429, { "Retry-After": "5" });
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const result = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { inlineData: { mimeType: file.type, data: base64 } },
-            {
-              text: hint && (DOCUMENT_TYPES as readonly string[]).includes(hint)
-                ? `Type de document déclaré par l'utilisateur : ${hint}. Vérifie-le sur le document et corrige si nécessaire.`
-                : "Analyse ce document.",
-            },
-          ],
-        },
-      ],
+    const bytes = Buffer.from(await file.arrayBuffer());
+    if (!validerSignatureImage(bytes, mimeType)) {
+      return jsonError("Signature binaire d’image invalide ou corrompue.", 415);
+    }
+
+    const declaredType = typeDepuisIndice(formData);
+    const catalogHintText = catalog.length > 0
+      ? `\nCatalogue actuel du stock (privilégie ces noms exacts si un article correspond) :\n${catalog.map((c) => `- ${c.nom} (${c.unite})`).join("\n")}`
+      : "";
+    const hint = declaredType === "auto"
+      ? "Détermine automatiquement le type du document."
+      : `Type de document déclaré par l'utilisateur : ${declaredType}. Vérifie-le sur le document et corrige si nécessaire.`;
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: [{
+        role: "user",
+        parts: [
+          { inlineData: { mimeType, data: bytes.toString("base64") } },
+          { text: `${hint}${catalogHintText}` },
+        ],
+      }],
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
         responseMimeType: "application/json",
-        responseJsonSchema: RESPONSE_SCHEMA,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        temperature: 0.1,
+        responseSchema: RESPONSE_SCHEMA,
       },
     });
 
-    const text = result.text ?? "";
-    let raw: unknown;
+    const rawText = response.text?.trim();
+    if (!rawText) return jsonError("L’IA n’a retourné aucune donnée exploitable pour cette photo.", 422);
+
+    let parsedJson: unknown;
     try {
-      raw = JSON.parse(text);
+      parsedJson = JSON.parse(rawText);
     } catch {
       return jsonError("Réponse du modèle illisible : réessayez avec une photo plus nette.", 502);
     }
-    const normalized: NormalizedDocument = normalizeAnalyzedDocument(raw);
-    if (!normalized.items.length && !normalized.bill && normalized.totalDa == null) {
+
+    const result = normalizeAnalyzedDocument(parsedJson, catalog, jourLocal());
+    const document = normalizeAnalyzedDocument(result);
+    if (!result.items.length && !document.bill && document.totalDa == null) {
       return jsonError("Aucune donnée exploitable détectée sur cette photo.", 422);
     }
-    return NextResponse.json({ ok: true, document: normalized, session: { role: session.role, clientId: session.clientId } });
+
+    return NextResponse.json(
+      {
+        ok: true,
+        result,
+        document,
+        session: { role: ctx.role, clientId: ctx.clientId },
+      },
+      { status: 200, headers: ENTETE_NO_STORE },
+    );
   } catch (error) {
-    // Les messages bruts du fournisseur IA peuvent révéler des détails
-    // internes : journalisés côté serveur, message générique côté client.
+    // Les détails bruts du fournisseur peuvent être sensibles : journalisés
+    // côté serveur, message générique côté client.
     journalErreurRoute("api/analyze-document-photo", "gemini", error);
-    return jsonError("Analyse impossible : le service IA a rencontré une erreur. Réessayez avec une photo plus nette.", 502);
+    return jsonError("Analyse IA momentanément impossible pour cette photo. Réessayez ou utilisez la saisie rapide.", 502);
   } finally {
     release();
   }

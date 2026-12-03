@@ -2,6 +2,7 @@ import { UI_TEXT_AR_COMPLET } from "./ui-text-ar-complet.ts";
 import { estDonneePure } from "./i18n-data.ts";
 import { NAV_LABELS_EN, UI_TEXT_EN, translateToEn } from "./i18n-en.ts";
 import { REGLES_DYNAMIQUES_AR_CLEAN, UI_TEXT_AR_CLEAN } from "./i18n-ar-clean.ts";
+import { UI_TEXT_AR_COMPLEMENT } from "./i18n-ar-complement.ts";
 
 export { NAV_LABELS_EN, UI_TEXT_EN };
 
@@ -716,6 +717,7 @@ export const UI_TEXT_AR: Record<string, string> = {
   ...UI_TEXT_AR_COMPLET,
   ...UI_TEXT_AR_NOYAU,
   ...UI_TEXT_AR_CLEAN,
+  ...UI_TEXT_AR_COMPLEMENT,
 };
 
 const MOIS_AR: Record<string, string> = {
@@ -740,6 +742,28 @@ const REGLES_DYNAMIQUES: readonly (readonly [RegExp, string])[] = [
   [/^(\d+)\s+à lancer\.$/u, "$1 للإطلاق."],
   [/^~(\d+(?:[.,]\d+)?)j stock$/u, "مخزون $1 يوم"],
   [/^(\d+) tickets · encaissé$/u, "$1 تذاكر · محصّلة"],
+  [/^(\d+)\s+éléments?$/u, "$1 عناصر"],
+  [/^Caisse clôturée · (\d+) alertes? stock · ([\d\s\u202f.,]+) (?:DA|دج) de crédits$/u, "الصندوق مغلق · $1 تنبيهات مخزون · $2 دج ديون"],
+  [/^Matières (\d+) % · (\d+) à revoir$/u, "المواد $1 % · $2 للمراجعة"],
+  [/^(\d+) lots? avec une date limite proche$/u, "$1 دفعة بتاريخ صلاحية قريب"],
+  [/^(\d+) articles? à racheter$/u, "$1 مواد للشراء"],
+  [/^(\d+) articles? en stock bas$/u, "$1 مواد بمخزون منخفض"],
+  [/^(\d+) dates? à regarder$/u, "$1 تواريخ للمراجعة"],
+  [/^(\d+) planifiées? à lancer$/u, "$1 مبرمجة للإطلاق"],
+  [/^\+ (\d+) produits?$/u, "+ $1 منتجات"],
+  [/^(\d+) jours? avant$/u, "قبل $1 أيام"],
+  [/^(\d+) % écoulé sur le stock du jour$/u, "$1 % مستهلك من مخزون اليوم"],
+  [/^(\d+) recettes maison reliées à Production, Caisse & Commandes$/u, "$1 وصفات منزلية مرتبطة بالإنتاج والصندوق والطلبات"],
+  [/^(\d+) pièces? en caisse$/u, "$1 قطعة في الصندوق"],
+  [/^(\d+) pièces?$/u, "$1 قطعة"],
+  [/^(\d+) قطعة en caisse$/u, "$1 قطعة في الصندوق"],
+  [/^Chèque \/ virement ([\d\s\u202f.,]+) (?:DA|دج) ·$/u, "شيك / تحويل $1 دج ·"],
+  [/^(.+) \((acompte reçu)\)$/u, "$1 (الوديعة مستلمة)"],
+  [/^(.+) \((demande)\)$/u, "$1 (طلب)"],
+  [/^(.+) \((devis)\)$/u, "$1 (عرض سعر)"],
+  [/^(.+) \((confirmée)\)$/u, "$1 (مؤكدة)"],
+  [/^(.+) \((prête)\)$/u, "$1 (جاهزة)"],
+  [/^(.+) \((statut à vérifier)\)$/u, "$1 (حالة للتحقق)"],
   [/^(\d+)\s+ticket\b/u, "$1 تذكرة"],
   [/^(\d+)\s+tickets\b/u, "$1 تذاكر"],
   [/^Détail du panier \((\d+) produits?\)$/u, "تفاصيل السلة ($1 منتجات)"],
@@ -844,8 +868,11 @@ export function translateUI(fr: string, locale: Locale): string {
     .replace(/\bkg\b/g, "كغ")
     .replace(/\bml\b/g, "مل")
     .replace(/\bpcs\b/g, "قطعة")
-    .replace(/\bboîte\b/g, "علبة")
+    .replace(/\bboîte\b/gi, "علبة")
     .replace(/\bunité\b/g, "وحدة")
+    .replace(/\bChèque \/ virement\b/g, "شيك / تحويل")
+    .replace(/\ben caisse\b/g, "في الصندوق")
+    .replace(/\bdu comptoir\b/g, "من المتجر")
     .replace(/(^|\d\s?)L(?=$|[\s.,;/)])/g, "$1ل")
     .replace(/(^|\d\s?)g(?=$|[\s.,;/)])/g, "$1غ");
   for (const [mot, ar] of Object.entries(MOIS_AR).sort((a, b) => b[0].length - a[0].length)) {

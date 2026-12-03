@@ -22,9 +22,9 @@ registerHooks({
       return { url: stubs, shortCircuit: true };
     }
     // `server-only` est une garde de bundler (elle n'existe que pour faire
-    // échouer un import côté client). Dans un test Node, elle n'a pas de paquet
-    // installé : on la neutralise explicitement plutôt que d'installer une
-    // dépendance factice qui masquerait un vrai import client par erreur.
+    // échouer un import côté client). Les tests Node exécutent du code serveur
+    // sans la condition d'export `react-server` : on neutralise donc ce marqueur
+    // dans le harnais, tandis que Next le résout normalement au build.
     if (specifier === 'server-only') {
       return { url: 'data:text/javascript,export default undefined;', shortCircuit: true };
     }

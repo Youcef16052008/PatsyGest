@@ -298,6 +298,7 @@ export function computeFeteFinancials(
   plan: readonly FetePlanInput[],
   stockSnapshot: FeteStockSnapshot = {},
   options: { prixMOHoraireDa?: number; moMinutesParUnite?: number } = {},
+  specialties: readonly FeteSpecialty[] = FETE_SPECIALTIES,
 ): FeteFinancialResult {
   const prixMO = options.prixMOHoraireDa ?? 450;
   const moMinutes = options.moMinutesParUnite ?? 40;
@@ -311,7 +312,7 @@ export function computeFeteFinancials(
   let chiffre = 0;
 
   for (const line of plan) {
-    const spec = FETE_SPECIALTIES.find((s) => s.id === line.specialiteId);
+    const spec = specialties.find((s) => s.id === line.specialiteId);
     if (!spec) continue;
     const qty = Math.max(0, Number(line.quantite) || 0);
     if (qty <= 0) continue;
@@ -390,34 +391,123 @@ export type FeteMarketLine = {
   coutEstimeDa: number;
 };
 
-export type FeteShoppingPlan = {
+export type FeteShoppingListPlan = {
   lignesMarche: FeteMarketLine[];
   budgetAchatsDa: number;
   chiffreAffairesEstimeDa: number;
   beneficeEstimeDa: number;
 };
 
+/** Alias historique conservé pour les appelants existants. */
+export type FeteShoppingPlan = FeteShoppingListPlan;
+
+const LEGACY_FETE_CATALOG: Record<
+  string,
+  {
+    prixVenteDa: number;
+    ingredients: readonly { nom: string; unite: "kg" | "L" | "pcs"; qteParUnite: number; prixUnitaireDa: number }[];
+  }
+> = {
+  "fete-baklawa": {
+    prixVenteDa: 3200,
+    ingredients: [
+      { nom: "Amandes mondées", unite: "kg", qteParUnite: 0.45, prixUnitaireDa: 2050 },
+      { nom: "Farine pâtissière", unite: "kg", qteParUnite: 0.3, prixUnitaireDa: 95 },
+      { nom: "Smen / Beurre clarifié", unite: "kg", qteParUnite: 0.15, prixUnitaireDa: 1200 },
+      { nom: "Miel", unite: "kg", qteParUnite: 0.35, prixUnitaireDa: 680 },
+      { nom: "Sucre semoule", unite: "kg", qteParUnite: 0.12, prixUnitaireDa: 115 },
+    ],
+  },
+  "fete-makrout-assel": {
+    prixVenteDa: 1600,
+    ingredients: [
+      { nom: "Semoule moyenne", unite: "kg", qteParUnite: 0.55, prixUnitaireDa: 115 },
+      { nom: "Pâte de dattes (Ghars)", unite: "kg", qteParUnite: 0.32, prixUnitaireDa: 480 },
+      { nom: "Smen / Beurre fondu", unite: "kg", qteParUnite: 0.18, prixUnitaireDa: 1200 },
+      { nom: "Miel", unite: "kg", qteParUnite: 0.3, prixUnitaireDa: 420 },
+      { nom: "Huile de friture", unite: "L", qteParUnite: 0.2, prixUnitaireDa: 170 },
+    ],
+  },
+};
+
+function canonicalMarketIngredientName(nom: string): string {
+  const lower = nom.toLowerCase();
+  if (lower.startsWith("miel")) return "Miel";
+  return nom;
+}
+
+/**
+ * Calcule la liste consolidée de marché pour les fêtes algériennes (API rétrocompatible
+ * prenant en charge les identifiants `fete-*` historiques ainsi que `FETE_SPECIALTIES`).
+ */
 export function computeFetesShoppingList(
   quantities: Record<string, number>,
   specialties: FeteSpecialty[] = FETE_SPECIALTIES,
-): FeteShoppingPlan {
-  const plan = computeFeteFinancials(
-    Object.entries(quantities).map(([specialiteId, quantite]) => ({ specialiteId, quantite: Number(quantite) || 0 })),
-  );
+): FeteShoppingListPlan {
+  const modernIds = new Set(specialties.map((s) => s.id));
+  const modernQuantities = Object.entries(quantities)
+    .filter(([id]) => modernIds.has(id))
+    .map(([specialiteId, quantite]) => ({ specialiteId, quantite: Number(quantite) || 0 }));
+  const plan = computeFeteFinancials(modernQuantities, {}, {}, specialties);
+  const lines = new Map<string, FeteMarketLine>();
+  for (const ingredient of plan.ingredients) {
+    lines.set(`${ingredient.nom}|${ingredient.unite}`, {
+      nom: ingredient.nom,
+      quantiteAffichee: `${ingredient.besoinTotal} ${ingredient.unite}`,
+      quantiteBase: ingredient.besoinTotal,
+      uniteBase: ingredient.unite as "kg" | "L" | "pcs",
+      coutEstimeDa: ingredient.coutTotalDa,
+    });
+  }
+
+  let chiffreAffaires = plan.chiffreAffairesDa;
+  let benefice = plan.beneficeNetDa;
+
+  // Les identifiants des anciens plateaux restent acceptés lorsqu'ils ne font
+  // pas partie du catalogue moderne, sans écraser les tarifs 2025–2026.
+  for (const [id, rawQty] of Object.entries(quantities)) {
+    if (modernIds.has(id)) continue;
+    const legacy = LEGACY_FETE_CATALOG[id];
+    const qty = Number(rawQty);
+    if (!legacy || !Number.isFinite(qty) || qty <= 0) continue;
+    chiffreAffaires += qty * legacy.prixVenteDa;
+    let legacyCost = 0;
+    for (const ingredient of legacy.ingredients) {
+      const nom = canonicalMarketIngredientName(ingredient.nom);
+      const key = `${nom}|${ingredient.unite}`;
+      const quantite = qty * ingredient.qteParUnite;
+      const cout = quantite * ingredient.prixUnitaireDa;
+      const previous = lines.get(key);
+      if (previous) {
+        previous.quantiteBase = Math.round((previous.quantiteBase + quantite) * 1000) / 1000;
+        previous.coutEstimeDa = Math.round(previous.coutEstimeDa + cout);
+      } else {
+        lines.set(key, {
+          nom,
+          quantiteAffichee: "",
+          quantiteBase: Math.round(quantite * 1000) / 1000,
+          uniteBase: ingredient.unite,
+          coutEstimeDa: Math.round(cout),
+        });
+      }
+      legacyCost += cout;
+    }
+    benefice += qty * legacy.prixVenteDa - legacyCost;
+  }
+
+  const lignesMarche = [...lines.values()]
+    .map((line) => ({
+      ...line,
+      quantiteAffichee: `${line.uniteBase === "pcs" ? Math.ceil(line.quantiteBase) : Math.round(line.quantiteBase * 100) / 100} ${line.uniteBase}`,
+    }))
+    .sort((a, b) => b.coutEstimeDa - a.coutEstimeDa);
+  const budgetAchatsDa = Math.round(lignesMarche.reduce((sum, line) => sum + line.coutEstimeDa, 0));
+
   return {
-    lignesMarche: plan.ingredients
-      .filter((i) => i.aAcheter > 0 || i.enStock === 0)
-      .map((i) => ({
-        nom: i.nom,
-        quantiteAffichee: `${i.besoinTotal} ${i.unite}`,
-        quantiteBase: i.besoinTotal,
-        uniteBase: i.unite as "kg" | "L" | "pcs",
-        coutEstimeDa: i.coutTotalDa,
-      }))
-      .sort((a, b) => b.coutEstimeDa - a.coutEstimeDa),
-    budgetAchatsDa: Math.round(plan.ingredients.reduce((s, i) => s + i.coutAchatDa, 0)),
-    chiffreAffairesEstimeDa: Math.round(plan.chiffreAffairesDa),
-    beneficeEstimeDa: Math.round(plan.beneficeNetDa),
+    lignesMarche,
+    budgetAchatsDa,
+    chiffreAffairesEstimeDa: Math.round(chiffreAffaires),
+    beneficeEstimeDa: Math.round(benefice),
   };
 }
 
@@ -431,7 +521,7 @@ export function formatMarketListText(result: FeteFinancialResult): string {
   lines.push("*Ingrédients : à acheter / en stock*", ...result.ingredients.map((i) => `• ${i.nom} : besoin ${i.besoinTotal} ${i.unite} — en stock ${i.enStock} ${i.unite} — à acheter ${i.aAcheter} ${i.unite} (~${fmt(i.coutAchatDa)})`));
   lines.push(
     "",
-    `*Matieres :* ${fmt(result.totalMatieresDa)}`,
+    `*Matières :* ${fmt(result.totalMatieresDa)}`,
     `*Main-d'œuvre :* ${fmt(result.totalMainOeuvreDa)}`,
     `*Boîtes :* ${fmt(result.totalBoitesDa)}`,
     `*Gaz / huile :* ${fmt(result.totalGazHuileDa)}`,
@@ -441,20 +531,28 @@ export function formatMarketListText(result: FeteFinancialResult): string {
   return lines.join("\n");
 }
 
-export function whatsappMarketListUrl(params: {
+/** Génère un lien WhatsApp pré-rempli avec la liste d'achats consolidée. */
+export function whatsappMarketListUrl({
+  phone,
+  titre,
+  plan,
+}: {
   phone?: string | null;
   titre: string;
-  plan: FeteShoppingPlan;
+  plan: FeteShoppingListPlan;
 }): string {
-  const num = normalizeAlgerianPhone(params.phone);
-  const fmt = (n: number) => `${new Intl.NumberFormat("fr-DZ").format(Math.round(n))} DA`;
+  const normalized = normalizeAlgerianPhone(phone ?? "");
   const lines = [
-    `*Liste de courses marché — ${params.titre}*`,
-    ...params.plan.lignesMarche.map((l) => `• ${l.nom} : ${l.quantiteAffichee} (~${fmt(l.coutEstimeDa)})`),
-    `*Budget estimé : ${fmt(params.plan.budgetAchatsDa)}*`,
+    `PâtisGest — Liste d'achats (${titre})`,
+    ...plan.lignesMarche.map(
+      (l) => `• ${l.nom} : ${l.quantiteBase} ${l.uniteBase} (~${l.coutEstimeDa.toLocaleString("fr-DZ")} DA)`,
+    ),
+    "",
+    `Budget achats estimé : ${plan.budgetAchatsDa.toLocaleString("fr-DZ")} DA`,
+    `CA estimé : ${plan.chiffreAffairesEstimeDa.toLocaleString("fr-DZ")} DA`,
+    `Bénéfice estimé : ${plan.beneficeEstimeDa.toLocaleString("fr-DZ")} DA`,
   ];
-  const encoded = encodeURIComponent(lines.join("\n"));
-  return num ? `https://wa.me/${num}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+  return whatsappTextUrl(lines.join("\n"), normalized);
 }
 
 /** URL WhatsApp prête pour la liste de courses formatée (guide Étape 7). */
