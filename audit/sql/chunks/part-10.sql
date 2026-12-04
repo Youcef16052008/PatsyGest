@@ -1,6 +1,3 @@
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-  -- Migration 59 : un caissier ne vend que sur un site qui lui est affecte.
   if not public.patisgest_site_autorise(p_site_id) then
     raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
   end if;
@@ -1235,3 +1232,6 @@ begin
     if nullif(l->>'stockArticleId','') is not null and not found then raise exception 'Ingredient hors etablissement'; end if;
     if mat.id is not null and q>0 then
       ings:=ings||jsonb_build_array(jsonb_build_object('articleId',mat.id,'code',mat.code,'q',q,'u',coalesce(l->>'unite',mat.unite),'parage',0));
+    else
+      c:=c+round(case l->>'basePrix' when 'total' then p when 'par_kg' then p*q/(case when l->>'unite'='g' then 1000 else 1 end) when 'par_L' then p*q/(case l->>'unite' when 'ml' then 1000 when 'cl' then 100 else 1 end) else p*q end,2);
+    end if;

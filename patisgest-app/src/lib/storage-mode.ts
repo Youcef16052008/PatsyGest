@@ -1,3 +1,4 @@
+import { logIgnoredError } from "./safe-error";
 export type StorageMode = "local" | "cloud" | "hybrid";
 
 export const CLOUD_MONTHLY_PRICE_DA = 1000;
@@ -67,8 +68,9 @@ export function saveStorageModeConfig(scopeKey: string, config: StorageModeConfi
   try {
     window.localStorage.setItem(`${STORAGE_MODE_KEY_PREFIX}${scopeKey}`, JSON.stringify(config));
     window.dispatchEvent(new Event(STORAGE_MODE_EVENT));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore */
+    logIgnoredError("storage-mode", ignoredErr);
   }
 }
 
@@ -98,8 +100,9 @@ export function recordDailyLocalBackup(
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(`${DAILY_SNAPSHOTS_KEY_PREFIX}${scopeKey}`, JSON.stringify(next));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("storage-mode", ignoredErr);
     }
   }
   return next;

@@ -1,3 +1,4 @@
+import { logIgnoredError } from "./lib/safe-error";
 import { createServerClient, type CookieMethodsServer } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { previewBloquee, routePubliquePreview } from "./lib/preview-guard";
@@ -111,8 +112,9 @@ export async function proxy(request: NextRequest) {
       // on marque la réponse courante, jamais une référence périmée.
       supabaseResponse.headers.set(EN_TETE_SESSION_PERIMEE, "1");
     }
-  } catch {
+  } catch (ignoredErr) {
     // Mode hors-ligne / sandbox : la session locale prend le relais
+    logIgnoredError("proxy", ignoredErr);
   }
 
   return supabaseResponse;

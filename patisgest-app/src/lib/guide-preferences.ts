@@ -8,6 +8,7 @@
  *   désactiver (`"disabled"`) le guide, quel que soit l'âge du compte.
  */
 
+import { logIgnoredError } from "./safe-error";
 export const GUIDE_AUTO_HIDE_DAYS = 30;
 export const GUIDE_PREFS_KEY_PREFIX = "patisgest.guide_prefs.v1.";
 export const GUIDE_PREFS_EVENT = "patisgest-guide-prefs-updated";
@@ -172,8 +173,9 @@ export function ensureGuideFirstSeen(scopeKey: string, nowIso?: string): GuidePr
     try {
       window.localStorage.setItem(guidePrefsStorageKey(scopeKey), JSON.stringify(next));
       window.dispatchEvent(new Event(GUIDE_PREFS_EVENT));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("guide-preferences", ignoredErr);
     }
   }
   return next;
@@ -189,8 +191,9 @@ export function writeGuideMode(scopeKey: string, mode: GuideMode, nowIso?: strin
     try {
       window.localStorage.setItem(guidePrefsStorageKey(scopeKey), JSON.stringify(next));
       window.dispatchEvent(new Event(GUIDE_PREFS_EVENT));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("guide-preferences", ignoredErr);
     }
   }
   return next;

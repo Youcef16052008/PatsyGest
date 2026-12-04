@@ -1,7 +1,3 @@
---
--- Cette fonction fait aussi les contrôles que la RPC de réservation ne
--- peut pas faire seule :
---   • publier sans adresse est impossible (contrainte `sites_publiee_a_une_adresse`) ;
 --   • publier une vitrine sans AUCUNE recette visible donnerait une page
 --     vide au visiteur — on refuse avec un message actionnable.
 --
@@ -1260,3 +1256,6 @@ create table if not exists public.avoirs (
   lot_id uuid references public.lots (id) on delete set null,
   -- Avoir de remise en stock qui ne trouve plus le lot d'origine : on crée un
   -- lot de retour et on garde le lien. La traçabilité ne dépend pas du hasard.
+  lot_retour_cree boolean not null default false,
+  acteur_id uuid,
+  acteur_email text,

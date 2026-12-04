@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import Link from "next/link";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { BoutiqueSnapshot } from "@/lib/multi-boutique-analytics";
@@ -81,8 +82,9 @@ function writeFinanceConfig(storageKey: string, config: MonthlyFinanceConfig) {
     window.localStorage.setItem(`${storageKey}.dirty`, "true");
     window.localStorage.setItem(storageKey, JSON.stringify(config));
     window.dispatchEvent(new Event(MONTHLY_FINANCE_EVENT));
-  } catch {
+  } catch (ignoredErr) {
     /* stockage navigateur indisponible */
+    logIgnoredError("monthly-finance-panel", ignoredErr);
   }
 }
 
@@ -96,8 +98,9 @@ function writeOverheadBridge(scopeKey: string, bridge: SigOverheadBridge) {
     window.localStorage.setItem(`${LEGACY_MONTHLY_FINANCE_BRIDGE_PREFIX}${scopeKey}`, serialized);
     window.dispatchEvent(new Event("patisgest-sig-bridge-updated"));
     window.dispatchEvent(new Event(MONTHLY_FINANCE_BRIDGE_EVENT));
-  } catch {
+  } catch (ignoredErr) {
     /* stockage navigateur indisponible */
+    logIgnoredError("monthly-finance-panel", ignoredErr);
   }
 }
 

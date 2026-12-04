@@ -1,4 +1,5 @@
 "use client";
+import { logIgnoredError } from "../lib/safe-error";
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { recipeCost, deleteExpenseBill, addExpenseBill, deleteArticle, deleteLot, discardBoutiqueStock, receive, recordDailyProduction, updateArticle, updateArticleAlert, updateLot, addSupplier, updateSupplier, deleteSupplier, type State, type Article } from '@/lib/patisgest-store';
@@ -105,8 +106,9 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
             const list: OwnerPriceAlert[] = raw ? JSON.parse(raw) : [];
             window.localStorage.setItem(alertKey, JSON.stringify([alert, ...(Array.isArray(list) ? list : [])]));
             window.dispatchEvent(new Event("patisgest-owner-alerts"));
-          } catch {
+          } catch (ignoredErr) {
             /* ignore */
+            logIgnoredError("demo-module", ignoredErr);
           }
         }
         setMessage(`Article « ${a.nom} » créé (prix suggéré ${Math.round(prixTtc)} DA transmis au propriétaire pour validation).`);
@@ -522,7 +524,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
       </Disclosure>
     </>}
     {module==='simulation' && <PricingHubWorkspace mode="demo" scopeKey="demo" sites={DEMO_SITES}
- products={db.articles.filter(a=>a.niveau==='produit').map(a=>{const r=db.recipes.find(r=>r.productId===a.id);let cost=0;try{cost=r?recipeCost(db,r.id).perUnit:db.lots.filter(l=>l.articleId===a.id&&l.qte>0&&!l.bloque).at(-1)?.pu??0;}catch{}return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:a.prix,tva:a.tva,directCostDa:cost,costSource:r?'Recette FEFO':'Lot actif'};})}
+ products={db.articles.filter(a=>a.niveau==='produit').map(a=>{const r=db.recipes.find(r=>r.productId===a.id);let cost=0;try{cost=r?recipeCost(db,r.id).perUnit:db.lots.filter(l=>l.articleId===a.id&&l.qte>0&&!l.bloque).at(-1)?.pu??0;}catch (ignoredErr) { logIgnoredError("demo-module", ignoredErr); }return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:a.prix,tva:a.tva,directCostDa:cost,costSource:r?'Recette FEFO':'Lot actif'};})}
  materials={db.articles.filter(a=>a.niveau!=='produit').map(a=>{const ls=db.lots.filter(l=>l.articleId===a.id);return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,niveau:a.niveau==='sous_recette'?'sous_recette':'matiere',unitCostDa:ls.filter(l=>l.qte>0).at(-1)?.pu??0,stockQty:ls.filter(l=>!l.bloque).reduce((n,l)=>n+l.qte,0),previousCostDa:ls.at(-2)?.pu};})}
  liveMonthlyRevenueDa={db.sales.filter(v=>v.date>=plusJours(today,-29)&&v.date<=today).reduce((n,v)=>n+v.totalTTC,0)}
  stockSuggestions={stockSuggestions} demoExpenses={db.expenses??[]}

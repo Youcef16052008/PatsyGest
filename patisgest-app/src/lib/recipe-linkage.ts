@@ -1,3 +1,4 @@
+import { logIgnoredError } from "./safe-error";
 import {
   computeFreeRecipeSummary,
   defaultPriceBasisForUnit,
@@ -353,8 +354,9 @@ export function buildUnitCostMapFromState(
       if (c.missingPrices.length === 0 && Number.isFinite(c.perUnit) && c.perUnit > 0) {
         map[r.productId] = Math.round((costScope === "materials" ? c.materials/c.yieldNet : c.perUnit) * 100) / 100;
       }
-    } catch {
+    } catch (ignoredErr) {
       /* ignore incomplete recipe */
+      logIgnoredError("recipe-linkage", ignoredErr);
     }
   }
 

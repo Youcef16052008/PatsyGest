@@ -1,3 +1,4 @@
+import { logIgnoredError } from "./safe-error";
 export type StaffRole = "labo" | "vendeur";
 
 export type StaffSchedule = {
@@ -234,7 +235,8 @@ export function saveStaffAccessState(scopeKey: string, state: StaffAccessState):
   try {
     window.localStorage.setItem(`${STAFF_ACCESS_STORAGE_PREFIX}${scopeKey}`, JSON.stringify(state));
     window.dispatchEvent(new Event(STAFF_ACCESS_EVENT));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore */
+    logIgnoredError("staff-access", ignoredErr);
   }
 }

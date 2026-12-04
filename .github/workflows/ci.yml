@@ -43,6 +43,10 @@ jobs:
           cache: npm
           cache-dependency-path: patisgest-app/package-lock.json
       - run: npm ci
+      - name: Préparer et vérifier les modèles OCR (tessdata)
+        run: npm run prepare:tessdata && npm run check:tessdata
+      - name: Vérifier l'intégrité de la chaîne SQL (01..65)
+        run: npm run build:chain -- --check
       - run: npm audit --omit=dev
       - run: npm run typecheck
       - run: npm run lint -- --max-warnings=0
@@ -395,5 +399,5 @@ jobs:
         env:
           APP_URL: https://patsy-gest.vercel.app
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CERT_EXPECTED_SCHEMA_VERSION: '57'
+          CERT_EXPECTED_SCHEMA_VERSION: '65'
         run: node scripts/observabilite-sondes.mjs

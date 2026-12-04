@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import Link from "next/link";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
@@ -395,8 +396,9 @@ export default function MultiBoutiqueHub({
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(next));
       window.dispatchEvent(new Event("patisgest-targets-updated"));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("multi-boutique-hub", ignoredErr);
     }
   }
 

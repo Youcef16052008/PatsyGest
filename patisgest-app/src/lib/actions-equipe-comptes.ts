@@ -1,5 +1,6 @@
 "use server";
 
+import { logIgnoredError } from "./safe-error";
 import { revalidatePath } from "next/cache";
 import { getSessionContext } from "./auth";
 import { createAdminClient } from "./supabase/admin";
@@ -166,14 +167,16 @@ export async function creerCompteEquipe(
         try {
           await admin.from("equipe_sites").delete().eq("utilisateur_id", createdUtilId);
           await admin.from("utilisateurs").delete().eq("id", createdUtilId);
-        } catch {
+        } catch (ignoredErr) {
           /* best-effort cleanup */
+          logIgnoredError("actions-equipe-comptes", ignoredErr);
         }
       }
       try {
         await admin.auth.admin.deleteUser(authUserId);
-      } catch {
+      } catch (ignoredErr) {
         /* best-effort cleanup */
+        logIgnoredError("actions-equipe-comptes", ignoredErr);
       }
     };
 

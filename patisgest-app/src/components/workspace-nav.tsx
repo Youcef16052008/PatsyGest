@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useSyncExternalStore } from "react";
-import { NAV_LABELS_AR, NAV_LABELS_EN } from "@/lib/i18n";
+import { NAV_LABELS_AR } from "@/lib/i18n-dict";
+import { NAV_LABELS_EN } from "@/lib/i18n-en";
 import { splitWorkspaceLinks, type WorkspaceLink } from "@/lib/workspace-nav";
 import {
   readStarterFocusMode,

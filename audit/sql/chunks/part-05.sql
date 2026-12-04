@@ -1,4 +1,3 @@
- if client is null or r is distinct from 'proprietaire' then raise exception 'Reserve au proprietaire.' using errcode='42501'; end if;
  if p_module not in ('stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation') or p_module is null or p_actif is null then raise exception 'Parametre invalide.'; end if;
  if not exists(select 1 from public.utilisateurs u where u.id=p_utilisateur_id and u.client_id=client) then raise exception 'Compte introuvable.'; end if;
  if p_actif then delete from public.acces_modules where utilisateur_id=p_utilisateur_id and module=p_module;
@@ -1232,3 +1231,7 @@ grant execute on function public.patisgest_supprimer_recette(uuid) to authentica
 -- vitrine engage l'établissement (nom, prix, adresse publique) : la règle
 -- métier dit « propriétaire ». Un `update` direct depuis l'interface
 -- laisserait donc le laboratoire publier, ce qui n'est pas voulu.
+--
+-- Cette fonction fait aussi les contrôles que la RPC de réservation ne
+-- peut pas faire seule :
+--   • publier sans adresse est impossible (contrainte `sites_publiee_a_une_adresse`) ;

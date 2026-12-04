@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useState, useSyncExternalStore, useTransition } from "react";
 import { resolveOwnerPriceAlertCloud } from "@/lib/actions-price-alerts";
 import { FREE_RECIPES_KEY_PREFIX, type FreeRecipe } from "@/lib/free-recipes";
@@ -86,8 +87,9 @@ export default function OwnerPriceAlerts({
           }
         }
       }
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("owner-price-alerts", ignoredErr);
     }
   }
 

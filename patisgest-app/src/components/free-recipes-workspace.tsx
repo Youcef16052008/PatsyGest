@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useEffect, useMemo, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import {
@@ -217,12 +218,14 @@ export default function FreeRecipesWorkspace({
         setRecipes(syncedInitial);
         try {
           window.localStorage.setItem(storageKey, JSON.stringify(syncedInitial));
-        } catch {
+        } catch (ignoredErr) {
           /* ignore */
+          logIgnoredError("free-recipes-workspace", ignoredErr);
         }
       }
-    } catch {
+    } catch (ignoredErr) {
       /* ignore corrupted local data */
+      logIgnoredError("free-recipes-workspace", ignoredErr);
     }
     setLoaded(true);
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -372,8 +375,9 @@ export default function FreeRecipesWorkspace({
           const list: OwnerPriceAlert[] = raw ? JSON.parse(raw) : [];
           window.localStorage.setItem(alertKey, JSON.stringify([alert, ...(Array.isArray(list) ? list : [])]));
           window.dispatchEvent(new Event("patisgest-owner-alerts"));
-        } catch {
+        } catch (ignoredErr) {
           /* ignore */
+          logIgnoredError("free-recipes-workspace", ignoredErr);
         }
         setFeedback(
           alert.severite === "critical"

@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useEffect, useState } from "react";
 import {
   CLOUD_MONTHLY_PRICE_DA,
@@ -114,8 +115,9 @@ export default function StorageModeSettings({
           try {
             const body = (await res.json()) as { erreur?: string };
             if (body.erreur) errMsg = body.erreur;
-          } catch {
+          } catch (ignoredErr) {
             /* ignore */
+            logIgnoredError("storage-mode-settings", ignoredErr);
           }
           setFeedback(errMsg);
           return;

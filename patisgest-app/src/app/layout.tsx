@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { cookies } from "next/headers";
 import { APPEARANCE_COOKIE, modeActif, readAppearance } from "@/lib/appearance";
-import { LOCALE_COOKIE, readLocale } from "@/lib/i18n";
+import { LOCALE_COOKIE, readLocale } from "@/lib/i18n-dict";
 import { lireLangueProfil } from "@/lib/locale-profil";
 import { AppearanceProvider } from "@/components/appearance";
 import { LocaleProvider } from "@/components/locale-provider";

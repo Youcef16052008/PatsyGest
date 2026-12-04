@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useId, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { updateArticleAlertAction } from "@/lib/actions-stock";
@@ -34,8 +35,9 @@ function saveAlertDaysLocal(scopeKey: string, articleId: string, jours: number) 
     map[articleId] = jours;
     window.localStorage.setItem(`${ALERT_DAYS_STORAGE_KEY_PREFIX}${scopeKey}`, JSON.stringify(map));
     window.dispatchEvent(new Event("patisgest-alert-days-updated"));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore */
+    logIgnoredError("stock-list", ignoredErr);
   }
 }
 

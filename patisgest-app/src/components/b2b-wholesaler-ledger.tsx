@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useEffect, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
 import {
   applyWholesalerPayment,
@@ -174,8 +175,9 @@ export function B2bQuickDeliveryComposer({
         };
         window.localStorage.setItem(storageKey, JSON.stringify([entry, ...current]));
         window.dispatchEvent(new Event("patisgest-credits-updated"));
-      } catch {
+      } catch (ignoredErr) {
         /* ignore */
+        logIgnoredError("b2b-wholesaler-ledger", ignoredErr);
       }
       setClientName("");
       setDelivered("");

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, statSync } from 'node:fs';
 import { cakeDayLabel, ownerDayPlan, productionDayLabel } from '../src/lib/owner-day.ts';
+import { readCssBundle } from './support/css-bundle.mjs';
 
 const today = '2026-12-31';
 const base = { today, articles: [], lots: [], cakes: [], orders: [], creditsDa: 0, creditsAvailable: true, salesAvailable: true };
@@ -41,7 +42,7 @@ test('Détails financiers : pas de seuil calculé sans charges enregistrées ou 
 
 
 test('Accueil : illustration locale légère et animations respectant la réduction des mouvements', () => {
-  const css = readFileSync('src/app/workspace.css', 'utf8');
+  const css = readCssBundle(new URL('../src/app/workspace.css', import.meta.url));
   const page = readFileSync('src/components/owner-day-overview.tsx', 'utf8');
   assert.ok(statSync('public/appearance/owner-patisserie.webp').size < 150_000);
   assert.match(css, /owner-patisserie\.webp/);
@@ -81,7 +82,7 @@ test('Préparation : statuts réels et quantités prévues sans inventer de donn
 });
 
 test('Animation décorative : bouton de pause et cibles adaptées au tactile', () => {
-  const css = readFileSync('src/app/workspace.css', 'utf8');
+  const css = readCssBundle(new URL('../src/app/workspace.css', import.meta.url));
   const control = readFileSync('src/components/owner-motion-control.tsx', 'utf8');
   assert.match(control, /aria-pressed=\{paused\}/);
   assert.match(control, /data-motion-paused/);

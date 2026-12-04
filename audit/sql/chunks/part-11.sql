@@ -1,6 +1,3 @@
-    else
-      c:=c+round(case l->>'basePrix' when 'total' then p when 'par_kg' then p*q/(case when l->>'unite'='g' then 1000 else 1 end) when 'par_L' then p*q/(case l->>'unite' when 'ml' then 1000 when 'cl' then 100 else 1 end) else p*q end,2);
-    end if;
   end loop;
   select coalesce(max(version),0)+1 into n from public.recette_versions where famille_id=f;
   update public.recette_versions set active=false where famille_id=f and client_id=new.client_id;
@@ -683,3 +680,7 @@ begin
  return new;
 end $$;
 revoke all on function public.suite_valider_recette() from public,anon,authenticated;
+drop trigger if exists b_suite_valider_recette on public.recettes_libres;
+create trigger b_suite_valider_recette before insert or update or delete on public.recettes_libres for each row execute function public.suite_valider_recette();
+
+-- Conserve les gardes de la migration 60 et sa liaison FEFO. Les bases sont aplaties

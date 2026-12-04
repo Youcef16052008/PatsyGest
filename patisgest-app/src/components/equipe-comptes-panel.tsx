@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useActionState, useState } from "react";
 import {
   creerCompteEquipe,
@@ -271,8 +272,9 @@ export default function EquipeComptesPanel({
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
-    } catch {
+    } catch (ignoredErr) {
       /* ignore clipboard error in restricted frames */
+      logIgnoredError("equipe-comptes-panel", ignoredErr);
     }
   }
 

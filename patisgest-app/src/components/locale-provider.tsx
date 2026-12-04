@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import {
   Children,
   cloneElement,
@@ -14,7 +15,14 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
-import { LOCALE_COOKIE, UI_DICT, translateUI, type Locale } from "@/lib/i18n";
+import {
+  LOCALE_COOKIE,
+  UI_DICT,
+  isArabicTranslatorReady,
+  loadArabicTranslator,
+  translateUIClient,
+  type Locale,
+} from "@/lib/i18n-client";
 import { enregistrerLangueUtilisateur } from "@/lib/actions-locale";
 
 const LocaleContext = createContext<{
@@ -46,7 +54,7 @@ type EntreeTexte = { fr: string; ar: string; en: string };
  * français d'origine pour les bascules FR ↔ AR ↔ EN. Les nœuds déjà en arabe
  * (rendus par React via `Tr`/`t`) sont laissés au rendu React.
  */
-function useDomTranslation(locale: Locale) {
+function useDomTranslation(locale: Locale, arReady: boolean) {
   const textes = useRef(new WeakMap<Text, EntreeTexte>());
   const attributs = useRef(new WeakMap<Element, Record<string, EntreeTexte>>());
 
@@ -66,8 +74,8 @@ function useDomTranslation(locale: Locale) {
         if (estDejaArabe(courant)) return; // déjà traduit par React, ne pas mémoriser comme FR
         const entree: EntreeTexte = {
           fr: courant,
-          ar: translateUI(courant, "ar"),
-          en: translateUI(courant, "en"),
+          ar: translateUIClient(courant, "ar"),
+          en: translateUIClient(courant, "en"),
         };
         textes.current.set(noeud, entree);
         const attendu = cible(entree);
@@ -80,8 +88,8 @@ function useDomTranslation(locale: Locale) {
       } else if (!estDejaArabe(courant)) {
         // Mise à jour naturelle d'un libellé français par l'application.
         connu.fr = courant;
-        connu.ar = translateUI(courant, "ar");
-        connu.en = translateUI(courant, "en");
+        connu.ar = translateUIClient(courant, "ar");
+        connu.en = translateUIClient(courant, "en");
         noeud.nodeValue = cible(connu);
       }
     }
@@ -101,8 +109,8 @@ function useDomTranslation(locale: Locale) {
           if (estDejaArabe(courant)) continue;
           entree = {
             fr: courant,
-            ar: translateUI(courant, "ar"),
-            en: translateUI(courant, "en"),
+            ar: translateUIClient(courant, "ar"),
+            en: translateUIClient(courant, "en"),
           };
           memoire[attr] = entree;
         }
@@ -145,7 +153,7 @@ function useDomTranslation(locale: Locale) {
       attributeFilter: [...ATTRS_TRADUISIBLES],
     });
     return () => observer.disconnect();
-  }, [locale]);
+  }, [locale, arReady]);
 }
 
 export function LocaleProvider({
@@ -156,11 +164,26 @@ export function LocaleProvider({
   children: ReactNode;
 }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const [arReady, setArReady] = useState<boolean>(() => isArabicTranslatorReady());
   const [, startTransition] = useTransition();
   const router = useRouter();
-  useDomTranslation(locale);
+
+  useEffect(() => {
+    if (locale === "ar" && !arReady) {
+      loadArabicTranslator().then(() => {
+        setArReady(true);
+      });
+    }
+  }, [locale, arReady]);
+
+  useDomTranslation(locale, arReady);
 
   function setLocale(next: Locale) {
+    if (next === "ar" && !isArabicTranslatorReady()) {
+      loadArabicTranslator().then(() => {
+        setArReady(true);
+      });
+    }
     setLocaleState(next);
     document.cookie = `${LOCALE_COOKIE}=${next}; Path=/; Max-Age=31536000; SameSite=Lax`;
     document.documentElement.lang = next;
@@ -168,8 +191,9 @@ export function LocaleProvider({
     startTransition(async () => {
       try {
         await enregistrerLangueUtilisateur(next);
-      } catch {
+      } catch (ignoredErr) {
         // Le cookie garde la préférence même si le profil est indisponible.
+        logIgnoredError("locale-provider", ignoredErr);
       }
       router.refresh();
     });
@@ -186,16 +210,16 @@ export function useLocale() {
   return useContext(LocaleContext);
 }
 
-/** Traduit un libellé français exact (ou un fragment dynamique) en arabe. */
+/** Traduit un libellé français exact (ou un fragment dynamique) en langue active. */
 export function useTranslator() {
   const { locale } = useLocale();
-  return (fr: string) => translateUI(fr, locale);
+  return (fr: string) => translateUIClient(fr, locale);
 }
 
 export function Tr({ fr, ar, en }: { fr: string; ar?: string; en?: string }) {
   const { locale } = useLocale();
-  if (locale === "ar") return <>{ar ?? translateUI(fr, "ar")}</>;
-  if (locale === "en") return <>{en ?? translateUI(fr, "en")}</>;
+  if (locale === "ar") return <>{ar ?? translateUIClient(fr, "ar")}</>;
+  if (locale === "en") return <>{en ?? translateUIClient(fr, "en")}</>;
   return <>{fr}</>;
 }
 
@@ -218,7 +242,7 @@ const PROPS_TRADUISIBLES = new Set([
 ]);
 
 function traduireNoeud(noeud: ReactNode, locale: Locale): ReactNode {
-  if (typeof noeud === "string") return translateUI(noeud, locale);
+  if (typeof noeud === "string") return translateUIClient(noeud, locale);
   if (typeof noeud === "number" || typeof noeud === "boolean" || noeud == null) return noeud;
   if (Array.isArray(noeud)) return Children.map(noeud, (enfant) => traduireNoeud(enfant, locale));
   if (!isValidElement(noeud)) return noeud;
@@ -229,7 +253,7 @@ function traduireNoeud(noeud: ReactNode, locale: Locale): ReactNode {
   const suivant: Record<string, unknown> = { ...element.props };
   for (const prop of PROPS_TRADUISIBLES) {
     const valeur = element.props[prop];
-    if (typeof valeur === "string") suivant[prop] = translateUI(valeur, locale);
+    if (typeof valeur === "string") suivant[prop] = translateUIClient(valeur, locale);
   }
   if ("children" in element.props && typeof element.props.children !== "function") {
     suivant.children = traduireNoeud(element.props.children as ReactNode, locale);
@@ -238,8 +262,9 @@ function traduireNoeud(noeud: ReactNode, locale: Locale): ReactNode {
 }
 
 /** Traduction récursive des éléments passés en enfants (complète le filet DOM). */
-export function AutoTr({ children }: { children: ReactNode }) {
+export function TrScope({ children }: { children: ReactNode }) {
   const { locale } = useLocale();
+  if (locale === "fr") return <>{children}</>;
   return <>{traduireNoeud(children, locale)}</>;
 }
 

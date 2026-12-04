@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useActionState, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import {
@@ -228,8 +229,9 @@ function writeSyncedDashboardFinance(
     window.localStorage.setItem(`${MONTHLY_FINANCE_BRIDGE_PREFIX}${scopeKey}`, serializedBridge);
     window.localStorage.setItem(`${LEGACY_MONTHLY_FINANCE_BRIDGE_PREFIX}${scopeKey}`, serializedBridge);
     window.dispatchEvent(new Event(MONTHLY_FINANCE_BRIDGE_EVENT));
-  } catch {
+  } catch (ignoredErr) {
     // Stockage local indisponible (navigation privée stricte) — calcul conservé en mémoire.
+    logIgnoredError("pricing-hub-workspace", ignoredErr);
   }
 }
 

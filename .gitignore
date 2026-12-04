@@ -31,3 +31,11 @@ Thumbs.db
 
 # Local validation browser binaries and screenshots
 .cache/
+
+# Artefacts IA temporaires et captures Playwright
+.aistudio/
+.playwright-cli/
+
+# Modèles OCR binaires (téléchargés avec empreinte SHA-256 via npm run prepare:tessdata)
+patisgest-app/public/tessdata/*.traineddata
+

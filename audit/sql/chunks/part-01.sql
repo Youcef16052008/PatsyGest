@@ -1421,3 +1421,4 @@ CREATE POLICY update_tache ON public.taches_planning
 -- RPC : saisir_cloture — clôture déclarative six flux avec révisions
 -- =====================================================================
 create or replace function public.saisir_cloture(
+  p_date date, p_site_id uuid, p_lignes jsonb, p_revise boolean

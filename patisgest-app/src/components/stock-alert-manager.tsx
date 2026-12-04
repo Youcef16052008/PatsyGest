@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { updateArticleAlertAction } from "@/lib/actions-stock";
 import {
@@ -38,8 +39,9 @@ function writeAlertDays(scopeKey: string, articleId: string, jours: number) {
       JSON.stringify(current),
     );
     window.dispatchEvent(new Event("patisgest-alert-days-updated"));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore storage errors */
+    logIgnoredError("stock-alert-manager", ignoredErr);
   }
 }
 

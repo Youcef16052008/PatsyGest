@@ -1,4 +1,3 @@
-    raise exception 'Role non autorise a vendre.';
   end if;
 
   -- Idempotence : le rejeu d'un ticket déjà enregistré ne déduit jamais deux fois le stock.
@@ -1149,3 +1148,4 @@ returns void language plpgsql security definer set search_path='' as $$
 declare client uuid; r text;
 begin
  select u.client_id,u.role::text into client,r from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
+ if client is null or r is distinct from 'proprietaire' then raise exception 'Reserve au proprietaire.' using errcode='42501'; end if;

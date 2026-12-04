@@ -1,3 +1,4 @@
+import { logIgnoredError } from "../../../lib/safe-error";
 import { cookies } from "next/headers";
 import { getRealSessionContext, PILOT_ACCOUNTS, requireSession, ROLE_LABELS } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
@@ -81,8 +82,9 @@ export default async function Parametres() {
             });
           }
         }
-      } catch {
+      } catch (ignoredErr) {
         /* fallback par rôle assuré dans OwnerAccountSwitcher */
+        logIgnoredError("page", ignoredErr);
       }
     }
   }
@@ -113,8 +115,9 @@ export default async function Parametres() {
           rc: (data.rc as string | null) ?? null,
         };
       }
-    } catch {
+    } catch (ignoredErr) {
       // Base injoignable : on garde les valeurs de session, la page reste utile.
+      logIgnoredError("page", ignoredErr);
     }
   }
 
@@ -337,8 +340,9 @@ export default async function Parametres() {
           aDesVersions: avecVersions.has(f.id),
         };
       });
-    } catch {
+    } catch (ignoredErr) {
       // Base injoignable : la page reste utile, la section vitrine est vide.
+      logIgnoredError("page", ignoredErr);
     }
   }
 

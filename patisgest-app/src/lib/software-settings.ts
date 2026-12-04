@@ -4,6 +4,7 @@
  * Stockage local scopé par établissement (`scopeKey`) + bus d'événements réactif.
  */
 
+import { logIgnoredError } from "./safe-error";
 export const SOFTWARE_SETTINGS_KEY_PREFIX = "patisgest.software_settings.v1.";
 export const SOFTWARE_SETTINGS_EVENT = "patisgest-software-settings-updated";
 
@@ -187,8 +188,9 @@ export function writeSoftwareSettings(
     try {
       window.localStorage.setItem(softwareSettingsStorageKey(scopeKey), JSON.stringify(merged));
       window.dispatchEvent(new Event(SOFTWARE_SETTINGS_EVENT));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("software-settings", ignoredErr);
     }
   }
   return merged;
@@ -200,8 +202,9 @@ export function resetSoftwareSettings(scopeKey: string): SoftwareSettings {
     try {
       window.localStorage.setItem(softwareSettingsStorageKey(scopeKey), JSON.stringify(fresh));
       window.dispatchEvent(new Event(SOFTWARE_SETTINGS_EVENT));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("software-settings", ignoredErr);
     }
   }
   return fresh;

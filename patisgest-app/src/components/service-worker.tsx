@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error";
 import { useEffect, useState } from "react";
 
 /**
@@ -37,9 +38,10 @@ export default function ServiceWorkerSetup() {
             }
           });
         });
-      } catch {
+      } catch (ignoredErr) {
         // Pas de SW (navigateur ancien, contexte non sécurisé) : l'app
         // fonctionne en ligne comme avant. Aucun blocage.
+        logIgnoredError("service-worker", ignoredErr);
       }
     }
 

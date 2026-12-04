@@ -47,7 +47,7 @@ test('Migration 64 : table charges_factures, RLS stricte par rôle et sauvegarde
   const { db, version } = await creerChaineActive();
   const sql64 = await readFile(new URL('../supabase/64-charges-factures-et-cohesion.sql', import.meta.url), 'utf8');
   try {
-    assert.equal(version, 64);
+    assert.equal(version, 65);
     // Idempotence : rejouer 64 ne doit provoquer aucune erreur.
     await db.exec(sql64);
 

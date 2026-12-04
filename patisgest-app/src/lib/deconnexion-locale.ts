@@ -21,6 +21,7 @@
  * Le compte suivant ne peut ni les afficher ni les envoyer. Le stockage local
  * n’est toutefois pas chiffré : ne partagez pas le profil système avec un tiers.
  */
+import { logIgnoredError } from "./safe-error";
 import { oublierCetAppareil } from "./catalogue-cache";
 import { categorieCleFileVente } from "./sale-queue";
 import { OFFLINE_OPS_STORAGE_KEY } from "./offline-ops-queue";
@@ -45,14 +46,16 @@ function listerCles(st: StockageMinimal): string[] {
         if (cle) cles.add(cle);
       }
     }
-  } catch {
+  } catch (ignoredErr) {
     /* stockage capricieux : on continue avec l'énumération d'objet */
+    logIgnoredError("deconnexion-locale", ignoredErr);
   }
   if (cles.size === 0) {
     try {
       for (const cle of Object.keys(st)) cles.add(cle);
-    } catch {
+    } catch (ignoredErr) {
       /* rien d'énumérable */
+      logIgnoredError("deconnexion-locale", ignoredErr);
     }
   }
   return [...cles];
@@ -64,8 +67,9 @@ export function oublierDonneesLocalesDeSession(
 ): void {
   try {
     oublierCetAppareil(storage);
-  } catch {
+  } catch (ignoredErr) {
     // Un stockage indisponible ne doit jamais empêcher de se déconnecter.
+    logIgnoredError("deconnexion-locale", ignoredErr);
   }
 
   let st = storage as StockageMinimal | undefined;
@@ -73,9 +77,10 @@ export function oublierDonneesLocalesDeSession(
     try {
       st =
         typeof window !== "undefined" && window.localStorage
-          ? (window.localStorage as unknown as StockageMinimal)
+          ? window.localStorage
           : undefined;
-    } catch {
+    } catch (ignoredErr) {
+      logIgnoredError("deconnexion-locale", ignoredErr);
       st = undefined;
     }
   }
@@ -88,8 +93,9 @@ export function oublierDonneesLocalesDeSession(
     try {
       if (typeof st.removeItem === "function") st.removeItem(cle);
       else if (typeof st.setItem === "function") st.setItem(cle, "");
-    } catch {
+    } catch (ignoredErr) {
       /* une clé récalcitrante ne bloque pas la déconnexion */
+      logIgnoredError("deconnexion-locale", ignoredErr);
     }
   }
 }
