@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { submitEmployeePriceProposalCloud } from "@/lib/actions-price-alerts";
 import {

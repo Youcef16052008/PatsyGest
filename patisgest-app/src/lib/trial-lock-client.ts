@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 export type TrialLockReason = "expired" | "clock_rollback" | "suspended";
 
 export interface TrialLicensePayloadClient {

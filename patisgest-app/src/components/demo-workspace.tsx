@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { createDemoWorkspace, DEMO_STORAGE_KEY } from "@/lib/demo-workspace";
 import { FREE_RECIPES_KEY_PREFIX, type FreeRecipe } from "@/lib/free-recipes";

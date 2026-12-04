@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, useSyncExternalStore, useTransition } from "react";
 import { resolveOwnerPriceAlertCloud } from "@/lib/actions-price-alerts";
 import { FREE_RECIPES_KEY_PREFIX, type FreeRecipe } from "@/lib/free-recipes";

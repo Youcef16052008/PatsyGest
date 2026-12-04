@@ -9,7 +9,7 @@
  * Aucune dépendance : utilisable dans le navigateur uniquement (AudioContext).
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 export type OvenAlarmIntensity = "forte" | "calme";
 
 export type OvenAlarmStep = {

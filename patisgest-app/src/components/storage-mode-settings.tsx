@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useEffect, useState } from "react";
 import {
   CLOUD_MONTHLY_PRICE_DA,

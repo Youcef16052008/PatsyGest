@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
 import {
   applyCreditPayment,

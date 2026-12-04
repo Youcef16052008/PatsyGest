@@ -1,5 +1,5 @@
 "use client";
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { recipeCost, deleteExpenseBill, addExpenseBill, deleteArticle, deleteLot, discardBoutiqueStock, receive, recordDailyProduction, updateArticle, updateArticleAlert, updateLot, addSupplier, updateSupplier, deleteSupplier, type State, type Article } from '@/lib/patisgest-store';

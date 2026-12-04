@@ -1,4 +1,4 @@
-import { logIgnoredError } from "../../lib/safe-error";
+import { logIgnoredError } from "../../lib/safe-error.ts";
 export function da(val: number): string {
   if (!Number.isFinite(val)) return "0 DA";
   return `${Math.round(val).toLocaleString("fr-FR")} DA`;

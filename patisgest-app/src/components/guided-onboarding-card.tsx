@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 import {

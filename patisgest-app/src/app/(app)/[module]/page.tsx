@@ -1,4 +1,4 @@
-import { logIgnoredError } from "../../../lib/safe-error";
+import { logIgnoredError } from "../../../lib/safe-error.ts";
 import { computeConnectedRecipeUnitCosts, type ConnectedCostVersion } from "@/lib/connected-recipe-costs";
 import { lireLotsPourArticles, type ClientLots } from "@/lib/lots-batch";
 import { PricingHubWorkspace } from '@/components/pricing-hub-workspace';

@@ -1,6 +1,6 @@
 "use server";
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";

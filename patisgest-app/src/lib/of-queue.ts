@@ -5,7 +5,7 @@
  * Même patron que sale-queue (cœur pur + store React SSR-safe).
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 export type QueuedOf = {
   /** Référence client (uuid) — idempotence creer_of. */
   opId: string;

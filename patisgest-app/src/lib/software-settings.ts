@@ -4,7 +4,7 @@
  * Stockage local scopé par établissement (`scopeKey`) + bus d'événements réactif.
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 export const SOFTWARE_SETTINGS_KEY_PREFIX = "patisgest.software_settings.v1.";
 export const SOFTWARE_SETTINGS_EVENT = "patisgest-software-settings-updated";
 

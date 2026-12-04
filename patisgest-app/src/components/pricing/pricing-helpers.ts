@@ -1,4 +1,4 @@
-import { logIgnoredError } from "@/lib/safe-error";
+import { logIgnoredError } from "../../lib/safe-error.ts";
 import type {
   ChargeCategory,
   ChargeFrequency,

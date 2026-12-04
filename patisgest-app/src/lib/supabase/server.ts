@@ -1,4 +1,4 @@
-import { logIgnoredError } from "../safe-error";
+import { logIgnoredError } from "../safe-error.ts";
 import { createServerClient, type CookieMethodsServer } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { previewBloquee } from "../preview-guard";

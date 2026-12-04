@@ -1,4 +1,4 @@
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import { createECDH, createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 
 export const TRIAL_DURATION_MIN_DAYS = 60;

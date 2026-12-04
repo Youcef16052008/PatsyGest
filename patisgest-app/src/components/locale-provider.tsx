@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import {
   Children,
   cloneElement,
@@ -261,12 +261,17 @@ function traduireNoeud(noeud: ReactNode, locale: Locale): ReactNode {
   return cloneElement(element, suivant);
 }
 
+/** Alias historique pour translateUIClient */
+const translateUI = translateUIClient;
+
 /** Traduction récursive des éléments passés en enfants (complète le filet DOM). */
-export function TrScope({ children }: { children: ReactNode }) {
+export function AutoTr({ children }: { children: ReactNode }) {
   const { locale } = useLocale();
   if (locale === "fr") return <>{children}</>;
   return <>{traduireNoeud(children, locale)}</>;
 }
+
+export const TrScope = AutoTr;
 
 export function LanguageSelector() {
   const { locale, setLocale } = useLocale();

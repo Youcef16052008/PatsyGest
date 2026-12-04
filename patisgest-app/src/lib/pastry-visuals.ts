@@ -3,7 +3,7 @@
  * et compression photo caméra côté navigateur.
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import { sanitizeImageDataUrl } from "./recipe-photo.ts";
 
 export const PRODUCT_PHOTOS_KEY_PREFIX = "patisgest.product_photos.v1.";

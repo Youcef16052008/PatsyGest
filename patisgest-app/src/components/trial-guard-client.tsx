@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   syncTrialAnchorMultiStore,

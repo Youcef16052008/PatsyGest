@@ -21,7 +21,7 @@
  * Le compte suivant ne peut ni les afficher ni les envoyer. Le stockage local
  * n’est toutefois pas chiffré : ne partagez pas le profil système avec un tiers.
  */
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import { oublierCetAppareil } from "./catalogue-cache";
 import { categorieCleFileVente } from "./sale-queue";
 import { OFFLINE_OPS_STORAGE_KEY } from "./offline-ops-queue";

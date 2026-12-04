@@ -1,7 +1,7 @@
 /** Adaptateur BLE commun aux tickets caisse et cuisine. Chrome/Android, contexte HTTPS.
  * Les imprimantes Bluetooth Classic/SPP ne sont PAS des périphériques Web Bluetooth.
  */
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 type BleCharacteristic = { properties: { write?: boolean; writeWithoutResponse?: boolean }; writeValueWithResponse?: (data: BufferSource) => Promise<void>; writeValueWithoutResponse?: (data: BufferSource) => Promise<void>; writeValue?: (data: BufferSource) => Promise<void> };
 type BleService = { getCharacteristics: () => Promise<BleCharacteristic[]> };
 type BleServer = { connected: boolean; connect: () => Promise<BleServer>; getPrimaryService: (service: string | number) => Promise<BleService>; disconnect: () => void };

@@ -16,7 +16,7 @@
  *    n'écrase jamais un devis existant ou accepté.
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import {
   rc01Consommation,
   rc02RendementNet,

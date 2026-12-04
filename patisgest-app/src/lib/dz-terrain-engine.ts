@@ -13,7 +13,7 @@
  * 100 % déterministe, zéro IA, cache local hors-ligne + pont cloud Supabase.
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 export type DzPackagingPreset = {
   id: string;
   label: string;

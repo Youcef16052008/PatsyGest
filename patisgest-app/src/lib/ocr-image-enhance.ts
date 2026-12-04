@@ -9,7 +9,7 @@
  * - génère 2 variantes optimisées (< 3.5 Mo) pour la lecture OCR multi-passes locale
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import {
   enhanceDocumentPixels,
   estimateSkewAngleDeg,

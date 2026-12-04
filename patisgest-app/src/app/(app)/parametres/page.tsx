@@ -1,4 +1,4 @@
-import { logIgnoredError } from "../../../lib/safe-error";
+import { logIgnoredError } from "../../../lib/safe-error.ts";
 import { cookies } from "next/headers";
 import { getRealSessionContext, PILOT_ACCOUNTS, requireSession, ROLE_LABELS } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";

@@ -6,7 +6,7 @@
  * Cœur pur testable + adaptateurs localStorage gardés minces.
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import { isPaymentMode, isValidCartQty, MAX_CART_LINES, type PaymentMode } from "./pos-cart.ts";
 
 export type QueuedSaleLine = {

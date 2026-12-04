@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   CAKE_CAPACITY_STORAGE_PREFIX,

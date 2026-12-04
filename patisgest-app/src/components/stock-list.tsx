@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useId, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { updateArticleAlertAction } from "@/lib/actions-stock";

@@ -1,4 +1,4 @@
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 export type StaffRole = "labo" | "vendeur";
 
 export type StaffSchedule = {

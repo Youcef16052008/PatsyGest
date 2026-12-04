@@ -26,7 +26,7 @@
  *  • l'historique des ventes.
  */
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import type { StorageLike } from "./sale-queue";
 
 export type CatalogueHorsLigne = {

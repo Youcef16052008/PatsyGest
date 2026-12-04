@@ -1,6 +1,6 @@
 "use server";
 
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 import { revalidatePath } from "next/cache";
 import { getSessionContext } from "./auth";
 import { createAdminClient } from "./supabase/admin";

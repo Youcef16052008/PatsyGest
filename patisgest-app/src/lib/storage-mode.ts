@@ -1,4 +1,4 @@
-import { logIgnoredError } from "./safe-error";
+import { logIgnoredError } from "./safe-error.ts";
 export type StorageMode = "local" | "cloud" | "hybrid";
 
 export const CLOUD_MONTHLY_PRICE_DA = 1000;

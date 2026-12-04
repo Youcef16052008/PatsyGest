@@ -1,5 +1,5 @@
 "use client";
-import { logIgnoredError } from "../lib/safe-error";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { cashVarianceFromDeclaration } from "@/lib/reconciliation";
 import { useMemo, useSyncExternalStore } from "react";
 import { DEMO_CREDITS_KEY_PREFIX, starterDemoCredits, type CreditEntry } from "@/lib/credits";
