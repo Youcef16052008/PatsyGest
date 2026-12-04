@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
@@ -178,8 +179,9 @@ export function AdvisorEnginePanel({
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(clean));
       window.dispatchEvent(new Event("patisgest-overhead-updated"));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("advisor-engine-panel", ignoredErr);
     }
   };
 

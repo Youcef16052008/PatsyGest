@@ -1,3 +1,4 @@
+import { logIgnoredError } from "./safe-error.ts";
 import "server-only";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -67,8 +68,9 @@ function readDirectory(): DemoDirectoryData {
           : structuredClone(DEFAULT_DEMO_SITES_LIST);
       return { staff, sites };
     }
-  } catch {
+  } catch (ignoredErr) {
     /* corrupt temp file -> reset cleanly */
+    logIgnoredError("demo-staff-store", ignoredErr);
   }
   return {
     staff: [],
@@ -79,8 +81,9 @@ function readDirectory(): DemoDirectoryData {
 function writeDirectory(data: DemoDirectoryData): void {
   try {
     writeFileSync(STORE_FILE, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
-  } catch {
+  } catch (ignoredErr) {
     /* ignore write failures in read-only environments */
+    logIgnoredError("demo-staff-store", ignoredErr);
   }
 }
 

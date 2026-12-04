@@ -16,6 +16,7 @@
  *    n'écrase jamais un devis existant ou accepté.
  */
 
+import { logIgnoredError } from "./safe-error.ts";
 import {
   rc01Consommation,
   rc02RendementNet,
@@ -948,8 +949,9 @@ export function clearEstimatorDraft(): void {
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
     window.localStorage.removeItem(ESTIMATOR_DRAFT_KEY);
-  } catch {
+  } catch (ignoredErr) {
     // ignore
+    logIgnoredError("portion-estimator", ignoredErr);
   }
 }
 

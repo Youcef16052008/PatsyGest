@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
 import {
   applyCreditPayment,
@@ -80,8 +81,9 @@ export default function CreditsWorkspace({
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(next));
       window.dispatchEvent(new Event("patisgest-credits-updated"));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("credits-workspace", ignoredErr);
     }
   }
 

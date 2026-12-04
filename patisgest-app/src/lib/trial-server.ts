@@ -179,7 +179,7 @@ export async function lireStatutEssaiServeur(): Promise<ClientTrialStatus | null
       utilisateurTelephone,
       signedBundle: {
         token,
-        publicJwk: publicJwk as unknown as Record<string, unknown>,
+        publicJwk: Object.fromEntries(Object.entries(publicJwk)),
         payload,
       },
     };

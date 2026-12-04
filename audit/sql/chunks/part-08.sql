@@ -1,8 +1,3 @@
-    from public.cakes
-   where client_id = public.patisgest_mon_client()
-     and public.patisgest_mon_role() = 'labo'
-     and public.patisgest_site_autorise(site_id)
-     and (public.patisgest_module_autorise('cake-design') or public.patisgest_module_autorise('planning'));
 
 create or replace view public.labo_bons_commande with (security_barrier = true) as
   select b.id, b.client_id, b.fournisseur_id, b.numero, b.date_bc, b.statut, b.created_at,
@@ -1353,3 +1348,13 @@ begin
     raise exception 'Non authentifie.';
   end if;
   if p_langue not in ('fr', 'ar') then
+    raise exception 'Langue invalide.';
+  end if;
+
+  select u.client_id into v_client
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+
+  if v_client is null then
+    raise exception 'Compte introuvable.';

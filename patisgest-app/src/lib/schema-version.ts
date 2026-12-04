@@ -11,7 +11,7 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 64;
+export const VERSION_SCHEMA_REQUISE = 65;
 /** Les migrations 62–64 sont additives ; ne pas retirer les gardes de sécurité 59–61. */
 export const VERSION_SCHEMA_MINIMALE = 61;
 

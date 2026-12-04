@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   CAKE_CAPACITY_STORAGE_PREFIX,
@@ -130,8 +131,9 @@ export function CakeDzMorningAndSeasonPanel({
         `${CAKE_CAPACITY_STORAGE_PREFIX}${scopeKey}`,
         JSON.stringify({ orders: o, portions: p }),
       );
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("cake-dz-tools", ignoredErr);
     }
   }
 

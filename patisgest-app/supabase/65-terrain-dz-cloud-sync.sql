@@ -199,22 +199,26 @@ create policy dettes_grossistes_owner_only on public.dettes_grossistes
     and public.patisgest_mon_role() = 'proprietaire'
   );
 
--- Mise à jour optionnelle de la version de schéma si présente
-do $$ begin
-  if to_regclass('public.app_schema_version') is not null then
-    insert into public.app_schema_version (version, description)
-    values (65, 'Synchronisation cloud terrain DZ : sorties tiroir, gâteaux DZ, Calcul & Prix, pointage express et dettes grossistes')
-    on conflict (version) do nothing;
-  end if;
-exception when others then
-  -- Compatible si la table app_schema_version utilise un autre schéma de colonnes
-  null;
-end $$;
+-- Verrouillage des privilèges : aucune table interne ne doit être exposée à `anon` ni `public`
+revoke all on public.sorties_tiroir from public, anon;
+grant select, insert, update, delete on public.sorties_tiroir to authenticated, service_role;
 
-revoke all on table public.sorties_tiroir from anon;
-revoke all on table public.cake_dz_metadata from anon;
-revoke all on table public.pricing_hub_configs from anon;
-revoke all on table public.pointages_express from anon;
-revoke all on table public.dettes_grossistes from anon;
+revoke all on public.cake_dz_metadata from public, anon;
+grant select, insert, update, delete on public.cake_dz_metadata to authenticated, service_role;
+
+revoke all on public.pricing_hub_configs from public, anon;
+grant select, insert, update, delete on public.pricing_hub_configs to authenticated, service_role;
+
+revoke all on public.pointages_express from public, anon;
+grant select, insert, update, delete on public.pointages_express to authenticated, service_role;
+
+revoke all on public.dettes_grossistes from public, anon;
+grant select, insert, update, delete on public.dettes_grossistes to authenticated, service_role;
+
+-- Mise à jour de la version de schéma -> 65
+insert into public.app_schema_version (id, version) values (1, 65)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version),
+      applique_le = now();
 
 commit;

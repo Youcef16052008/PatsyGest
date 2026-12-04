@@ -1,4 +1,5 @@
 "use client";
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { cashVarianceFromDeclaration } from "@/lib/reconciliation";
 import { useMemo, useSyncExternalStore } from "react";
 import { DEMO_CREDITS_KEY_PREFIX, starterDemoCredits, type CreditEntry } from "@/lib/credits";
@@ -184,8 +185,9 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
           if (c.missingPrices.length === 0 && Number.isFinite(c.perUnit)) {
             unitCostByProduct.set(r.productId, c.perUnit);
           }
-        } catch {
+        } catch (ignoredErr) {
           /* ignore incomplete recipe */
+          logIgnoredError("demo-dashboard", ignoredErr);
         }
       }
       const todaySales = data.sales.filter((s) => s.date.slice(0, 10) === today);

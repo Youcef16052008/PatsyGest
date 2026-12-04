@@ -6,6 +6,7 @@
  * Cœur pur testable + adaptateurs localStorage gardés minces.
  */
 
+import { logIgnoredError } from "./safe-error.ts";
 import { isPaymentMode, isValidCartQty, MAX_CART_LINES, type PaymentMode } from "./pos-cart.ts";
 
 export type QueuedSaleLine = {
@@ -253,7 +254,7 @@ export async function withSaleQueue<T>(identity: QueueIdentity, environment: Que
       }
       environment.storage.setItem(key, JSON.stringify(sales));
       // Une notification UI défaillante ne doit pas masquer une écriture réussie.
-      try { environment.notify?.(); } catch { /* l'état reste durable dans le stockage */ }
+      try { environment.notify?.(); } catch (ignoredErr) { /* l'état reste durable dans le stockage */ logIgnoredError("sale-queue", ignoredErr); }
     };
     return work({ read, write });
   });

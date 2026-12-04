@@ -49,7 +49,7 @@ test('H20-11 : les commentaires exécutables ne figent plus « 87 actions »', a
 });
 
 test('H20-10 : CHAINE-NON-REJOUABLE.md est explicitement archivé', async () => {
-  const doc = await lire('../migrations/CHAINE-NON-REJOUABLE.md');
+  const doc = await lire('../migrations/archive/CHAINE-NON-REJOUABLE.md');
   assert.match(doc, /ARCHIVÉ/);
   assert.match(doc, /Ne pas utiliser comme état courant/);
   assert.match(doc, /01→57/);

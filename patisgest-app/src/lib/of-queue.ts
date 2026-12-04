@@ -5,6 +5,7 @@
  * Même patron que sale-queue (cœur pur + store React SSR-safe).
  */
 
+import { logIgnoredError } from "./safe-error.ts";
 export type QueuedOf = {
   /** Référence client (uuid) — idempotence creer_of. */
   opId: string;
@@ -61,8 +62,9 @@ export function saveOfQueue(queue: QueuedOf[]): void {
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
     window.localStorage.setItem(KEY, JSON.stringify(queue.slice(-MAX)));
-  } catch {
+  } catch (ignoredErr) {
     // stockage indisponible : la file reste en mémoire côté React
+    logIgnoredError("of-queue", ignoredErr);
   }
 }
 

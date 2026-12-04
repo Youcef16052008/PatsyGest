@@ -101,6 +101,28 @@ async function handle(request: Request) {
   });
   const bucket = objet(storage.json);
 
+  const ROLE_VIEWS = [
+    "labo_articles",
+    "labo_lots",
+    "labo_recette_versions",
+    "labo_ordres_fabrication",
+    "labo_cakes",
+    "labo_bons_commande",
+    "labo_ventes_quantites",
+    "vendeur_lots",
+    "vendeur_ordres_fabrication",
+  ];
+  const roleViewResults = await Promise.all(
+    ROLE_VIEWS.map((vue) =>
+      sonder(`${base}/rest/v1/${vue}?select=*&limit=0`, {
+        apikey: service,
+        Authorization: `Bearer ${service}`,
+        Accept: "application/json",
+      }),
+    ),
+  );
+  const vuesOk = roleViewResults.filter((r) => r.status === 200).length;
+
   const checks: Record<string, Controle> = {
     application: { ok: true, status: 200 },
     auth: { ok: auth.status === 200, status: auth.status },
@@ -108,6 +130,11 @@ async function handle(request: Request) {
       ok: postgrest.status === 200 && Number.isFinite(version) && version >= VERSION_SCHEMA_MINIMALE,
       status: postgrest.status,
       detail: Number.isFinite(version) ? `${version}/${VERSION_SCHEMA_REQUISE}` : "version-inconnue",
+    },
+    role_views: {
+      ok: vuesOk === ROLE_VIEWS.length,
+      status: vuesOk === ROLE_VIEWS.length ? 200 : 503,
+      detail: `${vuesOk}/${ROLE_VIEWS.length}`,
     },
     storage: {
       ok:

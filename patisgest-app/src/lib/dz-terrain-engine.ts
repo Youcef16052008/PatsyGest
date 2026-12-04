@@ -13,6 +13,7 @@
  * 100 % déterministe, zéro IA, cache local hors-ligne + pont cloud Supabase.
  */
 
+import { logIgnoredError } from "./safe-error.ts";
 export type DzPackagingPreset = {
   id: string;
   label: string;
@@ -182,8 +183,9 @@ export function saveDrawerCashOuts(scopeKey: string, entries: DrawerCashOutEntry
     const clean = sanitizeDrawerCashOuts(entries);
     window.localStorage.setItem(`${DRAWER_CASHOUTS_STORAGE_PREFIX}${scopeKey}`, JSON.stringify(clean));
     window.dispatchEvent(new CustomEvent(DRAWER_CASHOUTS_EVENT, { detail: { scopeKey } }));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore storage quota errors */
+    logIgnoredError("dz-terrain-engine", ignoredErr);
   }
 }
 
@@ -295,8 +297,9 @@ export function saveCakeDzMetaMap(scopeKey: string, map: Record<string, CakeDzMe
     try {
       window.localStorage.setItem(`${CAKE_DZ_META_STORAGE_PREFIX}${scopeKey}`, JSON.stringify(map));
       window.dispatchEvent(new CustomEvent(CAKE_DZ_META_EVENT, { detail: { scopeKey } }));
-    } catch {
+    } catch (ignoredErr) {
       /* ignore quota */
+      logIgnoredError("dz-terrain-engine", ignoredErr);
     }
   }
   return map;
@@ -460,8 +463,9 @@ export function writeStarterFocusMode(enabled: boolean): void {
   try {
     window.localStorage.setItem(STARTER_FOCUS_STORAGE_KEY, enabled ? "1" : "0");
     window.dispatchEvent(new Event(STARTER_FOCUS_EVENT));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore */
+    logIgnoredError("dz-terrain-engine", ignoredErr);
   }
 }
 
@@ -561,8 +565,9 @@ export function saveExpressAttendance(scopeKey: string, entries: ExpressAttendan
     const clean = sanitizeExpressAttendance(entries);
     window.localStorage.setItem(`${EXPRESS_ATTENDANCE_STORAGE_PREFIX}${scopeKey}`, JSON.stringify(clean));
     window.dispatchEvent(new CustomEvent(EXPRESS_ATTENDANCE_EVENT, { detail: { scopeKey } }));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore */
+    logIgnoredError("dz-terrain-engine", ignoredErr);
   }
 }
 
@@ -783,8 +788,9 @@ export function saveWholesalerDebts(scopeKey: string, entries: WholesalerDebtEnt
     const clean = sanitizeWholesalerDebts(entries);
     window.localStorage.setItem(`${WHOLESALER_DEBTS_STORAGE_PREFIX}${scopeKey}`, JSON.stringify(clean));
     window.dispatchEvent(new CustomEvent(WHOLESALER_DEBTS_EVENT, { detail: { scopeKey } }));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore */
+    logIgnoredError("dz-terrain-engine", ignoredErr);
   }
 }
 

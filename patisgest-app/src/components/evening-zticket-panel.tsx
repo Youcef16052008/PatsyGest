@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, useSyncExternalStore } from "react";
 import {
   buildDzEveningZTicket,
@@ -122,8 +123,9 @@ export default function EveningZTicketPanel({
       await navigator.clipboard.writeText(ticket.text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("evening-zticket-panel", ignoredErr);
     }
   }
 

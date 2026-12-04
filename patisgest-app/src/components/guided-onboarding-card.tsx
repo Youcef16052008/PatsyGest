@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 import {
@@ -13,7 +14,7 @@ import {
   computeDemoOnboardingCounts,
   pickCopy,
 } from "@/lib/guided-tour";
-import { translateUI } from "@/lib/i18n";
+import { translateUIClient as translateUI } from "@/lib/i18n-client";
 import type { Role } from "@/lib/permissions";
 import { useLocale } from "./locale-provider";
 import { useGuidePreferences } from "@/lib/use-guide-preferences";
@@ -65,8 +66,9 @@ export function markDemoGuideStepDone(cle: CleOnboarding): void {
       window.localStorage.setItem(DEMO_GUIDE_STEPS_KEY, JSON.stringify(list));
       window.dispatchEvent(new Event(GUIDE_EVENT));
     }
-  } catch {
+  } catch (ignoredErr) {
     /* ignore storage errors */
+    logIgnoredError("guided-onboarding-card", ignoredErr);
   }
 }
 
@@ -118,8 +120,9 @@ export function GuidedOnboardingCard({
     setDismissed(next);
     try {
       window.localStorage.setItem(GUIDE_DISMISSED_KEY, next ? "1" : "0");
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("guided-onboarding-card", ignoredErr);
     }
   }
 

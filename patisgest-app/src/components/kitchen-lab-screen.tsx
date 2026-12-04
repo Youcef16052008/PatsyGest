@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { submitEmployeePriceProposalCloud } from "@/lib/actions-price-alerts";
 import {
@@ -153,8 +154,9 @@ export default function KitchenLabScreen({
           const list: OwnerPriceAlert[] = raw ? JSON.parse(raw) : [];
           window.localStorage.setItem(alertsStorageKey, JSON.stringify([alert, ...(Array.isArray(list) ? list : [])]));
           window.dispatchEvent(new Event("patisgest-owner-alerts"));
-        } catch {
+        } catch (ignoredErr) {
           /* ignore */
+          logIgnoredError("kitchen-lab-screen", ignoredErr);
         }
         setPriceFeedback({
           kind: alert.severite === "critical" ? "warning" : "success",

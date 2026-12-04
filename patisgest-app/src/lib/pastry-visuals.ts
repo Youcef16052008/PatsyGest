@@ -3,6 +3,7 @@
  * et compression photo caméra côté navigateur.
  */
 
+import { logIgnoredError } from "./safe-error.ts";
 import { sanitizeImageDataUrl } from "./recipe-photo.ts";
 
 export const PRODUCT_PHOTOS_KEY_PREFIX = "patisgest.product_photos.v1.";
@@ -135,8 +136,9 @@ export function saveProductPhotoLocal(scopeKey: string, articleId: string, dataU
     else delete current[articleId];
     window.localStorage.setItem(`${PRODUCT_PHOTOS_KEY_PREFIX}${scopeKey}`, JSON.stringify(current));
     window.dispatchEvent(new Event("patisgest-product-photos"));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore storage quota */
+    logIgnoredError("pastry-visuals", ignoredErr);
   }
 }
 

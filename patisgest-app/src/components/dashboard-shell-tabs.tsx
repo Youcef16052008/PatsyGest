@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   DASHBOARD_WORKSPACE_TABS,
@@ -91,8 +92,9 @@ export default function DashboardShellTabs({
       if (options?.openSigFinance && typeof window !== "undefined") {
         try {
           window.history.replaceState(null, "", "#rentabilite-sig");
-        } catch {
+        } catch (ignoredErr) {
           /* ignore history errors in sandboxed frames */
+          logIgnoredError("dashboard-shell-tabs", ignoredErr);
         }
         window.dispatchEvent(new Event("hashchange"));
       }

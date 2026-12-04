@@ -1,4 +1,3 @@
-  p_date date, p_site_id uuid, p_lignes jsonb, p_revise boolean
 )
 returns jsonb
 language plpgsql

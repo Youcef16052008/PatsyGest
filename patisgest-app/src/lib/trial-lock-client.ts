@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "./safe-error.ts";
 export type TrialLockReason = "expired" | "clock_rollback" | "suspended";
 
 export interface TrialLicensePayloadClient {
@@ -221,8 +222,9 @@ function readFromLocalStorage(key: string): TrialAnchorRecord | null {
 function writeToLocalStorage(key: string, record: TrialAnchorRecord): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(record));
-  } catch {
+  } catch (ignoredErr) {
     /* quota or private mode */
+    logIgnoredError("trial-lock-client", ignoredErr);
   }
 }
 
@@ -295,8 +297,9 @@ async function writeToCacheStorage(key: string, record: TrialAnchorRecord): Prom
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
       }),
     );
-  } catch {
+  } catch (ignoredErr) {
     /* ignore */
+    logIgnoredError("trial-lock-client", ignoredErr);
   }
 }
 

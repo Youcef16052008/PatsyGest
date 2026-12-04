@@ -26,6 +26,7 @@
  *  • l'historique des ventes.
  */
 
+import { logIgnoredError } from "./safe-error.ts";
 import type { StorageLike } from "./sale-queue";
 
 export type CatalogueHorsLigne = {
@@ -59,8 +60,9 @@ export function enregistrerCatalogue(c: Omit<CatalogueHorsLigne, "version" | "en
     window.localStorage.setItem(CLE, JSON.stringify(complet));
     cache = complet;
     notifier();
-  } catch {
+  } catch (ignoredErr) {
     // quota plein ou navigation privée : la caisse en ligne fonctionne
+    logIgnoredError("catalogue-cache", ignoredErr);
   }
 }
 
@@ -116,8 +118,9 @@ export function horsLigne(): boolean {
 export function effacerCatalogue(): void {
   try {
     if (typeof window !== "undefined" && window.localStorage) window.localStorage.removeItem(CLE);
-  } catch {
+  } catch (ignoredErr) {
     /* ignoré */
+    logIgnoredError("catalogue-cache", ignoredErr);
   } finally {
     cache = null;
     notifier();
@@ -202,8 +205,9 @@ export function enregistrerIdentite(identite: IdentiteLocale, storage?: StorageL
     st.setItem(CLE_IDENTITE, JSON.stringify(identite));
     cacheLu = false;
     notifier();
-  } catch {
+  } catch (ignoredErr) {
     /* quota plein : le hors-ligne restera indisponible, la caisse en ligne marche */
+    logIgnoredError("catalogue-cache", ignoredErr);
   }
 }
 
@@ -231,8 +235,9 @@ export function oublierCetAppareil(storage?: StorageLike & { removeItem?: (k: st
     cacheLu = false;
     cache = null;
     notifier();
-  } catch {
+  } catch (ignoredErr) {
     /* ignoré */
+    logIgnoredError("catalogue-cache", ignoredErr);
   }
 }
 

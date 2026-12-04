@@ -1,3 +1,4 @@
+import { logIgnoredError } from "../safe-error.ts";
 import { createServerClient, type CookieMethodsServer } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { previewBloquee } from "../preview-guard";
@@ -25,8 +26,9 @@ export async function createClient() {
             cookiesToSet.forEach(({ name, value, options }) =>
               cookieStore.set(name, value, options)
             );
-          } catch {
+          } catch (ignoredErr) {
             // Appelé depuis un Server Component : le proxy rafraîchit la session.
+            logIgnoredError("server", ignoredErr);
           }
         }) as NonNullable<CookieMethodsServer["setAll"]>,
       },

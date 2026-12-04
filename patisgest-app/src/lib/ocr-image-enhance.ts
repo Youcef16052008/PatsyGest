@@ -9,6 +9,7 @@
  * - génère 2 variantes optimisées (< 3.5 Mo) pour la lecture OCR multi-passes locale
  */
 
+import { logIgnoredError } from "./safe-error.ts";
 import {
   enhanceDocumentPixels,
   estimateSkewAngleDeg,
@@ -42,8 +43,9 @@ async function loadImageSource(file: File): Promise<{
         height: bitmap.height,
         cleanup: () => bitmap.close(),
       };
-    } catch {
+    } catch (ignoredErr) {
       // Repli <img> si createImageBitmap ne supporte pas le format
+      logIgnoredError("ocr-image-enhance", ignoredErr);
     }
   }
 

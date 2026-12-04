@@ -16,8 +16,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readCssBundle } from './support/css-bundle.mjs';
 
-const lire = (p) => readFile(new URL(`../${p}`, import.meta.url), 'utf8');
+const lire = (p) => (p.endsWith('workspace.css') ? readCssBundle(new URL(`../${p}`, import.meta.url)) : readFile(new URL(`../${p}`, import.meta.url), 'utf8'));
 
 test('NF-07 : encaisser depuis l’accueil demande au plus 2 clics', async () => {
   const dash = await lire('src/components/dashboard-workspace.tsx');

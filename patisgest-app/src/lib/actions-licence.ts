@@ -1,5 +1,6 @@
 "use server";
 
+import { logIgnoredError } from "./safe-error.ts";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -61,14 +62,16 @@ async function provisionTenantWithRollback(
     if (clientId) {
       try {
         await admin.from("clients").delete().eq("id", clientId);
-      } catch {
+      } catch (ignoredErr) {
         /* nettoyage best-effort */
+        logIgnoredError("actions-licence", ignoredErr);
       }
     }
     try {
       await admin.auth.admin.deleteUser(userId);
-    } catch {
+    } catch (ignoredErr) {
       /* nettoyage best-effort */
+      logIgnoredError("actions-licence", ignoredErr);
     }
   };
 

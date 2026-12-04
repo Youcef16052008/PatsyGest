@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DESIGNS } from '../src/lib/appearance.ts';
+import { readCssBundle } from './support/css-bundle.mjs';
 
 const refinement = readFileSync(new URL('../src/app/refinement.css', import.meta.url), 'utf8');
 const appearance = readFileSync(new URL('../src/app/appearance.css', import.meta.url), 'utf8');
@@ -34,7 +35,7 @@ test('Boutons et surfaces : styles chargés après la feuille de travail et éta
 });
 
 test('Palettes pâtissières : métadonnées, aperçus et studio restent synchronisés',()=>{
- const workspace=readFileSync(new URL('../src/app/workspace.css',import.meta.url),'utf8');
+ const workspace=readCssBundle(new URL('../src/app/workspace.css',import.meta.url));
  const studio=readFileSync(new URL('../../design-studio/public/app.css',import.meta.url),'utf8');
  for(const d of DESIGNS){
   assert.ok(d.paletteLabel);assert.equal(d.swatches.length,3);

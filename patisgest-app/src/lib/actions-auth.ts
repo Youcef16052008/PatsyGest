@@ -1,5 +1,6 @@
 "use server";
 
+import { logIgnoredError } from "./safe-error.ts";
 import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -174,8 +175,9 @@ export async function switchOwnerToAccount(formData: FormData): Promise<void> {
             utilisateurId: String(data.id),
           };
         }
-      } catch {
+      } catch (ignoredErr) {
         /* fallback ci-dessous si vue role demandée */
+        logIgnoredError("actions-auth", ignoredErr);
       }
     }
     if (!resolved && (targetRoleRaw === "labo" || targetRoleRaw === "vendeur")) {
@@ -275,7 +277,7 @@ export async function logout(): Promise<void> {
   store.delete(PILOT_COOKIE_NAME);
   store.delete(OWNER_SWITCH_COOKIE);
   if (!wasDemo) {
-    try { const supabase = await createClient(); await supabase.auth.signOut(); } catch { /* network unavailable */ }
+    try { const supabase = await createClient(); await supabase.auth.signOut(); } catch (ignoredErr) { /* network unavailable */ logIgnoredError("actions-auth", ignoredErr); }
   }
   // Clear any pre-existing Supabase browser cookies even when leaving the local demo.
   for (const cookie of store.getAll()) {

@@ -1,13 +1,3 @@
-    raise exception 'Langue invalide.';
-  end if;
-
-  select u.client_id into v_client
-    from public.utilisateurs u
-   where u.auth_user_id = v_auth
-   limit 1;
-
-  if v_client is null then
-    raise exception 'Compte introuvable.';
   end if;
 
   update public.utilisateurs
@@ -1363,3 +1353,6 @@ begin if public.patisgest_mon_role() = 'labo' then raise exception 'Reserve au c
   end if;
 
   select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+  -- Migration 59 : un caissier ne vend que sur un site qui lui est affecte.

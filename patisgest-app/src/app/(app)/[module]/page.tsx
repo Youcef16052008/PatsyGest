@@ -1,3 +1,4 @@
+import { logIgnoredError } from "../../../lib/safe-error.ts";
 import { computeConnectedRecipeUnitCosts, type ConnectedCostVersion } from "@/lib/connected-recipe-costs";
 import { lireLotsPourArticles, type ClientLots } from "@/lib/lots-batch";
 import { PricingHubWorkspace } from '@/components/pricing-hub-workspace';
@@ -154,7 +155,7 @@ export default async function ModulePage({ params, searchParams }: {
     try {
       const {data,error}=await (await createClient()).rpc('patisgest_tous_sites_autorises');
       if (!error && typeof data === 'boolean') resultat=data;
-    } catch { /* refuser si la vérification est indisponible */ }
+    } catch (ignoredErr) { /* refuser si la vérification est indisponible */ logIgnoredError("page", ignoredErr); }
     if (resultat === null) return <p role="alert">Vérification des sites indisponible. Contactez le propriétaire.</p>;
     if (!resultat) {
       tousSitesAutorises = false;

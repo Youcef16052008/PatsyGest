@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   computeMonthlyAttendanceSummary,
@@ -58,8 +59,9 @@ function readCombinedRoster(scopeKey: string, attendanceEntries: readonly Expres
           if (w?.workerKey && w?.workerName) byKey.set(w.workerKey, w);
         }
       }
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("express-attendance-panel", ignoredErr);
     }
   }
 
@@ -84,8 +86,9 @@ function saveExtraRosterWorker(scopeKey: string, worker: RosterWorker) {
     const next = [...prev.filter((w) => w.workerKey !== worker.workerKey), worker];
     window.localStorage.setItem(`${EXTRA_ROSTER_PREFIX}${scopeKey}`, JSON.stringify(next));
     window.dispatchEvent(new CustomEvent(EXPRESS_ATTENDANCE_EVENT, { detail: { scopeKey } }));
-  } catch {
+  } catch (ignoredErr) {
     /* ignore */
+    logIgnoredError("express-attendance-panel", ignoredErr);
   }
 }
 

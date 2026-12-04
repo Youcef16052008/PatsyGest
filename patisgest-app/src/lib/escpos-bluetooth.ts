@@ -1,6 +1,7 @@
 /** Adaptateur BLE commun aux tickets caisse et cuisine. Chrome/Android, contexte HTTPS.
  * Les imprimantes Bluetooth Classic/SPP ne sont PAS des périphériques Web Bluetooth.
  */
+import { logIgnoredError } from "./safe-error.ts";
 type BleCharacteristic = { properties: { write?: boolean; writeWithoutResponse?: boolean }; writeValueWithResponse?: (data: BufferSource) => Promise<void>; writeValueWithoutResponse?: (data: BufferSource) => Promise<void>; writeValue?: (data: BufferSource) => Promise<void> };
 type BleService = { getCharacteristics: () => Promise<BleCharacteristic[]> };
 type BleServer = { connected: boolean; connect: () => Promise<BleServer>; getPrimaryService: (service: string | number) => Promise<BleService>; disconnect: () => void };
@@ -25,7 +26,7 @@ export async function printEscPosBluetooth(bytes: Uint8Array): Promise<string> {
     const server = selected.gatt.connected ? selected.gatt : await selected.gatt.connect();
     let characteristic: BleCharacteristic | undefined;
     for (const uuid of SERVICES) {
-      try { characteristic = (await (await server.getPrimaryService(uuid)).getCharacteristics()).find(c => c.properties.write || c.properties.writeWithoutResponse); } catch { /* autre profil ESC/POS */ }
+      try { characteristic = (await (await server.getPrimaryService(uuid)).getCharacteristics()).find(c => c.properties.write || c.properties.writeWithoutResponse); } catch (ignoredErr) { /* autre profil ESC/POS */ logIgnoredError("escpos-bluetooth", ignoredErr); }
       if (characteristic) break;
     }
     if (!characteristic) throw new Error("Profil d’impression BLE non reconnu. Utilisez le pilote système / navigateur (Bluetooth Classic non pris en charge).");

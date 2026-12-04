@@ -21,10 +21,10 @@ function duree(depart) {
   return Number(process.hrtime.bigint() - depart) / 1_000_000;
 }
 
-test('PGlite 100 000 ventes : chaîne 64, index couvrant et EXPLAIN local', { timeout: 180_000 }, async () => {
+test('PGlite 100 000 ventes : chaîne 65, index couvrant et EXPLAIN local', { timeout: 180_000 }, async () => {
   const { db, fichiers, version } = await creerChaineActive();
   try {
-    assert.equal(version, 64, 'version de chaîne attendue');
+    assert.equal(version, 65, 'version de chaîne attendue');
     assert.equal(fichiers.length, 64, 'nombre de fichiers de la chaîne active');
     assert.equal(fichiers.at(-1), '65-terrain-dz-cloud-sync.sql');
 

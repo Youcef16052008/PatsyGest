@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   syncTrialAnchorMultiStore,
@@ -94,8 +95,9 @@ export default function TrialGuardClient({
           bundleRef.current = json.signedBundle;
           await runSync(json.signedBundle);
         }
-      } catch {
+      } catch (ignoredErr) {
         /* offline */
+        logIgnoredError("trial-guard-client", ignoredErr);
       }
     };
 

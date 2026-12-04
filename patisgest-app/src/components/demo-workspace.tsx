@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { createDemoWorkspace, DEMO_STORAGE_KEY } from "@/lib/demo-workspace";
 import { FREE_RECIPES_KEY_PREFIX, type FreeRecipe } from "@/lib/free-recipes";
@@ -34,11 +35,11 @@ export function DemoWorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         const saved = localStorage.getItem(DEMO_STORAGE_KEY);
         if (saved) setData(upgradeState(JSON.parse(saved) as State));
-      } catch { /* données externes invalides */ }
+      } catch (ignoredErr) { /* données externes invalides */ logIgnoredError("demo-workspace", ignoredErr); }
     }
     function update(event: StorageEvent) {
       if (event.key === DEMO_STORAGE_KEY && event.newValue) {
-        try { setData(upgradeState(JSON.parse(event.newValue) as State)); } catch { /* données externes invalides */ }
+        try { setData(upgradeState(JSON.parse(event.newValue) as State)); } catch (ignoredErr) { /* données externes invalides */ logIgnoredError("demo-workspace", ignoredErr); }
       }
     }
     window.addEventListener("storage", update);

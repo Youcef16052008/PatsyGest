@@ -9,6 +9,7 @@
  * Aucune dépendance : utilisable dans le navigateur uniquement (AudioContext).
  */
 
+import { logIgnoredError } from "./safe-error.ts";
 export type OvenAlarmIntensity = "forte" | "calme";
 
 export type OvenAlarmStep = {
@@ -292,15 +293,17 @@ export function playOvenAlarm(
       try {
         master.gain.cancelScheduledValues(context.currentTime);
         master.gain.setTargetAtTime(0, context.currentTime, 0.03);
-      } catch {
+      } catch (ignoredErr) {
         // contexte déjà fermé
+        logIgnoredError("oven-alarms", ignoredErr);
       }
       setTimeout(() => {
         try {
           master.disconnect();
           compressor?.disconnect();
-        } catch {
+        } catch (ignoredErr) {
           // déjà déconnecté
+          logIgnoredError("oven-alarms", ignoredErr);
         }
       }, 200);
     },

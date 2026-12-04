@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useActionState, useState, type FormEvent } from "react";
 import { sauverEtablissement, type EtablissementState } from "@/lib/actions-etablissement";
 import { LIBELLES_LEGAUX, type Etablissement, type IdentifiantLegal } from "@/lib/etablissement";
@@ -31,8 +32,9 @@ export default function EtablissementForm({
           rc: parsed.rc ?? etablissement.rc,
         };
       }
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("etablissement-form", ignoredErr);
     }
     return etablissement;
   });

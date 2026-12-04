@@ -10,7 +10,7 @@ const BASE = (process.env.CERT_BASE_URL ?? "https://patsy-gest.vercel.app").repl
 const SECRET = process.env.CRON_SECRET ?? "";
 const SUPABASE_URL = (process.env.SUPABASE_URL ?? "").replace(/\/$/, "");
 const ANON = process.env.SUPABASE_ANON_KEY ?? "";
-const VERSION_ATTENDUE = Number(process.env.CERT_EXPECTED_SCHEMA_VERSION ?? "57");
+const VERSION_ATTENDUE = Number(process.env.CERT_EXPECTED_SCHEMA_VERSION ?? "65");
 
 async function sonder(url, headers = {}) {
   const reponse = await fetch(url, {
@@ -53,10 +53,10 @@ async function principal() {
   assert.equal(pile.status, 200, `/api/health/stack a répondu ${pile.status}`);
   assert.equal(corpsPile.ok, true, "la pile hébergée n'est pas ok");
   const controles = objet(corpsPile.checks);
-  for (const nom of ["application", "auth", "postgrest", "storage"]) {
+  for (const nom of ["application", "auth", "postgrest", "role_views", "storage"]) {
     assert.equal(objet(controles[nom]).ok, true, `contrôle ${nom} en échec`);
   }
-  const version = Number(objet(controles.postgrest).detail);
+  const version = Number(String(objet(controles.postgrest).detail ?? "").split("/")[0]);
   assert.ok(Number.isFinite(version) && version >= VERSION_ATTENDUE, `version schéma ${version} < ${VERSION_ATTENDUE}`);
   assert.equal(objet(controles.storage).detail, "prive", "bucket OCR non privé");
 

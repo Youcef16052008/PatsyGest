@@ -1,3 +1,4 @@
+import { logIgnoredError } from "./safe-error.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -178,7 +179,7 @@ export async function getRealSessionContext(): Promise<SessionContext | null> {
               };
             }
           }
-        } catch { /* invalid cookie */ }
+        } catch (ignoredErr) { /* invalid cookie */ logIgnoredError("auth", ignoredErr); }
       }
     }
   }

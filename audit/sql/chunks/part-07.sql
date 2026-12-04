@@ -1,6 +1,3 @@
-  lot_retour_cree boolean not null default false,
-  acteur_id uuid,
-  acteur_email text,
   cree_le timestamptz not null default now(),
   unique (client_id, numero)
 );
@@ -1272,3 +1269,8 @@ create or replace view public.labo_ordres_fabrication with (security_barrier = t
 create or replace view public.labo_cakes with (security_barrier = true) as
   select id, client_id, numero, client_nom, telephone, date_event, nb_parts, statut,
          cgv, version_id, site_id, qte_fabrication, of_id, created_at
+    from public.cakes
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_site_autorise(site_id)
+     and (public.patisgest_module_autorise('cake-design') or public.patisgest_module_autorise('planning'));

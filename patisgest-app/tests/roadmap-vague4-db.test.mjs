@@ -64,9 +64,9 @@ after(async () => {
   if (etat?.db) await etat.db.close();
 });
 
-test('profil langue 56 : socle 64, défaut FR et contrainte stricte', async () => {
+test('profil langue 56 : socle 65, défaut FR et contrainte stricte', async () => {
   const { db, version, fichiers } = etat;
-  assert.equal(version, 64);
+  assert.equal(version, 65);
   assert.equal(fichiers.length, 64);
   assert.equal(fichiers.at(-1), '65-terrain-dz-cloud-sync.sql');
 
