@@ -13,6 +13,8 @@ import { createClient } from "@/lib/supabase/server";
 import DemoModule from "@/components/demo-module";
 import ClotureForm from "@/components/cloture-form";
 import QualityForms, { type NcRow } from "@/components/quality-forms";
+import HaccpOneTapPanel from "@/components/haccp-one-tap-panel";
+import CakeZeroPaperTools from "@/components/cake-zero-paper-tools";
 import PlanningForms from "@/components/planning-forms";
 import CakeForms from "@/components/cake-forms";
 import CommandeForms from "@/components/commande-forms";
@@ -383,7 +385,7 @@ export default async function ModulePage({ params, searchParams }: {
     const ncRows=((results.find(r=>r.label==='Non-conformités')?.data??[]) as {id:string;statut:string;type:string;description:string;action:string}[])
       .map(n=>({id:n.id,statut:n.statut,type:n.type,description:n.description,action:n.action}));
     const alertes=await buildQualiteAlerts(supabase, ctx.clientId, ctx.role);
-    writeForms=<>{alertes ? <QualityAlertsPanel alerts={alertes}/> : <p role="alert">Alertes qualité indisponibles : vérifiez la connexion et les autorisations.</p>}<QualityForms ncs={ncRows}/></>;
+    writeForms=<>{alertes ? <QualityAlertsPanel alerts={alertes}/> : <p role="alert">Alertes qualité indisponibles : vérifiez la connexion et les autorisations.</p>}<QualityForms ncs={ncRows}/><HaccpOneTapPanel scopeKey={ctx.clientId} canEdit today={jourLocal()}/></>;
   } else if (key==='qualite') {
     // Rappels qualité visibles même en lecture (vendeur).
     const alertes=await buildQualiteAlerts(supabase, ctx.clientId, ctx.role);
@@ -434,6 +436,7 @@ export default async function ModulePage({ params, searchParams }: {
     const cakeRows=((results.find(r=>r.label==='Devis et commandes')?.data??[]) as {id:string;numero:string;statut:string;client_nom:string;telephone:string|null;date_event:string;nb_parts:number;prix_ht:number;tva_pct:number;acompte:number;notes:string|null;cgv:boolean;cgv_version:string|null;version_id:string|null;of_id:string|null;origine?:string|null}[])
       .map(c=>{const lien=links.find(l=>l.cake_id===c.id);return {id:c.id,numero:c.numero,statut:c.statut,ofId:c.of_id??null,origineVitrine:c.origine==='vitrine',clientNom:c.client_nom,telephone:c.telephone,dateEvent:c.date_event,nbParts:c.nb_parts,prixHt:c.prix_ht,tvaPct:Number(c.tva_pct??0),acompte:c.acompte,notes:c.notes,cgv:c.cgv,cgvVersion:c.cgv_version,versionId:c.version_id,ofNumero:lien?.of_numero??null,lots:lien?.lots??[]};});
     writeForms=<CakeForms cakes={cakeRows} recipes={(recipeRes.data??[]) as {version_id:string;nom:string;version:number;rendement_qte:number;rendement_unite:string}[]} sites={(siteRes.data??[]) as {id:string;nom:string}[]} optionsError={Boolean(recipeRes.error || siteRes.error || linkRes.error)} role={ctx.role}/>;
+    writeForms=<><CakeForms cakes={cakeRows} recipes={(recipeRes.data??[]) as {version_id:string;nom:string;version:number;rendement_qte:number;rendement_unite:string}[]} sites={(siteRes.data??[]) as {id:string;nom:string}[]} optionsError={Boolean(recipeRes.error || siteRes.error || linkRes.error)} role={ctx.role}/><CakeZeroPaperTools canViewMoney={ctx.role!=='labo'} scopeKey={ctx.clientId} today={jourLocal()}/></>;
   } else if (key==='achats' && canWrite(ctx.role)) {
     // BC multi-lignes + réceptions partielles/totales (RPC creer/recevoir_commande).
     const [artRes,sitesRes,histRes,lotsAchats]=await Promise.all([

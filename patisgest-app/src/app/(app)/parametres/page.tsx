@@ -16,6 +16,7 @@ import { lireStatutEssaiServeur } from "@/lib/trial-server";
 import { paiementActif } from "@/lib/licence-mode";
 import { AppearanceSettings } from "@/components/appearance";
 import { LanguageSelector } from "@/components/locale-provider";
+import { ShopTradeProfileCard } from "@/components/shop-profile-provider";
 import AdvancedModeToggle from "@/components/advanced-mode-toggle";
 import { ADVANCED_MODE_COOKIE, readAdvancedMode } from "@/lib/appearance";
 import { Disclosure, PageIntro } from "@/components/workspace-ui";
@@ -443,6 +444,7 @@ export default async function Parametres() {
       icon: "box",
       content: (
         <div className="pg-stack">
+          <ShopTradeProfileCard scopeKey={scopeKey} canEditTrades={owner} />
           <EtablissementForm
             etablissement={etablissement}
             mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
@@ -574,14 +576,17 @@ export default async function Parametres() {
       label: "Ma boutique",
       icon: "box",
       content: (
-        <section className="pg-card pg-card-pad text-sm">
-          <h2 className="font-bold">Boutique</h2>
-          <ul className="mt-2 space-y-1 text-xs pg-muted">
-            <li>Nom : <b>{etablissement.nom}</b></li>
-            {etablissement.adresse && <li>Adresse : {etablissement.adresse}</li>}
-            {etablissement.telephone && <li>Téléphone : {etablissement.telephone}</li>}
-          </ul>
-        </section>
+        <div className="pg-stack">
+          <ShopTradeProfileCard scopeKey={scopeKey} canEditTrades={false} />
+          <section className="pg-card pg-card-pad text-sm">
+            <h2 className="font-bold">Boutique</h2>
+            <ul className="mt-2 space-y-1 text-xs pg-muted">
+              <li>Nom : <b>{etablissement.nom}</b></li>
+              {etablissement.adresse && <li>Adresse : {etablissement.adresse}</li>}
+              {etablissement.telephone && <li>Téléphone : {etablissement.telephone}</li>}
+            </ul>
+          </section>
+        </div>
       ),
     },
   ];

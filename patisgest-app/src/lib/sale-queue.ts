@@ -31,6 +31,10 @@ export type QueuedSale = {
   lignes?: QueuedSaleLine[];
   /** Mode de règlement enregistré pour le rapprochement tiroir. */
   modePaiement?: PaymentMode;
+  /** Détail d'un paiement mixte (information de comptoir, ex. « 2 000 DA espèces + 1 500 DA mobile/chèque »). */
+  splitDetail?: string;
+  /** Remise anti-gaspillage appliquée au ticket en dinars. */
+  discountDa?: number;
   loyaltyTelephone?: string;
   credit?: QueuedSaleCredit;
   queuedAt: string;
@@ -89,6 +93,8 @@ export function createQueuedCartSale(params: {
   siteLabel: string;
   lignes: QueuedSaleLine[];
   modePaiement?: PaymentMode;
+  splitDetail?: string;
+  discountDa?: number;
   loyaltyTelephone?: string;
   credit?: QueuedSaleCredit;
   queuedAt?: string;
@@ -121,6 +127,10 @@ export function createQueuedCartSale(params: {
     qte: clean.length === 1 ? clean[0].qte : totalQte,
     lignes: clean,
     modePaiement: isPaymentMode(modePaiement) ? modePaiement : "especes",
+    ...(params.splitDetail?.trim() ? { splitDetail: params.splitDetail.trim().slice(0, 120) } : {}),
+    ...(Number.isFinite(params.discountDa) && (params.discountDa ?? 0) > 0
+      ? { discountDa: Math.round((params.discountDa ?? 0) * 100) / 100 }
+      : {}),
     ...(params.loyaltyTelephone ? { loyaltyTelephone: params.loyaltyTelephone } : {}),
     ...(params.credit ? { credit: {...params.credit} } : {}),
     queuedAt: params.queuedAt ?? new Date().toISOString(),
@@ -143,6 +153,7 @@ export function enqueueSale(queue: QueuedSale[], sale: QueuedSale): QueuedSale[]
   if (existing) {
     const signature = (s: QueuedSale) => JSON.stringify({
       siteId: s.siteId, mode: s.modePaiement ?? "especes", credit:s.credit ?? null, loyaltyTelephone: s.loyaltyTelephone ?? null,
+      splitDetail: s.splitDetail ?? null, discountDa: s.discountDa ?? 0,
       lignes: queuedSaleLines(s).map(({ articleId, qte }) => ({ articleId, qte })),
     });
     if (signature(existing) !== signature(sale)) throw new Error("Référence de ticket déjà utilisée pour une autre vente.");
@@ -201,6 +212,8 @@ function isValidStoredSale(q: unknown): q is QueuedSale {
   // « carte » : ancien mode retiré. Une vente déjà en file ne doit pas rendre la file illisible ;
   // elle reste en file et le serveur la refusera explicitement (aucune réécriture silencieuse du mode).
   if (s.modePaiement !== undefined && !isPaymentMode(s.modePaiement) && (s.modePaiement as string) !== "carte") return false;
+  if (s.splitDetail !== undefined && (typeof s.splitDetail !== "string" || s.splitDetail.length > 120)) return false;
+  if (s.discountDa !== undefined && (!Number.isFinite(s.discountDa) || (s.discountDa as number) < 0 || (s.discountDa as number) > 1e8)) return false;
   return true;
 }
 

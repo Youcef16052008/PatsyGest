@@ -45,7 +45,10 @@ export default function ExpressOnboarding({
   const [pending, startTransition] = useTransition();
   const starterFocus = useSyncExternalStore(subscribeStarterFocus, readStarterFocusMode, () => true);
 
-  const eclairShock = computeClassicShock(ALGERIAN_CLASSICS_15[0], 26);
+  const eclairShock = computeClassicShock(
+    ALGERIAN_CLASSICS_15.find((c) => c.id === "dz-eclair") ?? ALGERIAN_CLASSICS_15[0],
+    26,
+  );
 
   function toggleStarterFocus() {
     const next = !starterFocus;

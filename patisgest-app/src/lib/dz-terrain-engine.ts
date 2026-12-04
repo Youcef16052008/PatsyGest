@@ -33,7 +33,7 @@ export const DZ_PACKAGING_PRESETS: readonly DzPackagingPreset[] = [
 export type DzClassicItem = {
   id: string;
   name: string;
-  category: "oriental" | "patisserie" | "viennoiserie" | "cake";
+  category: "boulangerie" | "oriental" | "patisserie" | "viennoiserie" | "cake";
   unit: "pcs" | "kg" | "plateau" | "gâteau";
   typicalRawCostDa: number;
   defaultPackagingId: string;
@@ -41,8 +41,13 @@ export type DzClassicItem = {
   note: string;
 };
 
-/** 15 classiques algériens pré-calibrés pour le Déclic Rentabilité immédiat (tarifs indicatifs DZ 2025–2026). */
+/** 20 classiques algériens pré-calibrés (Boulangerie, Viennoiserie, Pâtisserie & Cake Shop DZ 2025–2026). */
 export const ALGERIAN_CLASSICS_15: readonly DzClassicItem[] = [
+  { id: "dz-baguette", name: "Baguette traditionnelle (250 g)", category: "boulangerie", unit: "pcs", typicalRawCostDa: 8.5, defaultPackagingId: "none", typicalSellingPriceDa: 15, note: "Farine T55 + eau + levure + sel (TVA 0 %)" },
+  { id: "dz-pain-complet", name: "Pain complet / céréales", category: "boulangerie", unit: "pcs", typicalRawCostDa: 24, defaultPackagingId: "none", typicalSellingPriceDa: 50, note: "Farine complète + graines + levain (TVA 9 %)" },
+  { id: "dz-khobz-dar", name: "Khobz Dar / Pain maison", category: "boulangerie", unit: "pcs", typicalRawCostDa: 32, defaultPackagingId: "none", typicalSellingPriceDa: 70, note: "Semoule fine + lait + huile + sésame / nigelle" },
+  { id: "dz-matlouh", name: "Matlouh / Kesra traditionnelle", category: "boulangerie", unit: "pcs", typicalRawCostDa: 26, defaultPackagingId: "none", typicalSellingPriceDa: 60, note: "Semoule moyenne + levure · fort volume Ramadan" },
+  { id: "dz-pain-sandwich", name: "Pain sandwich / Burger brioché", category: "boulangerie", unit: "pcs", typicalRawCostDa: 18, defaultPackagingId: "none", typicalSellingPriceDa: 40, note: "Forte demande B2B fast-foods & cafétérias" },
   { id: "dz-eclair", name: "Éclair au chocolat", category: "patisserie", unit: "pcs", typicalRawCostDa: 68, defaultPackagingId: "caissette_indiv", typicalSellingPriceDa: 140, note: "Beurre + chocolat couverture + crème" },
   { id: "dz-millefeuille", name: "Mille-feuille vanille", category: "patisserie", unit: "pcs", typicalRawCostDa: 62, defaultPackagingId: "caissette_indiv", typicalSellingPriceDa: 130, note: "Feuilletage + crème pâtissière + fondant" },
   { id: "dz-tartelette", name: "Tartelette aux fruits frais", category: "patisserie", unit: "pcs", typicalRawCostDa: 95, defaultPackagingId: "caissette_indiv", typicalSellingPriceDa: 220, note: "Pâte sucrée + crème diplomate + fruits" },

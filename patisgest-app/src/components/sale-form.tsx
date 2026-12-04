@@ -139,6 +139,8 @@ export default function SaleForm({
     if (sale.loyaltyTelephone) fd.set("loyaltyTelephone", sale.loyaltyTelephone);
     if (sale.credit) { fd.set("creditMode","1"); fd.set("creditNom",sale.credit.nomDebiteur); fd.set("creditTelephone",sale.credit.telephone); fd.set("creditType",sale.credit.typeCompte); }
     fd.set("modePaiement", sale.modePaiement ?? "especes");
+    if (sale.splitDetail) fd.set("paiementMixteDetail", sale.splitDetail);
+    if (sale.discountDa && sale.discountDa > 0) fd.set("remiseAntiGaspiDa", String(sale.discountDa));
     fd.set(
       "lignesJson",
       JSON.stringify(lines.map((l) => ({ articleId: l.articleId, qte: l.qte }))),
@@ -181,7 +183,11 @@ export default function SaleForm({
       siteLabel: sale.siteLabel,
       qte: sale.qte,
       lines,
-      modePaiement: sale.credit ? "À crédit (Carnet)" : state.modePaiement ?? sale.modePaiement ?? "especes",
+      modePaiement: sale.credit
+        ? "À crédit (Carnet)"
+        : sale.splitDetail
+          ? `Paiement mixte · ${sale.splitDetail}`
+          : state.modePaiement ?? sale.modePaiement ?? "especes",
       ...(sale.credit ? {creditNom:sale.credit.nomDebiteur} : {}),
       at: state.enregistreeA ?? new Date().toISOString(),
       etablissement: etablissement ?? null,
@@ -244,12 +250,20 @@ export default function SaleForm({
 
     const loyaltyRaw = String(fd.get("loyaltyTelephone") ?? "").trim(), loyaltyTelephone = loyaltyRaw ? normalizeDzPhone(loyaltyRaw) : undefined;
     if (loyaltyRaw && !loyaltyTelephone) { setMsg({kind:"err",text:"Téléphone fidélité invalide (05/06/07… ou +213…)."}); return; }
+    const splitDetail = String(fd.get("paiementMixteDetail") ?? "").trim();
+    const discountRaw = Number(String(fd.get("remiseAntiGaspiDa") ?? "0"));
+    const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? Math.round(discountRaw * 100) / 100 : undefined;
     const sale = createQueuedCartSale({
       ticket: crypto.randomUUID(),
       siteId,
       siteLabel,
       lignes,
-      modePaiement, loyaltyTelephone: loyaltyTelephone ?? undefined,
+      // Un paiement mixte se synchronise sous « especes » (contrainte SQL
+      // ventes_mode_paiement_valid) ; le détail reste attaché au ticket.
+      modePaiement: splitDetail ? "especes" : modePaiement,
+      ...(splitDetail ? { splitDetail } : {}),
+      ...(discountDa ? { discountDa } : {}),
+      loyaltyTelephone: loyaltyTelephone ?? undefined,
       ...(creditMode ? {credit:{nomDebiteur:creditNom,telephone:creditTelephone,typeCompte:creditType}} : {}),
     });
 

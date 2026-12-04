@@ -8,11 +8,11 @@ import { QuickColorMode } from "@/components/appearance";
 export default function ConnexionPage() {
   return <main className="pg-login">
     <section className="pg-login-brand" aria-label="PâtisGest">
-      <span className="pg-brand"><span className="pg-brand-mark"><Icon name="logo" size={24}/></span><span className="pg-brand-copy"><strong>PâtisGest</strong><small>Gestion pour pâtisseries</small></span></span>
-      <div><p className="pg-kicker">Du labo à la boutique</p><p className="pg-login-tagline">La gestion au service de votre savoir-faire.</p></div>
+      <span className="pg-brand"><span className="pg-brand-mark"><Icon name="logo" size={24}/></span><span className="pg-brand-copy"><strong>PâtisGest</strong><small>Boulangeries · Viennoiseries · Pâtisseries · Cake Shops · Algérie</small></span></span>
+      <div><p className="pg-kicker">Conçu pour les artisans algériens</p><p className="pg-login-tagline">Protégez vos marges. Maîtrisez votre caisse.</p></div>
     </section>
     <section className="pg-login-card">
-      <section aria-label="Pour votre pâtisserie"><h2>Votre boutique, vos chiffres, vos décisions</h2><ul><li>Connaître la marge réelle de chaque gâteau.</li><li>Retrouver les acomptes et les retraits à préparer.</li><li>Rapprocher le tiroir de caisse en fin de journée.</li></ul><p>Accès selon les rôles · interface FR / AR · montants en DA. BaridiMob et CIB : suivi des règlements, sans exécution de paiement. Les outils locaux restent sur cet appareil ; les opérations connectées nécessitent Internet.</p></section><div className="pg-login-heading"><div><p className="pg-kicker">Bienvenue</p><h1>Votre espace PâtisGest</h1></div><QuickColorMode/></div>
+      <section aria-label="Pour votre pâtisserie"><h2>Votre boutique, vos chiffres, vos décisions</h2><ul><li>Connaître la marge réelle de chaque gâteau.</li><li>Retrouver les acomptes et les retraits à préparer.</li><li>Rapprocher le tiroir de caisse en fin de journée.</li></ul><p>Accès selon les rôles · interface FR / عربي / EN · montants en DA. BaridiMob et CIB : suivi des règlements, sans exécution de paiement. Les outils locaux restent sur cet appareil ; les opérations connectées nécessitent Internet.</p></section><div className="pg-login-heading"><div><p className="pg-kicker">Bienvenue</p><h1>Votre espace PâtisGest</h1></div><QuickColorMode/></div>
       <p className="pg-page-description">Connectez-vous pour retrouver vos stocks, vos ventes et vos commandes de gâteaux.</p>
       <LoginForm/>
       <div className="pg-login-demo">

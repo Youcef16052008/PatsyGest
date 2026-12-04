@@ -98,7 +98,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <ClientLogout ariaLabel="Déconnexion" title="Déconnexion" className="pg-icon-button"><Icon name="logout" size={18}/></ClientLogout>
       </div>
     </header>
-    <WorkspaceNav links={nav} advancedMode={advancedMode}/>
+    <WorkspaceNav links={nav} advancedMode={advancedMode} scopeKey={demo ? "demo" : ctx.clientId}/>
     <main id="contenu" className="pg-content" tabIndex={-1}>
       {suiviLicence && (
         <TrialGuardClient
