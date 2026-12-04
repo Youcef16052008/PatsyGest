@@ -66,6 +66,8 @@ export function __todayBoutique(): string {
     }).format(new Date())
   );
 }
+/** Date boutique du jour (fuseau Alger), exposée aux écrans client. */
+export const todayLocal = () => __todayBoutique();
 const today = () => __todayBoutique();
 const id = () => crypto.randomUUID();
 /** Sites créés par défaut : conserve les identifiants historiques « Labo » / « Boutique ». */
@@ -531,9 +533,12 @@ export function createCake(state:State,input:CakeInput):State {
   if (!requiredText(input.client,100) || !optionalText(input.telephone,40) || !optionalText(input.notes,500) || (!isValidDate(input.eventDate) || input.eventDate<'2000-01-04') || !Number.isSafeInteger(input.portions) || input.portions<1 || input.portions>10000 || !validCents(input.priceCents) || input.priceCents===0) throw new Error('Vérifiez le client, la date, les parts et le prix HT strictement positif.');
   if (input.options.length>50 || input.options.some(o=>!requiredText(o.name,100) || !validCents(o.costCents) || !Number.isSafeInteger(o.minutes) || o.minutes<0 || o.minutes>100000)) throw new Error('Option invalide : nom, coût et durée sont requis.');
   const recipe=state.recipes.find(r=>r.id===input.recipeId), version=recipe?.versions.at(-1);
-  if (!recipe || !version || (!positive(input.productionQty) || input.productionQty>100000000 || Math.round(input.productionQty*1000)/1000!==input.productionQty)) throw new Error('Recette et quantité à fabriquer obligatoires.');
-  validateRecipe(state,recipe.productId,recipe.name,version);
-  const cake:CakeOrder={...input,recipeVersion:version.version,client:input.client.trim(),telephone:input.telephone.trim(),notes:input.notes.trim(),options:input.options.map(o=>({...o,name:o.name.trim()})),id:id(),numero:`DEV-${id().slice(0,8).toUpperCase()}`,status:'devis',payments:[],tasks:[{name:'Achats matières et supports',offset:-3,dueDate:cakeDate(input.eventDate,-3),done:false},{name:'Production',offset:-1,dueDate:cakeDate(input.eventDate,-1),done:false},{name:'Livraison / retrait',offset:0,dueDate:input.eventDate,done:false}],history:[{at:new Date().toISOString(),status:'devis'}]};
+  // Gâteaux sur mesure (« Cake Shop ») : recipeId "__custom__" = fabrication
+  // artisanale sans recette lier ; la quantité à fabriquer reste obligatoire.
+  const isCustom = input.recipeId === "__custom__";
+  if ((!isCustom && (!recipe || !version)) || (!positive(input.productionQty) || input.productionQty>100000000 || Math.round(input.productionQty*1000)/1000!==input.productionQty)) throw new Error('Recette et quantité à fabriquer obligatoires.');
+  if (!isCustom && recipe && version) validateRecipe(state,recipe.productId,recipe.name,version);
+  const cake:CakeOrder={...input,recipeVersion:version?.version,client:input.client.trim(),telephone:input.telephone.trim(),notes:input.notes.trim(),options:input.options.map(o=>({...o,name:o.name.trim()})),id:id(),numero:`DEV-${id().slice(0,8).toUpperCase()}`,status:'devis',payments:[],tasks:[{name:'Achats matières et supports',offset:-3,dueDate:cakeDate(input.eventDate,-3),done:false},{name:'Production',offset:-1,dueDate:cakeDate(input.eventDate,-1),done:false},{name:'Livraison / retrait',offset:0,dueDate:input.eventDate,done:false}],history:[{at:new Date().toISOString(),status:'devis'}]};
   return {...state,cakes:[...state.cakes,cake]};
 }
 /** Complète un ancien devis sans modifier les commandes déjà confirmées. */
@@ -1344,6 +1349,10 @@ export function recordDailyProduction(
     note?: string;
     /** Boutique cible ; par défaut la première boutique déclarée. */
     site?: string;
+    /** Fournée horaire (boulangerie) — conserve la trace de la vague de cuisson. */
+    wave?: string;
+    /** Déduction des matières premières (true par défaut quand recette liée). */
+    deductRawMaterials?: boolean;
   },
 ): State {
   const article = state.articles.find(
@@ -1358,10 +1367,18 @@ export function recordDailyProduction(
     throw new Error("La quantité produite doit être strictement positive.");
   }
   const prodDate = input.date && isValidDate(input.date) ? input.date : today();
+  // `dlcDays: 0` = produit du jour (pain chaud) : DLC = date de production.
   const dlcDays =
-    input.dlcDays != null && Number.isFinite(input.dlcDays) && input.dlcDays >= 1 && input.dlcDays <= 90
+    input.dlcDays != null && Number.isFinite(input.dlcDays) && input.dlcDays >= 0 && input.dlcDays <= 90
       ? Math.round(input.dlcDays)
       : 3;
+  // Boulangerie : vague horaire de fournée (05:00 / 08:00 / 12:00 / 17:00).
+  const wave =
+    typeof input.wave === "string" && /^(0[589]|1[0-9]|2[0-3]):[0-5][0-9]$/.test(input.wave)
+      ? input.wave
+      : undefined;
+  // Déduction explicite des matières premières (recette liée) à la saisie.
+  const deductRawMaterials = input.deductRawMaterials !== false;
   const dlcObj = new Date(`${prodDate}T00:00:00Z`);
   dlcObj.setUTCDate(dlcObj.getUTCDate() + dlcDays);
   const dlc = dlcObj.toISOString().slice(0, 10);
@@ -1381,7 +1398,7 @@ export function recordDailyProduction(
   let next = state;
   let unitCost = existingLot ? existingLot.pu : Math.round(article.prix * 0.4 * 100) / 100;
   let costEstimated = unitCost <= 0;
-  if (recipe && version) {
+  if (recipe && version && deductRawMaterials) {
     const perUnit = version.baseYield > 0 ? qtyProduite / version.baseYield : 0;
     if (perUnit > 0) {
       let materialTotal = 0;
@@ -1429,7 +1446,15 @@ export function recordDailyProduction(
     date: prodDate,
     articleId: article.id,
     qtyProduced: round4(qtyProduite),
-    note: (input.note ?? "").trim().slice(0, 160) || undefined,
+    note:
+      [
+        (input.note ?? "").trim(),
+        wave ? `Fournée ${wave}` : "",
+        dlcDays === 0 ? "Pain chaud du jour (DLC 0)" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+        .slice(0, 160) || undefined,
     recordedAt: new Date().toISOString(),
     recordedBy: (input.recordedBy ?? "").trim().slice(0, 80) || undefined,
   };

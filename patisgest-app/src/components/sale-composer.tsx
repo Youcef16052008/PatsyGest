@@ -5,33 +5,73 @@ import DrawerCashoutsBar from "./drawer-cashouts-bar";
 import {jourLocal} from "@/lib/workspace-data";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import {
   addToCart,
   checkCartStock,
   computeCartTotals,
+  isPaymentMode,
   MAX_CART_QTE,
   PAYMENT_MODE_LABELS,
   PAYMENT_MODES_SAISIE,
   removeFromCart,
   setCartLineQty,
   stepCartLine,
+  summarizeSplitPayment,
   type CartItem,
   type PaymentMode,
 } from "@/lib/pos-cart";
 import { defaultPastryVisual, PRODUCT_PHOTOS_KEY_PREFIX, sanitizeProductPhotosSnapshot } from "@/lib/pastry-visuals";
 import { sanitizePhotoSource } from "@/lib/recipe-photo";
+import { computePosMarkdown, DEFAULT_POS_COMBOS, inferPosCategory, POS_CATEGORY_LABELS, resolveTradePresets, validateSplitPayment, type PosComboPreset, type PosCategoryId, type SplitPaymentEntry } from "@/lib/four-trades-engine";
+import { logIgnoredError } from "@/lib/safe-error";
 import { correspond, dinars, quantite, siteCaisse, type CatalogProduct, type SiteStock, type WorkspaceSite } from "@/lib/workspace-data";
 import { isSellableInCashier } from "@/lib/recipe-linkage";
 import { EmptyState } from "./workspace-ui";
 import { Icon } from "./workspace-icons";
 import { useLocale } from "./locale-provider";
+import { useShopProfile, SecondaryLabel } from "./shop-profile-provider";
 import NetworkStatusPill from "./network-status-pill";
 import SaleCreditFields from "./sale-credit-fields";
+import { PosCashSplitPanel } from "./pos-cash-split-panel";
+import PosMixedBoxModal from "./pos-mixed-box-modal";
 import { normalizeDzPhone, parseScaleBarcode } from "@/lib/suite-pro-dz";
 import { useOptionalSuitePro, useSuiteLocal, writeSuiteLocal } from "./suite-pro-provider";
 
 const PAGE_SIZE = 24;
+const PARKED_TICKETS_KEY = "patisgest-pos-parked-v1";
+const PARKED_TICKETS_EVENT = "patisgest-pos-parked";
+const TICKET_MARKS_KEY = "patisgest-pos-ticket-marks-v1";
+const TICKET_MARKS_EVENT = "patisgest-pos-ticket-marks";
+
+type ParkedTicket = {
+  id: string;
+  lines: { articleId: string; qte: number }[];
+  siteId: string;
+  parkedAt: string;
+};
+
+type TicketMark = {
+  ticketKey: string;
+  label: string;
+  discountDa: number;
+  discountLabel: string;
+  expiredAt: number;
+};
+
+/** Horodatage d'expiration d'une remise anti-gaspillage (1 h). */
+function markExpiry(): number {
+  return Date.now() + 60 * 60 * 1000;
+}
+
+/** Clé de stockage d'une marque anti-gaspillage par ticket. */
+function markStorageKey(ticketKey: string): string {
+  return `${TICKET_MARKS_KEY}:${ticketKey}`;
+}
+
+function ticketKeyFor(siteId: string, day: string): string {
+  return `${siteId}:${day}`;
+}
 
 /**
  * Caisse de comptoir, version courte :
@@ -106,14 +146,55 @@ export default function SaleComposer({
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [cartError, setCartError] = useState<string | null>(null);
   const ticket = useRef<HTMLElement>(null);
-
+  const { profile } = useShopProfile(scopeKey);
+  const tradePresets = useMemo(() => resolveTradePresets(profile.trades), [profile.trades]);
+  const [categoryFilter, setCategoryFilter] = useState<PosCategoryId | "tous">("tous");
+  const [mixedBoxOpen, setMixedBoxOpen] = useState(false);
+  const [splitCashDa, setSplitCashDa] = useState("");
+  const [splitMobileDa, setSplitMobileDa] = useState("");
+  const [customDiscountRaw, setCustomDiscountRaw] = useState("");
+  const parkedRaw = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("storage", cb);
+      window.addEventListener(PARKED_TICKETS_EVENT, cb);
+      return () => {
+        window.removeEventListener("storage", cb);
+        window.removeEventListener(PARKED_TICKETS_EVENT, cb);
+      };
+    },
+    () => {
+      try {
+        return window.localStorage.getItem(PARKED_TICKETS_KEY) ?? "[]";
+      } catch {
+        return "[]";
+      }
+    },
+    () => "[]",
+  );
+  const parkedTickers: ParkedTicket[] = useMemo(() => {
+    try {
+      const parsed = JSON.parse(parkedRaw) as unknown;
+      return Array.isArray(parsed) ? (parsed as ParkedTicket[]) : [];
+    } catch {
+      return [];
+    }
+  }, [parkedRaw]);
   const site = sites.find((s) => s.id === chosenSite) ?? sites.find((s) => s.id === siteCaisse(sites));
-  const currentStock = (p: CatalogProduct) => (stock && site ? (stock[site.id]?.[p.id] ?? 0) : null);
-  const currentExpired = (p: CatalogProduct) => (expiredStock && site ? (expiredStock[site.id]?.[p.id] ?? 0) : 0);
-  const prixUnitaire = (p: CatalogProduct) =>
-    p.prixHT != null && p.tva != null && Number.isFinite(p.prixHT) && Number.isFinite(p.tva)
-      ? Math.round(p.prixHT * (1 + p.tva / 100) * 100) / 100
-      : null;
+  const currentStock = useCallback(
+    (p: CatalogProduct) => (stock && site ? (stock[site.id]?.[p.id] ?? 0) : null),
+    [stock, site],
+  );
+  const currentExpired = useCallback(
+    (p: CatalogProduct) => (expiredStock && site ? (expiredStock[site.id]?.[p.id] ?? 0) : 0),
+    [expiredStock, site],
+  );
+  const prixUnitaire = useCallback(
+    (p: CatalogProduct) =>
+      p.prixHT != null && p.tva != null && Number.isFinite(p.prixHT) && Number.isFinite(p.tva)
+        ? Math.round(p.prixHT * (1 + p.tva / 100) * 100) / 100
+        : null,
+    [],
+  );
 
   const noms = useMemo(() => {
     const map = new Map<string, number>();
@@ -127,6 +208,233 @@ export default function SaleComposer({
     () => (site ? checkCartStock(cart, site.id, stock, expiredStock) : []),
     [cart, site, stock, expiredStock],
   );
+
+  type ResolvedCombo = {
+    combo: PosComboPreset;
+    entries: { product: CatalogProduct; qty: number }[];
+  };
+
+  const activeTicketKey = ticketKeyFor(site?.id ?? "", jourLocal());
+  // Marquage anti-gaspi : abo direct au stockage ; la pose (1 h d'expiration)
+  // et la purge des marques mortes se font dans les gestionnaires d'événements.
+  const activeMarkRaw = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("storage", cb);
+      window.addEventListener(TICKET_MARKS_EVENT, cb);
+      return () => {
+        window.removeEventListener("storage", cb);
+        window.removeEventListener(TICKET_MARKS_EVENT, cb);
+      };
+    },
+    () => {
+      try {
+        return window.localStorage.getItem(markStorageKey(activeTicketKey)) ?? "";
+      } catch {
+        return "";
+      }
+    },
+    () => "",
+  );
+  const activeMark: TicketMark | null = useMemo(() => {
+    if (!activeMarkRaw) return null;
+    try {
+      const parsed = JSON.parse(activeMarkRaw) as TicketMark;
+      return parsed && typeof parsed.expiredAt === "number" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }, [activeMarkRaw]);
+  const customDiscountDa = useMemo(() => {
+    const n = Number(customDiscountRaw);
+    if (customDiscountRaw.trim() === "" || !Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(Math.round(n * 100) / 100, totals.totalTTC ?? 0);
+  }, [customDiscountRaw, totals.totalTTC]);
+  // tick est incrémenté par les gestionnaires d'événements ; le marquage expire
+  // d'une heure après sa pose (rappel via la pulse de rafraîchissement).
+  const activeMarkLive = activeMark;
+  const isComboDiscount = Boolean(
+    activeMarkLive &&
+      activeMarkLive.discountLabel &&
+      !activeMarkLive.discountLabel.startsWith("Invendus") &&
+      !activeMarkLive.discountLabel.startsWith("Remise "),
+  );
+  const effectiveMark = activeMarkLive
+    ? {
+        label: activeMarkLive.label,
+        // Un combo stocke son pourcentage dans discountDa ; le montant exact
+        // est recalculé sur le brut courant du ticket.
+        discountDa: isComboDiscount
+          ? computePosMarkdown(totals.totalTTC ?? 0, activeMarkLive.discountDa).discountDa
+          : activeMarkLive.discountDa,
+        discountLabel: activeMarkLive.discountLabel,
+      }
+    : null;
+  const appliedDiscountDa = Math.round(
+    Math.min((totals.totalTTC ?? 0), (effectiveMark?.discountDa ?? 0) + customDiscountDa) * 100,
+  ) / 100;
+  const netTotalTTC =
+    totals.totalTTC === null ? null : Math.round((totals.totalTTC - appliedDiscountDa) * 100) / 100;
+  const splitCashNum = splitCashDa.trim() ? Number(splitCashDa) : 0;
+  const splitMobileNum = splitMobileDa.trim() ? Number(splitMobileDa) : 0;
+  const splitEntries: SplitPaymentEntry[] = useMemo(() => {
+    const parts: SplitPaymentEntry[] = [];
+    if (splitCashNum > 0) parts.push({ mode: "especes", amountDa: Math.round(splitCashNum * 100) / 100 });
+    if (splitMobileNum > 0) parts.push({ mode: "mobile", amountDa: Math.round(splitMobileNum * 100) / 100 });
+    return parts;
+  }, [splitCashNum, splitMobileNum]);
+  const splitValidation = validateSplitPayment(netTotalTTC ?? 0, splitEntries);
+  const isSplitMode = modePaiement === "paiement_mixte";
+  const splitDetailInput = useRef<HTMLInputElement>(null);
+  const remiseInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (splitDetailInput.current) {
+      splitDetailInput.current.value =
+        isSplitMode && splitValidation.valid ? summarizeSplitPayment(splitEntries) : "";
+    }
+    if (remiseInput.current) {
+      remiseInput.current.value = String(appliedDiscountDa);
+    }
+  }, [isSplitMode, splitValidation.valid, splitEntries, appliedDiscountDa]);
+  const splitReady = isSplitMode && splitValidation.valid;
+
+  function applyTicketMark(mark: { label: string; discountDa: number; discountLabel: string } | null) {
+    try {
+      if (mark) {
+        const entry: TicketMark = {
+          ticketKey: activeTicketKey,
+          label: mark.label,
+          discountDa: mark.discountDa,
+          discountLabel: mark.discountLabel,
+          expiredAt: markExpiry(),
+        };
+        window.localStorage.setItem(markStorageKey(activeTicketKey), JSON.stringify(entry));
+      } else {
+        window.localStorage.removeItem(markStorageKey(activeTicketKey));
+      }
+      window.dispatchEvent(new Event(TICKET_MARKS_EVENT));
+      setCustomDiscountRaw("");
+      setCartError(null);
+    } catch (err) {
+      logIgnoredError("sale-composer", err);
+    }
+  }
+
+  function persistParked(list: ParkedTicket[]) {
+    try {
+      window.localStorage.setItem(PARKED_TICKETS_KEY, JSON.stringify(list));
+      window.dispatchEvent(new Event(PARKED_TICKETS_EVENT));
+    } catch (err) {
+      logIgnoredError("sale-composer", err);
+    }
+  }
+
+  function parkTicket() {
+    const lines = totals.lignes
+      .filter((l) => l.qteValide && l.totalTTC !== null)
+      .map((l) => ({ articleId: l.articleId, qte: l.qte }));
+    if (!site || lines.length === 0) {
+      setCartError("Rien à mettre en attente : le ticket est vide.");
+      return;
+    }
+    const next = [
+      { id: crypto.randomUUID(), lines, siteId: site.id, parkedAt: new Date().toISOString() },
+      ...parkedTickers,
+    ].slice(0, 12);
+    persistParked(next);
+    viderPanier();
+    setCartError(null);
+  }
+
+  function resumeTicket(parked: ParkedTicket) {
+    let next: CartItem[] = [];
+    for (const line of parked.lines) {
+      const product = articles.find((a) => a.id === line.articleId);
+      if (!product) continue;
+      try {
+        next = addToCart(next, product, line.qte);
+      } catch (err) {
+        logIgnoredError("sale-composer", err);
+      }
+    }
+    if (next.length === 0) {
+      persistParked(parkedTickers.filter((p) => p.id !== parked.id));
+      setCartError("Ce ticket met en attente ne contient plus de produits disponibles.");
+      return;
+    }
+    setCart(next);
+    setQtyDrafts(Object.fromEntries(next.map((c) => [c.articleId, String(c.qte)])));
+    persistParked(parkedTickers.filter((p) => p.id !== parked.id));
+    setCartError(null);
+  }
+
+  function removeParked(id: string) {
+    persistParked(parkedTickers.filter((p) => p.id !== id));
+  }
+
+  function applyPosCombo(resolved: ResolvedCombo) {
+    const { combo, entries } = resolved;
+    let next: CartItem[] = [];
+    for (const { product, qty } of entries) {
+      try {
+        next = addToCart(next, product, qty > 0 ? qty : 1);
+      } catch (err) {
+        logIgnoredError("sale-composer", err);
+      }
+    }
+    if (next.length === 0) {
+      setCartError(`Le combo « ${combo.nameFr} » ne correspond à aucun produit du catalogue.`);
+      return;
+    }
+    setCart(next);
+    setQtyDrafts({});
+    applyTicketMark({
+      label: combo.discountPct > 0 ? `${combo.nameFr}` : combo.nameFr,
+      discountDa: combo.discountPct,
+      discountLabel: `${combo.nameFr} (remise ${combo.discountPct} %)`,
+    });
+    setCartError(null);
+    setMixedBoxOpen(false);
+    ticket.current?.focus();
+  }
+
+  function applyMixedBox(payload: {
+    deductions: { articleId: string; qty: number }[];
+    packagingId: string;
+    packagingDa: number;
+    summaryLabel: string;
+  }) {
+    let next: CartItem[] = cart;
+    for (const d of payload.deductions) {
+      const product = articles.find((a) => a.id === d.articleId);
+      if (!product) continue;
+      try {
+        next = addToCart(next, product, d.qty);
+      } catch (e) {
+        setCartError(e instanceof Error ? e.message : "Panier complet.");
+        return;
+      }
+    }
+    if (payload.packagingDa > 0) {
+      const packaging: CatalogProduct = {
+        id: `box:${payload.packagingId}`,
+        label: `Emballage · ${payload.packagingId === "boite_500g" ? "Boîte 500 g" : payload.packagingId === "boite_1kg" ? "Boîte 1 kg" : payload.packagingId === "boite_luxe" ? "Boîte luxe" : "Plateau présentation"}`,
+        code: payload.packagingId,
+        unit: "pcs",
+        prixHT: payload.packagingDa,
+        tva: 0,
+      };
+      try {
+        next = addToCart(next, packaging, 1);
+      } catch (e) {
+        setCartError(e instanceof Error ? e.message : "Panier complet.");
+        return;
+      }
+    }
+    setCart(next);
+    setQtyDrafts({});
+    setMixedBoxOpen(false);
+    setCartError(null);
+  }
 
   const sellableRows = articles.filter(
     (p) =>
@@ -143,8 +451,29 @@ export default function SaleComposer({
     if (catalogFilter === "maison") return p.origine !== "revente";
     if (catalogFilter === "revente") return p.origine === "revente";
     if (catalogFilter === "dispo") return currentStock(p) === null || (currentStock(p) ?? 0) > 0;
+    if (categoryFilter !== "tous") return inferPosCategory(p.label) === categoryFilter;
     return true;
   });
+  const categoryRows = new Map<PosCategoryId, number>();
+  for (const p of sellableRows) {
+    const cat = inferPosCategory(p.label);
+    categoryRows.set(cat, (categoryRows.get(cat) ?? 0) + 1);
+  }
+
+  const comboPresets: ResolvedCombo[] = [];
+  for (const combo of DEFAULT_POS_COMBOS) {
+    const entries: { product: CatalogProduct; qty: number }[] = [];
+    const usedIds = new Set<string>();
+    for (const item of combo.items) {
+      const product = sellableRows.find(
+        (a) => !usedIds.has(a.id) && correspond(a.label, item.keyword),
+      );
+      if (!product) continue;
+      usedIds.add(product.id);
+      entries.push({ product, qty: item.qty });
+    }
+    if (entries.length > 0) comboPresets.push({ combo, entries });
+  }
   const catalogStats = {
     total: sellableRows.length,
     dispo: sellableRows.filter((p) => currentStock(p) === null || (currentStock(p) ?? 0) > 0).length,
@@ -152,7 +481,13 @@ export default function SaleComposer({
   };
   const tendered = cashTendered.trim() ? Number(cashTendered) : null;
   const change = tendered === null || totals.totalTTC === null ? null : Math.round((tendered - totals.totalTTC) * 100) / 100;
-  const canSell = Boolean(site && totals.valide) && !busy && (!isCredit || creditNom.trim().length > 0) && (!loyaltyPhone.trim() || Boolean(normalizeDzPhone(loyaltyPhone))) && (isCredit || modePaiement !== "especes" || change === null || change >= 0);
+  const canSell =
+    Boolean(site && totals.valide) &&
+    !busy &&
+    (!isCredit || creditNom.trim().length > 0) &&
+    (!loyaltyPhone.trim() || Boolean(normalizeDzPhone(loyaltyPhone))) &&
+    (!isSplitMode ? (isCredit || modePaiement !== "especes" || change === null || change >= 0) : splitReady) &&
+    netTotalTTC !== null;
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
       if (event.key === "F2") { event.preventDefault(); searchInput.current?.focus(); searchInput.current?.select(); }
@@ -225,6 +560,28 @@ export default function SaleComposer({
     setIsCredit(false);
     setCreditNom("");
     setCreditTelephone(""); setLoyaltyPhone(""); setCashTendered("");
+    setModePaiement("especes");
+    setSplitCashDa("");
+    setSplitMobileDa("");
+    setCustomDiscountRaw("");
+    applyTicketMark(null);
+  }
+
+  function handleModePaiement(mode: PaymentMode) {
+    setIsCredit(false);
+    if (mode === "paiement_mixte") {
+      setModePaiement("paiement_mixte");
+      if (netTotalTTC !== null && splitCashDa.trim() === "" && splitMobileDa.trim() === "") {
+        const cash = Math.round((netTotalTTC / 2) * 100) / 100;
+        const mobile = Math.round((netTotalTTC - cash) * 100) / 100;
+        setSplitCashDa(String(cash));
+        setSplitMobileDa(String(mobile));
+      }
+      return;
+    }
+    setModePaiement(mode);
+    setSplitCashDa("");
+    setSplitMobileDa("");
   }
 
   return (
@@ -297,7 +654,66 @@ export default function SaleComposer({
               </select>
             </label>
           )}
+          <button
+            type="button"
+            className="pg-button pg-button-secondary text-xs whitespace-nowrap"
+            onClick={() => setMixedBoxOpen((v) => !v)}
+            aria-pressed={mixedBoxOpen}
+            data-testid="pos-mixed-box-toggle"
+          >
+            <Icon name="box" size={16} /> Boîte mixte
+          </button>
         </div>
+
+        {comboPresets.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Combos rapides" data-testid="pos-quick-combos">
+            {comboPresets.map(({ combo, entries }) => {
+              const maxSets = Math.max(
+                1,
+                ...entries.map((e) => {
+                  const dispo = currentStock(e.product);
+                  return dispo === null ? 99 : Math.max(1, Math.floor(dispo / e.qty));
+                }),
+              );
+              return (
+                <button
+                  key={combo.id}
+                  type="button"
+                  className="pg-button pg-button-secondary text-xs"
+                  disabled={busy}
+                  onClick={() => applyPosCombo({ combo, entries })}
+                  title={entries.map((e) => `${e.qty} × ${e.product.label}`).join(" + ")}
+                >
+                  {locale === "ar" ? combo.nameAr : locale === "en" ? combo.nameEn : combo.nameFr}
+                  {maxSets < 99 ? ` ×${maxSets}` : ""}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {parkedTickers.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Tickets en attente" data-testid="pos-parked-tickets">
+            {parkedTickers.map((p) => (
+              <span key={p.id} className="inline-flex items-center gap-1 rounded-full border border-[var(--pg-line)] bg-[var(--pg-subtle)] px-2.5 py-1 text-xs">
+                <span className="font-semibold">
+                  En attente · {p.lines.length} art. · {new Date(p.parkedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+                </span>
+                <button type="button" className="pg-text-link text-xs" disabled={busy} onClick={() => resumeTicket(p)}>
+                  Reprendre
+                </button>
+                <button
+                  type="button"
+                  className="pg-icon-button"
+                  aria-label="Supprimer le ticket en attente"
+                  onClick={() => removeParked(p.id)}
+                >
+                  <Icon name="close" size={13} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
 
         <div className="pg-filter-row" role="group" aria-label="Filtrer les produits">
           {[
@@ -319,6 +735,39 @@ export default function SaleComposer({
               {f.label}
             </button>
           ))}
+        </div>
+
+        <div className="pg-filter-row mt-2" role="group" aria-label="Rayons produits" data-testid="pos-category-tabs">
+          <button
+            type="button"
+            className="pg-filter"
+            aria-pressed={categoryFilter === "tous"}
+            onClick={() => {
+              setCategoryFilter("tous");
+              setLimit(PAGE_SIZE);
+            }}
+          >
+            Tous ({catalogStats.total})
+          </button>
+          {(Object.keys(POS_CATEGORY_LABELS) as Exclude<PosCategoryId, "all">[])
+            .filter((cat) => (categoryRows.get(cat) ?? 0) > 0)
+            .map((cat) => {
+              const labels = POS_CATEGORY_LABELS[cat];
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className="pg-filter"
+                  aria-pressed={categoryFilter === cat}
+                  onClick={() => {
+                    setCategoryFilter(cat);
+                    setLimit(PAGE_SIZE);
+                  }}
+                >
+                  {locale === "ar" ? labels.ar : locale === "en" ? labels.en : labels.fr} ({categoryRows.get(cat) ?? 0})
+                </button>
+              );
+            })}
         </div>
 
         {cartError && (
@@ -369,6 +818,7 @@ export default function SaleComposer({
                   <span className="pg-product-body">
                     <span className="pg-product-copy">
                       <strong>{a.label}</strong>
+                      <SecondaryLabel name={a.label} scopeKey={scopeKey} />
                       <small className="pg-product-price">
                         {unpriced ? "Prix manquant" : dinars(price)}
                       </small>
@@ -440,7 +890,9 @@ export default function SaleComposer({
           <form ref={saleForm} onSubmit={event => { if (!canSell) { event.preventDefault(); return; } onSubmit(event); }} onReset={viderPanier} className="pg-sale-draft-form">
             <input type="hidden" name="siteId" value={site?.id ?? ""} />
             <input type="hidden" name="lignesJson" value={serializedLines} />
-            <input type="hidden" name="modePaiement" value={isCredit ? "cheque_virement" : modePaiement} />
+            <input type="hidden" name="modePaiement" value={isCredit ? "cheque_virement" : isSplitMode ? "especes" : modePaiement} />
+            <input ref={splitDetailInput} type="hidden" name="paiementMixteDetail" defaultValue="" />
+            <input ref={remiseInput} type="hidden" name="remiseAntiGaspiDa" defaultValue="" />
             <input type="hidden" name="articleId" value={cart[0].articleId} />
 
             <ul className="pg-cart-list" aria-label="Produits du ticket">
@@ -466,7 +918,7 @@ export default function SaleComposer({
                         <Icon name="close" size={15} />
                       </button>
                     </div>
-                    {["kg","g","gr"].includes(weightUnit??"") && <div className="flex flex-wrap gap-2">{QUICK_WEIGHT_GRAMS.map(g=><button key={g} type="button" className="pg-button pg-button-secondary" disabled={busy} onClick={()=>modifierQte(line.articleId,String(convertGramsToArticleQty(g,weightUnit)))}>{g} g</button>)}<label>Poids personnalisé (g)<input className="pg-input" type="number" min="1" max="100000" step="1" disabled={busy} aria-label={`Poids en grammes ${line.label}`} value={line.qteValide ? Math.round(line.qte*(weightUnit==='kg'?1000:1)) : ''} onChange={e=>{const n=Number(e.target.value);if(n>0&&n<=100000)modifierQte(line.articleId,String(convertGramsToArticleQty(n,weightUnit)));}}/></label></div>}
+                    {["kg","g","gr"].includes(weightUnit??"") && <div className="flex flex-wrap gap-2">{QUICK_WEIGHT_GRAMS.map(g=><button key={g} type="button" className="pg-button pg-button-secondary" disabled={busy} onClick={()=>modifierQte(line.articleId,String(convertGramsToArticleQty(g,weightUnit)))}>{g} g</button>)}</div>}
                     <div className="pg-cart-item-controls">
                       <div className="pg-stepper">
                         <button
@@ -526,14 +978,22 @@ export default function SaleComposer({
                     className="pg-pay-chip"
                     data-active={(!isCredit && modePaiement === mode) || undefined}
                     aria-pressed={!isCredit && modePaiement === mode}
-                    onClick={() => {
-                      setIsCredit(false);
-                      setModePaiement(mode);
-                    }}
+                    onClick={() => handleModePaiement(mode)}
                   >
                     {PAYMENT_MODE_LABELS[mode]}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className="pg-pay-chip"
+                  data-active={isSplitMode || undefined}
+                  aria-pressed={isSplitMode}
+                  disabled={isCredit}
+                  onClick={() => handleModePaiement("paiement_mixte")}
+                  data-testid="pos-split-payment-toggle"
+                >
+                  {locale === "ar" ? "دفع مختلط" : locale === "en" ? "Split payment" : "Paiement mixte"}
+                </button>
                 <button
                   type="button"
                   className="pg-pay-chip"
@@ -556,11 +1016,94 @@ export default function SaleComposer({
               )}
             </fieldset>
 
+            {!isCredit && !isSplitMode && (
+              <div className="rounded-xl border p-3 space-y-2" data-testid="pos-anti-gaspi">
+                <p className="text-xs font-bold">
+                  {locale === "ar"
+                    ? "Anti-gaspillage : remise invendus (s’applique à tout le ticket)"
+                    : locale === "en"
+                      ? "Anti-waste: unsold-stock markdown (applies to the whole ticket)"
+                      : "Anti-gaspi : remise invendus (s’applique à tout le ticket)"}
+                </p>
+                {effectiveMark ? (
+                  <p role="status" className="pg-notice">
+                    {effectiveMark.label} appliquée (−{dinars(effectiveMark.discountDa, false)}) ·{" "}
+                    <button type="button" className="pg-text-link text-xs" onClick={() => applyTicketMark(null)}>
+                      Annuler la remise
+                    </button>
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Remise anti-gaspillage">
+                    {[0, 20, 30, 50].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        className="pg-button pg-button-secondary text-xs"
+                        disabled={busy || pct === 0}
+                        onClick={() => {
+                          const md = computePosMarkdown(totals.totalTTC ?? 0, pct);
+                          applyTicketMark({
+                            label: pct === 0 ? "Invendus 0 %" : `Invendus −${pct} %`,
+                            discountDa: md.discountDa,
+                            discountLabel: pct === 0 ? "Invendus 0 %" : `Invendus −${pct} %`,
+                          });
+                        }}
+                      >
+                        {pct === 0 ? "0 %" : `−${pct} %`}
+                      </button>
+                    ))}
+                    <span className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="pg-button pg-button-secondary text-xs"
+                        disabled={busy || customDiscountDa <= 0}
+                        onClick={() =>
+                          applyTicketMark({
+                            label: `Remise ${dinars(customDiscountDa, false)}`,
+                            discountDa: customDiscountDa,
+                            discountLabel: `Remise ${dinars(customDiscountDa, false)}`,
+                          })
+                        }
+                      >
+                        Remise DA
+                      </button>
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             <label className="pg-field">Fidélité · téléphone (facultatif)<input name="loyaltyTelephone" className="pg-input" type="tel" maxLength={24} value={loyaltyPhone} onChange={e => setLoyaltyPhone(e.target.value)} placeholder="0550 00 00 00" autoComplete="tel" /><small className="pg-help">Points après confirmation de la vente, même après reprise hors ligne.</small></label>
-            {!isCredit && modePaiement === "especes" && <div className="rounded-xl border p-3 space-y-2"><label className="pg-field">Espèces reçues (aide au rendu)<input className="pg-input" type="number" step=".01" min={0} value={cashTendered} onChange={e => setCashTendered(e.target.value)} placeholder="Optionnel" /></label><div className="flex flex-wrap gap-2">{[200,500,1000,2000].map(note => <button type="button" key={note} className="pg-button pg-button-secondary min-h-12" onClick={() => setCashTendered(String((Number(cashTendered) || 0) + note))}>+{note} DA</button>)}<button type="button" className="pg-text-link text-xs" onClick={() => setCashTendered(String(totals.totalTTC ?? 0))}>Appoint</button></div>{change !== null && <p role="status" className="text-lg font-bold">{change < 0 ? `Manque ${dinars(-change)}` : `À rendre : ${dinars(change)}`}</p>}</div>}
+            <PosCashSplitPanel
+              isCredit={isCredit}
+              isSplitMode={isSplitMode}
+              modePaiement={modePaiement}
+              cashTendered={cashTendered}
+              setCashTendered={setCashTendered}
+              cashBills={tradePresets.cashBills}
+              change={change}
+              netTotalTTC={netTotalTTC}
+              splitCashDa={splitCashDa}
+              setSplitCashDa={setSplitCashDa}
+              splitMobileDa={splitMobileDa}
+              setSplitMobileDa={setSplitMobileDa}
+              splitEntries={splitEntries}
+              splitValidation={splitValidation}
+            />
+            {appliedDiscountDa > 0 && (
+              <p className="pg-sale-note" role="status" data-testid="pos-discount-line">
+                Remise anti-gaspi : −{dinars(appliedDiscountDa, false)}
+              </p>
+            )}
             <div className="pg-sale-totals">
-              <span>{t.posTotal}</span>
-              <strong className="pg-num">{totals.totalTTC !== null ? dinars(totals.totalTTC) : "—"}</strong>
+              <span>
+                {t.posTotal}
+                {appliedDiscountDa > 0 && totals.totalTTC !== null && (
+                  <small className="block pg-muted font-normal">
+                    brut {dinars(totals.totalTTC, false)}
+                  </small>
+                )}
+              </span>
+              <strong className="pg-num">{netTotalTTC !== null ? dinars(netTotalTTC) : "—"}</strong>
             </div>
 
             {totals.prixIncomplet && (
@@ -573,6 +1116,15 @@ export default function SaleComposer({
               {busy ? "…" : demo ? t.posSimPay : "Encaisser"}
               <Icon name="arrow" size={18} />
             </button>
+            <button
+              type="button"
+              className="pg-button pg-button-secondary"
+              onClick={parkTicket}
+              disabled={busy}
+              data-testid="pos-park-ticket"
+            >
+              Mettre en attente
+            </button>
             <button type="button" className="pg-text-link pg-sale-clear" onClick={viderPanier} disabled={busy}>
               Vider le panier
             </button>
@@ -582,6 +1134,17 @@ export default function SaleComposer({
           </form>
         )}
       </section>
+
+      {mixedBoxOpen && (
+        <div style={{ gridColumn: "1 / -1" }}>
+          <PosMixedBoxModal
+            articles={sellableRows}
+            scopeKey={scopeKey}
+            onApply={applyMixedBox}
+            onClose={() => setMixedBoxOpen(false)}
+          />
+        </div>
+      )}
     </div>
   );
 }

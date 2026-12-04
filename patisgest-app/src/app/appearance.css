@@ -152,6 +152,17 @@ button:disabled { cursor: not-allowed; }
 .pg-icon { display: inline-block; flex: none; vertical-align: middle; }
 .sale-ticket, .cake-ticket { background: #fff; color: #151515; border-color: #6b7371; }
 :is(.sale-ticket, .cake-ticket) .border-slate-400 { border-color: #6b7371; }
+/* Feuilles A4 zéro-papier (tournées B2B, inventaires, registre DCP, devis gâteaux) :
+   gabarit d'impression natif, sans librairie PDF externe, RTL arabe inclus. */
+.pg-a4-sheet { background: #ffffff; color: #151515; border: 1px solid var(--pg-line); border-radius: 14px; padding: 24px; }
+.pg-a4-sheet table { width: 100%; border-collapse: collapse; }
 @media print {
-  html:has(.sale-ticket), html:has(.cake-ticket) { color-scheme: light; background: white; }
+  html:has(.sale-ticket), html:has(.cake-ticket), html:has(.pg-a4-sheet) { color-scheme: light; background: white !important; }
+  body:has(.pg-a4-sheet) .pg-topbar,
+  body:has(.pg-a4-sheet) .pg-nav,
+  body:has(.pg-a4-sheet) .pg-footer,
+  body:has(.pg-a4-sheet) .no-print,
+  body:has(.pg-a4-sheet) .print\:hidden { display: none !important; }
+  .pg-a4-sheet { border: none !important; box-shadow: none !important; padding: 0 !important; width: 100% !important; max-width: 210mm !important; margin: 0 auto !important; color: #111 !important; background: #fff !important; }
+  @page { margin: 12mm; }
 }

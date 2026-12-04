@@ -140,7 +140,7 @@ export default function FreeRecipesWorkspace({
   const [showExtra, setShowExtra] = useState(false);
   const [search, setSearch] = useState("");
   const [recipeFilter, setRecipeFilter] = useState<
-    "toutes" | "a_valider" | "marge_faible" | "cout_incomplet"
+    "toutes" | "a_valider" | "marge_faible" | "cout_incomplet" | "sous_recettes"
   >("toutes");
   /** Passerelle SIG : appliquer ou non la quote-part réelle de charges fixes. */
   const [applySigOverhead, setApplySigOverhead] = useState(true);
@@ -268,6 +268,11 @@ export default function FreeRecipesWorkspace({
       }
       if (recipeFilter === "cout_incomplet") {
         return !computeFreeRecipeSummary(r, recipes).costsComplete;
+      }
+      if (recipeFilter === "sous_recettes") {
+        const cat = (r.categorie ?? "").toLocaleLowerCase("fr");
+        const usedAsSub = recipes.some((x) => x.ingredients.some((l) => l.subRecipeId === r.id));
+        return cat.includes("sous-recette") || cat.includes("base") || usedAsSub;
       }
       return true;
     });
@@ -1289,6 +1294,7 @@ export default function FreeRecipesWorkspace({
                 <div className="pg-filter-row" role="group" aria-label="Filtrer les recettes">
                   {[
                     { id: "toutes", label: "Toutes" },
+                    { id: "sous_recettes", label: "Sous-recettes / bases" },
                     { id: "a_valider", label: "Prix à valider" },
                     ...(canReadCosts
                       ? [

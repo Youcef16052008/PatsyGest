@@ -23,12 +23,15 @@ import {
 } from '../src/lib/dz-terrain-engine.ts';
 import { buildWhatsAppCakeReceiptMessage, whatsappCakeReceiptUrl } from '../src/lib/whatsapp.ts';
 
-test('DZ Terrain : 15 classiques algériens + Déclic Rentabilité + emballages', () => {
-  assert.equal(ALGERIAN_CLASSICS_15.length, 15);
+test('DZ Terrain : 20 classiques algériens (4 métiers) + Déclic Rentabilité + emballages', () => {
+  assert.equal(ALGERIAN_CLASSICS_15.length, 20);
+  // Les 5 classiques boulangerie/viennoiserie ajoutés par le dossier 4-métiers.
+  assert.ok(ALGERIAN_CLASSICS_15.filter((c) => c.category === 'boulangerie').length >= 5);
   assert.ok(DZ_PACKAGING_PRESETS.some((p) => p.id === 'boite_1kg' && p.costDa > 0));
 
   // Éclair vendu trop bas (110 DA) avec 28 % de charges fixes -> perte ou marge négative détectée
-  const eclair = ALGERIAN_CLASSICS_15[0];
+  const eclair = ALGERIAN_CLASSICS_15.find((c) => c.id === 'dz-eclair');
+  assert.ok(eclair);
   const lowPrice = computeClassicShock(eclair, 28, 110);
   assert.equal(lowPrice.packagingDa, 15);
   assert.ok(lowPrice.fullCostDa > 110, `coût complet (${lowPrice.fullCostDa}) doit dépasser 110 DA`);

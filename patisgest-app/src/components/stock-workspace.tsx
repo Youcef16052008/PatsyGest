@@ -1,7 +1,11 @@
 import "server-only";
 import { canReadCosts, canWrite, type SessionContext } from "@/lib/auth";
 import { articleAffiche, lireArticles, lireLots, lireSites, type WorkspaceDB } from "@/lib/workspace-read";
-import { jourLocal } from "@/lib/workspace-data";
+import { jourLocal, stockParSite } from "@/lib/workspace-data";
+import StockColisageInventoryPanel from "./stock-colisage-inventory-panel";
+import { createClient } from "@/lib/supabase/server";
+import { messageUtilisateur } from "@/lib/erreurs-db";
+import { revalidatePath } from "next/cache";
 import { allergenesDerives, verifierDeclaration } from "@/lib/allergenes";
 import type { LabelIngredient, LabelLot } from "@/lib/label-model";
 import StockWriteForms from "./stock-write-forms";
@@ -52,6 +56,16 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
   }
 
   const today = jourLocal();
+  const quantitesCourantes = stockParSite(lots ?? [], today);
+  const theoriqParArticle = new Map<string, number>();
+  for (const perSite of Object.values(quantitesCourantes)) {
+    for (const [articleId, qte] of Object.entries(perSite ?? {})) {
+      theoriqParArticle.set(articleId, (theoriqParArticle.get(articleId) ?? 0) + qte);
+    }
+  }
+  const coutsUnitaires = ctx.role !== "labo"
+    ? Object.fromEntries(((articles ?? []).map((a) => [a.id, Number((a as { pu_moyen?: unknown }).pu_moyen ?? 0)]) as [string, number][]))
+    : {};
   const recipeProductIds = new Set((recettes?.data ?? []).map(r => r.produit_id));
   const mappedArticles = articles?.map(a => ({ ...articleAffiche(a), ...(recipeProductIds.has(a.id) ? { origine: "recette" as const } : {}) })) ?? null;
 
@@ -69,6 +83,37 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
         </Disclosure>
         <StockWriteForms role={ctx.role} articles={(articles ?? []).map(a => ({ id: a.id, label: `${a.nom} · ${a.code}`, unite: a.unite }))}
           sites={sites ?? []} fournisseurs={(fournisseurs?.data ?? []).map(f => ({ id: f.id, label: f.nom }))}/>
+        <StockColisageInventoryPanel
+          articles={(articles ?? []).map((a) => ({
+            id: a.id,
+            nom: a.nom,
+            unite: a.unite,
+            theoriq: Math.round((theoriqParArticle.get(a.id) ?? 0) * 1000) / 1000,
+            coutUnitaireDa: Math.round((coutsUnitaires[a.id] ?? 0) * 100) / 100,
+          }))}
+          canViewMoney={ctx.role !== "labo"}
+          today={today}
+          onReceive={async (input) => {
+            try {
+              const supabase = await createClient();
+              const { error } = await supabase.rpc("receptionner_lot", {
+                p_article_id: input.articleId,
+                p_site_id: (sites ?? []).find((s) => s.type === "laboratoire")?.id ?? (sites ?? [])[0]?.id ?? "",
+                p_numero: input.numero,
+                p_qte: input.qte,
+                p_pu: ctx.role !== "labo" ? input.pu : 0,
+                p_dlc: input.dlc ?? null,
+                p_fournisseur_id: null,
+                p_ref: "vrac-colisage",
+              });
+              if (error) return { ok: false, message: messageUtilisateur(error, "Réception refusée") };
+              revalidatePath("/stocks");
+              return { ok: true, message: "Lot réceptionné." };
+            } catch {
+              return { ok: false, message: "Supabase est inaccessible depuis ce serveur." };
+            }
+          }}
+        />
         {produits.length > 0 && (
           <Disclosure title="Photos des gâteaux" description="Une photo par gâteau : elle s’affiche sur la caisse tactile." icon="cake">
             <ProductPhotoPicker

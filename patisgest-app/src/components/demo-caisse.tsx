@@ -7,7 +7,7 @@ import { isSellableInCashier } from "@/lib/recipe-linkage";
 import { addAvoir, deleteAvoir, sellCart, updateAvoir } from "@/lib/patisgest-store";
 import { commitLocalBatch } from "@/lib/local-batch";
 import { applyLoyaltyPurchase, CRM_KEY_PREFIX, CRM_EVENT, normalizeDzPhone, type CustomerCrmRecord } from "@/lib/suite-pro-dz";
-import { isPaymentMode, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
+import { isPaymentMode, PAYMENT_MODE_LABELS, summarizeSplitPayment, type PaymentMode } from "@/lib/pos-cart";
 import { jourLocal, quantite, stockParSite, stockPerimeParSite } from "@/lib/workspace-data";
 import { useDemoWorkspace } from "./demo-workspace";
 import AvoirForm from "./avoir-form";
@@ -99,6 +99,9 @@ export default function DemoCaisse({
     const modeRaw = String(fields.get("modePaiement") ?? "especes");
     const modePaiement: PaymentMode = isPaymentMode(modeRaw) ? modeRaw : "especes";
     const creditMode = String(fields.get("creditMode") ?? "0") === "1";
+    const splitDetail = String(fields.get("paiementMixteDetail") ?? "").trim();
+    const discountRaw = Number(String(fields.get("remiseAntiGaspiDa") ?? "0"));
+    const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? Math.round(discountRaw * 100) / 100 : 0;
     const creditNom = String(fields.get("creditNom") ?? "").trim();
     const creditTelephone = String(fields.get("creditTelephone") ?? "").trim();
     const creditType = (String(fields.get("creditType") ?? "particulier") === "cafe_entreprise"
@@ -156,7 +159,11 @@ export default function DemoCaisse({
         siteLabel: "Boutique",
         qte: sale.qty,
         lines,
-        modePaiement: creditMode ? "À crédit (Carnet)" : modePaiement,
+        modePaiement: creditMode
+          ? "À crédit (Carnet)"
+          : splitDetail
+            ? `Paiement mixte · ${splitDetail}`
+            : modePaiement,
         totalHT: sale.totalHT,
         totalTTC: sale.totalTTC,
         lots: sale.lots,
@@ -173,11 +180,11 @@ export default function DemoCaisse({
           : sale.missing > 0
             ? {
                 kind: "warning",
-                message: `Ticket d’essai enregistré (${lines.length} produit${lines.length > 1 ? "s" : ""}, ${PAYMENT_MODE_LABELS[modePaiement]}) · ${quantite(sale.missing)} manquant(s) sur stock éligible.`,
+                message: `Ticket d’essai enregistré (${lines.length} produit${lines.length > 1 ? "s" : ""}, ${splitDetail ? `paiement mixte · ${splitDetail}` : PAYMENT_MODE_LABELS[modePaiement]}) · ${quantite(sale.missing)} manquant(s) sur stock éligible.`,
               }
             : {
                 kind: "success",
-                message: `Ticket d’essai enregistré (${lines.length} produit${lines.length > 1 ? "s" : ""}, ${PAYMENT_MODE_LABELS[modePaiement]}).`,
+                message: `Ticket d’essai enregistré (${lines.length} produit${lines.length > 1 ? "s" : ""}, ${splitDetail ? `paiement mixte · ${splitDetail}` : PAYMENT_MODE_LABELS[modePaiement]}${discountDa > 0 ? ` · remise anti-gaspi ${Math.round(discountDa)} DA` : ""}).`,
               },
       );
       form.reset();

@@ -7,6 +7,7 @@ import { entriesFromProdLots, type ProdLotRow } from "@/lib/daily-production";
 import OfForms from "./of-forms";
 import KitchenLabScreen from "./kitchen-lab-screen";
 import DailyProductionPanel from "./daily-production-panel";
+import BakeryViennoiserieHub from "./bakery-viennoiserie-hub";
 import { OvenTimerPanel } from "./recipe-weighing-modal";
 import { Disclosure, PageIntro } from "./workspace-ui";
 
@@ -98,6 +99,14 @@ export default async function ProductionWorkspace({ ctx, db }: { ctx: SessionCon
         boutiqueSites={fallbackSites}
         sales={dailySales}
         entries={dailyEntries}
+        bakeryContent={
+          <BakeryViennoiserieHub
+            scopeKey={clientId}
+            canViewMoney={isOwner}
+            today={today}
+            products={products}
+          />
+        }
       />
       <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">
         <KitchenLabScreen

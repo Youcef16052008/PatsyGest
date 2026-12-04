@@ -9,10 +9,10 @@ import { splitWorkspaceLinks, type WorkspaceLink } from "@/lib/workspace-nav";
 import {
   readStarterFocusMode,
   STARTER_FOCUS_EVENT,
-  STARTER_FOCUS_HREFS,
   writeStarterFocusMode,
 } from "@/lib/dz-terrain-engine";
 import { useLocale } from "./locale-provider";
+import { useShopProfile } from "./shop-profile-provider";
 import { Icon } from "./workspace-icons";
 
 function subscribeStarterFocus(cb: () => void) {
@@ -24,19 +24,20 @@ function subscribeStarterFocus(cb: () => void) {
   };
 }
 
-export default function WorkspaceNav({ links, advancedMode = false }: { links: readonly WorkspaceLink[]; advancedMode?: boolean }) {
+export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "demo" }: { links: readonly WorkspaceLink[]; advancedMode?: boolean; scopeKey?: string }) {
   const path = usePathname();
   const more = useRef<HTMLDetailsElement>(null);
   const { locale } = useLocale();
+  const { presets } = useShopProfile(scopeKey);
   const starterFocus = useSyncExternalStore(subscribeStarterFocus, readStarterFocusMode, () => true);
   const split = splitWorkspaceLinks(links, advancedMode);
   const isOwnerNav = links.some((link) => link.href === "/simulation");
   const applyEssential = starterFocus && isOwnerNav;
   const core = applyEssential
-    ? split.core.filter((link) => STARTER_FOCUS_HREFS.has(link.href))
+    ? split.core.filter((link) => presets.essentialHrefs.has(link.href))
     : split.core;
   const extra = applyEssential
-    ? [...split.core.filter((link) => !STARTER_FOCUS_HREFS.has(link.href)), ...split.extra]
+    ? [...split.core.filter((link) => !presets.essentialHrefs.has(link.href)), ...split.extra]
     : split.extra;
   const secondaryActive = extra.find((link) => link.href === path);
 

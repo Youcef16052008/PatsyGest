@@ -2,14 +2,16 @@
 import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { recipeCost, deleteExpenseBill, addExpenseBill, deleteArticle, deleteLot, discardBoutiqueStock, receive, recordDailyProduction, updateArticle, updateArticleAlert, updateLot, addSupplier, updateSupplier, deleteSupplier, type State, type Article } from '@/lib/patisgest-store';
+import { recipeCost, deleteExpenseBill, addExpenseBill, deleteArticle, deleteLot, discardBoutiqueStock, receive, recordDailyProduction, todayLocal, updateArticle, updateArticleAlert, updateLot, addSupplier, updateSupplier, deleteSupplier, type State, type Article } from '@/lib/patisgest-store';
 import { EditPanel } from './demo-crud';
 import { canAccessModule, type Role } from '@/lib/permissions';
 import { PurchaseOperations, ProductionOperations, TransferOperations } from './sprint2-operations';
 
 import { ClosingOperations } from './closing-operations';
 import { QualityOperations } from './quality-operations';
+import HaccpOneTapPanel from './haccp-one-tap-panel';
 import { CakeOperations } from './cake-operations';
+import CakeZeroPaperTools from './cake-zero-paper-tools';
 import { TraceOperations } from './trace-operations';
 import { PlanningOperations } from './planning-operations';
 import { PricingHubWorkspace } from './pricing-hub-workspace';
@@ -21,6 +23,7 @@ import { useTranslator } from './locale-provider';
 import StockList from './stock-list';
 import StockAlertManager from './stock-alert-manager';
 import DailyProductionPanel from './daily-production-panel';
+import BakeryViennoiserieHub from './bakery-viennoiserie-hub';
 import FreeRecipesWorkspace from './free-recipes-workspace';
 import KitchenLabScreen from './kitchen-lab-screen';
 import ProductPhotoPicker from './product-photo-picker';
@@ -39,6 +42,7 @@ import { isProducibleInLab } from '@/lib/recipe-linkage';
 import type { CleOnboarding } from '@/lib/onboarding';
 import { jourLocal, plusJours } from '@/lib/workspace-data';
 import { Disclosure, Notice, PageIntro } from './workspace-ui';
+import StockColisageInventoryPanel from './stock-colisage-inventory-panel';
 import { Icon } from './workspace-icons';
 import DemoModuleGuide from './demo-module-guide';
 
@@ -126,7 +130,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
       setMessage(err instanceof Error ? err.message : 'Erreur de mise à jour du seuil.');
     }
   }
-  function handleDailyProduction(input: { articleId: string; qty: number; date: string; dlcDays?: number }) {
+  function handleDailyProduction(input: { articleId: string; qty: number; date: string; dlcDays?: number; wave?: string; deductRawMaterials?: boolean }) {
     try {
       const next = recordDailyProduction(db, {
         articleId: input.articleId,
@@ -134,6 +138,8 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         date: input.date,
         recordedBy: isOwner ? 'Propriétaire' : 'Laboratoire',
         dlcDays: input.dlcDays,
+        wave: input.wave,
+        deductRawMaterials: input.deductRawMaterials,
       });
       save(next);
     } catch (err) {
@@ -325,6 +331,30 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
             }}
           />
         </Disclosure>
+        <StockColisageInventoryPanel
+          articles={db.articles.map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}
+          canViewMoney={isOwner}
+          today={today}
+          onReceive={(input) => {
+            try {
+              const next = receive(db, {
+                articleId: input.articleId,
+                numero: input.numero,
+                site: input.site,
+                qte: input.qte,
+                pu: isOwner ? input.pu : 0,
+                dlc: input.dlc ?? "",
+              });
+              if (save(next)) {
+                setMessage(`Lot ${input.numero} réceptionné en vrac ✓`);
+                return { ok: true, message: "Lot réceptionné." };
+              }
+              return { ok: false, message: "Stockage local indisponible : lot non enregistré." };
+            } catch (err) {
+              return { ok: false, message: err instanceof Error ? err.message : "Réception impossible." };
+            }
+          }}
+        />
       </div>}
       <StockList
         key={filtre ?? "tous"}
@@ -489,6 +519,21 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
           onDemoDiscard={(articleId) => {
             save(discardBoutiqueStock(db, articleId));
           }}
+          bakeryContent={
+            <BakeryViennoiserieHub
+              scopeKey="demo"
+              canViewMoney={isOwner}
+              today={todayLocal()}
+              products={db.articles
+                .filter((a) => isProducibleInLab(a, new Set(db.recipes.map((r) => r.productId))))
+                .map((a) => ({
+                  id: a.id,
+                  nom: a.nom,
+                  unite: a.unite,
+                  prixTTC: isOwner ? Math.round(a.prix * (1 + a.tva / 100) * 100) / 100 : 0,
+                }))}
+            />
+          }
         />
         <Disclosure title="Écran labo & commandes spéciales" description="Fournées en cours et gâteaux sur commande à préparer." icon="layers">
           <KitchenLabScreen
@@ -534,8 +579,8 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
  fefoCostSheetSlot={<SimulationOperations data={db}/>}/> }
     {module==='planning' && <PlanningOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
     {module==='tracabilite' && <TraceOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
-    {module==='cake-design' && <CakeOperations data={db} save={save} notify={setMessage} canCreateOrEditQuotes={isOwner} role={role}/>}
-    {module==='qualite' && <QualityOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
+    {module==='cake-design' && <><CakeOperations data={db} save={save} notify={setMessage} canCreateOrEditQuotes={isOwner} role={role}/><CakeZeroPaperTools data={db} save={save} notify={setMessage} canViewMoney={!isLabo} scopeKey="demo" today={today}/></>}
+    {module==='qualite' && <><QualityOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/><HaccpOneTapPanel scopeKey="demo" demoState={db} onDemoSave={save} canEdit={canEdit} today={today}/></>}
     {module==='cloture' && (
       isSeller
         ? <SellerBlindClosing sites={DEMO_SITES.filter((s) => s.type === 'boutique').map((s) => ({ id: s.id, label: s.label }))} mode="demo" today={today} />

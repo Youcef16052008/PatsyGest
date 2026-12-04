@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition, type FormEvent } from "react";
+import { useMemo, useState, useSyncExternalStore, useTransition, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { discardBoutiqueStockAction, recordDailyProductionAction } from "@/lib/actions-stock";
@@ -20,6 +20,15 @@ import {
 import { EmptyState, Notice } from "./workspace-ui";
 import { Icon } from "./workspace-icons";
 import { useSoftwareSettings } from "@/lib/use-software-settings";
+import { logIgnoredError } from "@/lib/safe-error";
+import {
+  DEFAULT_SHOP_PROFILE,
+  FOURNEE_WAVES,
+  SHOP_PROFILE_EVENT,
+  SHOP_PROFILE_STORAGE_PREFIX,
+  resolveTradePresets,
+  sanitizeShopProfile,
+} from "@/lib/four-trades-engine";
 
 /**
  * Page spéciale « Production du jour » (Gâteaux, Tartes & Viennoiseries).
@@ -42,6 +51,7 @@ export default function DailyProductionPanel({
   onDemoRecord,
   onDemoDiscard,
   onDemoCreateProduct,
+  bakeryContent,
 }: {
   mode: "demo" | "supabase";
   scopeKey: string;
@@ -58,16 +68,52 @@ export default function DailyProductionPanel({
     qty: number;
     date: string;
     dlcDays?: number;
+    /** Fournée Boulangerie / Viennoiserie : vague horaire + déduction matières optionnelle. */
+    wave?: string;
+    deductRawMaterials?: boolean;
   }) => void;
   onDemoDiscard?: (articleId: string) => void;
   onDemoCreateProduct?: (input: { nom: string; prixTtc: number; seuil: number }) => void;
+  /** Contenu boulangerie optionnel (hub fournées/viennoiserie/B2B) — affiché si fourni. */
+  bakeryContent?: ReactNode;
 }) {
   const router = useRouter();
   const settings = useSoftwareSettings(scopeKey);
+  // Phase 3 : préréglages de production adaptatifs (selon les métiers actifs du profil boutique)
+  const profileRaw = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("storage", cb);
+      window.addEventListener(SHOP_PROFILE_EVENT, cb);
+      return () => {
+        window.removeEventListener("storage", cb);
+        window.removeEventListener(SHOP_PROFILE_EVENT, cb);
+      };
+    },
+    () => {
+      try {
+        return window.localStorage.getItem(`${SHOP_PROFILE_STORAGE_PREFIX}${scopeKey}`);
+      } catch (err) {
+        logIgnoredError("daily-production-panel", err);
+        return null;
+      }
+    },
+    () => null,
+  );
+  const tradePresets = useMemo(() => {
+    try {
+      const profile = profileRaw ? sanitizeShopProfile(JSON.parse(profileRaw)) : DEFAULT_SHOP_PROFILE;
+      return resolveTradePresets(profile.trades);
+    } catch (err) {
+      logIgnoredError("daily-production-panel", err);
+      return resolveTradePresets(DEFAULT_SHOP_PROFILE.trades);
+    }
+  }, [profileRaw]);
   const [selectedDate, setSelectedDate] = useState(today);
   const [siteId, setSiteId] = useState(boutiqueSites[0]?.id ?? "Boutique");
   const [customQtys, setCustomQtys] = useState<Record<string, string>>({});
   const [dlcDaysDraft, setDlcDaysDraft] = useState<number | null>(null);
+  const [waveSlot, setWaveSlot] = useState("");
+  const [deductRaw, setDeductRaw] = useState(true);
   const dlcDays = dlcDaysDraft ?? settings.dlcAlertDays;
   const [search, setSearch] = useState("");
   const [rowFilter, setRowFilter] = useState<"tous" | "a_produire" | "en_caisse" | "rupture">("tous");
@@ -124,7 +170,7 @@ export default function DailyProductionPanel({
     }
 
     if (mode === "demo") {
-      onDemoRecord?.({ articleId, qty, date: selectedDate, dlcDays });
+      onDemoRecord?.({ articleId, qty, date: selectedDate, dlcDays, wave: waveSlot || undefined, deductRawMaterials: deductRaw });
       setCustomQtys((prev) => ({ ...prev, [articleId]: "" }));
       setFeedback({
         kind: "success",
@@ -340,13 +386,36 @@ export default function DailyProductionPanel({
                 value={dlcDays}
                 onChange={(e) => setDlcDaysDraft(Number(e.target.value))}
               >
-                {[...new Set([1, 2, 3, 7, settings.dlcAlertDays])].sort((a, b) => a - b).map((days) => (
+                {[...new Set([0, 1, 2, 3, 7, settings.dlcAlertDays])].sort((a, b) => a - b).map((days) => (
                   <option key={days} value={days}>
-                    {days} jour{days > 1 ? "s" : ""}
+                    {days === 0 ? "0 · pain chaud du jour" : `${days} jour${days > 1 ? "s" : ""}`}
                     {days === settings.dlcAlertDays ? " (préférence)" : ""}
                   </option>
                 ))}
               </select>
+            </label>
+            <label className="pg-field">
+              Fournée (heure de sortie)
+              <select
+                className="pg-input"
+                value={waveSlot}
+                onChange={(e) => setWaveSlot(e.target.value)}
+              >
+                <option value="">Sans vague</option>
+                {FOURNEE_WAVES.map((w) => (
+                  <option key={w} value={w}>
+                    Fournée {w}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-2 text-xs font-semibold pg-muted">
+              <input
+                type="checkbox"
+                checked={deductRaw}
+                onChange={(e) => setDeductRaw(e.target.checked)}
+              />
+              Déduire les matières premières
             </label>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -370,6 +439,8 @@ export default function DailyProductionPanel({
             )}
           </div>
         </div>
+
+        {bakeryContent}
 
         <div className="pg-filter-row" role="group" aria-label="Filtrer la production">
           {[
@@ -508,7 +579,7 @@ export default function DailyProductionPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {[6, 12, 20].map((preset) => (
+                    {tradePresets.productionPresets.map((preset) => (
                       <button
                         key={preset}
                         type="button"

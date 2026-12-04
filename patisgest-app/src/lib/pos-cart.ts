@@ -15,11 +15,12 @@ import type { CatalogProduct, SiteStock } from "./workspace-data.ts";
 export const MAX_CART_QTE = 100_000_000;
 export const MAX_CART_LINES = 50;
 
-export type PaymentMode = "especes" | "cheque_virement";
+export type PaymentMode = "especes" | "cheque_virement" | "paiement_mixte";
 
 export const PAYMENT_MODE_LABELS: Record<PaymentMode, string> = {
   especes: "Espèces",
   cheque_virement: "Chèque / virement",
+  paiement_mixte: "Paiement mixte",
 };
 
 /** Libellé affiché pour un mode enregistré. Une valeur hors liste (ex. ancien mode carte) devient « Non précisé ». */
@@ -31,7 +32,31 @@ export function libelleModePaiement(value: unknown): string {
 export const PAYMENT_MODES_SAISIE: readonly PaymentMode[] = ["especes", "cheque_virement"];
 
 export function isPaymentMode(value: unknown): value is PaymentMode {
-  return value === "especes" || value === "cheque_virement";
+  return value === "especes" || value === "cheque_virement" || value === "paiement_mixte";
+}
+
+/**
+ * Vente à plusieurs règlements : un ticket unique, deux enveloppes (espèces
+ * et/ou mobile/chèque). Le détail est une information de comptoir (rapprochement
+ * du tiroir) : la contrainte SQL ventes_mode_paiement_valid reste inchangée, la
+ * vente est donc enregistrée sous « especes » côté serveur tant qu'un mode dédié
+ * n'existe pas côté base.
+ */
+/** Parties d'un paiement mixte, tous modes de saisie confondus. */
+export type SplitPaymentPart = { mode: string; amountDa: number };
+
+/** Résumé lisible d'une ventilation : « 2 000 DA espèces + 1 500 DA mobile/chèque ». */
+export function summarizeSplitPayment(parts: readonly SplitPaymentPart[]): string {
+  const especes = parts
+    .filter((p) => p.mode === "especes")
+    .reduce((sum, p) => sum + p.amountDa, 0);
+  const autres = parts
+    .filter((p) => p.mode !== "especes")
+    .reduce((sum, p) => sum + p.amountDa, 0);
+  const morceaux: string[] = [];
+  if (especes > 0) morceaux.push(`${Math.round(especes)} DA espèces`);
+  if (autres > 0) morceaux.push(`${Math.round(autres)} DA mobile/chèque`);
+  return morceaux.join(" + ");
 }
 
 export type CartItem = {
@@ -302,6 +327,9 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
   if (!UUID_RE.test(siteId)) throw new Error("Site : identifiant invalide.");
 
   const modeRaw = String(formData.get("modePaiement") ?? "especes").trim() || "especes";
+  // « paiement_mixte » est un mode de saisie de comptoir : la vente réelle
+  // reste journalisée sous « especes » (voir summarizeSplitPayment).
+  if (modeRaw === "paiement_mixte") throw new Error("Paiement mixte : détail illisible, reclenchez le ticket.");
   if (!isPaymentMode(modeRaw)) throw new Error("Mode de règlement invalide.");
 
   const ticketRaw = String(formData.get("ticket") ?? "").trim();
