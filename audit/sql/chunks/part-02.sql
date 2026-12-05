@@ -1,19 +1,3 @@
-  values (v_client, p_date, p_site_id, v_revision, v_enriched, v_auth)
-  returning id into v_out;
-
-  return jsonb_build_object(
-    'cloture_id', v_out,
-    'revision', v_revision,
-    'lignes', v_count);
-end;
-$$;
-
-revoke execute on function public.saisir_cloture(date, uuid, jsonb, boolean) from public, anon;
-grant execute on function public.saisir_cloture(date, uuid, jsonb, boolean) to authenticated, service_role;
-
--- =====================================================================
--- RPC : maj_non_conformite — ouverture historisée / clôture avec action
--- =====================================================================
 create or replace function public.maj_non_conformite(p_id uuid, p_statut text, p_action text)
 returns jsonb
 language plpgsql
@@ -1340,3 +1324,29 @@ begin
           select o.id, o.lots_produits into v_of from public.ordres_fabrication o
            where o.client_id = v_client and o.numero = v_m.ref;
           if found and v_of.lots_produits is not null then
+            for v_p in select value from jsonb_array_elements(v_of.lots_produits) loop
+              begin
+                v_hit := (v_p->>'lotId')::uuid;
+              exception when invalid_text_representation then continue;
+              end;
+              if v_hit is not null and not (v_hit = any(v_visited)) then
+                v_next := array_append(v_next, v_hit);
+              end if;
+            end loop;
+          end if;
+        elsif v_m.type = 'transfert' then
+          v_dir := case when v_m.qte < 0 then 'depart' else 'arrivee' end;
+          if not exists (select 1 from jsonb_array_elements(v_transferts) e
+                          where e->>'ref' = v_m.ref and e->>'direction' = v_dir) then
+            v_transferts := v_transferts || jsonb_build_object('ref', v_m.ref, 'direction', v_dir);
+          end if;
+          if v_m.qte < 0 then
+            for v_hit in
+              select distinct m2.lot_id from public.mouvements m2
+               where m2.client_id = v_client and m2.ref = v_m.ref
+                 and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
+            loop
+              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
+            end loop;
+          end if;
+        end if;

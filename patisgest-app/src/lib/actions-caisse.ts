@@ -334,6 +334,13 @@ export type AvoirState = {
   numero?: string;
   mode?: string;
   qte?: number;
+  /**
+   * Montant **figé par la base** au moment de l'avoir (prix et TVA de la ligne
+   * de vente d'origine). L'écran affichait jusqu'ici une estimation calculée
+   * dans le navigateur : dès qu'un prix avait changé depuis la vente, le
+   * montant montré au client n'était pas celui de l'avoir réellement émis.
+   */
+  totalTtc?: number;
 };
 
 export type AvoirResult = {
@@ -343,20 +350,31 @@ export type AvoirResult = {
   qte: number;
   article: string;
   lot_retour_cree: boolean;
+  total_ttc?: number;
 };
 
 /**
  * US-06.4 — enregistrer un retour/avoir.
  *
- * Deux modes seulement, choisis explicitement par le vendeur :
- * `remise_en_stock` (la marchandise redevient vendable) ou `destruction`
- * (perte tracée). Le serveur refuse le reste, et refuse de rendre plus que ce
- * qui a été vendu, avoirs précédents inclus.
+ * « En tant que **vendeur**, je fais un retour/avoir » : c'est le comptoir qui
+ * reprend la marchandise, pas le bureau. La base l'autorise déjà
+ * (`enregistrer_avoir_article` accepte `proprietaire` et `vendeur`, refuse
+ * `labo`) ; l'écran de caisse n'affichait pourtant le formulaire qu'au
+ * propriétaire, avec un refus serveur pour tout le monde d'autre. Un vendeur
+ * qui ne peut pas reprendre un produit devant le client le contourne — et le
+ * retour disparaît du stock. L'action suit donc la règle de la base.
+ *
+ * Deux modes seulement, choisis explicitement : `remise_en_stock` (la
+ * marchandise redevient vendable) ou `destruction` (perte tracée). Le serveur
+ * refuse le reste, et refuse de rendre plus que ce qui a été vendu, avoirs
+ * précédents inclus.
  */
 export async function createAvoir(_prev: AvoirState, formData: FormData): Promise<AvoirState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session expirée. Reconnectez-vous." };
-  if (!estProprietaireSeul(ctx.role)) return { erreur: "Seul le propriétaire peut enregistrer un avoir ou retour." };
+  if (!canSellAtPos(ctx.role)) {
+    return { erreur: "Seul le comptoir (propriétaire ou vendeur) peut enregistrer un avoir ou retour." };
+  }
 
   const venteId = String(formData.get("venteId") ?? "").trim();
   const articleId = String(formData.get("articleId") ?? "").trim();
@@ -422,6 +440,7 @@ export async function createAvoir(_prev: AvoirState, formData: FormData): Promis
       numero: r.numero,
       mode: r.mode,
       qte: r.qte,
+      ...(typeof r.total_ttc === "number" ? { totalTtc: r.total_ttc } : {}),
     };
   } catch {
     return { erreur: "Supabase est inaccessible depuis ce serveur. L’avoir n’a pas été enregistré." };

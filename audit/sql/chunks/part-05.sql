@@ -1,67 +1,3 @@
-          and custom_domain not like 'www.%'
-        )
-      );
-  end if;
-
-  if not exists (select 1 from pg_constraint where conname = 'sites_publication_valeurs') then
-    alter table public.sites add constraint sites_publication_valeurs
-      check (publication in ('aucune', 'brouillon', 'publiee'));
-  end if;
-
-  -- Une vitrine publiée DOIT avoir une adresse : sinon elle serait
-  -- inaccessible tout en apparaissant comme publiée dans l'interface.
-  if not exists (select 1 from pg_constraint where conname = 'sites_publiee_a_une_adresse') then
-    alter table public.sites add constraint sites_publiee_a_une_adresse
-      check (publication <> 'publiee' or subdomain is not null or custom_domain is not null);
-  end if;
-end $$;
-
--- --------------------------------------------------------- unicité
--- Un sous-domaine est unique dans TOUT le service, pas par client :
--- il devient un nom DNS. Index partiels : les NULL restent autorisés.
-create unique index if not exists sites_subdomain_unique
-  on public.sites (lower(subdomain)) where subdomain is not null;
-
-create unique index if not exists sites_custom_domain_unique
-  on public.sites (lower(custom_domain)) where custom_domain is not null;
-
--- Résolution `host → site` : c'est la requête faite à CHAQUE visite
--- d'une vitrine. Sans cet index, chaque page vue balaie tous les sites.
-create index if not exists sites_publication_idx
-  on public.sites (publication) where publication = 'publiee';
-
--- ------------------------------------------------- mots réservés
--- Un client ne doit pas pouvoir prendre « app », « api », « www »… :
--- ces noms portent l'application elle-même.
-create table if not exists public.sous_domaines_reserves (
-  nom text primary key,
-  raison text
-);
-
-insert into public.sous_domaines_reserves (nom, raison) values
-  ('www', 'site principal'),
-  ('app', 'application de gestion'),
-  ('api', 'API'),
-  ('admin', 'administration'),
-  ('mail', 'e-mail'),
-  ('smtp', 'e-mail'),
-  ('ftp', 'transfert de fichiers'),
-  ('cdn', 'assets'),
-  ('static', 'assets'),
-  ('assets', 'assets'),
-  ('status', 'page de statut'),
-  ('support', 'support'),
-  ('aide', 'support'),
-  ('blog', 'contenu'),
-  ('demo', 'démonstration'),
-  ('test', 'test'),
-  ('staging', 'recette'),
-  ('dev', 'développement'),
-  ('patisgest', 'marque')
-on conflict (nom) do nothing;
-
--- Lecture publique nécessaire ? Non : cette table ne contient aucune
--- donnée personnelle, mais elle est lue par la fonction de réservation
 -- (SECURITY DEFINER) et non par le client. RLS activée sans policy =
 -- invisible pour `anon` et `authenticated`, ce qui est le but.
 alter table public.sous_domaines_reserves enable row level security;
@@ -1437,3 +1373,76 @@ on conflict (id) do update
 -- Problème : un double clic, une resoumission ou un rejeu hors ligne
 -- relancent transferer_article et déplacent deux fois le même stock.
 -- Les ordres de fabrication sont déjà protégés (migration 16, client_ref).
+--
+-- Correction (sans modifier transferer_article, déjà appliquée) :
+--   * transferts.client_ref, unique par client quand il est renseigné ;
+--   * transferer_article_ref : même référence = rejeu, renvoie le transfert
+--     existant sans rien déplacer ; même référence pour une autre demande =
+--     refus explicite ; verrou consultatif pour que deux appels simultanés
+--     ne déplacent pas deux fois. Tout se fait dans une seule transaction.
+--
+-- L'application ne l'appelle pas encore : elle reste sur transferer_article
+-- tant que cette migration n'est pas appliquée au pilote. La version de schéma
+-- est enregistrée à 37 (jamais abaissée) ; la requise côté app passera à 37
+-- lorsque l'appel sera branché.
+--
+-- Rejouable. Gardes strictes : échoue si les prérequis sont absents.
+-- =====================================================================
+
+do $$
+begin
+  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'transferts') then
+    raise exception 'Migration 37 : table transferts absente (migration 08 requise).';
+  end if;
+  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname = 'public' and p.proname = 'transferer_article') then
+    raise exception 'Migration 37 : transferer_article absente (migrations 08 et 21 requises).';
+  end if;
+  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'app_schema_version') then
+    raise exception 'Migration 37 : table app_schema_version absente (migration 35 requise).';
+  end if;
+end $$;
+
+alter table public.transferts add column if not exists client_ref text;
+
+alter table public.transferts drop constraint if exists transferts_client_ref_longueur;
+alter table public.transferts add constraint transferts_client_ref_longueur
+  check (client_ref is null or length(client_ref) between 1 and 64);
+
+create unique index if not exists transferts_client_ref_uniq
+  on public.transferts (client_id, client_ref) where client_ref is not null;
+
+create or replace function public.transferer_article_ref(
+  p_article_id uuid,
+  p_from_site_id uuid,
+  p_to_site_id uuid,
+  p_qte numeric,
+  p_motif text,
+  p_responsable text default null,
+  p_client_ref text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_cle text := nullif(trim(coalesce(p_client_ref, '')), '');
+  v_existant record;
+  v_qte_existante numeric;
+  v_article_present boolean;
+  v_resultat jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if v_cle is not null and length(v_cle) > 64 then
+    raise exception 'Référence de transfert trop longue (64 caractères maximum).';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise a transférer.';

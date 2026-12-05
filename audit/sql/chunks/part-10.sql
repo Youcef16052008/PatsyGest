@@ -1,150 +1,3 @@
-
-drop policy if exists acces_equipe_lecture_propre on public.acces_equipe;
-create policy acces_equipe_lecture_propre on public.acces_equipe
-  for select to authenticated
-  using (
-    client_id = public.patisgest_mon_client()
-    and exists (
-      select 1 from public.utilisateurs u
-       where u.auth_user_id = auth.uid()
-         and lower(u.email) = lower(public.acces_equipe.email)
-    )
-  );
-
--- Verdict d'accès pour l'utilisateur courant, évalué PAR LE SERVEUR.
-create or replace function public.patisgest_verifier_acces_equipe()
-returns jsonb
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_role text := public.patisgest_mon_role();
-  v_client uuid := public.patisgest_mon_client();
-  v_email text;
-  v_ligne public.acces_equipe;
-  v_min int;
-  v_debut int;
-  v_fin int;
-begin
-  if auth.uid() is null then
-    return jsonb_build_object('autorise', false, 'raison', 'anonyme',
-      'message', 'Session absente.');
-  end if;
-  if v_role = 'proprietaire' then
-    return jsonb_build_object('autorise', true, 'raison', 'patron', 'message', '');
-  end if;
-
-  select lower(u.email) into v_email
-    from public.utilisateurs u
-   where u.auth_user_id = auth.uid()
-   limit 1;
-
-  select a.* into v_ligne
-    from public.acces_equipe a
-   where a.client_id = v_client
-     and lower(btrim(a.email)) = v_email
-   limit 1;
-
-  if v_ligne.id is null then
-    return jsonb_build_object('autorise', true, 'raison', 'non_configure',
-      'message', 'Aucune restriction d''équipe enregistrée pour ce compte.');
-  end if;
-  if not v_ligne.actif then
-    return jsonb_build_object('autorise', false, 'raison', 'inactif',
-      'message', 'Ce compte a été désactivé par le propriétaire.');
-  end if;
-  if not v_ligne.premiere_connexion_approuvee then
-    return jsonb_build_object('autorise', false, 'raison', 'premiere_connexion',
-      'message', 'Première connexion : votre accès doit être approuvé par le propriétaire avant d''utiliser l''application.');
-  end if;
-  if v_ligne.acces_temporaire_jusqu is not null and v_ligne.acces_temporaire_jusqu > now() then
-    return jsonb_build_object('autorise', true, 'raison', 'temporaire', 'message', '');
-  end if;
-  if v_ligne.horaire_actif then
-    v_min := extract(hour from (now() at time zone 'Africa/Algiers'))::int * 60
-           + extract(minute from (now() at time zone 'Africa/Algiers'))::int;
-    v_debut := split_part(v_ligne.horaire_debut, ':', 1)::int * 60
-             + split_part(v_ligne.horaire_debut, ':', 2)::int;
-    v_fin := split_part(v_ligne.horaire_fin, ':', 1)::int * 60
-           + split_part(v_ligne.horaire_fin, ':', 2)::int;
-    if v_debut <> v_fin and not (
-      case
-        when v_debut < v_fin then v_min >= v_debut and v_min <= v_fin
-        else v_min >= v_debut or v_min <= v_fin
-      end
-    ) then
-      return jsonb_build_object('autorise', false, 'raison', 'hors_horaires',
-        'message', format('Accès interdit hors horaires autorisés (%s – %s). Demandez l''autorisation au propriétaire.',
-                          v_ligne.horaire_debut, v_ligne.horaire_fin));
-    end if;
-  end if;
-  return jsonb_build_object('autorise', true, 'raison', 'ok', 'message', '');
-end
-$fn$;
-revoke all on function public.patisgest_verifier_acces_equipe() from public, anon;
-grant execute on function public.patisgest_verifier_acces_equipe() to authenticated, service_role;
-
--- Enregistrement par le propriétaire (l'écran Équipe & horaires).
-create or replace function public.patisgest_enregistrer_acces_equipe(p_comptes jsonb)
-returns jsonb
-language plpgsql
-volatile
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_client uuid := public.patisgest_mon_client();
-  e jsonb;
-  v_site uuid;
-  v_email text;
-  v_nb int := 0;
-begin
-  if public.patisgest_mon_role() is distinct from 'proprietaire' then
-    raise exception 'Reserve au proprietaire.' using errcode = '42501';
-  end if;
-  if v_client is null then
-    raise exception 'Client introuvable.' using errcode = '42501';
-  end if;
-  if p_comptes is null or jsonb_typeof(p_comptes) <> 'array' then
-    raise exception 'Liste de comptes invalide.' using errcode = 'P0001';
-  end if;
-
-  for e in select * from jsonb_array_elements(p_comptes) loop
-    v_email := lower(btrim(coalesce(e->>'email', '')));
-    if v_email = '' or position('@' in v_email) = 0 then
-      raise exception 'Email invalide dans la liste.' using errcode = 'P0001';
-    end if;
-    if coalesce(e->>'role', '') not in ('labo', 'vendeur') then
-      raise exception 'Role invalide pour %.', v_email using errcode = 'P0001';
-    end if;
-    v_site := null;
-    if coalesce(e->>'site_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
-      select s.id into v_site
-        from public.sites s
-       where s.id = (e->>'site_id')::uuid and s.client_id = v_client;
-    end if;
-
-    insert into public.acces_equipe as ae (
-      client_id, email, nom, role, site_id, boutique_nom, actif,
-      premiere_connexion_approuvee, horaire_actif, horaire_debut, horaire_fin,
-      acces_temporaire_jusqu, maj_le
-    ) values (
-      v_client, v_email, coalesce(e->>'nom', ''), e->>'role', v_site,
-      coalesce(e->>'boutique_nom', ''), coalesce((e->>'actif')::boolean, false),
-      coalesce((e->>'premiere_connexion_approuvee')::boolean, false),
-      coalesce((e->>'horaire_actif')::boolean, true),
-      coalesce(nullif(e->>'horaire_debut', ''), '08:00'),
-      coalesce(nullif(e->>'horaire_fin', ''), '19:00'),
-      nullif(e->>'acces_temporaire_jusqu', '')::timestamptz,
-      now()
-    )
-    on conflict (client_id, lower(btrim(email))) do update set
-      nom = excluded.nom,
-      role = excluded.role,
-      site_id = excluded.site_id,
-      boutique_nom = excluded.boutique_nom,
       actif = excluded.actif,
       premiere_connexion_approuvee = excluded.premiere_connexion_approuvee,
       horaire_actif = excluded.horaire_actif,
@@ -899,3 +752,76 @@ begin
      lines:=lines||jsonb_build_array(jsonb_build_object('articleId',article,'articleNom',(select a.nom from public.articles a where a.id=article and a.client_id=c),'unite',(select a.unite from public.articles a where a.id=article and a.client_id=c),'qtySent',q,'qtyReceived',null));
    end loop;
    stored:=jsonb_build_object('id',idv,'date',(now() at time zone 'Africa/Algiers')::date,'fromSiteId',fromsite,'fromSiteLabel',(select s.nom from public.sites s where s.id=fromsite),'toSiteId',tosite,'toSiteLabel',(select s.nom from public.sites s where s.id=tosite),'statut','envoye_labo','signedByLabo',nom,'signedByBoutique',null,'createdAt',now(),'receivedAt',null,'lines',lines);
+   insert into public.bons_transfert_signes(id,client_id,from_site_id,to_site_id,data) values(idv,c,fromsite,tosite,stored);
+   result:=jsonb_build_object('data',stored);
+ when 'reception' then
+   if p_payload->>'type'='achat' then
+     perform public.suite_exiger(array['proprietaire','labo'],array['achats']);
+     result:=public.recevoir_commande((p_payload->>'commandeId')::uuid,site,p_payload->'receptions');
+   else
+     if r='vendeur' then perform public.patisgest_exiger_modules(array['stocks']); else perform public.patisgest_exiger_modules(array['transferts']); end if;
+     select * into slip from public.bons_transfert_signes where id=idv and client_id=c for update;
+     if not found or not public.patisgest_site_autorise(slip.to_site_id) then raise exception 'Bon non autorise' using errcode='42501'; end if;
+     if slip.received_at is not null then raise exception 'Bon deja receptionne'; end if;
+     nom:=btrim(coalesce(p_payload->>'signedByBoutique',''));
+     if length(nom) not between 1 and 100 or jsonb_typeof(p_payload->'lines') is distinct from 'array' or jsonb_array_length(p_payload->'lines')<>jsonb_array_length(slip.data->'lines') then raise exception 'Signature ou lignes manquantes'; end if;
+     for l in select value from jsonb_array_elements(slip.data->'lines') loop
+       if (select count(*) from jsonb_array_elements(p_payload->'lines') where value->>'articleId'=l->>'articleId')<>1 then raise exception 'Ligne recue absente ou en double'; end if;
+       select value into v from jsonb_array_elements(p_payload->'lines') where value->>'articleId'=l->>'articleId';
+       received:=public.suite_num(v->'qtyReceived',0,1000000);
+       if received<>(l->>'qtySent')::numeric then discrepancy:=true; end if;
+       lines:=lines||jsonb_build_array(l||jsonb_build_object('qtyReceived',received));
+     end loop;
+     -- Le stock a deja ete transfere par FEFO : une reception ne le deplace jamais une deuxieme fois.
+     stored:=slip.data||jsonb_build_object('lines',lines,'receivedAt',now(),'signedByBoutique',nom,'statut',case when discrepancy then 'ecart_signale' else 'recu_conforme' end);
+     update public.bons_transfert_signes set data=stored,received_at=now() where id=idv and client_id=c;
+     result:=jsonb_build_object('data',stored);
+   end if;
+ when 'cloture' then
+   perform public.suite_exiger(array['proprietaire','vendeur'],array['cloture']);
+   if site is null then raise exception 'Boutique obligatoire'; end if;
+   if p_payload->>'type'='produits' then
+     if r<>'proprietaire' then raise exception 'Reserve au proprietaire' using errcode='42501'; end if;
+     result:=public.saisir_cloture((p_payload->>'date')::date,site,p_payload->'lignes',coalesce((p_payload->>'revise')::boolean,false),p_payload->'caisseBilan');
+   else
+     result:=public.valider_tiroir_jour((p_payload->>'date')::date,site,public.suite_num(p_payload->'fondInitial'),public.suite_num(p_payload->'especesComptees'),case when r='proprietaire' then public.suite_num(coalesce(p_payload->'attendu','0'::jsonb),-100000000,100000000) else 0 end,left(coalesce(p_payload->>'note',''),250));
+   end if;
+ when 'crm' then
+   perform public.suite_exiger(array['proprietaire'],array['caisse']);
+   phone:=regexp_replace(coalesce(p_payload->>'telephone',''),'[^0-9]','','g');
+   if phone ~ '^0[567][0-9]{8}$' then phone:='213'||substr(phone,2); end if;
+   if phone ~ '^00213' then phone:=substr(phone,3); end if;
+   if phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide'; end if;
+   nom:=btrim(coalesce(p_payload->>'nom',''));
+   if length(nom) not between 1 and 100 then raise exception 'Nom requis'; end if;
+   insert into public.crm_clients(client_id,telephone,nom,evenement_label,evenement_date) values(c,phone,nom,left(coalesce(p_payload->>'evenementLabel',''),120),nullif(p_payload->>'evenementDate','')::date)
+   on conflict(client_id,telephone) do update set nom=excluded.nom,evenement_label=excluded.evenement_label,evenement_date=excluded.evenement_date,updated_at=now();
+ else raise exception 'Operation inconnue';
+ end case;
+ result:=result||jsonb_build_object('ok',true,'operationId',p_operation_id);
+ insert into public.offline_operations(client_id,id,auth_user_id,kind,payload,resultat) values(c,p_operation_id,auth.uid(),p_kind,p_payload,result);
+ return result;
+end $$;
+revoke all on function public.suite_pro_appliquer_operation(uuid,text,jsonb,uuid,uuid) from public,anon;
+grant execute on function public.suite_pro_appliquer_operation(uuid,text,jsonb,uuid,uuid) to authenticated;
+
+-- Fidélité atomique avec la vente FEFO existante ; le rejeu d'un ticket ne donne jamais de points en double.
+create or replace function public.vendre_panier_fidelite(p_site_id uuid,p_lignes jsonb,p_ticket text,p_mode_paiement text,p_telephone text) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare c uuid; phone text; result jsonb; sale public.ventes%rowtype; customer uuid; awarded uuid;
+begin
+ c:=public.suite_exiger(array['proprietaire','vendeur'],array['caisse']);
+ phone:=regexp_replace(coalesce(p_telephone,''),'[^0-9]','','g');
+ if phone ~ '^0[567][0-9]{8}$' then phone:='213'||substr(phone,2); end if;
+ if phone ~ '^00213' then phone:=substr(phone,3); end if;
+ if phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide'; end if;
+ result:=public.vendre_panier(p_site_id,p_lignes,p_ticket,p_mode_paiement);
+ select * into sale from public.ventes where id=(result->>'sale_id')::uuid and client_id=c and site_id=p_site_id and ticket=p_ticket;
+ if not found then raise exception 'Vente non confirmee'; end if;
+ -- Lier un ticket à un autre numéro au rejeu est interdit.
+ if exists(select 1 from public.crm_ventes v join public.crm_clients cl on cl.id=v.crm_id where v.vente_id=sale.id and cl.telephone<>phone) then raise exception 'Ticket deja attribue a un autre client'; end if;
+ insert into public.crm_clients(client_id,telephone) values(c,phone) on conflict(client_id,telephone) do nothing;
+ select id into customer from public.crm_clients where client_id=c and telephone=phone for update;
+ insert into public.crm_ventes(vente_id,client_id,crm_id,montant_da) values(sale.id,c,customer,sale.total_ttc) on conflict(vente_id) do nothing returning vente_id into awarded;
+ if awarded is not null then
+   update public.crm_clients set visites=visites+1,total_depense_da=total_depense_da+sale.total_ttc,

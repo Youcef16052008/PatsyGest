@@ -1513,3 +1513,19 @@ begin
   end loop;
 
   insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, agent_id)
+  values (v_client, p_date, p_site_id, v_revision, v_enriched, v_auth)
+  returning id into v_out;
+
+  return jsonb_build_object(
+    'cloture_id', v_out,
+    'revision', v_revision,
+    'lignes', v_count);
+end;
+$$;
+
+revoke execute on function public.saisir_cloture(date, uuid, jsonb, boolean) from public, anon;
+grant execute on function public.saisir_cloture(date, uuid, jsonb, boolean) to authenticated, service_role;
+
+-- =====================================================================
+-- RPC : maj_non_conformite — ouverture historisée / clôture avec action
+-- =====================================================================

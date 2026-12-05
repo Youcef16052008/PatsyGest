@@ -1,81 +1,3 @@
-
--- Index de service : retrouver un lot par son numéro est l'opération la plus
--- fréquente d'un rappel produit (MOD-11). Sans lui, un rappel scanne la table.
-create index if not exists lots_numero_idx
-  on public.lots (client_id, numero);
-
--- ---------------------------------------------------------------- version
-insert into public.app_schema_version (id, version) values (1, 43)
-on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
-
--- ===== 44-retrait-mode-carte.sql =====
--- =====================================================================
--- 44 — Retrait du mode de règlement « carte » (CIB / Edahabia).
---
--- Décision produit : la caisse ne propose plus que espèces et chèque/virement.
--- Effets :
---   1. Les ventes enregistrées avec mode « carte » passent à NULL
---      (mode non précisé) : aucune vente n'est supprimée ni recalculée.
---   2. La contrainte ventes_mode_paiement_valid n'accepte plus « carte ».
---   3. vendre_panier refuse « carte ». Son corps installé (21 + 32) est
---      patché avec des gardes strictes : si le corps diffère, la migration
---      s'arrête au lieu de deviner.
--- Compatible : l'application n'envoie plus « carte » ; les anciens clients
--- qui en enverraient recevraient « Mode de reglement invalide. ».
--- Non appliquée au pilote : exige une validation humaine explicite.
--- =====================================================================
-
-update public.ventes
-   set mode_paiement = null
- where mode_paiement = 'carte';
-
-alter table public.ventes drop constraint if exists ventes_mode_paiement_valid;
-alter table public.ventes
-  add constraint ventes_mode_paiement_valid
-  check (mode_paiement is null or mode_paiement in ('especes', 'cheque_virement'));
-
-do $migration$
-declare
-  definition text;
-  corrigee text;
-  ancien constant text := 'if v_mode not in (''especes'', ''carte'', ''cheque_virement'') then';
-  nouveau constant text := 'if v_mode not in (''especes'', ''cheque_virement'') then';
-  n integer;
-begin
-  select pg_get_functiondef(p.oid) into definition
-    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-   where ns.nspname = 'public'
-     and p.oid = to_regprocedure('public.vendre_panier(uuid,jsonb,text,text)');
-  if definition is null then
-    raise exception 'RPC vendre_panier absente : appliquer 21 à 32 avant 40.';
-  end if;
-
-  n := (length(definition) - length(replace(definition, ancien, ''))) / length(ancien);
-  if n = 1 then
-    corrigee := replace(definition, ancien, nouveau);
-    execute corrigee;
-  elsif n = 0 and position(nouveau in definition) > 0 then
-    null; -- déjà corrigée
-  else
-    raise exception 'Corps de vendre_panier inattendu (garde carte introuvable ou ambiguë) : réconciliation manuelle requise.';
-  end if;
-end
-$migration$;
-
--- ===== 45-recettes-libres.sql =====
--- Migration 44 — Recettes libres (saisie rapide DA multi-appareils)
--- Additive only. Idempotente et isolée par client_id.
-
-create table if not exists public.recettes_libres (
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients(id) on delete cascade,
-  nom text not null check (char_length(trim(nom)) between 1 and 160),
-  categorie text not null default 'Pâtisserie' check (char_length(categorie) <= 80),
-  parts integer not null default 1 check (parts >= 1 and parts <= 10000),
-  frais_fixes_da numeric(12,2) not null default 0 check (frais_fixes_da >= 0 and frais_fixes_da <= 100000000),
-  prix_vente_da numeric(12,2) null check (prix_vente_da is null or (prix_vente_da >= 0 and prix_vente_da <= 100000000)),
-  ingredients jsonb not null default '[]'::jsonb check (jsonb_typeof(ingredients) = 'array'),
-  statut_prix text not null default 'valide' check (statut_prix in ('valide', 'a_verifier_patron', 'bloque')),
   cree_par uuid null references auth.users(id) on delete set null,
   modifie_par uuid null references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
@@ -1386,3 +1308,148 @@ begin
   v_verrouille := (
     v_rec.statut_abonnement = 'suspendu'
     or (v_rec.statut_abonnement = 'essai' and now() >= v_rec.essai_fin_at)
+  );
+
+  return jsonb_build_object(
+    'client_id', v_rec.client_id,
+    'client_nom', v_rec.client_nom,
+    'statut_abonnement', v_rec.statut_abonnement,
+    'essai_duree_jours', v_rec.essai_duree_jours,
+    'essai_debut_at', v_rec.essai_debut_at,
+    'essai_fin_at', v_rec.essai_fin_at,
+    'paye_at', v_rec.paye_at,
+    'license_version', v_rec.license_version,
+    'server_now', now(),
+    'verrouille', v_verrouille,
+    'utilisateur_id', v_rec.utilisateur_id,
+    'role', v_rec.role,
+    'utilisateur_telephone', v_rec.utilisateur_telephone
+  );
+end;
+$$;
+revoke all on function public.lire_statut_essai_client() from public, anon;
+grant execute on function public.lire_statut_essai_client() to authenticated, service_role;
+
+create or replace function public.enregistrer_presence_utilisateur(p_telephone text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_tel text;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+
+  if p_telephone is not null then
+    v_tel := nullif(left(trim(p_telephone), 40), '');
+    update public.utilisateurs
+       set last_seen_at = now(),
+           offline_alert_sent_at = null,
+           telephone = v_tel
+     where auth_user_id = v_auth;
+  else
+    update public.utilisateurs
+       set last_seen_at = now(),
+           offline_alert_sent_at = null
+     where auth_user_id = v_auth;
+  end if;
+
+  return public.lire_statut_essai_client();
+end;
+$$;
+revoke all on function public.enregistrer_presence_utilisateur(text) from public, anon;
+grant execute on function public.enregistrer_presence_utilisateur(text) to authenticated, service_role;
+
+create or replace function public.definir_telephone_utilisateur(p_telephone text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  update public.utilisateurs
+     set telephone = v_tel
+   where auth_user_id = v_auth;
+  if not found then
+    raise exception 'Compte introuvable.' using errcode = '42501';
+  end if;
+  return jsonb_build_object('ok', true, 'telephone', v_tel);
+end;
+$$;
+revoke all on function public.definir_telephone_utilisateur(text) from public, anon;
+grant execute on function public.definir_telephone_utilisateur(text) to authenticated, service_role;
+
+create or replace function public.creer_espace_patisserie(
+  p_nom_etablissement text,
+  p_nom_proprietaire text,
+  p_telephone text default null,
+  p_duree_essai integer default 90
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_email text;
+  v_nom_etab text := trim(coalesce(p_nom_etablissement, ''));
+  v_nom_prop text := trim(coalesce(p_nom_proprietaire, ''));
+  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
+  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
+  v_client uuid;
+  v_site_labo uuid;
+  v_site_boutique uuid;
+  v_user_id uuid;
+  v_fin timestamptz;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  if char_length(v_nom_etab) < 2 or char_length(v_nom_etab) > 100 then
+    raise exception 'Nom d’établissement invalide (2 à 100 caractères).';
+  end if;
+  if char_length(v_nom_prop) < 2 or char_length(v_nom_prop) > 100 then
+    raise exception 'Nom du propriétaire invalide (2 à 100 caractères).';
+  end if;
+
+  if exists(select 1 from public.utilisateurs where auth_user_id = v_auth) then
+    raise exception 'Un espace existe déjà pour ce compte.';
+  end if;
+
+  select lower(email) into v_email
+    from auth.users
+   where id = v_auth and deleted_at is null;
+  if v_email is null then
+    raise exception 'Utilisateur Auth introuvable.';
+  end if;
+
+  insert into public.clients (
+    nom, telephone, offre, statut_abonnement, essai_duree_jours, essai_debut_at, essai_fin_at
+  )
+  values (
+    v_nom_etab,
+    v_tel,
+    'solo',
+    'essai',
+    v_duree,
+    now(),
+    now() + make_interval(days => v_duree)
+  )
+  returning id, essai_fin_at into v_client, v_fin;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client, 'Laboratoire', 'laboratoire')
+  returning id into v_site_labo;
+
+  insert into public.sites (client_id, nom, type)

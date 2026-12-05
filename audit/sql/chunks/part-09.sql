@@ -1,130 +1,3 @@
-
-  select nullif(regexp_replace(coalesce(c.telephone, ''), '\D', '', 'g'), '') into v_tel
-    from public.cakes c
-   where c.client_id = v_client and c.numero = v_numero
-   limit 1;
-
-  update public.cakes c
-     set client_nom = 'Client anonymise (' || v_ref || ')',
-         telephone = null
-   where c.client_id = v_client and c.numero = v_numero;
-  get diagnostics v_n = row_count;
-  v_touche := v_touche + v_n;
-  if v_n = 0 then
-    raise exception 'Commande introuvable.';
-  end if;
-
-  if v_tel is not null and length(v_tel) >= 8 then
-    update public.credits_clients cc
-       set nom_debiteur = 'Client anonymise (' || v_ref || ')',
-           telephone = '',
-           updated_at = now()
-     where cc.client_id = v_client
-       and regexp_replace(coalesce(cc.telephone, ''), '\D', '', 'g') = v_tel;
-    get diagnostics v_credits_n = row_count;
-    v_touche := v_touche + v_credits_n;
-  end if;
-
-  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
-  values (v_client, v_ref, 'anonymisation', v_motif, v_numero, v_touche, v_auth)
-  on conflict (client_id, reference) do update set lignes_affectees = excluded.lignes_affectees
-  returning id into v_demande;
-
-  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-              where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
-    execute $trace$
-      select public.patisgest_journaliser($1, $2, $3, $4, $5)
-    $trace$ using v_client, 'donnees_personnelles.anonymisation', 'demandes_donnees',
-                 v_demande, jsonb_build_object('operation', 'ANONYMIZATION', 'credits_touches', v_credits_n);
-  end if;
-
-  return jsonb_build_object(
-    'demande_id', v_demande,
-    'reference', v_ref,
-    'lignes_affectees', v_touche,
-    'credits_anonymises', v_credits_n,
-    'commandes_conservees', (select count(*) from public.cakes where client_id = v_client),
-    'ventes_conservees', (select count(*) from public.ventes where client_id = v_client)
-  );
-end;
-$fn$;
-
-revoke all on function public.anonymiser_client(text, text, text) from public, anon;
-grant execute on function public.anonymiser_client(text, text, text) to authenticated;
-
-create or replace function public.anonymiser_credit_client(
-  p_credit_id uuid,
-  p_motif text,
-  p_reference text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_motif text := btrim(coalesce(p_motif, ''));
-  v_ref text := btrim(coalesce(p_reference, ''));
-  v_n integer := 0;
-  v_demande uuid;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role <> 'proprietaire' then raise exception 'Anonymisation reservee au proprietaire.'; end if;
-  if p_credit_id is null then raise exception 'Credit obligatoire.'; end if;
-  if length(v_motif) < 3 then raise exception 'Motif obligatoire.'; end if;
-  if length(v_ref) < 3 then raise exception 'Reference de la demande obligatoire.'; end if;
-
-  update public.credits_clients cc
-     set nom_debiteur = 'Client anonymise (' || v_ref || ')',
-         telephone = '',
-         updated_at = now()
-   where cc.client_id = v_client and cc.id = p_credit_id;
-  get diagnostics v_n = row_count;
-  if v_n = 0 then raise exception 'Credit introuvable.'; end if;
-
-  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
-  values (v_client, v_ref, 'anonymisation', v_motif, 'credit:' || p_credit_id::text, v_n, v_auth)
-  on conflict (client_id, reference) do update set lignes_affectees = excluded.lignes_affectees
-  returning id into v_demande;
-
-  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-              where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
-    execute $trace$
-      select public.patisgest_journaliser($1, $2, $3, $4, $5)
-    $trace$ using v_client, 'donnees_personnelles.anonymisation_credit', 'demandes_donnees',
-                 v_demande, jsonb_build_object('operation', 'ANONYMIZATION');
-  end if;
-
-  return jsonb_build_object(
-    'demande_id', v_demande,
-    'reference', v_ref,
-    'lignes_affectees', v_n
-  );
-end;
-$fn$;
-
-revoke all on function public.anonymiser_credit_client(uuid, text, text) from public, anon;
-grant execute on function public.anonymiser_credit_client(uuid, text, text) to authenticated;
-
--- ---------------------------------------------------------------------------
--- 5. RPCs atomiques d'administration (`service_role` uniquement)
--- ---------------------------------------------------------------------------
-create or replace function public.provisionner_espace_patisserie_admin(
-  p_auth_user_id uuid,
-  p_nom_etab text,
-  p_nom_prop text,
-  p_email text,
-  p_telephone text default null,
-  p_duree_essai integer default 90,
-  p_mode_gratuit boolean default false
-)
-returns jsonb
 language plpgsql
 security definer
 set search_path = ''
@@ -1406,3 +1279,150 @@ create policy acces_equipe_patron on public.acces_equipe
   for all to authenticated
   using (client_id = public.patisgest_mon_client() and public.patisgest_mon_role() = 'proprietaire')
   with check (client_id = public.patisgest_mon_client() and public.patisgest_mon_role() = 'proprietaire');
+
+drop policy if exists acces_equipe_lecture_propre on public.acces_equipe;
+create policy acces_equipe_lecture_propre on public.acces_equipe
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and exists (
+      select 1 from public.utilisateurs u
+       where u.auth_user_id = auth.uid()
+         and lower(u.email) = lower(public.acces_equipe.email)
+    )
+  );
+
+-- Verdict d'accès pour l'utilisateur courant, évalué PAR LE SERVEUR.
+create or replace function public.patisgest_verifier_acces_equipe()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_role text := public.patisgest_mon_role();
+  v_client uuid := public.patisgest_mon_client();
+  v_email text;
+  v_ligne public.acces_equipe;
+  v_min int;
+  v_debut int;
+  v_fin int;
+begin
+  if auth.uid() is null then
+    return jsonb_build_object('autorise', false, 'raison', 'anonyme',
+      'message', 'Session absente.');
+  end if;
+  if v_role = 'proprietaire' then
+    return jsonb_build_object('autorise', true, 'raison', 'patron', 'message', '');
+  end if;
+
+  select lower(u.email) into v_email
+    from public.utilisateurs u
+   where u.auth_user_id = auth.uid()
+   limit 1;
+
+  select a.* into v_ligne
+    from public.acces_equipe a
+   where a.client_id = v_client
+     and lower(btrim(a.email)) = v_email
+   limit 1;
+
+  if v_ligne.id is null then
+    return jsonb_build_object('autorise', true, 'raison', 'non_configure',
+      'message', 'Aucune restriction d''équipe enregistrée pour ce compte.');
+  end if;
+  if not v_ligne.actif then
+    return jsonb_build_object('autorise', false, 'raison', 'inactif',
+      'message', 'Ce compte a été désactivé par le propriétaire.');
+  end if;
+  if not v_ligne.premiere_connexion_approuvee then
+    return jsonb_build_object('autorise', false, 'raison', 'premiere_connexion',
+      'message', 'Première connexion : votre accès doit être approuvé par le propriétaire avant d''utiliser l''application.');
+  end if;
+  if v_ligne.acces_temporaire_jusqu is not null and v_ligne.acces_temporaire_jusqu > now() then
+    return jsonb_build_object('autorise', true, 'raison', 'temporaire', 'message', '');
+  end if;
+  if v_ligne.horaire_actif then
+    v_min := extract(hour from (now() at time zone 'Africa/Algiers'))::int * 60
+           + extract(minute from (now() at time zone 'Africa/Algiers'))::int;
+    v_debut := split_part(v_ligne.horaire_debut, ':', 1)::int * 60
+             + split_part(v_ligne.horaire_debut, ':', 2)::int;
+    v_fin := split_part(v_ligne.horaire_fin, ':', 1)::int * 60
+           + split_part(v_ligne.horaire_fin, ':', 2)::int;
+    if v_debut <> v_fin and not (
+      case
+        when v_debut < v_fin then v_min >= v_debut and v_min <= v_fin
+        else v_min >= v_debut or v_min <= v_fin
+      end
+    ) then
+      return jsonb_build_object('autorise', false, 'raison', 'hors_horaires',
+        'message', format('Accès interdit hors horaires autorisés (%s – %s). Demandez l''autorisation au propriétaire.',
+                          v_ligne.horaire_debut, v_ligne.horaire_fin));
+    end if;
+  end if;
+  return jsonb_build_object('autorise', true, 'raison', 'ok', 'message', '');
+end
+$fn$;
+revoke all on function public.patisgest_verifier_acces_equipe() from public, anon;
+grant execute on function public.patisgest_verifier_acces_equipe() to authenticated, service_role;
+
+-- Enregistrement par le propriétaire (l'écran Équipe & horaires).
+create or replace function public.patisgest_enregistrer_acces_equipe(p_comptes jsonb)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_client uuid := public.patisgest_mon_client();
+  e jsonb;
+  v_site uuid;
+  v_email text;
+  v_nb int := 0;
+begin
+  if public.patisgest_mon_role() is distinct from 'proprietaire' then
+    raise exception 'Reserve au proprietaire.' using errcode = '42501';
+  end if;
+  if v_client is null then
+    raise exception 'Client introuvable.' using errcode = '42501';
+  end if;
+  if p_comptes is null or jsonb_typeof(p_comptes) <> 'array' then
+    raise exception 'Liste de comptes invalide.' using errcode = 'P0001';
+  end if;
+
+  for e in select * from jsonb_array_elements(p_comptes) loop
+    v_email := lower(btrim(coalesce(e->>'email', '')));
+    if v_email = '' or position('@' in v_email) = 0 then
+      raise exception 'Email invalide dans la liste.' using errcode = 'P0001';
+    end if;
+    if coalesce(e->>'role', '') not in ('labo', 'vendeur') then
+      raise exception 'Role invalide pour %.', v_email using errcode = 'P0001';
+    end if;
+    v_site := null;
+    if coalesce(e->>'site_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
+      select s.id into v_site
+        from public.sites s
+       where s.id = (e->>'site_id')::uuid and s.client_id = v_client;
+    end if;
+
+    insert into public.acces_equipe as ae (
+      client_id, email, nom, role, site_id, boutique_nom, actif,
+      premiere_connexion_approuvee, horaire_actif, horaire_debut, horaire_fin,
+      acces_temporaire_jusqu, maj_le
+    ) values (
+      v_client, v_email, coalesce(e->>'nom', ''), e->>'role', v_site,
+      coalesce(e->>'boutique_nom', ''), coalesce((e->>'actif')::boolean, false),
+      coalesce((e->>'premiere_connexion_approuvee')::boolean, false),
+      coalesce((e->>'horaire_actif')::boolean, true),
+      coalesce(nullif(e->>'horaire_debut', ''), '08:00'),
+      coalesce(nullif(e->>'horaire_fin', ''), '19:00'),
+      nullif(e->>'acces_temporaire_jusqu', '')::timestamptz,
+      now()
+    )
+    on conflict (client_id, lower(btrim(email))) do update set
+      nom = excluded.nom,
+      role = excluded.role,
+      site_id = excluded.site_id,
+      boutique_nom = excluded.boutique_nom,

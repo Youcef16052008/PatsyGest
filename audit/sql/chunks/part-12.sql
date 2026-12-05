@@ -1,159 +1,3 @@
-  if jsonb_typeof(p_dump->'tables') <> 'array' then
-    raise exception 'Sauvegarde sans tables.';
-  end if;
-  if not exists (select 1 from public.clients where id = v_client) then
-    raise exception 'Etablissement introuvable : creez la fiche client avant de restaurer.';
-  end if;
-
-  perform public.patisgest_verifier_references_tenant_dump(p_dump, v_client);
-
-  insert into public.patisgest_restauration_lock (txid, client_id)
-  values (txid_current(), v_client)
-  on conflict (txid) do update set client_id = excluded.client_id;
-
-  foreach v_tbl in array v_ordre loop
-    select t->'lignes' into v_lignes
-      from jsonb_array_elements(p_dump->'tables') t
-     where t->>'table' = v_tbl;
-    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
-      continue;
-    end if;
-
-    if v_tbl <> 'clients' and exists (
-      select 1 from jsonb_array_elements(v_lignes) l
-       where coalesce(l->>'client_id', '') <> v_client::text
-    ) then
-      raise exception 'Ligne sans client_id valide dans la table % : restauration refusee.', v_tbl;
-    end if;
-
-    if v_tbl = 'connectivite_alertes' then
-      select coalesce(jsonb_agg(
-        case
-          when l->>'utilisateur_id' is not null and not exists (
-            select 1 from public.utilisateurs u
-             where u.id::text = l->>'utilisateur_id' and u.client_id = v_client
-          )
-          then l || jsonb_build_object('utilisateur_id', null)
-          else l
-        end
-      ), '[]'::jsonb)
-        into v_lignes
-        from jsonb_array_elements(v_lignes) l;
-    end if;
-
-    v_lu := jsonb_array_length(v_lignes);
-    execute format(
-      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
-      v_tbl, v_tbl
-    ) using v_lignes;
-    get diagnostics v_n = row_count;
-
-    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
-    if v_lu - v_n > 0 then
-      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
-    end if;
-  end loop;
-
-  delete from public.patisgest_restauration_lock where txid = txid_current();
-
-  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
-end;
-$function$;
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 3. Version de schéma -> 64
--- ---------------------------------------------------------------------------
-insert into public.app_schema_version (id, version) values (1, 64)
-on conflict (id) do update
-  set version = greatest(public.app_schema_version.version, excluded.version),
-      applique_le = now();
-
--- ===== 65-terrain-dz-cloud-sync.sql =====
--- =====================================================================
--- Migration 65 — Synchronisation Cloud Terrain DZ (Boutique ↔ Téléphone)
---
--- Additive et rejouable (ne modifie aucune migration 01..64 ni Loi 18-07) :
---   1. `public.sorties_tiroir` : achats marché express, avances ouvriers,
---      retraits patron saisis au comptoir et synchronisés vers le patron.
---   2. `public.cake_dz_metadata` : canal WhatsApp/Instagram, mode d'acompte
---      (Espèces/BaridiMob/CIB), heure de retrait et photo modèle compressée.
---   3. `public.pricing_hub_configs` : configuration complète Calcul & Prix
---      et préférence Mode Essentiel — strictement réservée au Propriétaire.
---   4. `public.pointages_express` : pointage quotidien Présent / ½ j / Absent
---      accessible au Propriétaire ET au Chef Labo (zéro salaire stocké ici).
---   5. `public.dettes_grossistes` : carnet dettes fournisseurs/grossistes DZ
---      et paiements par tranches — strictement réservée au Propriétaire.
--- =====================================================================
-
--- ---------------------------------------------------------------------------
--- 1. Table `sorties_tiroir` (Propriétaire + Vendeur comptoir ; 0 accès Labo)
--- ---------------------------------------------------------------------------
-create table if not exists public.sorties_tiroir (
-  id text primary key check (length(btrim(id)) between 1 and 64),
-  client_id uuid not null references public.clients(id) on delete cascade,
-  site_id text not null default 'default' check (length(site_id) <= 64),
-  date_sortie date not null default (now() at time zone 'Africa/Algiers')::date,
-  categorie text not null check (categorie in ('achat_marche', 'avance_ouvrier', 'retrait_patron')),
-  montant_da numeric(14,2) not null check (montant_da > 0 and montant_da <= 50000000),
-  libelle text not null check (length(btrim(libelle)) between 1 and 120),
-  worker_id text check (worker_id is null or length(worker_id) <= 64),
-  worker_name text check (worker_name is null or length(worker_name) <= 80),
-  auteur_id uuid,
-  created_at timestamptz not null default now()
-);
-
-create index if not exists idx_sorties_tiroir_client_date
-  on public.sorties_tiroir (client_id, date_sortie desc, created_at desc);
-
-alter table public.sorties_tiroir enable row level security;
-
-drop policy if exists sorties_tiroir_select_shop on public.sorties_tiroir;
-create policy sorties_tiroir_select_shop on public.sorties_tiroir
-  for select
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
-  );
-
-drop policy if exists sorties_tiroir_insert_shop on public.sorties_tiroir;
-create policy sorties_tiroir_insert_shop on public.sorties_tiroir
-  for insert
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
-  );
-
-drop policy if exists sorties_tiroir_delete_shop on public.sorties_tiroir;
-create policy sorties_tiroir_delete_shop on public.sorties_tiroir
-  for delete
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
-  );
-
--- ---------------------------------------------------------------------------
--- 2. Table `cake_dz_metadata` (WhatsApp/Instagram, BaridiMob, photo modèle)
--- ---------------------------------------------------------------------------
-create table if not exists public.cake_dz_metadata (
-  client_id uuid not null references public.clients(id) on delete cascade,
-  cake_id text not null check (length(btrim(cake_id)) between 1 and 64),
-  channel text not null default 'whatsapp' check (channel in ('whatsapp', 'instagram', 'comptoir', 'vitrine')),
-  deposit_method text not null default 'especes' check (deposit_method in ('especes', 'baridimob', 'cib')),
-  pickup_time text not null default '16:00' check (length(pickup_time) <= 16),
-  model_photo_data_url text check (
-    model_photo_data_url is null
-    or (
-      length(model_photo_data_url) <= 360000
-      and model_photo_data_url ~ '^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'
-    )
-  ),
-  updated_by uuid,
-  updated_at timestamptz not null default now(),
-  primary key (client_id, cake_id)
-);
-
-alter table public.cake_dz_metadata enable row level security;
 
 drop policy if exists cake_dz_metadata_select_all_roles on public.cake_dz_metadata;
 create policy cake_dz_metadata_select_all_roles on public.cake_dz_metadata
@@ -880,6 +724,13 @@ declare
   v_bilan jsonb;
   v_id uuid;
   v_today date := (now() at time zone 'Africa/Algiers')::date;
+  -- Créneau déduit de l'heure réelle de validation (Africa/Algiers, UTC+1 sans
+  -- heure d'été) : une clôture de 16 h est un « soir » même saisie en journée.
+  v_shift text := case
+    when extract(hour from (now() at time zone 'Africa/Algiers')) < 12 then 'matin'
+    when extract(hour from (now() at time zone 'Africa/Algiers')) < 20 then 'soir'
+    else 'ramadan_nuit'
+  end;
 begin
   if v_auth is null then raise exception 'Non authentifie.'; end if;
   select u.client_id, u.role::text into v_client, v_role
@@ -928,6 +779,11 @@ begin
        and v.site_id = p_site_id
        and v.date_vente = p_date;
 
+    -- Avoirs du jour. Limite assumée : `avoirs` ne porte pas le moyen de
+    -- remboursement ; seuls les avoirs d'une vente encaissée en espèces sont
+    -- donc déduits du tiroir (un avoir rendu en carte ne sort pas de caisse).
+    -- Le jour où la colonne existera, ce filtre se resserrera ici, pas dans
+    -- l'interface.
     select coalesce(sum(a.total_ttc), 0) into v_avoirs_especes
       from public.avoirs a
       join public.ventes v on v.id = a.vente_id
@@ -993,11 +849,12 @@ begin
     'avances_salariales_da', round(v_avances_salaires::numeric, 2),
     'note', left(trim(coalesce(p_note, '')), 250),
     'source', case when v_role = 'vendeur' then 'vendeur_aveugle' else 'dashboard_rapide' end,
+    'shift_label', v_shift,
     'valide_at', now()
   );
 
-  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
-  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
+  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan, shift_label)
+  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan, v_shift)
   returning id into v_id;
 
   -- Contrat historique conservé : le propriétaire reçoit `caisse_bilan`,
@@ -1008,6 +865,41 @@ begin
   return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
 end
 $fn$;
+
+
+-- 5 quater. `saisir_cloture` (migration 21, patchée en 50/59) écrit la clôture
+-- produits. Elle ne renseignait pas le créneau : `shift_label` resterait à
+-- `journee` pour toute clôture produits. On l'ajoute par substitution exacte du
+-- corps installé, avec garde (aucune supposition silencieuse sur la définition).
+do $shift$
+declare
+  v_def text;
+  v_avant text := 'insert into public.clotures (client_id, site_id, date_cloture, revision, lignes, caisse_bilan)';
+  v_apres text := 'insert into public.clotures (client_id, site_id, date_cloture, revision, lignes, caisse_bilan, shift_label)';
+begin
+  select pg_get_functiondef(p.oid) into v_def
+    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public'
+     and p.oid = to_regprocedure('public.saisir_cloture(date,uuid,jsonb,boolean,jsonb)');
+  if v_def is not null and position('shift_label' in v_def) = 0 then
+    if position(v_avant in v_def) = 0 or position('values (v_client, p_site_id, p_date, v_revision, v_enriched, v_caisse)' in v_def) = 0 then
+      raise exception 'Corps saisir_cloture inattendu : créneau de clôture non ajoutable.';
+    end if;
+    v_def := replace(v_def, v_avant, v_apres);
+    v_def := replace(
+      v_def,
+      'values (v_client, p_site_id, p_date, v_revision, v_enriched, v_caisse)',
+      $q$values (v_client, p_site_id, p_date, v_revision, v_enriched, v_caisse,
+              case
+                when extract(hour from (now() at time zone 'Africa/Algiers')) < 12 then 'matin'
+                when extract(hour from (now() at time zone 'Africa/Algiers')) < 20 then 'soir'
+                else 'ramadan_nuit'
+              end)$q$
+    );
+    execute v_def;
+  end if;
+end
+$shift$;
 
 revoke all on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon, authenticated;
 grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
@@ -1306,6 +1198,10 @@ declare
     'charges_factures',
     'sorties_tiroir','cake_dz_metadata','pricing_hub_configs','pointages_express','dettes_grossistes'
   ];
+  -- Tables de la liste réellement installées sur cette base. La 64 n'a jamais
+  -- été appliquée en production : sans ce filtre, la restauration échouait sur
+  -- `charges_factures` à chaque sauvegarde, et la 66 refusait de s'appliquer.
+  v_presentes text[];
 begin
   if v_auth is null then raise exception 'Non authentifie.'; end if;
   select u.client_id, u.role::text into v_client, v_role
@@ -1336,7 +1232,12 @@ begin
   values (txid_current(), v_client)
   on conflict (txid) do update set client_id = excluded.client_id;
 
-  foreach v_tbl in array v_ordre loop
+  select coalesce(array_agg(t order by ord), '{}')
+    into v_presentes
+    from unnest(v_ordre) with ordinality as x(t, ord)
+   where to_regclass('public.' || quote_ident(t)) is not null;
+
+  foreach v_tbl in array v_presentes loop
     select t->'lignes' into v_lignes
       from jsonb_array_elements(p_dump->'tables') t
      where t->>'table' = v_tbl;
@@ -1393,3 +1294,115 @@ insert into public.app_schema_version (id, version) values (1, 66)
 on conflict (id) do update
   set version = greatest(public.app_schema_version.version, excluded.version),
       applique_le = now();
+
+-- ===== 67-charges-factures-rattrapage.sql =====
+-- =====================================================================
+-- Migration 67 — Rattrapage de la table `charges_factures` (migration 64).
+--
+-- Pourquoi cette migration existe
+-- -------------------------------
+-- La production est en version 65 alors que la 64 n'a jamais été appliquée :
+-- son historique de migrations (`list_migrations`) saute de la 63 à la
+-- 65 (`apply_migration_65_terrain_dz_cloud_sync`). La 65 ayant été appliquée
+-- « à la main », rien n'a réinstallé `charges_factures`.
+--
+-- Conséquence constatée : la migration 66 échouait à l'application, car sa
+-- version de `patisgest_restaurer_sauvegarde_interne` listait
+-- `charges_factures` — une table inexistante en production. La sauvegarde et
+-- la restauration étaient donc bloquées en même temps que le reste du
+-- durcissement.
+--
+-- Ce fichier est le bloc « table + policies + droits » de la migration 64,
+-- rejoué tel quel et **idempotent** : `create table if not exists`,
+-- `drop policy if exists` avant chaque `create policy`. Il ne réécrit ni la
+-- 64 (append-only) ni la 65. La migration 66 filtre de son côté les tables
+-- réellement présentes, donc l'ordre 66 → 67 reste sûr.
+--
+-- Version de schéma : laissée à 66 (cette migration est additive, sans
+-- changement de contrat applicatif).
+-- =====================================================================
+
+do $$ begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 67 : table app_schema_version absente (migrations 35..66 requises).';
+  end if;
+  if to_regclass('public.clients') is null or to_regclass('public.sites') is null then
+    raise exception 'Migration 67 : tables clients/sites absentes (migrations 01..03 requises).';
+  end if;
+end $$;
+
+create table if not exists public.charges_factures (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  site_id uuid references public.sites(id) on delete set null,
+  date_facture date not null default (now() at time zone 'Africa/Algiers')::date,
+  categorie text not null check (categorie in ('gaz', 'electricite', 'eau', 'loyer', 'autre')),
+  organisme text not null check (length(btrim(organisme)) between 1 and 120),
+  reference text not null default '' check (length(reference) <= 80),
+  periode text not null default '' check (length(periode) <= 80),
+  montant_da numeric(14,2) not null check (montant_da > 0 and montant_da <= 100000000),
+  note text check (note is null or length(note) <= 500),
+  source text not null default 'manuel' check (source in ('photo_ia', 'manuel')),
+  auteur_id uuid,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_charges_factures_client_date
+  on public.charges_factures (client_id, date_facture desc, created_at desc);
+
+alter table public.charges_factures enable row level security;
+
+drop policy if exists charges_factures_select_owner on public.charges_factures;
+create policy charges_factures_select_owner on public.charges_factures
+  for select
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
+
+drop policy if exists charges_factures_insert_staff on public.charges_factures;
+create policy charges_factures_insert_staff on public.charges_factures
+  for insert
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+    and (
+      site_id is null
+      or exists (
+        select 1 from public.sites s
+         where s.id = site_id
+           and s.client_id = public.patisgest_mon_client()
+      )
+    )
+  );
+
+drop policy if exists charges_factures_update_owner on public.charges_factures;
+create policy charges_factures_update_owner on public.charges_factures
+  for update
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+    and (
+      site_id is null
+      or exists (
+        select 1 from public.sites s
+         where s.id = site_id
+           and s.client_id = public.patisgest_mon_client()
+      )
+    )
+  );
+
+drop policy if exists charges_factures_delete_owner on public.charges_factures;
+create policy charges_factures_delete_owner on public.charges_factures
+  for delete
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
+
+revoke all on public.charges_factures from public, anon;
+grant select, insert, update, delete on public.charges_factures to authenticated, service_role;

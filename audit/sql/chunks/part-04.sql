@@ -1,64 +1,3 @@
-  );
-end;
-$$;
-
-revoke all on function public.demarrer_of(uuid) from public, anon, authenticated;
-grant execute on function public.demarrer_of(uuid) to authenticated, service_role;
-
-drop function if exists public.transferer_article(uuid, uuid, uuid, numeric, text);
-
-create or replace function public.transferer_article(
-  p_article_id uuid,
-  p_from_site_id uuid,
-  p_to_site_id uuid,
-  p_qte numeric,
-  p_motif text,
-  p_responsable text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_article_client uuid;
-  v_from_client uuid;
-  v_to_client uuid;
-  v_available numeric;
-  v_expired numeric;
-  v_remaining numeric;
-  v_take numeric;
-  v_transfert_id uuid;
-  v_ref text;
-  v_lignes jsonb := '[]'::jsonb;
-  v_lot record;
-  v_dest_id uuid;
-  v_motif text := nullif(trim(coalesce(p_motif, '')), '');
-  v_resp text := nullif(trim(coalesce(p_responsable, '')), '');
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  if p_article_id is null or p_from_site_id is null or p_to_site_id is null then
-    raise exception 'Article et sites obligatoires.';
-  end if;
-  if p_from_site_id = p_to_site_id then
-    raise exception 'Sites de depart et d arrivee distincts requis.';
-  end if;
-  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
-    raise exception 'Quantite invalide.';
-  end if;
-  if v_motif is not null and length(v_motif) > 120 then
-    raise exception 'Motif trop long (120 caractères maximum).';
-  end if;
-  if v_resp is not null and length(v_resp) > 80 then
-    raise exception 'Responsable trop long (80 caractères maximum).';
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
   if v_role not in ('proprietaire', 'labo') then
     raise exception 'Role non autorise a transférer.';
   end if;
@@ -1118,3 +1057,67 @@ begin
         or (
           custom_domain = lower(custom_domain)
           and custom_domain ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+          and custom_domain not like 'www.%'
+        )
+      );
+  end if;
+
+  if not exists (select 1 from pg_constraint where conname = 'sites_publication_valeurs') then
+    alter table public.sites add constraint sites_publication_valeurs
+      check (publication in ('aucune', 'brouillon', 'publiee'));
+  end if;
+
+  -- Une vitrine publiée DOIT avoir une adresse : sinon elle serait
+  -- inaccessible tout en apparaissant comme publiée dans l'interface.
+  if not exists (select 1 from pg_constraint where conname = 'sites_publiee_a_une_adresse') then
+    alter table public.sites add constraint sites_publiee_a_une_adresse
+      check (publication <> 'publiee' or subdomain is not null or custom_domain is not null);
+  end if;
+end $$;
+
+-- --------------------------------------------------------- unicité
+-- Un sous-domaine est unique dans TOUT le service, pas par client :
+-- il devient un nom DNS. Index partiels : les NULL restent autorisés.
+create unique index if not exists sites_subdomain_unique
+  on public.sites (lower(subdomain)) where subdomain is not null;
+
+create unique index if not exists sites_custom_domain_unique
+  on public.sites (lower(custom_domain)) where custom_domain is not null;
+
+-- Résolution `host → site` : c'est la requête faite à CHAQUE visite
+-- d'une vitrine. Sans cet index, chaque page vue balaie tous les sites.
+create index if not exists sites_publication_idx
+  on public.sites (publication) where publication = 'publiee';
+
+-- ------------------------------------------------- mots réservés
+-- Un client ne doit pas pouvoir prendre « app », « api », « www »… :
+-- ces noms portent l'application elle-même.
+create table if not exists public.sous_domaines_reserves (
+  nom text primary key,
+  raison text
+);
+
+insert into public.sous_domaines_reserves (nom, raison) values
+  ('www', 'site principal'),
+  ('app', 'application de gestion'),
+  ('api', 'API'),
+  ('admin', 'administration'),
+  ('mail', 'e-mail'),
+  ('smtp', 'e-mail'),
+  ('ftp', 'transfert de fichiers'),
+  ('cdn', 'assets'),
+  ('static', 'assets'),
+  ('assets', 'assets'),
+  ('status', 'page de statut'),
+  ('support', 'support'),
+  ('aide', 'support'),
+  ('blog', 'contenu'),
+  ('demo', 'démonstration'),
+  ('test', 'test'),
+  ('staging', 'recette'),
+  ('dev', 'développement'),
+  ('patisgest', 'marque')
+on conflict (nom) do nothing;
+
+-- Lecture publique nécessaire ? Non : cette table ne contient aucune
+-- donnée personnelle, mais elle est lue par la fonction de réservation

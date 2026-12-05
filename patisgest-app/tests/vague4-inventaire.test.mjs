@@ -61,7 +61,7 @@ test('H18-01/H20-02 : le manifeste 01→59 a un test actif, sans todo 01→43', 
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
   // Migration 66 : la chaîne compte désormais 65 fichiers.
-  assert.equal(chaine.length, 65);
+  assert.equal(chaine.length, 66);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '66-durcissement-zero-papier-dz.sql');
+  assert.equal(chaine.at(-1), '67-charges-factures-rattrapage.sql');
 });

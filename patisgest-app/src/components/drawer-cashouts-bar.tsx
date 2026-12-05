@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { canDeleteDrawerCashOut } from "@/lib/permissions";
 import {
   DRAWER_CASHOUT_LABELS,
   DRAWER_CASHOUTS_EVENT,
@@ -100,7 +101,9 @@ export default function DrawerCashOutsBar({
 }: Props) {
   // Sans rôle fourni (mode démo, écrans historiques), l'ancien comportement
   // « Retirer dès que ce n'est pas readOnly » est conservé pour ne rien casser.
-  const peutRetirer = !readOnly && (role === undefined || role === "proprietaire");
+  // Sinon la règle vient de `permissions.ts`, pas d'une comparaison locale :
+  // une règle de sécurité ne doit exister qu'à un seul endroit.
+  const peutRetirer = !readOnly && (role === undefined || canDeleteDrawerCashOut(role));
   const effectiveMode = mode ?? (scopeKey === "demo" ? "demo" : "supabase");
   const activeDate = date || jourLocal();
 

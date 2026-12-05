@@ -500,9 +500,15 @@
     },
     {
       "file": "66-durcissement-zero-papier-dz.sql",
-      "sha256": "52c347175840fff12c7146b311e40269669dc64cbc17b1b9c90efdb7340a56db",
+      "sha256": "6ea540bc9294b870031618b3225d6c34ba4fb252800eff20999432377edecfe1",
       "hors_fixture_pilote": true,
       "note": "Durcissement Zéro Papier DZ : fiscalité clients + profil_metier_json, 4 modes POS + remise/emballage/mixte sur ventes, shifts clôtures, brief_json cake, RLS sorties_tiroir + audit, RPC atomiques dettes grossistes et inventaire physique, restauration complète 44 tables."
+    },
+    {
+      "file": "67-charges-factures-rattrapage.sql",
+      "sha256": "40fa4eaa8fa7db073c8c73da60db921d3ed5244fc076e7eed723997d03aa6fef",
+      "hors_fixture_pilote": true,
+      "note": "Rattrapage de la table `charges_factures` (migration 64) absente de la production, qui empêchait la 66 de s'appliquer. Idempotent, sans changement de contrat."
     }
   ],
   "exclus": [

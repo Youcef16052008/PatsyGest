@@ -25,14 +25,22 @@ import {
 import { DEMO_STORAGE_KEY } from "@/lib/demo-workspace";
 import { dinars, type SaleSummary } from "@/lib/workspace-data";
 import { Notice } from "./workspace-ui";
+import ConfirmDialog from "./confirm-dialog";
 import { Icon, type IconName } from "./workspace-icons";
 
 type Vente = SaleSummary & { articleId?: string };
 
+/**
+ * Deux devenirs, pas trois : ce sont exactement les deux modes acceptés par
+ * `public.enregistrer_avoir` (migration 41/58, contrainte `avoirs.mode`).
+ * Une carte « Échange / Remboursement » existait ici et n'était honorée qu'en
+ * démonstration : en mode connecté, la base refusait le mode et l'écran
+ * affichait une erreur technique. Un échange se saisit comme une vente puis un
+ * avoir de remise en stock — deux opérations tracées, pas un troisième mode.
+ */
 const ACTIONS: { value: AvoirAction; label: string; detail: string; icon: IconName; tone: string }[] = [
   { value: "remise_stock", label: "Remise en stock", detail: "Le produit redevient vendable (lot de retour tracé).", icon: "box", tone: "emerald" },
   { value: "destruction", label: "Destruction / Perte", detail: "Le produit sort du stock ; la perte est consignée.", icon: "alert", tone: "red" },
-  { value: "echange_remboursement", label: "Échange / Remboursement", detail: "Le client repart avec un autre produit ; remboursement tracé.", icon: "receipt", tone: "violet" },
 ];
 
 const MOTIFS_RAPIDES = ["Client a changé d'avis", "Produit tombé au sol", "Erreur de commande", "Produit abîmé", "Gâteau personnalisé non conservé"];
@@ -58,10 +66,17 @@ export default function AvoirForm({
   const [actionState, action, pending] = useActionState<AvoirState, FormData>(createAvoir, {});
   const formRef = useRef<HTMLFormElement>(null);
   const [venteId, setVenteId] = useState("");
+  // L'avoir se rattache à la vente d'origine ; la boutique affichée est celle
+  // du ticket pour que le vendeur ne se trompe pas de site en multi-boutiques.
+
   const [mode, setMode] = useState<"" | AvoirAction>("");
   const [qte, setQte] = useState("1");
   const [motif, setMotif] = useState("");
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+  // Suppression d'un avoir local : confirmation dans le DOM (pas de window.confirm).
+  const [avoirASupprimer, setAvoirASupprimer] = useState<string | null>(null);
+  // Modification du motif : formulaire en ligne (pas de window.prompt, bloqué en kiosque).
+  const [motifEnEdition, setMotifEnEdition] = useState<{ id: string; valeur: string } | null>(null);
 
   const vente = ventes.find((v) => v.id === venteId) ?? null;
   const produit = vente?.items[0];
@@ -124,12 +139,15 @@ export default function AvoirForm({
         articleId: targetArticle,
         qty: clampQte(qteNum, maxQte || Infinity),
         motif: motif.trim(),
-        action: mode,
+        action: mode as AvoirAction,
         montantDa: montantEstime,
         recordedBy: "Propriétaire",
       });
       if (onDemoSave(next)) {
-        setFeedback({ kind: "success", message: `Avoir enregistré : ${mode === "remise_stock" ? "remis en stock" : mode === "destruction" ? "destruction consignée" : "échange/remboursement tracé"} — ${dinars(montantEstime)}.` });
+        setFeedback({
+          kind: "success",
+          message: `Avoir enregistré : ${mode === "remise_stock" ? "remis en stock" : "destruction consignée"} — ${dinars(montantEstime)}.`,
+        });
         setMode("");
         setQte("1");
         setMotif("");
@@ -187,6 +205,11 @@ export default function AvoirForm({
           ))}
         </select>
         {isDemo && vente ? <input type="hidden" name="articleId" value={vente.articleId ?? ""} /> : null}
+        {vente ? (
+          <p className="pg-muted">
+            Boutique du ticket : <b>{vente.site || "—"}</b> · le retour réintègre le stock de cette boutique.
+          </p>
+        ) : null}
       </div>
 
       {/* Cartes visuelles : que devient la marchandise ? */}
@@ -291,7 +314,14 @@ export default function AvoirForm({
       ) : (
         <>
           {actionState.erreur ? <Notice kind="error">{actionState.erreur}</Notice> : null}
-          {actionState.succes ? <Notice kind="success">{actionState.succes}</Notice> : null}
+          {actionState.succes ? (
+            <Notice kind="success">
+              {actionState.succes}
+              {actionState.totalTtc !== undefined ? (
+                <> Montant de l’avoir : <b>{dinars(actionState.totalTtc)}</b> (prix de la vente d’origine).</>
+              ) : null}
+            </Notice>
+          ) : null}
         </>
       )}
 
@@ -309,24 +339,47 @@ export default function AvoirForm({
                     {entry.action === "remise_stock" ? "remis en stock" : entry.action === "destruction" ? "détruit" : "échangé/remboursé"} · {dinars(entry.montantDa)}
                   </small>
                 </div>
+                {motifEnEdition?.id === entry.id ? (
+                  <form
+                    className="pg-avoir-history-edit"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const valeur = motifEnEdition.valeur.trim();
+                      if (valeur.length < 3) {
+                        setFeedback({ kind: "error", message: "Le motif doit contenir au moins 3 caractères." });
+                        return;
+                      }
+                      editHistorique(entry.id, { motif: valeur });
+                      setMotifEnEdition(null);
+                    }}
+                  >
+                    <label className="sr-only" htmlFor={`avoir-motif-${entry.id}`}>Nouveau motif</label>
+                    <input
+                      id={`avoir-motif-${entry.id}`}
+                      className="pg-input"
+                      maxLength={200}
+                      value={motifEnEdition.valeur}
+                      onChange={(e) => setMotifEnEdition({ id: entry.id, valeur: e.target.value })}
+                      autoFocus
+                    />
+                    <button type="submit" className="pg-button pg-button-primary">Enregistrer</button>
+                    <button type="button" className="pg-button pg-button-secondary" onClick={() => setMotifEnEdition(null)}>Annuler</button>
+                  </form>
+                ) : null}
                 <div className="pg-avoir-history-actions">
                   <button
                     type="button"
                     className="pg-button pg-button-secondary"
-                    onClick={() => {
-                      const nouveau = window.prompt("Nouveau motif (ou montant en DA : préfixez par « DA »)", entry.motif);
-                      if (nouveau === null) return;
-                      if (/^\s*DA\s*\d/i.test(nouveau)) {
-                        const montant = Number(nouveau.replace(/[^\d.,]/g, "").replace(",", "."));
-                        if (Number.isFinite(montant) && montant >= 0) editHistorique(entry.id, { montantDa: montant });
-                      } else if (nouveau.trim().length >= 3) {
-                        editHistorique(entry.id, { motif: nouveau.trim() });
-                      }
-                    }}
+                    aria-expanded={motifEnEdition?.id === entry.id}
+                    onClick={() =>
+                      setMotifEnEdition((current) =>
+                        current?.id === entry.id ? null : { id: entry.id, valeur: entry.motif },
+                      )
+                    }
                   >
                     Modifier
                   </button>
-                  <button type="button" className="pg-button pg-button-danger" onClick={() => removeHistorique(entry.id)}>
+                  <button type="button" className="pg-button pg-button-danger" onClick={() => setAvoirASupprimer(entry.id)}>
                     Supprimer
                   </button>
                 </div>
@@ -336,8 +389,28 @@ export default function AvoirForm({
         </details>
       ) : null}
 
+      <ConfirmDialog
+        open={avoirASupprimer !== null}
+        destructif
+        titre="Supprimer cet avoir local ?"
+        message="L’avoir disparaîtra de l’historique de démonstration de cet appareil. En mode connecté, un avoir enregistré au serveur ne se supprime jamais : il se corrige par un nouvel avoir tracé."
+        libelleConfirmer="Supprimer l’avoir"
+        libelleAnnuler="Conserver"
+        onConfirm={() => {
+          const cible = avoirASupprimer;
+          setAvoirASupprimer(null);
+          if (cible) removeHistorique(cible);
+        }}
+        onCancel={() => setAvoirASupprimer(null)}
+      />
+
       <p className="pg-muted">
         Un avoir ne supprime pas la vente d’origine : il la corrige. C’est ce qui permet de justifier un écart de caisse lors d’un contrôle.
+      </p>
+      <p className="pg-muted">
+        Limite connue : la base ne mémorise pas avec quel moyen un avoir a été remboursé. Seuls les avoirs
+        rattachés à une vente en espèces sont donc déduits du tiroir ; un avoir rendu en carte ou en
+        BaridiMob n’est pas soustrait du comptage d’espèces.
       </p>
     </form>
   );

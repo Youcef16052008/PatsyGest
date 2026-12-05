@@ -1,76 +1,3 @@
---
--- Correction (sans modifier transferer_article, déjà appliquée) :
---   * transferts.client_ref, unique par client quand il est renseigné ;
---   * transferer_article_ref : même référence = rejeu, renvoie le transfert
---     existant sans rien déplacer ; même référence pour une autre demande =
---     refus explicite ; verrou consultatif pour que deux appels simultanés
---     ne déplacent pas deux fois. Tout se fait dans une seule transaction.
---
--- L'application ne l'appelle pas encore : elle reste sur transferer_article
--- tant que cette migration n'est pas appliquée au pilote. La version de schéma
--- est enregistrée à 37 (jamais abaissée) ; la requise côté app passera à 37
--- lorsque l'appel sera branché.
---
--- Rejouable. Gardes strictes : échoue si les prérequis sont absents.
--- =====================================================================
-
-do $$
-begin
-  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'transferts') then
-    raise exception 'Migration 37 : table transferts absente (migration 08 requise).';
-  end if;
-  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                  where n.nspname = 'public' and p.proname = 'transferer_article') then
-    raise exception 'Migration 37 : transferer_article absente (migrations 08 et 21 requises).';
-  end if;
-  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'app_schema_version') then
-    raise exception 'Migration 37 : table app_schema_version absente (migration 35 requise).';
-  end if;
-end $$;
-
-alter table public.transferts add column if not exists client_ref text;
-
-alter table public.transferts drop constraint if exists transferts_client_ref_longueur;
-alter table public.transferts add constraint transferts_client_ref_longueur
-  check (client_ref is null or length(client_ref) between 1 and 64);
-
-create unique index if not exists transferts_client_ref_uniq
-  on public.transferts (client_id, client_ref) where client_ref is not null;
-
-create or replace function public.transferer_article_ref(
-  p_article_id uuid,
-  p_from_site_id uuid,
-  p_to_site_id uuid,
-  p_qte numeric,
-  p_motif text,
-  p_responsable text default null,
-  p_client_ref text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_cle text := nullif(trim(coalesce(p_client_ref, '')), '');
-  v_existant record;
-  v_qte_existante numeric;
-  v_article_present boolean;
-  v_resultat jsonb;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  if v_cle is not null and length(v_cle) > 64 then
-    raise exception 'Référence de transfert trop longue (64 caractères maximum).';
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Role non autorise a transférer.';
   end if;
 
   if v_cle is not null then
@@ -1343,3 +1270,81 @@ create unique index if not exists lots_reception_unique
 
 comment on index public.lots_reception_unique is
   'RI-04 : un lot reçu directement est unique par (client, article, site, numéro). Les miroirs de transfert (ref TR-*) en sont exemptés, sinon un aller-retour de marchandise serait refusé.';
+
+-- Index de service : retrouver un lot par son numéro est l'opération la plus
+-- fréquente d'un rappel produit (MOD-11). Sans lui, un rappel scanne la table.
+create index if not exists lots_numero_idx
+  on public.lots (client_id, numero);
+
+-- ---------------------------------------------------------------- version
+insert into public.app_schema_version (id, version) values (1, 43)
+on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 44-retrait-mode-carte.sql =====
+-- =====================================================================
+-- 44 — Retrait du mode de règlement « carte » (CIB / Edahabia).
+--
+-- Décision produit : la caisse ne propose plus que espèces et chèque/virement.
+-- Effets :
+--   1. Les ventes enregistrées avec mode « carte » passent à NULL
+--      (mode non précisé) : aucune vente n'est supprimée ni recalculée.
+--   2. La contrainte ventes_mode_paiement_valid n'accepte plus « carte ».
+--   3. vendre_panier refuse « carte ». Son corps installé (21 + 32) est
+--      patché avec des gardes strictes : si le corps diffère, la migration
+--      s'arrête au lieu de deviner.
+-- Compatible : l'application n'envoie plus « carte » ; les anciens clients
+-- qui en enverraient recevraient « Mode de reglement invalide. ».
+-- Non appliquée au pilote : exige une validation humaine explicite.
+-- =====================================================================
+
+update public.ventes
+   set mode_paiement = null
+ where mode_paiement = 'carte';
+
+alter table public.ventes drop constraint if exists ventes_mode_paiement_valid;
+alter table public.ventes
+  add constraint ventes_mode_paiement_valid
+  check (mode_paiement is null or mode_paiement in ('especes', 'cheque_virement'));
+
+do $migration$
+declare
+  definition text;
+  corrigee text;
+  ancien constant text := 'if v_mode not in (''especes'', ''carte'', ''cheque_virement'') then';
+  nouveau constant text := 'if v_mode not in (''especes'', ''cheque_virement'') then';
+  n integer;
+begin
+  select pg_get_functiondef(p.oid) into definition
+    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public'
+     and p.oid = to_regprocedure('public.vendre_panier(uuid,jsonb,text,text)');
+  if definition is null then
+    raise exception 'RPC vendre_panier absente : appliquer 21 à 32 avant 40.';
+  end if;
+
+  n := (length(definition) - length(replace(definition, ancien, ''))) / length(ancien);
+  if n = 1 then
+    corrigee := replace(definition, ancien, nouveau);
+    execute corrigee;
+  elsif n = 0 and position(nouveau in definition) > 0 then
+    null; -- déjà corrigée
+  else
+    raise exception 'Corps de vendre_panier inattendu (garde carte introuvable ou ambiguë) : réconciliation manuelle requise.';
+  end if;
+end
+$migration$;
+
+-- ===== 45-recettes-libres.sql =====
+-- Migration 44 — Recettes libres (saisie rapide DA multi-appareils)
+-- Additive only. Idempotente et isolée par client_id.
+
+create table if not exists public.recettes_libres (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  nom text not null check (char_length(trim(nom)) between 1 and 160),
+  categorie text not null default 'Pâtisserie' check (char_length(categorie) <= 80),
+  parts integer not null default 1 check (parts >= 1 and parts <= 10000),
+  frais_fixes_da numeric(12,2) not null default 0 check (frais_fixes_da >= 0 and frais_fixes_da <= 100000000),
+  prix_vente_da numeric(12,2) null check (prix_vente_da is null or (prix_vente_da >= 0 and prix_vente_da <= 100000000)),
+  ingredients jsonb not null default '[]'::jsonb check (jsonb_typeof(ingredients) = 'array'),
+  statut_prix text not null default 'valide' check (statut_prix in ('valide', 'a_verifier_patron', 'bloque')),

@@ -29,6 +29,7 @@ export default function CashClosingQuickWidget({
   scopeKey = "demo",
   canSave = true,
   ownerPhoneDefault = "",
+  role,
 }: {
   today: string;
   shop?: string;
@@ -44,6 +45,13 @@ export default function CashClosingQuickWidget({
   scopeKey?: string;
   canSave?: boolean;
   ownerPhoneDefault?: string;
+  /**
+   * Rôle de la session. Le vendeur compte à l'aveugle : il ne doit jamais voir
+   * les espèces attendues ni l'écart, sinon le comptage ne prouve plus rien.
+   * Le serveur recalcule de toute façon l'attendu (migration 66), cette
+   * prop ne fait que retirer l'information de l'écran.
+   */
+  role?: "proprietaire" | "labo" | "vendeur";
 }) {
   const suite = useSuitePro();
   const settings = useSoftwareSettings(scopeKey);
@@ -90,6 +98,7 @@ export default function CashClosingQuickWidget({
   const closedState = alreadyClosed || closedOverride || localDemoClosed;
 
   const fond = Math.max(0, Number(fondInitial) || 0);
+  const comptageAveugle = role === "vendeur";
   const totalAttenduTiroir = Math.round((fond + expectedCashDa - advances) * 100) / 100;
   const hasCount = especesComptees.trim() !== "" && Number.isFinite(Number(especesComptees));
   const comptees = hasCount ? Number(especesComptees) : 0;
@@ -105,7 +114,9 @@ export default function CashClosingQuickWidget({
   const phoneCheck = normalizeWhatsAppDz(ownerPhone);
   const phoneInvalid = !phoneCheck.valid;
   const waSummaryUrl =
-    !phoneCheck.empty && phoneCheck.valid
+    !comptageAveugle &&
+    !phoneCheck.empty &&
+    phoneCheck.valid
       ? whatsappDailyClosingUrl({
           phone: phoneCheck.normalized,
           shop,
@@ -163,7 +174,9 @@ export default function CashClosingQuickWidget({
           siteId,
           fondInitial: fond,
           especesComptees: comptees,
-          attendu: expectedCashDa,
+          // L'attendu n'est jamais envoyé : le serveur le recalcule depuis les
+          // ventes, avoirs, sorties de tiroir et avances réels (migration 66).
+          // Un montant venu du navigateur pourrait être périmé ou falsifié.
         },
         `Comptage ${shop} ${today}`,
       );
@@ -215,25 +228,32 @@ export default function CashClosingQuickWidget({
           Ventes du site indisponibles : comptage rapide désactivé, rechargez avant validation.
         </p>
       )}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
-          <span className="text-xs font-bold pg-muted block">Espèces attendues (ventes)</span>
-          <strong className="text-lg">{dinars(expectedCashDa, false)}</strong>
+      {comptageAveugle ? (
+        <p className="pg-notice" data-kind="info">
+          Comptage à l’aveugle : saisissez ce que contient réellement le tiroir. Le rapprochement avec les
+          espèces attendues est fait par le propriétaire, pas affiché ici.
+        </p>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+            <span className="text-xs font-bold pg-muted block">Espèces attendues (ventes)</span>
+            <strong className="text-lg">{dinars(expectedCashDa, false)}</strong>
+          </div>
+          <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
+            <span className="text-xs font-bold pg-muted block">Carte / CIB &amp; BaridiMob</span>
+            <strong className="text-lg">{dinars(cardDa + transferDa, false)}</strong>
+          </div>
+          <div className="rounded-xl border p-3" style={{ background: "var(--pg-tint)" }}>
+            <span className="text-xs font-bold pg-muted block">Total attendu dans le tiroir</span>
+            <strong className="text-lg">{dinars(totalAttenduTiroir, false)}</strong>
+            {advances > 0 && (
+              <small className="block pg-muted">
+                Dont −{dinars(advances, false)} d’avances de salaire (déduites une seule fois)
+              </small>
+            )}
+          </div>
         </div>
-        <div className="rounded-xl border p-3" style={{ background: "var(--pg-subtle)" }}>
-          <span className="text-xs font-bold pg-muted block">Carte / CIB &amp; BaridiMob</span>
-          <strong className="text-lg">{dinars(cardDa + transferDa, false)}</strong>
-        </div>
-        <div className="rounded-xl border p-3" style={{ background: "var(--pg-tint)" }}>
-          <span className="text-xs font-bold pg-muted block">Total attendu dans le tiroir</span>
-          <strong className="text-lg">{dinars(totalAttenduTiroir, false)}</strong>
-          {advances > 0 && (
-            <small className="block pg-muted">
-              Dont −{dinars(advances, false)} d’avances de salaire (déduites une seule fois)
-            </small>
-          )}
-        </div>
-      </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-3 items-end">
         <label className="pg-field">
@@ -294,7 +314,7 @@ export default function CashClosingQuickWidget({
         </div>
       </div>
 
-      {hasCount && (
+      {hasCount && !comptageAveugle && (
         <div
           className="pg-notice"
           data-kind={Math.abs(ecart) < 1 ? "success" : ecart > 0 ? "warning" : "error"}

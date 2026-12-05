@@ -1,29 +1,3 @@
-            for v_p in select value from jsonb_array_elements(v_of.lots_produits) loop
-              begin
-                v_hit := (v_p->>'lotId')::uuid;
-              exception when invalid_text_representation then continue;
-              end;
-              if v_hit is not null and not (v_hit = any(v_visited)) then
-                v_next := array_append(v_next, v_hit);
-              end if;
-            end loop;
-          end if;
-        elsif v_m.type = 'transfert' then
-          v_dir := case when v_m.qte < 0 then 'depart' else 'arrivee' end;
-          if not exists (select 1 from jsonb_array_elements(v_transferts) e
-                          where e->>'ref' = v_m.ref and e->>'direction' = v_dir) then
-            v_transferts := v_transferts || jsonb_build_object('ref', v_m.ref, 'direction', v_dir);
-          end if;
-          if v_m.qte < 0 then
-            for v_hit in
-              select distinct m2.lot_id from public.mouvements m2
-               where m2.client_id = v_client and m2.ref = v_m.ref
-                 and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
-            loop
-              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
-            end loop;
-          end if;
-        end if;
       end loop;
     end loop;
     v_frontier := v_next;
@@ -1336,3 +1310,64 @@ begin
     'numero', v_of.numero,
     'consommations', jsonb_array_length(v_consommations),
     'manquants', jsonb_array_length(v_manquants)
+  );
+end;
+$$;
+
+revoke all on function public.demarrer_of(uuid) from public, anon, authenticated;
+grant execute on function public.demarrer_of(uuid) to authenticated, service_role;
+
+drop function if exists public.transferer_article(uuid, uuid, uuid, numeric, text);
+
+create or replace function public.transferer_article(
+  p_article_id uuid,
+  p_from_site_id uuid,
+  p_to_site_id uuid,
+  p_qte numeric,
+  p_motif text,
+  p_responsable text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_article_client uuid;
+  v_from_client uuid;
+  v_to_client uuid;
+  v_available numeric;
+  v_expired numeric;
+  v_remaining numeric;
+  v_take numeric;
+  v_transfert_id uuid;
+  v_ref text;
+  v_lignes jsonb := '[]'::jsonb;
+  v_lot record;
+  v_dest_id uuid;
+  v_motif text := nullif(trim(coalesce(p_motif, '')), '');
+  v_resp text := nullif(trim(coalesce(p_responsable, '')), '');
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if p_article_id is null or p_from_site_id is null or p_to_site_id is null then
+    raise exception 'Article et sites obligatoires.';
+  end if;
+  if p_from_site_id = p_to_site_id then
+    raise exception 'Sites de depart et d arrivee distincts requis.';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantite invalide.';
+  end if;
+  if v_motif is not null and length(v_motif) > 120 then
+    raise exception 'Motif trop long (120 caractères maximum).';
+  end if;
+  if v_resp is not null and length(v_resp) > 80 then
+    raise exception 'Responsable trop long (80 caractères maximum).';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
