@@ -1,11 +1,12 @@
 "use client";
 
 import { useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import ConfirmDialog from "./confirm-dialog";
 import { sellCart, type SaleState } from "@/lib/actions-caisse";
 import { normalizeDzPhone } from "@/lib/suite-pro-dz";
 import type { CreditAccountType } from "@/lib/credits";
 import type { Etablissement } from "@/lib/etablissement";
-import { isPaymentMode, isValidCartQty, libelleModePaiement, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
+import { isPaymentMode, isValidCartQty, libelleModePaiement, PAYMENT_MODE_LABELS, summarizeSplitPayment, type PaymentMode } from "@/lib/pos-cart";
 import {
   createQueuedCartSale,
   enqueueSale,
@@ -57,6 +58,7 @@ export default function SaleForm({
   guide = false,
   guideTermine = false,
   canProduce = false,
+  role,
   catalogueHorsLigne,
 }: {
   articles: CatalogProduct[];
@@ -68,6 +70,8 @@ export default function SaleForm({
   guide?: boolean;
   guideTermine?: boolean;
   canProduce?: boolean;
+  /** Rôle de la session : conditionne le retrait d'une sortie de tiroir. */
+  role?: "proprietaire" | "labo" | "vendeur";
   /** NF-02/D5 : de quoi alimenter l'ouverture hors-ligne, étiqueté par compte. */
   catalogueHorsLigne?: {
     clientId: string;
@@ -79,6 +83,7 @@ export default function SaleForm({
   const [msg, setMsg] = useState<Msg | null>(null);
   const [lastSale, setLastSale] = useState<VenteAffichee | null>(null);
   const [cartResetKey, setCartResetKey] = useState(0);
+  const [ticketARetirer, setTicketARetirer] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const lock = useRef(false);
 
@@ -141,6 +146,9 @@ export default function SaleForm({
     fd.set("modePaiement", sale.modePaiement ?? "especes");
     if (sale.splitDetail) fd.set("paiementMixteDetail", sale.splitDetail);
     if (sale.discountDa && sale.discountDa > 0) fd.set("remiseAntiGaspiDa", String(sale.discountDa));
+    if (sale.emballageDa && sale.emballageDa > 0) fd.set("emballageDa", String(sale.emballageDa));
+    if (sale.emballageLibelle) fd.set("emballageLibelle", sale.emballageLibelle);
+    if (sale.paiementsDetail && sale.paiementsDetail.length > 0) fd.set("paiementsDetailJson", JSON.stringify(sale.paiementsDetail));
     fd.set(
       "lignesJson",
       JSON.stringify(lines.map((l) => ({ articleId: l.articleId, qte: l.qte }))),
@@ -253,6 +261,29 @@ export default function SaleForm({
     const splitDetail = String(fd.get("paiementMixteDetail") ?? "").trim();
     const discountRaw = Number(String(fd.get("remiseAntiGaspiDa") ?? "0"));
     const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? Math.round(discountRaw * 100) / 100 : undefined;
+    const emballageRaw = Number(String(fd.get("emballageDa") ?? "0"));
+    const emballageDa = Number.isFinite(emballageRaw) && emballageRaw > 0 ? Math.round(emballageRaw * 100) / 100 : undefined;
+    const emballageLibelleRaw = String(fd.get("emballageLibelle") ?? "").trim();
+    const paiementsDetailRaw = String(fd.get("paiementsDetailJson") ?? "").trim();
+    let paiementsDetail: { mode: string; amountDa: number }[] | undefined;
+    if (paiementsDetailRaw) {
+      try {
+        const parsed = JSON.parse(paiementsDetailRaw);
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed.length <= 4) {
+          paiementsDetail = parsed
+            .map((p) => ({ mode: String(p?.mode ?? ""), amountDa: Number(p?.amountDa) }))
+            .filter((p) => p.mode && Number.isFinite(p.amountDa) && p.amountDa > 0);
+          if (paiementsDetail.length === 0) paiementsDetail = undefined;
+        }
+      } catch { paiementsDetail = undefined; }
+    }
+    // Le résumé lisible du mixte découle du JSON persisté : un seul champ
+    // caché côté composer, un libellé reconstruit ici.
+    const splitSummary =
+      splitDetail ||
+      (paiementsDetail && paiementsDetail.length > 0
+        ? summarizeSplitPayment(paiementsDetail as { mode: PaymentMode; amountDa: number }[])
+        : "");
     const sale = createQueuedCartSale({
       ticket: crypto.randomUUID(),
       siteId,
@@ -260,9 +291,12 @@ export default function SaleForm({
       lignes,
       // Un paiement mixte se synchronise sous « especes » (contrainte SQL
       // ventes_mode_paiement_valid) ; le détail reste attaché au ticket.
-      modePaiement: splitDetail ? "especes" : modePaiement,
-      ...(splitDetail ? { splitDetail } : {}),
+      modePaiement: splitSummary ? "especes" : modePaiement,
+      ...(splitSummary ? { splitDetail: splitSummary } : {}),
       ...(discountDa ? { discountDa } : {}),
+      ...(emballageDa ? { emballageDa } : {}),
+      ...(emballageLibelleRaw ? { emballageLibelle: emballageLibelleRaw } : {}),
+      ...(paiementsDetail ? { paiementsDetail } : {}),
       loyaltyTelephone: loyaltyTelephone ?? undefined,
       ...(creditMode ? {credit:{nomDebiteur:creditNom,telephone:creditTelephone,typeCompte:creditType}} : {}),
     });
@@ -357,7 +391,16 @@ export default function SaleForm({
   }
 
   function retirerTicket(ticket: string) {
-    if (lock.current || !window.confirm("Vérifiez d'abord l'historique de caisse. Le résultat peut déjà être enregistré. Retirer ce ticket de la file locale ?")) return;
+    if (lock.current) return;
+    // La confirmation est rendue dans le DOM (ConfirmDialog) : `window.confirm`
+    // est bloqué en PWA/kiosque et laisserait la file locale sans issue.
+    setTicketARetirer(ticket);
+  }
+
+  function confirmerRetraitTicket() {
+    const ticket = ticketARetirer;
+    setTicketARetirer(null);
+    if (!ticket || lock.current) return;
     lock.current = true;
     startTransition(async () => {
       try {
@@ -443,6 +486,7 @@ export default function SaleForm({
             expiredStock={expiredStock}
             scopeKey={queueIdentity.clientId}
             canProduce={canProduce}
+            role={role}
             onSubmit={onSubmit}
             busy={pending || !!queueState.error}
             status={
@@ -518,6 +562,16 @@ export default function SaleForm({
           }}
         />
       )}
+      <ConfirmDialog
+        open={ticketARetirer !== null}
+        destructif
+        titre="Retirer ce ticket de la file locale ?"
+        message="Vérifiez d’abord l’historique de caisse : le ticket peut déjà être enregistré côté serveur. Ce retrait ne touche que la file locale du poste."
+        libelleConfirmer="Retirer de la file"
+        libelleAnnuler="Garder la file"
+        onConfirm={confirmerRetraitTicket}
+        onCancel={() => setTicketARetirer(null)}
+      />
     </div>
   );
 }

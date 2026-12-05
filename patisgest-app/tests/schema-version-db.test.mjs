@@ -49,17 +49,17 @@ test('F-19 vérification application : absent, ancien, à jour', () => {
   // Une base arrêtée à la 37 se croyait à jour et les correctifs de sécurité
   // des migrations 38..59 n'étaient jamais exigés. Elle doit suivre la
   // dernière migration livrée.
-  assert.equal(VERSION_SCHEMA_REQUISE, 65);
+  assert.equal(VERSION_SCHEMA_REQUISE, 66);
   assert.equal(verifierVersionSchema(null, { code: '42P01' }).ok, false);
   assert.equal(verifierVersionSchema(null, null).ok, false);
   const ancien = verifierVersionSchema({ version: 35 }, null);
   assert.equal(ancien.ok, false);
   assert.equal(ancien.raison, 'ancien');
-  assert.match(ancien.message, /35.*65/);
-  assert.deepEqual(verifierVersionSchema({ version: 65 }, null), { ok: true, version: 65 });
+  assert.match(ancien.message, /35.*66/);
+  assert.deepEqual(verifierVersionSchema({ version: 66 }, null), { ok: true, version: 66 });
   assert.equal(verifierVersionSchema({ version: 60 }, null).ok, false, 'La migration coûts sans stock 61 est requise');
   assert.equal(verifierVersionSchema({ version: 64 }, null).ok, false);
-  assert.equal(verifierVersionSchema({ version: 65 }, null).ok, true);
+  assert.equal(verifierVersionSchema({ version: 66 }, null).ok, true);
 });
 
 test('Suite Pro : repli additif sur le socle 61 sécurisé', () => {

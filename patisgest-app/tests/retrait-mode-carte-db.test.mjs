@@ -16,7 +16,10 @@ test('retrait carte : ventes existantes en NULL, contrainte et vendre_panier ref
      alter default privileges in schema public grant all on tables to authenticated,service_role;
      alter default privileges in schema public grant execute on functions to authenticated,service_role;
      grant execute on function auth.uid() to authenticated,anon,service_role;`);
-    const sansQuarante = chaineDeploiement().filter((f) => !f.startsWith('44-'));
+    // Test HISTORIQUE de la migration 44 : la 66 rouvre volontairement les modes DZ
+    // (carte/mobile) et réécrit vendre_panier. On rejoue donc l'époque de la 44
+    // — chaîne 01–43 puis 44 — et non la chaîne courante complète.
+    const sansQuarante = chaineDeploiement().filter((f) => !f.startsWith('44-') && !f.startsWith('66-'));
     for (const file of sansQuarante) {
       if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
       if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');

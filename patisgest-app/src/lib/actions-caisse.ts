@@ -115,13 +115,37 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
     const credit = { nomDebiteur:String(formData.get("creditNom") ?? "").trim(), telephone:String(formData.get("creditTelephone") ?? "").trim(), typeCompte:String(formData.get("creditType") ?? "particulier") };
     if (creditMode && (!credit.nomDebiteur || credit.nomDebiteur.length > 140 || credit.telephone.length > 40 || !["particulier","cafe_entreprise"].includes(credit.typeCompte) || input.modePaiement !== "cheque_virement")) return {erreur:"Fiche crédit invalide."};
     if (loyaltyPhone || creditMode) { const access = await verifierAccesEquipe({role:ctx.role,demo:false}); if (!access.autorise) return {erreur:access.message}; }
+    // Migration 66 : remise anti-gaspi, emballage et détail du paiement mixte
+    // sont persistés sur la vente. La surcharge 8 arguments est appelée quand
+    // la base la connaît ; sinon on retombe sur la RPC historique 4 arguments
+    // (aucune perte de vente, la remise reste alors affichée sur le ticket local).
+    const extras = {
+      p_remise_da: input.remiseDa,
+      p_emballage_da: input.emballageDa,
+      p_emballage_libelle: input.emballageLibelle,
+      p_paiements_detail: input.paiementsDetail,
+    };
+    const avecExtras = input.remiseDa > 0 || input.emballageDa > 0 || input.paiementsDetail.length > 0;
     let rpcRes = creditMode ? await supabase.rpc("vendre_panier_carnet", {p_site_id:input.siteId,p_lignes:input.lignes,p_ticket:pTicket,p_credit:credit,p_telephone:loyaltyPhone}) : await supabase.rpc(loyaltyPhone ? "vendre_panier_fidelite" : "vendre_panier", {
       p_site_id: input.siteId,
       p_lignes: input.lignes,
       p_ticket: pTicket,
       p_mode_paiement: input.modePaiement,
       ...(loyaltyPhone ? { p_telephone: loyaltyPhone } : {}),
+      ...(!loyaltyPhone && avecExtras ? extras : {}),
     });
+
+    // Base antérieure à la migration 66 : la surcharge n'existe pas encore.
+    // On rejoue la vente SANS les extras plutôt que de perdre l'encaissement.
+    if (rpcRes.error && avecExtras && !loyaltyPhone && !creditMode
+        && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
+      rpcRes = await supabase.rpc("vendre_panier", {
+        p_site_id: input.siteId,
+        p_lignes: input.lignes,
+        p_ticket: pTicket,
+        p_mode_paiement: input.modePaiement,
+      });
+    }
 
     // Repli transitoire si la migration 21 n'a pas encore été appliquée sur la base distante :
     // un ticket à 1 article continue de fonctionner via `vendre_article` ; un panier >1 article

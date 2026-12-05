@@ -60,7 +60,8 @@ test('H18-01/H20-02 : le manifeste 01→59 a un test actif, sans todo 01→43', 
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  assert.equal(chaine.length, 64);
+  // Migration 66 : la chaîne compte désormais 65 fichiers.
+  assert.equal(chaine.length, 65);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '65-terrain-dz-cloud-sync.sql');
+  assert.equal(chaine.at(-1), '66-durcissement-zero-papier-dz.sql');
 });

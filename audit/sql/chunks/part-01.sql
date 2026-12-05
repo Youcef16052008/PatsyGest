@@ -1422,3 +1422,94 @@ CREATE POLICY update_tache ON public.taches_planning
 -- =====================================================================
 create or replace function public.saisir_cloture(
   p_date date, p_site_id uuid, p_lignes jsonb, p_revise boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_existing int;
+  v_revision int := 1;
+  l jsonb;
+  v_article uuid;
+  v_count int := 0;
+  v_enriched jsonb := '[]'::jsonb;
+  v_art record;
+  v_produit numeric;
+  v_out jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then
+    raise exception 'Role non autorise.';
+  end if;
+  if p_date is null or p_date > current_date then raise exception 'Date invalide.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
+     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 100 then
+    raise exception 'Liste de produits invalide (1 a 100).';
+  end if;
+
+  select count(*) into v_existing from public.clotures c
+    where c.client_id = v_client and c.date_cloture = p_date and c.site_id = p_site_id;
+  if v_existing > 0 then
+    if coalesce(p_revise, false) = false then
+      raise exception 'Une cloture existe deja pour ce site et cette date. Cochez correction pour creer une nouvelle revision.';
+    end if;
+    select coalesce(max(c.revision), 0) + 1 into v_revision from public.clotures c
+      where c.client_id = v_client and c.date_cloture = p_date and c.site_id = p_site_id;
+  end if;
+
+  for l in select value from jsonb_array_elements(p_lignes) loop
+    begin
+      v_article := (l->>'articleId')::uuid;
+    exception when invalid_text_representation then
+      raise exception 'Article de cloture invalide.';
+    end;
+    if v_count >= 100 then raise exception 'Trop de produits (100 maximum).'; end if;
+
+    select a.id, a.code, a.nom, a.unite, a.pu_ht, a.niveau into v_art
+      from public.articles a where a.id = v_article and a.client_id = v_client;
+    if not found then raise exception 'Article introuvable ou hors perimetre.'; end if;
+    if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis se cloturent.'; end if;
+
+    v_produit := (l->>'produit')::numeric;
+    if v_produit is null or v_produit < 0 or v_produit > 1000000000
+       or v_produit <> round(v_produit, 4) then
+      raise exception 'Quantite produite invalide.';
+    end if;
+    if coalesce((l->>'vendu')::numeric, -1) < 0 or coalesce((l->>'reporte')::numeric, -1) < 0
+       or coalesce((l->>'jete')::numeric, -1) < 0 or coalesce((l->>'casse')::numeric, -1) < 0
+       or coalesce((l->>'offert')::numeric, -1) < 0 then
+      raise exception 'Flux negatif interdit.';
+    end if;
+
+    v_enriched := v_enriched || jsonb_build_object(
+      'articleId', v_article,
+      'code', v_art.code,
+      'name', v_art.nom,
+      'unit', v_art.unite,
+      'priceHT', coalesce(v_art.pu_ht, 0),
+      'produit', v_produit,
+      'vendu', coalesce((l->>'vendu')::numeric, 0),
+      'reporte', coalesce((l->>'reporte')::numeric, 0),
+      'jete', coalesce((l->>'jete')::numeric, 0),
+      'casse', coalesce((l->>'casse')::numeric, 0),
+      'offert', coalesce((l->>'offert')::numeric, 0));
+    v_count := v_count + 1;
+  end loop;
+
+  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, agent_id)

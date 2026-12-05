@@ -1,286 +1,3 @@
-  end if;
-
-  -- Idempotence : le rejeu d'un ticket déjà enregistré ne déduit jamais deux fois le stock.
-  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement
-    into v_existing
-    from public.ventes v
-   where v.client_id = v_client and v.ticket = v_ticket
-   limit 1;
-  if v_existing.id is not null then
-    return jsonb_build_object(
-      'sale_id', v_existing.id,
-      'numero', v_existing.numero,
-      'duplicate', true,
-      'missing', 0,
-      'totalHT', v_existing.total_ht,
-      'totalTTC', v_existing.total_ttc,
-      'modePaiement', v_existing.mode_paiement,
-      'lots', '[]'::jsonb
-    );
-  end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-
-  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
-
-  begin
-    insert into public.ventes
-      (client_id, site_id, numero, ticket, date_vente, source, mode_paiement, lignes, manquants, total_ht, total_ttc)
-    values
-      (v_client, p_site_id, v_numero, v_ticket, current_date, 'caisse', v_mode, '[]'::jsonb, '[]'::jsonb, 0, 0)
-    returning id into v_sale_id;
-  exception when unique_violation then
-    select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement
-      into v_existing
-      from public.ventes v
-     where v.client_id = v_client and v.ticket = v_ticket
-     limit 1;
-    return jsonb_build_object(
-      'sale_id', v_existing.id,
-      'numero', v_existing.numero,
-      'duplicate', true,
-      'missing', 0,
-      'totalHT', coalesce(v_existing.total_ht, 0),
-      'totalTTC', coalesce(v_existing.total_ttc, 0),
-      'modePaiement', v_existing.mode_paiement,
-      'lots', '[]'::jsonb
-    );
-  end;
-
-  -- Fusion des doublons et tri déterministe par article_id (zéro interblocage FOR UPDATE).
-  for v_item in
-    select
-      (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
-      round(sum((x->>'qte')::numeric), 4) as qte
-    from jsonb_array_elements(p_lignes) x
-    group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
-    order by (coalesce(x->>'articleId', x->>'article_id'))::uuid asc
-  loop
-    if v_item.article_id is null or v_item.qte is null or v_item.qte <= 0 or v_item.qte > 100000000 then
-      raise exception 'Ligne de panier invalide (produit ou quantite).';
-    end if;
-
-    select a.id, a.client_id, a.niveau, a.nom, a.code, a.pv_ht, a.tva
-      into v_art
-      from public.articles a where a.id = v_item.article_id;
-    if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
-    if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
-    if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;
-    if v_art.pv_ht is null or v_art.pv_ht < 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
-      raise exception 'Prix ou TVA article invalide.';
-    end if;
-
-    v_remaining := v_item.qte;
-    v_line_missing := 0;
-    v_consumed := '[]'::jsonb;
-
-    -- FEFO éligible : ni lot bloqué, ni lot périmé (dlc < current_date).
-    for r in
-      select l.id, l.qte_rest, l.numero
-        from public.lots l
-       where l.client_id = v_client
-         and l.article_id = v_art.id
-         and l.site_id = p_site_id
-         and not l.bloque
-         and l.qte_rest > 0
-         and (l.dlc is null or l.dlc >= current_date)
-       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
-         for update
-    loop
-      exit when v_remaining <= 0;
-      v_take := least(r.qte_rest, v_remaining);
-      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
-      v_remaining := round(v_remaining - v_take, 4);
-      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
-      v_all_lots := v_all_lots || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take, 'articleId', v_art.id);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_art.id, r.id, p_site_id, 'vente', -v_take, v_art.pv_ht, v_ticket, 'Vente');
-    end loop;
-
-    if v_remaining > 0 then
-      v_line_missing := v_remaining;
-      v_missing_total := round(v_missing_total + v_remaining, 4);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_art.id, null, p_site_id, 'vente', -v_remaining, v_art.pv_ht, v_ticket, 'Vente sans stock');
-      v_manquants := v_manquants || jsonb_build_object('articleId', v_art.id, 'qty', v_remaining);
-    end if;
-
-    v_line_ht := round(v_item.qte * v_art.pv_ht, 2);
-    v_line_ttc := round(v_item.qte * v_art.pv_ht * (1 + v_art.tva / 100), 2);
-    v_total_ht := v_total_ht + v_line_ht;
-    v_total_ttc := v_total_ttc + v_line_ttc;
-
-    v_lignes_out := v_lignes_out || jsonb_build_object(
-      'articleId', v_art.id,
-      'code', v_art.code,
-      'nom', v_art.nom,
-      'qty', v_item.qte,
-      'pu', v_art.pv_ht,
-      'tva', v_art.tva,
-      'totalHT', v_line_ht,
-      'totalTTC', v_line_ttc,
-      'lots', v_consumed,
-      'missing', v_line_missing
-    );
-  end loop;
-
-  update public.ventes v
-     set lignes = v_lignes_out,
-         manquants = v_manquants,
-         total_ht = round(v_total_ht, 2),
-         total_ttc = round(v_total_ttc, 2)
-   where v.id = v_sale_id;
-
-  return jsonb_build_object(
-    'sale_id', v_sale_id,
-    'numero', v_numero,
-    'duplicate', false,
-    'missing', v_missing_total,
-    'totalHT', round(v_total_ht, 2),
-    'totalTTC', round(v_total_ttc, 2),
-    'modePaiement', v_mode,
-    'lines', jsonb_array_length(v_lignes_out),
-    'lots', v_all_lots
-  );
-end;
-$$;
-
-revoke all on function public.vendre_panier(uuid, jsonb, text, text) from public, anon, authenticated;
-grant execute on function public.vendre_panier(uuid, jsonb, text, text) to authenticated, service_role;
-
--- Compatibilité ascendante : `vendre_article` délègue à `vendre_panier` (FEFO éligible).
-create or replace function public.vendre_article(
-  p_article_id uuid,
-  p_site_id uuid,
-  p_qte numeric,
-  p_ticket text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-begin
-  if p_article_id is null or p_site_id is null then
-    raise exception 'Article et site obligatoires.';
-  end if;
-  return public.vendre_panier(
-    p_site_id,
-    jsonb_build_array(jsonb_build_object('articleId', p_article_id, 'qte', p_qte)),
-    p_ticket,
-    'especes'
-  );
-end;
-$$;
-
-revoke all on function public.vendre_article(uuid, uuid, numeric, text) from public, anon, authenticated;
-grant execute on function public.vendre_article(uuid, uuid, numeric, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------
--- 6. FEFO éligible en production (`demarrer_of`) et en transfert (`transferer_article`)
--- ---------------------------------------------------------------------
-create or replace function public.demarrer_of(p_of_id uuid)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_of record;
-  b jsonb;
-  v_article uuid;
-  v_code text;
-  v_remaining numeric;
-  v_take numeric;
-  v_lot record;
-  v_consommations jsonb := '[]'::jsonb;
-  v_manquants jsonb := '[]'::jsonb;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  if p_of_id is null then raise exception 'OF obligatoire.'; end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'labo') then raise exception 'Role non autorise.'; end if;
-
-  select o.* into v_of from public.ordres_fabrication o where o.id = p_of_id for update;
-  if not found then raise exception 'OF introuvable.'; end if;
-  if v_of.client_id <> v_client then raise exception 'OF hors perimetre.'; end if;
-  if v_of.statut <> 'planifie' then raise exception 'OF non planifie.'; end if;
-  if v_of.besoins is null or jsonb_typeof(v_of.besoins) <> 'array'
-     or jsonb_array_length(v_of.besoins) = 0 then
-    raise exception 'OF sans besoins.';
-  end if;
-
-  for b in select value from jsonb_array_elements(v_of.besoins) loop
-    begin
-      v_article := (b->>'articleId')::uuid;
-    exception when invalid_text_representation then
-      raise exception 'Article ingredient invalide.';
-    end;
-    if v_article is null then raise exception 'Article ingredient manquant.'; end if;
-    select a.id, a.code into v_article, v_code from public.articles a
-     where a.id = v_article and a.client_id = v_client limit 1;
-    if not found then raise exception 'Article ingredient introuvable.'; end if;
-
-    v_remaining := (b->>'qty')::numeric;
-    if v_remaining is null or v_remaining <= 0 then raise exception 'Besoin invalide.'; end if;
-
-    -- FEFO éligible : exclut les lots bloqués ET les lots dont la DLC est dépassée.
-    for v_lot in
-      select l.id, l.numero, l.qte_rest, l.pu
-        from public.lots l
-       where l.client_id = v_client
-         and l.article_id = v_article
-         and l.site_id = v_of.site_id
-         and not l.bloque
-         and l.qte_rest > 0
-         and (l.dlc is null or l.dlc >= current_date)
-       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
-         for update
-    loop
-      exit when v_remaining <= 0;
-      v_take := least(v_lot.qte_rest, v_remaining);
-      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = v_lot.id;
-      v_remaining := round(v_remaining - v_take, 4);
-      v_consommations := v_consommations || jsonb_build_object(
-        'articleId', v_article,
-        'code', v_code,
-        'lotId', v_lot.id,
-        'numero', v_lot.numero,
-        'qty', v_take,
-        'pu', coalesce(v_lot.pu, 0),
-        'puEstime', coalesce(v_lot.pu, 0) <= 0
-      );
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_article, v_lot.id, v_of.site_id, 'production', -v_take, coalesce(v_lot.pu, 0), v_of.numero, 'Production');
-    end loop;
-
-    if v_remaining > 0 then
-      v_manquants := v_manquants || jsonb_build_object('articleId', v_article, 'code', v_code, 'qty', v_remaining);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_article, null, v_of.site_id, 'production', -v_remaining, 0, v_of.numero, 'Production sans stock');
-    end if;
-  end loop;
-
-  update public.ordres_fabrication o
-     set statut = 'encours',
-         date_lancement = coalesce(o.date_lancement, current_date),
-         consommations = v_consommations,
-         manquants = v_manquants
-   where o.id = p_of_id;
-
-  return jsonb_build_object(
-    'of_id', p_of_id,
-    'numero', v_of.numero,
-    'consommations', jsonb_array_length(v_consommations),
-    'manquants', jsonb_array_length(v_manquants)
   );
 end;
 $$;
@@ -1149,3 +866,255 @@ declare client uuid; r text;
 begin
  select u.client_id,u.role::text into client,r from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
  if client is null or r is distinct from 'proprietaire' then raise exception 'Reserve au proprietaire.' using errcode='42501'; end if;
+ if p_module not in ('stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation') or p_module is null or p_actif is null then raise exception 'Parametre invalide.'; end if;
+ if not exists(select 1 from public.utilisateurs u where u.id=p_utilisateur_id and u.client_id=client) then raise exception 'Compte introuvable.'; end if;
+ if p_actif then delete from public.acces_modules where utilisateur_id=p_utilisateur_id and module=p_module;
+ else insert into public.acces_modules(utilisateur_id,module,actif) values(p_utilisateur_id,p_module,false) on conflict(utilisateur_id,module) do update set actif=false; end if;
+end $$;
+revoke all on function public.modifier_acces_module(uuid,text,boolean) from public,anon;
+grant execute on function public.modifier_acces_module(uuid,text,boolean) to authenticated,service_role;
+
+-- Les RPC SECURITY DEFINER contournent RLS : ajouter une garde au début de
+-- chaque fonction existante, sans modifier son corps métier ni sa signature.
+-- Ne jamais ignorer une fonction absente ou déjà instrumentée.
+do $$
+declare x record; f record; def text; injected text; n integer;
+begin
+ for x in select * from (values
+ ('creer_famille','recettes'),('creer_version','recettes'),('activer_version','recettes'),
+ ('creer_of','production'),('demarrer_of','production'),('terminer_of','production'),
+ ('creer_cake','cake-design'),('creer_cake_production','cake-design'),('affecter_production_cake','cake-design'),('cake_options_production','cake-design'),('cake_liens_production','cake-design'),('evoluer_cake','cake-design'),('editer_cake','cake-design'),('accepter_cgv','cake-design'),
+ ('vendre_article','caisse'),('vendre_panier','caisse'),('importer_z','caisse'),
+ ('creer_commande','achats'),('recevoir_commande','achats'),('receptionner_lot','stocks|achats'),
+ ('creer_demande_reassort','planning'),('traiter_demandes_reassort','planning|transferts'),('transferer_article','transferts'),
+ ('saisir_cloture','cloture'),('maj_non_conformite','qualite'),('rappel_lot','tracabilite'),('bloquer_lot','tracabilite'),('simuler_recette','simulation|recettes')
+ ) as t(nom,modules) loop
+   select count(*) into n from pg_proc p join pg_namespace ns on ns.oid=p.pronamespace
+    where ns.nspname='public' and p.proname=x.nom and p.prosecdef;
+   if n <> 1 then raise exception 'Signature RPC ambiguë ou absente : % (%)',x.nom,n; end if;
+   select p.oid, pg_get_functiondef(p.oid) as src into f from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname=x.nom and p.prosecdef limit 1;
+   if not found then raise exception 'RPC absente : %',x.nom; end if;
+   def:=f.src;
+   if position('patisgest_exiger_modules' in def)>0 then continue; end if;
+   injected:=regexp_replace(def, E'\\mbegin\\M', format('begin perform public.patisgest_exiger_modules(string_to_array(%L, %L));', x.modules,'|'), 'i');
+   if injected=def then raise exception 'Garde impossible sur RPC %',x.nom; end if;
+   execute injected;
+ end loop;
+end $$;
+
+-- La restauration contourne RLS et peut réécrire tous les modules. Elle ne
+-- doit pas permettre de contourner un module désactivé pour le propriétaire.
+alter function public.restaurer_sauvegarde(jsonb) rename to patisgest_restaurer_sauvegarde_interne;
+revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public,anon,authenticated;
+create function public.restaurer_sauvegarde(p_dump jsonb) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare m text;
+begin
+ foreach m in array array['stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation'] loop
+  perform public.patisgest_exiger_modules(array[m]);
+ end loop;
+ return public.patisgest_restaurer_sauvegarde_interne(p_dump);
+end $$;
+revoke all on function public.restaurer_sauvegarde(jsonb) from public,anon;
+grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated,service_role;
+
+-- Tables à usage exclusif et écritures directes : les policies restrictives
+-- s'ajoutent aux politiques de tenant/rôle, jamais ne les remplacent.
+do $$ declare x record;
+begin
+ for x in select * from (values
+ ('releve_temperatures','qualite','all'),('nettoyages','qualite','all'),('non_conformites','qualite','all'),
+ ('transferts','transferts','all'),('taches_planning','planning','all'),('demandes_reassort','planning|transferts','all'),
+ ('recette_familles','recettes|production|cake-design|planning','select'),('recette_versions','recettes|production|cake-design','select'),
+ ('ordres_fabrication','production|planning|cake-design','select'),('cakes','cake-design','select'),
+ ('bons_commande','achats','select'),('historique_prix','achats|simulation','select'),
+ ('parametres_couts','simulation','insert'),('parametres_couts','simulation','update'),
+ ('ventes','caisse|cloture|planning','select'),('z_imports','caisse|cloture','select'),('clotures','cloture|planning','select'),
+ ('articles','stocks','insert'),('articles','stocks','update'),('lots','stocks','insert'),('lots','stocks','update'),('mouvements','stocks','insert'),('fournisseurs','achats','insert'),
+ ('conversions','recettes','insert'),('conversions','recettes','update'),('conversions','recettes','delete')
+ ) as t(table_name,modules,cmd) loop
+  execute format('drop policy if exists %I on public.%I','module_guard_'||x.cmd,x.table_name);
+  if x.cmd='insert' then
+    execute format('create policy %I on public.%I as restrictive for insert to authenticated with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
+  elsif x.cmd='update' then
+    execute format('create policy %I on public.%I as restrictive for update to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m))) with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|',x.modules,'|');
+  elsif x.cmd='delete' then
+    execute format('create policy %I on public.%I as restrictive for delete to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
+  else
+    execute format('create policy %I on public.%I as restrictive for %s to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.cmd,x.modules,'|');
+  end if;
+ end loop;
+end $$;
+
+-- ===== 24-index-exploitation.sql =====
+-- =====================================================================
+-- Migration 24 — Index d'exploitation multi-tenant.
+--
+-- Pourquoi maintenant : le pilote ne compte qu'un établissement et
+-- 8 ventes, donc tout est instantané même sans index. Le modèle visé
+-- (50 comptes · 100 boutiques · dizaines de tickets par jour) met
+-- toutes les boutiques dans les MÊMES tables, séparées par client_id.
+-- Relevé du 2026-11-19 sur la base pilote (evepzygucfxarpdnflzv) :
+--   ventes (8 lignes)      → 2 index : pkey + (client_id, ticket)
+--   mouvements (7)         → 1 index : pkey
+--   lots (13)              → 1 index : pkey
+--   clotures / OF / etc.   → 1 index : pkey
+-- Chaque écran filtre client_id puis trie par date : sans index
+-- composite, PostgreSQL balaie la table entière à chaque affichage,
+-- pour toutes les boutiques à la fois.
+--
+-- Portée volontairement limitée : uniquement les prédicats réellement
+-- écrits dans src/ (relevés fichier par fichier) et dans les RPC
+-- FEFO des migrations 06 à 11. Aucun index « au cas où ».
+--
+-- Coût : quelques Mo pour 1,8 M tickets/an. Aucun verrou long sur des
+-- tables de cette taille. Sur une base déjà volumineuse, remplacer
+-- chaque `create index` par `create index concurrently` (hors
+-- transaction) pour ne pas bloquer la caisse.
+--
+-- Idempotent : `if not exists`, rejouable sans effet.
+-- =====================================================================
+
+-- ------------------------------------------------------------- ventes
+-- lireVentesJours : eq(client_id) + date_vente entre … order by id
+-- Clôture / reconstitution : order by date_vente desc limit 500
+create index if not exists ventes_client_date_idx
+  on public.ventes (client_id, date_vente);
+
+-- lireHistoriqueCaisse : order by created_at desc, id desc limit 40
+create index if not exists ventes_client_created_idx
+  on public.ventes (client_id, created_at desc, id desc);
+
+-- --------------------------------------------------------- mouvements
+-- Journal immuable : lecture d'un lot, d'un article ou d'une période.
+create index if not exists mouvements_client_date_idx
+  on public.mouvements (client_id, date_mvt desc);
+
+create index if not exists mouvements_client_lot_idx
+  on public.mouvements (client_id, lot_id);
+
+-- ---------------------------------------------------------------- lots
+-- Cœur du FEFO (migrations 06, 07, 08, 10, 11) : le prédicat est
+--   client_id = … and article_id = … and site_id = …
+--   and not bloque and qte_rest > 0
+-- suivi de `order by congele, dlc nulls last, date_reception, id`.
+-- Index partiel : il ne contient que les lots consommables, donc il
+-- reste petit même après des années d'historique épuisé.
+create index if not exists lots_fefo_idx
+  on public.lots (client_id, article_id, site_id, congele, dlc, date_reception, id)
+  where qte_rest > 0 and not bloque;
+
+-- Traçabilité / rappel de lot : recherche par numéro.
+create index if not exists lots_client_numero_idx
+  on public.lots (client_id, numero);
+
+-- ---------------------------------------------------------- production
+-- lireProduction : eq(client_id) + order by date_prevue
+create index if not exists ordres_client_date_idx
+  on public.ordres_fabrication (client_id, date_prevue);
+
+-- --------------------------------------------------------- clôtures
+create index if not exists clotures_client_date_idx
+  on public.clotures (client_id, date_cloture desc);
+
+-- ----------------------------------------------------- qualité (HACCP)
+create index if not exists temperatures_client_date_idx
+  on public.releve_temperatures (client_id, date_releve desc);
+
+create index if not exists nettoyages_client_date_idx
+  on public.nettoyages (client_id, date_nettoyage desc);
+
+create index if not exists non_conformites_client_date_idx
+  on public.non_conformites (client_id, date_nc desc);
+
+-- ----------------------------------------------------------- planning
+create index if not exists taches_client_date_idx
+  on public.taches_planning (client_id, date_tache);
+
+-- ------------------------------------------------ achats / prix / Z
+create index if not exists historique_prix_client_date_idx
+  on public.historique_prix (client_id, article_id, date_prix desc);
+
+create index if not exists z_imports_client_date_idx
+  on public.z_imports (client_id, date_z desc);
+
+-- ------------------------------------------------- cakes et transferts
+create index if not exists cakes_client_event_idx
+  on public.cakes (client_id, date_event);
+
+create index if not exists transferts_client_date_idx
+  on public.transferts (client_id, date_transfert desc);
+
+-- ------------------------------------------------ listes de référence
+-- Les sélecteurs trient les articles et les sites par nom (lireArticles,
+-- lireSites, écrans Stocks/Caisse/Clôture).
+create index if not exists articles_client_nom_idx
+  on public.articles (client_id, nom);
+
+create index if not exists sites_client_nom_idx
+  on public.sites (client_id, nom);
+
+-- -------------------------------------------- confirmation de lecture
+-- À exécuter après application pour vérifier que les 14 index existent :
+--
+--   select tablename, indexname from pg_indexes
+--    where schemaname = 'public' and indexname like '%_idx'
+--    order by tablename, indexname;
+
+-- ===== 25-domaines-boutiques.sql =====
+-- =====================================================================
+-- Migration 25 — Domaines des boutiques en ligne (prérequis vitrine)
+--
+-- Objectif produit : chaque pâtisserie a un sous-domaine gratuit
+-- (`elyasmine.patisgest.dz`), et l'offre Pro peut recevoir son propre
+-- domaine (`patisserie-elyasmine.com`) via un CNAME → Cloudflare for SaaS.
+--
+-- ⚠️ Trois corrections par rapport au plan « évident » qu'on lit souvent :
+--
+--  1. `subdomain NOT NULL` casserait tout : la base pilote contient déjà
+--     2 sites sans sous-domaine. La colonne est donc NULLABLE, et la
+--     contrainte finale n'exige un sous-domaine QUE pour les sites dont
+--     la vitrine est publiée (`publication <> 'aucune'`).
+--
+--  2. Un sous-domaine n'existe pas en double dans le monde : un client
+--     pouvait prendre « el-yasmine » avant qu'un autre ne le veuille.
+--     Le format est donc verrouillé (minuscules, chiffres, tirets) pour
+--     qu'il soit aussi un nom DNS valide, et la réservation se fait via
+--     une RPC (migration suivante) et non par un UPDATE direct.
+--
+--  3. Pas de `UNIQUE` global sur `custom_domain` sans normalisation : la
+--     casse et le « www. » créeraient deux entrées pour le même site.
+--     On normalise en minuscules et on interdit le préfixe www. : le
+--     visiteur arrive sur le domaine nu, il n'y a rien à distinguer.
+--
+-- Rien n'est publié par cette migration : elle prépare le schéma. Le
+-- routage par hôte est un chantier distinct (voir NOTE-COUT-MINIMAL.md).
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- ------------------------------------------------------- sous-domaine
+alter table public.sites
+  add column if not exists subdomain text,
+  add column if not exists custom_domain text,
+  -- 'aucune' = pas de vitrine ; 'brouillon' = réservée, pas visible ;
+  -- 'publiee' = la vitrine répond. Le défaut protège les sites existants :
+  -- deux boutiques ne deviennent pas publiques par accident.
+  add column if not exists publication text not null default 'aucune',
+  add column if not exists vitrine_publiee_le timestamptz;
+
+-- Contraintes de forme, nommées pour être modifiables plus tard.
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'sites_subdomain_forme') then
+    alter table public.sites add constraint sites_subdomain_forme
+      check (subdomain is null or subdomain ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
+  end if;
+
+  if not exists (select 1 from pg_constraint where conname = 'sites_custom_domain_forme') then
+    alter table public.sites add constraint sites_custom_domain_forme
+      check (
+        custom_domain is null
+        or (
+          custom_domain = lower(custom_domain)
+          and custom_domain ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'

@@ -110,6 +110,18 @@ export function canDeleteRecipes(role: Role): boolean {
 }
 
 /**
+ * Suppression d'une sortie de tiroir (achat marché, avance ouvrier, retrait).
+ *
+ * Une sortie de tiroir retire de l'espèces attendues à la clôture : c'est la
+ * porte ouverte à l'effacement d'un manquant. Le vendeur peut en CRÉER une
+ * (il paie le boulanger), jamais la retirer — seule la correction par le
+ * propriétaire est acceptée, et elle reste tracée (migration 66).
+ */
+export function canDeleteDrawerCashOut(role: Role): boolean {
+  return role === "proprietaire";
+}
+
+/**
  * Rôles labo et vendeur activés avec leurs vues sécurisées sans colonnes financières
  * réconciliées dans `supabase/50-roles-permissions-vues.sql`.
  */

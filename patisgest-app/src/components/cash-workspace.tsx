@@ -24,8 +24,10 @@ export async function lireIdentiteCaisse(db: WorkspaceDB, ctx: SessionContext): 
     nif: data?.nif ?? null, nis: data?.nis ?? null, rc: data?.rc ?? null };
 }
 
-export function CashPanel({ articles, sites, lots, identite, queueIdentity, clientId, canProduce = false }: {
+export function CashPanel({ articles, sites, lots, identite, queueIdentity, clientId, canProduce = false, role }: {
   articles: ArticleRow[] | null; sites: WorkspaceSite[] | null; lots: StockLot[] | null; identite: Etablissement; queueIdentity: { clientId: string; authUserId: string }; clientId: string; canProduce?: boolean;
+  /** Rôle de la session : seul le propriétaire retire une sortie de tiroir déjà saisie. */
+  role?: "proprietaire" | "labo" | "vendeur";
 }) {
   if (articles === null || sites === null) return <Notice kind="error">Impossible de charger les produits ou les sites. Rechargez la page avant d’encaisser.</Notice>;
   const today = jourLocal();
@@ -40,7 +42,7 @@ export function CashPanel({ articles, sites, lots, identite, queueIdentity, clie
     })
     .map(produitCaisse);
   return <SaleForm key={`${queueIdentity.clientId}:${queueIdentity.authUserId}`} queueIdentity={queueIdentity} articles={produits} sites={sites}
-    stock={stockMap} expiredStock={lots ? stockPerimeParSite(lots, today) : null} etablissement={identite} canProduce={canProduce}
+    stock={stockMap} expiredStock={lots ? stockPerimeParSite(lots, today) : null} etablissement={identite} canProduce={canProduce} role={role}
     catalogueHorsLigne={{ clientId, produits, sites, identite: identite as unknown as CatalogueHorsLigne["identite"] }}/>;
 }
 
@@ -55,7 +57,7 @@ export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; 
     <PageIntro title="Caisse rapide" label="Boutique" description="Touchez les produits, pesez en grammes, encaissez : le ticket s’imprime."
       actions={<><Link href="/cake-design" className="pg-button pg-button-secondary"><Icon name="cake" size={18}/> Commandes</Link><Link href="/stocks" className="pg-button pg-button-secondary"><Icon name="box" size={18}/> Stocks</Link></>}/>
     <div className="pg-stack">
-      <CashPanel queueIdentity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} articles={articles} sites={sites} lots={lots} identite={identite} clientId={ctx.clientId} canProduce={ctx.role === "proprietaire"}/>
+      <CashPanel queueIdentity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} articles={articles} sites={sites} lots={lots} identite={identite} clientId={ctx.clientId} canProduce={ctx.role === "proprietaire"} role={ctx.role}/>
       <DrawerCashOutsBar scopeKey={ctx.clientId} date={today} mode="supabase" />
       <B2bQuickDeliveryComposer mode="supabase" scopeKey={ctx.clientId} shop={identite.nom} today={today} compact />
       <SignedTransferSlipsPanel receptionOnly />
