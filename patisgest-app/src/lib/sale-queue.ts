@@ -35,6 +35,11 @@ export type QueuedSale = {
   splitDetail?: string;
   /** Remise anti-gaspillage appliquée au ticket en dinars. */
   discountDa?: number;
+  /** Surcharge d'emballage (DA) et libellé, migration 66. */
+  emballageDa?: number;
+  emballageLibelle?: string;
+  /** Ventilation d'un paiement mixte, migration 66. */
+  paiementsDetail?: { mode: string; amountDa: number }[];
   loyaltyTelephone?: string;
   credit?: QueuedSaleCredit;
   queuedAt: string;
@@ -95,6 +100,11 @@ export function createQueuedCartSale(params: {
   modePaiement?: PaymentMode;
   splitDetail?: string;
   discountDa?: number;
+  /** Surcharge d'emballage (DA) et libellé, migration 66. */
+  emballageDa?: number;
+  emballageLibelle?: string;
+  /** Ventilation d'un paiement mixte, migration 66. */
+  paiementsDetail?: { mode: string; amountDa: number }[];
   loyaltyTelephone?: string;
   credit?: QueuedSaleCredit;
   queuedAt?: string;
@@ -131,6 +141,18 @@ export function createQueuedCartSale(params: {
     ...(Number.isFinite(params.discountDa) && (params.discountDa ?? 0) > 0
       ? { discountDa: Math.round((params.discountDa ?? 0) * 100) / 100 }
       : {}),
+    ...(Number.isFinite(params.emballageDa) && (params.emballageDa ?? 0) > 0
+      ? { emballageDa: Math.round((params.emballageDa ?? 0) * 100) / 100 }
+      : {}),
+    ...(params.emballageLibelle?.trim() ? { emballageLibelle: params.emballageLibelle.trim().slice(0, 80) } : {}),
+    ...(Array.isArray(params.paiementsDetail) && params.paiementsDetail.length > 0
+      ? {
+          paiementsDetail: params.paiementsDetail.slice(0, 4).map((p) => ({
+            mode: String(p.mode).slice(0, 20),
+            amountDa: Math.round(p.amountDa * 100) / 100,
+          })),
+        }
+      : {}),
     ...(params.loyaltyTelephone ? { loyaltyTelephone: params.loyaltyTelephone } : {}),
     ...(params.credit ? { credit: {...params.credit} } : {}),
     queuedAt: params.queuedAt ?? new Date().toISOString(),
@@ -154,6 +176,8 @@ export function enqueueSale(queue: QueuedSale[], sale: QueuedSale): QueuedSale[]
     const signature = (s: QueuedSale) => JSON.stringify({
       siteId: s.siteId, mode: s.modePaiement ?? "especes", credit:s.credit ?? null, loyaltyTelephone: s.loyaltyTelephone ?? null,
       splitDetail: s.splitDetail ?? null, discountDa: s.discountDa ?? 0,
+      emballageDa: s.emballageDa ?? 0, emballageLibelle: s.emballageLibelle ?? null,
+      paiementsDetail: s.paiementsDetail ?? null,
       lignes: queuedSaleLines(s).map(({ articleId, qte }) => ({ articleId, qte })),
     });
     if (signature(existing) !== signature(sale)) throw new Error("Référence de ticket déjà utilisée pour une autre vente.");
@@ -214,6 +238,12 @@ function isValidStoredSale(q: unknown): q is QueuedSale {
   if (s.modePaiement !== undefined && !isPaymentMode(s.modePaiement) && (s.modePaiement as string) !== "carte") return false;
   if (s.splitDetail !== undefined && (typeof s.splitDetail !== "string" || s.splitDetail.length > 120)) return false;
   if (s.discountDa !== undefined && (!Number.isFinite(s.discountDa) || (s.discountDa as number) < 0 || (s.discountDa as number) > 1e8)) return false;
+  if (s.emballageDa !== undefined && (!Number.isFinite(s.emballageDa) || (s.emballageDa as number) < 0 || (s.emballageDa as number) > 1e6)) return false;
+  if (s.emballageLibelle !== undefined && (typeof s.emballageLibelle !== "string" || s.emballageLibelle.length > 80)) return false;
+  if (s.paiementsDetail !== undefined) {
+    if (!Array.isArray(s.paiementsDetail) || s.paiementsDetail.length < 1 || s.paiementsDetail.length > 4) return false;
+    if (!s.paiementsDetail.every((p) => p && typeof p.mode === "string" && isPaymentMode(p.mode) && Number.isFinite(p.amountDa) && p.amountDa > 0 && p.amountDa <= 1e8)) return false;
+  }
   return true;
 }
 

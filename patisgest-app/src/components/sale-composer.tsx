@@ -17,7 +17,6 @@ import {
   removeFromCart,
   setCartLineQty,
   stepCartLine,
-  summarizeSplitPayment,
   type CartItem,
   type PaymentMode,
 } from "@/lib/pos-cart";
@@ -90,6 +89,7 @@ export default function SaleComposer({
   demo = false,
   scopeKey = "demo",
   canProduce = false,
+  role,
   status,
 }: {
   articles: CatalogProduct[];
@@ -100,6 +100,8 @@ export default function SaleComposer({
   demo?: boolean;
   scopeKey?: string;
   canProduce?: boolean;
+  /** Rôle de la session : seul le propriétaire peut retirer une sortie de tiroir. */
+  role?: "proprietaire" | "labo" | "vendeur";
   status?: ReactNode;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
@@ -284,12 +286,16 @@ export default function SaleComposer({
   }, [splitCashNum, splitMobileNum]);
   const splitValidation = validateSplitPayment(netTotalTTC ?? 0, splitEntries);
   const isSplitMode = modePaiement === "paiement_mixte";
-  const splitDetailInput = useRef<HTMLInputElement>(null);
+  // Un seul champ caché porte le paiement mixte : le JSON structuré
+  // (`paiementsDetailJson`) sert à la persistance SQL, et le résumé lisible
+  // (« 80 DA carte + 40 DA espèces ») est reconstruit par `sale-form` à partir
+  // de ce JSON — donc aucun champ de saisie supplémentaire au comptoir.
+  const paiementsDetailInput = useRef<HTMLInputElement>(null);
   const remiseInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (splitDetailInput.current) {
-      splitDetailInput.current.value =
-        isSplitMode && splitValidation.valid ? summarizeSplitPayment(splitEntries) : "";
+    if (paiementsDetailInput.current) {
+      paiementsDetailInput.current.value =
+        isSplitMode && splitValidation.valid ? JSON.stringify(splitEntries) : "";
     }
     if (remiseInput.current) {
       remiseInput.current.value = String(appliedDiscountDa);
@@ -586,7 +592,7 @@ export default function SaleComposer({
 
   return (
     <div className={`pg-pos${rush ? " pg-pos-rush" : ""}`}>
-      <div style={{gridColumn:"1 / -1"}}><DrawerCashoutsBar key={`${scopeKey}:${site?.id}`} scopeKey={scopeKey} date={jourLocal()} siteId={site?.id??""} sites={sites}/></div>
+      <div style={{gridColumn:"1 / -1"}}><DrawerCashoutsBar key={`${scopeKey}:${site?.id}`} scopeKey={scopeKey} date={jourLocal()} siteId={site?.id??""} sites={sites} role={role}/></div>
       {/* 1 — les produits */}
       <section className="pg-card pg-card-pad pg-catalog" aria-labelledby={`${id}-catalog`} data-tour="pos-products">
         <div className="pg-card-head">
@@ -891,8 +897,14 @@ export default function SaleComposer({
             <input type="hidden" name="siteId" value={site?.id ?? ""} />
             <input type="hidden" name="lignesJson" value={serializedLines} />
             <input type="hidden" name="modePaiement" value={isCredit ? "cheque_virement" : isSplitMode ? "especes" : modePaiement} />
-            <input ref={splitDetailInput} type="hidden" name="paiementMixteDetail" defaultValue="" />
             <input ref={remiseInput} type="hidden" name="remiseAntiGaspiDa" defaultValue="" />
+            {/*
+              Migration 66 : la ventilation exacte d'un paiement mixte accompagne
+              la vente (ventes.paiements_detail) au lieu d'un libellé texte.
+              L'emballage reste une ligne de panier réelle, donc facturée et
+              déstockée comme telle. Valeurs revalidées côté serveur (pos-cart).
+            */}
+            <input ref={paiementsDetailInput} type="hidden" name="paiementsDetailJson" defaultValue="" />
             <input type="hidden" name="articleId" value={cart[0].articleId} />
 
             <ul className="pg-cart-list" aria-label="Produits du ticket">

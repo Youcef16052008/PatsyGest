@@ -30,6 +30,7 @@ const MODULES_PAR_TABLE_SAUVEGARDE: Record<string, readonly string[]> = {
   recette_versions: ["recettes", "production", "cake-design"],
   ordres_fabrication: ["production", "planning", "cake-design"],
   cakes: ["cake-design"],
+  cake_dz_metadata: ["cake-design"],
   bons_commande: ["achats"],
   historique_prix: ["achats", "simulation"],
   ventes: ["caisse", "cloture", "planning"],

@@ -294,3 +294,59 @@ test('Sécurité & RBAC : séparation patron/labo/vendeur dans actions-dz-terrai
   assert.match(sqlSrc, /alter table public\.pointages_express enable row level security/);
   assert.match(sqlSrc, /alter table public\.dettes_grossistes enable row level security/);
 });
+
+test('Migration 66 : la sortie de tiroir ne se retire jamais au comptoir (UI + action + RLS)', async () => {
+  const actionsSrc = await readFile(new URL('../src/lib/actions-dz-terrain.ts', import.meta.url), 'utf8');
+  const sqlSrc = await readFile(new URL('../supabase/66-durcissement-zero-papier-dz.sql', import.meta.url), 'utf8');
+  const barSrc = await readFile(new URL('../src/components/drawer-cashouts-bar.tsx', import.meta.url), 'utf8');
+  const permSrc = await readFile(new URL('../src/lib/permissions.ts', import.meta.url), 'utf8');
+
+  // Permission pure : propriétaire uniquement.
+  assert.match(permSrc, /export function canDeleteDrawerCashOut\(role: Role\): boolean \{\s*return role === "proprietaire";/);
+  // Server Action : refus explicite, plus aucun `proprietaire || vendeur`.
+  assert.doesNotMatch(actionsSrc, /deleteDrawerCashOutCloudAction[\s\S]{0,600}ctx\.role !== "proprietaire" && ctx\.role !== "vendeur"/);
+  assert.match(actionsSrc, /deleteDrawerCashOutCloudAction[\s\S]{0,600}canDeleteDrawerCashOut\(ctx\.role\)/);
+  // UI : le bouton « Retirer » dépend du rôle, pas seulement de readOnly —
+  // et la règle vient de `permissions.ts`, jamais d'une comparaison locale
+  // qui pourrait diverger de la RLS.
+  assert.match(
+    barSrc,
+    /const peutRetirer = !readOnly && \(role === undefined \|\| canDeleteDrawerCashOut\(role\)\)/,
+  );
+  assert.match(barSrc, /import \{ canDeleteDrawerCashOut \} from "@\/lib\/permissions"/);
+  assert.doesNotMatch(barSrc, /role === "proprietaire"\)/);
+  assert.match(barSrc, /\{peutRetirer && \(/);
+  // RLS : suppression réservée au propriétaire, et la policy vendeur est retirée.
+  assert.match(sqlSrc, /drop policy if exists sorties_tiroir_delete_shop/);
+  assert.match(sqlSrc, /create policy sorties_tiroir_delete_owner_only on public\.sorties_tiroir\s*for delete\s*using \(\s*client_id = public\.patisgest_mon_client\(\)\s*and public\.patisgest_mon_role\(\) = 'proprietaire'/);
+});
+
+test('Zero Papier : aucun window.confirm / alert / prompt en interface, dialogues en application', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const dossier = new URL('../src/components/', import.meta.url);
+  const coupables = [];
+  for (const fichier of readdirSync(dossier).filter((f) => f.endsWith('.tsx'))) {
+    // Les deux composants de dialogue portent eux-mêmes le mot dans leur doc.
+    if (fichier === 'confirm-dialog.tsx' || fichier === 'prompt-dialog.tsx') continue;
+    const source = readFileSync(new URL(fichier, dossier), 'utf8');
+    // On ignore les commentaires : seule l'utilisation réelle compte.
+    const sansCommentaires = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    if (/window\.(confirm|alert|prompt)\s*\(/.test(sansCommentaires)) coupables.push(fichier);
+  }
+  assert.deepEqual(
+    coupables,
+    [],
+    'confirmations -> <ConfirmDialog>, saisies courtes -> <PromptDialog> (iframes/PWA kiosque)',
+  );
+  const dialog = readFileSync(new URL('../src/components/confirm-dialog.tsx', import.meta.url), 'utf8');
+  assert.match(dialog, /role="dialog"/);
+  assert.match(dialog, /aria-modal="true"/);
+  assert.match(dialog, /evt\.key === "Escape"/);
+  const saisie = readFileSync(new URL('../src/components/prompt-dialog.tsx', import.meta.url), 'utf8');
+  assert.match(saisie, /role="dialog"/);
+  assert.match(saisie, /aria-modal="true"/);
+  assert.match(saisie, /evt\.key === "Escape"/);
+  // Un dialogue de saisie ne doit jamais rendre une valeur non validée :
+  // l'appelant passe `valider` et l'erreur reste affichée dans le dialogue.
+  assert.match(saisie, /const refus = valider \? valider\(brut\)/);
+});

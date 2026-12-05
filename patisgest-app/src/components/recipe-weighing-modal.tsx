@@ -19,6 +19,7 @@ import {
   type OvenAlarmProfile,
 } from "@/lib/oven-alarms";
 import { useSuiteLocal, writeSuiteLocal } from "./suite-pro-provider";
+import PromptDialog from "./prompt-dialog";
 
 type OvenTimer = {
   id: string;
@@ -118,6 +119,9 @@ export function OvenTimerPanel({ scopeKey, title = "Minuteries de four" }: { sco
   const [volumeBoost, setVolumeBoost] = useState(1);
   const [now, setNow] = useState(0);
   const [error, setError] = useState("");
+  // Minuterie dont on corrige la durée : saisie dans un dialogue en application
+  // (window.prompt est bloqué en PWA/kiosque et laissait le bouton inerte).
+  const [minuterieEnEdition, setMinuterieEnEdition] = useState<{ id: string; minutes: string } | null>(null);
   const [testingProfileId, setTestingProfileId] = useState<string | null>(null);
   const [stoppedAlarmIds, setStoppedAlarmIds] = useState<readonly string[]>([]);
   const audio = useRef<AudioContext | null>(null);
@@ -217,15 +221,22 @@ export function OvenTimerPanel({ scopeKey, title = "Minuteries de four" }: { sco
   function editTimer(id: string) {
     const timer = timers.find((t) => t.id === id);
     if (!timer) return;
-    const nextMinutes = window.prompt("Nouvelle durée en minutes", String(Math.max(1, Math.round((timer.deadline - horodatage()) / 60_000))));
-    if (nextMinutes === null) return;
-    const minutesValue = Number(nextMinutes.replace(",", "."));
+    setMinuterieEnEdition({
+      id,
+      minutes: String(Math.max(1, Math.round((timer.deadline - horodatage()) / 60_000))),
+    });
+  }
+
+  function appliquerDuree(id: string, brut: string) {
+    const minutesValue = Number(brut.replace(",", "."));
     if (!Number.isFinite(minutesValue) || minutesValue <= 0 || minutesValue > 1440) {
       setError("Durée invalide (1 à 1 440 min).");
       return;
     }
+    setError("");
     setStoppedAlarmIds((current) => current.filter((x) => x !== id));
     write(timers.map((t) => (t.id === id ? { ...t, deadline: horodatage() + minutesValue * 60_000, paused: false, remainingMs: undefined } : t)));
+    setMinuterieEnEdition(null);
   }
 
   function removeTimer(id: string) {
@@ -362,6 +373,27 @@ export function OvenTimerPanel({ scopeKey, title = "Minuteries de four" }: { sco
           );
         })}
       </div>
+
+      <PromptDialog
+        open={minuterieEnEdition !== null}
+        titre="Durée de la minuterie"
+        message="La nouvelle durée repart de maintenant et réarme l’alarme."
+        label="Durée (minutes)"
+        type="number"
+        min={1}
+        max={1440}
+        step={1}
+        initial={minuterieEnEdition?.minutes ?? ""}
+        libelleConfirmer="Réarmer"
+        valider={(valeur) => {
+          const n = Number(valeur.replace(",", "."));
+          return Number.isFinite(n) && n > 0 && n <= 1440 ? null : "Durée invalide (1 à 1 440 min).";
+        }}
+        onConfirm={(valeur) => {
+          if (minuterieEnEdition) appliquerDuree(minuterieEnEdition.id, valeur);
+        }}
+        onCancel={() => setMinuterieEnEdition(null)}
+      />
     </details>
   );
 }

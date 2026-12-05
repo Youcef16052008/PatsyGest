@@ -1,110 +1,3 @@
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site_client uuid;
-  v_existing int;
-  v_revision int := 1;
-  l jsonb;
-  v_article uuid;
-  v_count int := 0;
-  v_enriched jsonb := '[]'::jsonb;
-  v_art record;
-  v_produit numeric;
-  v_out jsonb;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then
-    raise exception 'Role non autorise.';
-  end if;
-  if p_date is null or p_date > current_date then raise exception 'Date invalide.'; end if;
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-
-  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
-     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 100 then
-    raise exception 'Liste de produits invalide (1 a 100).';
-  end if;
-
-  select count(*) into v_existing from public.clotures c
-    where c.client_id = v_client and c.date_cloture = p_date and c.site_id = p_site_id;
-  if v_existing > 0 then
-    if coalesce(p_revise, false) = false then
-      raise exception 'Une cloture existe deja pour ce site et cette date. Cochez correction pour creer une nouvelle revision.';
-    end if;
-    select coalesce(max(c.revision), 0) + 1 into v_revision from public.clotures c
-      where c.client_id = v_client and c.date_cloture = p_date and c.site_id = p_site_id;
-  end if;
-
-  for l in select value from jsonb_array_elements(p_lignes) loop
-    begin
-      v_article := (l->>'articleId')::uuid;
-    exception when invalid_text_representation then
-      raise exception 'Article de cloture invalide.';
-    end;
-    if v_count >= 100 then raise exception 'Trop de produits (100 maximum).'; end if;
-
-    select a.id, a.code, a.nom, a.unite, a.pu_ht, a.niveau into v_art
-      from public.articles a where a.id = v_article and a.client_id = v_client;
-    if not found then raise exception 'Article introuvable ou hors perimetre.'; end if;
-    if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis se cloturent.'; end if;
-
-    v_produit := (l->>'produit')::numeric;
-    if v_produit is null or v_produit < 0 or v_produit > 1000000000
-       or v_produit <> round(v_produit, 4) then
-      raise exception 'Quantite produite invalide.';
-    end if;
-    if coalesce((l->>'vendu')::numeric, -1) < 0 or coalesce((l->>'reporte')::numeric, -1) < 0
-       or coalesce((l->>'jete')::numeric, -1) < 0 or coalesce((l->>'casse')::numeric, -1) < 0
-       or coalesce((l->>'offert')::numeric, -1) < 0 then
-      raise exception 'Flux negatif interdit.';
-    end if;
-
-    v_enriched := v_enriched || jsonb_build_object(
-      'articleId', v_article,
-      'code', v_art.code,
-      'name', v_art.nom,
-      'unit', v_art.unite,
-      'priceHT', coalesce(v_art.pu_ht, 0),
-      'produit', v_produit,
-      'vendu', coalesce((l->>'vendu')::numeric, 0),
-      'reporte', coalesce((l->>'reporte')::numeric, 0),
-      'jete', coalesce((l->>'jete')::numeric, 0),
-      'casse', coalesce((l->>'casse')::numeric, 0),
-      'offert', coalesce((l->>'offert')::numeric, 0));
-    v_count := v_count + 1;
-  end loop;
-
-  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, agent_id)
-  values (v_client, p_date, p_site_id, v_revision, v_enriched, v_auth)
-  returning id into v_out;
-
-  return jsonb_build_object(
-    'cloture_id', v_out,
-    'revision', v_revision,
-    'lignes', v_count);
-end;
-$$;
-
-revoke execute on function public.saisir_cloture(date, uuid, jsonb, boolean) from public, anon;
-grant execute on function public.saisir_cloture(date, uuid, jsonb, boolean) to authenticated, service_role;
-
--- =====================================================================
--- RPC : maj_non_conformite — ouverture historisée / clôture avec action
--- =====================================================================
 create or replace function public.maj_non_conformite(p_id uuid, p_statut text, p_action text)
 returns jsonb
 language plpgsql
@@ -1241,3 +1134,219 @@ revoke execute on function public.patisgest_besoins_de_version(uuid, uuid, numer
 --                          (propriétaire + labo)
 -- Rejouable.
 -- =====================================================================
+
+alter table public.lots add column if not exists bloque_motif text;
+
+create or replace function public.bloquer_lot(
+  p_lot_id uuid,
+  p_bloque boolean,
+  p_motif text,
+  p_descendants boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_lot record;
+  v_motif text := nullif(trim(coalesce(p_motif, '')), '');
+  v_frontier uuid[] := array[p_lot_id];
+  v_next uuid[];
+  v_visited uuid[] := '{}';
+  v_outer uuid;
+  v_hit uuid;
+  v_m record;
+  v_depth int := 0;
+  v_touches uuid[] := '{}';
+  v_of record;
+  v_p jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+  if p_lot_id is null then raise exception 'Lot obligatoire.'; end if;
+  if coalesce(p_bloque, false) then
+    if v_motif is null or length(v_motif) < 1 or length(v_motif) > 200 then
+      raise exception 'Motif de blocage requis (200 max).';
+    end if;
+  end if;
+
+  select l.id, l.client_id into v_lot from public.lots l where l.id = p_lot_id;
+  if not found then raise exception 'Lot introuvable.'; end if;
+  if v_lot.client_id <> v_client then raise exception 'Lot hors perimetre.'; end if;
+
+  if coalesce(p_bloque, false) and coalesce(p_descendants, false) then
+    -- BFS : miroirs de transfert (source qte<0) + lots produits par les OF
+    -- consommateurs, profondeur max3.
+    while coalesce(array_length(v_frontier, 1), 0) > 0 and v_depth < 3 loop
+      v_next := '{}';
+      for v_outer in select unnest(v_frontier) loop
+        if v_outer = any(v_visited) then continue; end if;
+        v_visited := array_append(v_visited, v_outer);
+        v_touches := array_append(v_touches, v_outer);
+        for v_m in
+          select m.type, m.qte, m.ref from public.mouvements m
+           where m.client_id = v_client and m.lot_id = v_outer
+        loop
+          if v_m.type = 'transfert' and v_m.qte < 0 then
+            for v_hit in
+              select distinct m2.lot_id from public.mouvements m2
+               where m2.client_id = v_client and m2.ref = v_m.ref
+                 and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
+            loop
+              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
+            end loop;
+          elsif v_m.type = 'production' and v_m.qte < 0 then
+            select o.id, o.lots_produits into v_of from public.ordres_fabrication o
+             where o.client_id = v_client and o.numero = v_m.ref;
+            if found and v_of.lots_produits is not null then
+              for v_p in select value from jsonb_array_elements(v_of.lots_produits) loop
+                begin
+                  v_hit := (v_p->>'lotId')::uuid;
+                exception when invalid_text_representation then continue;
+                end;
+                if v_hit is not null and not (v_hit = any(v_visited)) then
+                  v_next := array_append(v_next, v_hit);
+                end if;
+              end loop;
+            end if;
+          end if;
+        end loop;
+      end loop;
+      v_frontier := v_next;
+      v_depth := v_depth + 1;
+    end loop;
+  else
+    v_touches := array[p_lot_id];
+  end if;
+
+  if coalesce(p_bloque, false) then
+    update public.lots l set bloque = true, bloque_motif = v_motif
+     where l.id = any(v_touches) and l.client_id = v_client;
+  else
+    -- Déblocage : uniquement le lot choisi (jamais propagé).
+    update public.lots l set bloque = false, bloque_motif = null
+     where l.id = p_lot_id and l.client_id = v_client;
+    v_touches := array[p_lot_id];
+  end if;
+
+  return jsonb_build_object(
+    'lot_id', p_lot_id,
+    'bloque', coalesce(p_bloque, false),
+    'touches', coalesce(array_length(v_touches, 1), 0));
+end;
+$$;
+revoke execute on function public.bloquer_lot(uuid, boolean, text, boolean) from public, anon;
+grant execute on function public.bloquer_lot(uuid, boolean, text, boolean) to authenticated, service_role;
+
+create or replace function public.rappel_lot(p_lot_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_lot record;
+  v_frontier uuid[] := array[p_lot_id];
+  v_next uuid[];
+  v_visited uuid[] := '{}';
+  v_outer uuid;
+  v_hit uuid;
+  v_m record;
+  v_depth int := 0;
+  v_ventes jsonb := '[]'::jsonb;
+  v_of_cons jsonb := '[]'::jsonb;
+  v_transferts jsonb := '[]'::jsonb;
+  v_desc jsonb := '[]'::jsonb;
+  v_of_prod jsonb := null;
+  v_of record;
+  v_t record;
+  v_p jsonb;
+  v_dir text;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if p_lot_id is null then raise exception 'Lot obligatoire.'; end if;
+
+  select l.id, l.numero, l.article_id, l.site_id, l.dlc, l.bloque, l.bloque_motif,
+         a.code, a.nom
+    into v_lot
+    from public.lots l join public.articles a on a.id = l.article_id
+   where l.id = p_lot_id and l.client_id = v_client;
+  if not found then raise exception 'Lot introuvable.'; end if;
+
+  -- OF producteur du lot (contexte)
+  select jsonb_build_object('numero', o.numero, 'statut', o.statut) into v_of_prod
+    from public.ordres_fabrication o
+   where o.client_id = v_client
+     and o.lots_produits @> jsonb_build_array(jsonb_build_object('lotId', p_lot_id::text))
+   limit 1;
+
+  while coalesce(array_length(v_frontier, 1), 0) > 0 and v_depth < 3 loop
+    v_next := '{}';
+    for v_outer in select unnest(v_frontier) loop
+      if v_outer = any(v_visited) then continue; end if;
+      v_visited := array_append(v_visited, v_outer);
+      if v_outer <> p_lot_id then
+        v_desc := v_desc || (select coalesce(jsonb_agg(jsonb_build_object(
+            'id', l.id, 'numero', l.numero, 'code', a.code, 'nom', a.nom,
+            'dlc', l.dlc, 'site_id', l.site_id, 'bloque', l.bloque)), '[]'::jsonb)
+          from public.lots l join public.articles a on a.id = l.article_id
+         where l.id = v_outer and l.client_id = v_client);
+      end if;
+      for v_m in
+        select m.type, m.qte, m.ref from public.mouvements m
+         where m.client_id = v_client and m.lot_id = v_outer
+      loop
+        if v_m.type = 'vente' then
+          v_ventes := v_ventes || (select coalesce(jsonb_agg(jsonb_build_object(
+              'ticket', vt.ticket, 'date_vente', vt.date_vente, 'total_ht', vt.total_ht,
+              'site_id', vt.site_id)), '[]'::jsonb)
+            from public.ventes vt
+           where vt.client_id = v_client and vt.ticket = v_m.ref);
+        elsif v_m.type = 'production' and v_m.qte < 0 then
+          select jsonb_build_object('numero', o.numero, 'statut', o.statut) into v_t
+            from public.ordres_fabrication o
+           where o.client_id = v_client and o.numero = v_m.ref;
+          if found then v_of_cons := v_of_cons || to_jsonb(v_t); end if;
+          select o.id, o.lots_produits into v_of from public.ordres_fabrication o
+           where o.client_id = v_client and o.numero = v_m.ref;
+          if found and v_of.lots_produits is not null then
+            for v_p in select value from jsonb_array_elements(v_of.lots_produits) loop
+              begin
+                v_hit := (v_p->>'lotId')::uuid;
+              exception when invalid_text_representation then continue;
+              end;
+              if v_hit is not null and not (v_hit = any(v_visited)) then
+                v_next := array_append(v_next, v_hit);
+              end if;
+            end loop;
+          end if;
+        elsif v_m.type = 'transfert' then
+          v_dir := case when v_m.qte < 0 then 'depart' else 'arrivee' end;
+          if not exists (select 1 from jsonb_array_elements(v_transferts) e
+                          where e->>'ref' = v_m.ref and e->>'direction' = v_dir) then
+            v_transferts := v_transferts || jsonb_build_object('ref', v_m.ref, 'direction', v_dir);
+          end if;
+          if v_m.qte < 0 then
+            for v_hit in
+              select distinct m2.lot_id from public.mouvements m2
+               where m2.client_id = v_client and m2.ref = v_m.ref
+                 and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
+            loop
+              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
+            end loop;
+          end if;
+        end if;

@@ -642,6 +642,7 @@ export default function PilotDashboard({
               tickets={cashToday?.tickets ?? 0}
               alreadyClosed={alreadyClosed}
               ownerPhoneDefault={ownerPhoneDefault}
+              role={owner ? "proprietaire" : "vendeur"}
             />
           }
           operationsSecondarySlot={

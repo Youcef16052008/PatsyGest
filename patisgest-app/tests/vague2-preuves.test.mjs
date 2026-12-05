@@ -237,7 +237,13 @@ test('H08-03/H06-*/H07-* : définitions SQL installées après 55', async () => 
     assert.ok(version >= 57);
 
     // H05-03 : le serveur refuse bien un prix nul (migration 32 + 53).
-    const vendre = await def(db, 'public.vendre_panier(uuid,jsonb,text,text)');
+    // Migration 66 : la surcharge 4 args est devenue un mince relais vers
+    // `_vendre_panier_coeur` ; les gardes historiques vivent dans le cœur.
+    const vendreBrut = await def(db, 'public.vendre_panier(uuid,jsonb,text,text)');
+    const coeur = await db.query(
+      `select coalesce(pg_get_functiondef(to_regprocedure('public._vendre_panier_coeur(uuid,jsonb,text,text)')), '') as d`,
+    );
+    const vendre = `${vendreBrut}\n${coeur.rows[0].d}`;
     assert.match(vendre, /v_art\.pv_ht <= 0/);
     assert.doesNotMatch(vendre, /v_art\.pv_ht < 0 or/);
     // H07-09 : ordre FEFO déterministe + verrous de ligne.
