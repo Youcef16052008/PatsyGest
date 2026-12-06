@@ -4,10 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { getPatiCockpitAction } from "@/lib/assistant/actions-assistant";
 import { useLocale } from "@/components/locale-provider";
 import { useOptionalDemoWorkspace } from "@/components/demo-workspace";
-import { confirmDemoAction, prepareDemoAction, type DemoActionPreview } from "@/lib/assistant/demo-actions";
+import { prepareDemoAction, type DemoActionPreview } from "@/lib/assistant/demo-actions";
 import { buildDemoSnapshot, demoCredits } from "@/lib/assistant/demo-adapter";
 import { buildCockpitSummary, type CockpitSummary } from "@/lib/assistant/engine";
-import { classifyReadIntent } from "@/lib/assistant/nlu-deterministic";
+import { answerReadQuestion } from "@/lib/assistant/read-response";
 import { dinars, jourLocal } from "@/lib/workspace-data";
 
 /** Aperçu en lecture seule : aucune action opérationnelle n'est exécutée ici. */
@@ -23,7 +23,6 @@ export default function PatiAssistantDrawer({ mode, shopName }: { mode: "demo" |
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
   const [preview, setPreview] = useState<DemoActionPreview | null>(null);
-  const [confirming, setConfirming] = useState(false);
   const launcher = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLElement>(null);
@@ -64,22 +63,7 @@ export default function PatiAssistantDrawer({ mode, shopName }: { mode: "demo" |
     setPreview(null);
     const proposal = mode === "demo" && demo?.data ? prepareDemoAction(input, demo.data, jourLocal()) : null;
     if (proposal) { setPreview(proposal); setAnswer(""); return; }
-    const intent = classifyReadIntent(input);
-    let text = "Cette demande n’est pas encore disponible. Consultez le module correspondant.";
-    if (intent === "action_interdite") text = "Action non autorisée depuis l’assistant.";
-    else if (summary && intent === "brief_matin") text = `CA du jour : ${dinars(summary.todayRevenueDa, false)} · Crédits ouverts : ${dinars(summary.openCreditsDa, false)} · Alertes stock : ${summary.alerts.length}.`;
-    else if (summary && intent === "credits_impayes") text = `Crédits ouverts : ${dinars(summary.openCreditsDa, false)}. ${summary.debtors.map(d => `${d.name} : ${dinars(d.balanceDa, false)}`).join(" · ")}`;
-    else if (summary && intent === "alertes_urgentes") text = summary.alerts.length ? summary.alerts.map(a => `${a.name} : ${a.text}`).join(" · ") : "Aucune alerte stock.";
-    else if (summary && intent === "controle_ecarts") text = summary.cashVarianceDa === null ? "Aucune clôture disponible." : `Écart de la dernière clôture : ${dinars(summary.cashVarianceDa, false)}.`;
-    else if (summary && intent === "commande_fournisseur") text = summary.supplierItems.length ? summary.supplierItems.map(i => `${i.name} : ${i.label}`).join(" · ") : "Aucun réapprovisionnement suggéré selon les seuils configurés.";
-    setAnswer(text);
-  };
-  const confirm = async () => {
-    if (!preview || !demo || confirming) return;
-    setConfirming(true);
-    try { setAnswer(await confirmDemoAction(preview, demo.save)); setPreview(null); }
-    catch (err) { setAnswer(err instanceof Error ? err.message : "Échec de la validation."); }
-    finally { setConfirming(false); }
+    setAnswer(answerReadQuestion(input, summary));
   };
   return <div data-i18n-skip="" dir={ar ? "rtl" : "ltr"}>
     {!open && <button ref={launcher} type="button" data-testid="pati-assistant-launcher" className="pg-button fixed bottom-4 end-4 z-40" onClick={() => { void load(); setTab("cockpit"); setOpen(true); }}>PâtiAssistant</button>}
@@ -106,7 +90,7 @@ export default function PatiAssistantDrawer({ mode, shopName }: { mode: "demo" |
             <section className="mt-5"><h3 className="font-bold">{ar ? "الديون المفتوحة" : "Crédits ouverts"}</h3><ul>{summary.debtors.map(d => <li className="border-b py-2 text-sm" key={d.id} style={{ borderColor: "var(--pg-line)" }}>{d.name} · <span dir="ltr" style={{ unicodeBidi: "isolate" }}>{dinars(d.balanceDa, false)}</span> {d.whatsappHref && <a href={d.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp</a>}</li>)}</ul></section>
             <section className="mt-5"><h3 className="font-bold">{ar ? "مبيعات الأسبوع الماضي" : "Ventes J-7"}</h3><ul>{summary.suggestedProduction.map(p => <li className="border-b py-2 text-sm" key={p.articleId} style={{ borderColor: "var(--pg-line)" }}>{p.name} · {p.quantity} {p.unit}</li>)}</ul></section>
             <button type="button" className="pg-button mt-4" onClick={() => void load()}>{ar ? "تحديث" : "Actualiser"}</button>
-          </> : <><p>{ar ? "بعض الأسئلة متاحة فقط، والعمليات غير متاحة بعد." : mode === "demo" ? "Planification et réception guidées disponibles en démo. Les autres actions ne sont pas encore activées." : "Certaines questions sont disponibles ; les actions guidées Cloud ne sont pas encore activées."}</p><form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); submit(); }}><input className="min-w-0 flex-1 border p-2" aria-label="Question" data-testid="pati-assistant-input" maxLength={400} value={input} onChange={event => setInput(event.target.value)} /><button className="pg-button" data-testid="pati-assistant-send" type="submit">Envoyer</button></form>{preview && <div data-testid="pati-action-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}><strong>Aperçu avant exécution</strong><p className="my-2">{preview.description}</p><div className="flex gap-2"><button type="button" data-testid="pati-action-confirm" className="pg-button" disabled={confirming} onClick={() => void confirm()}>Confirmer</button><button type="button" data-testid="pati-action-cancel" className="pg-button" disabled={confirming} onClick={() => { setPreview(null); setAnswer("Action annulée. Aucune écriture effectuée."); }}>Annuler</button></div></div>}{answer && <p role="status" className="mt-3">{answer}</p>}</>}
+          </> : <><p>{ar ? "بعض الأسئلة متاحة فقط، والعمليات غير متاحة بعد." : mode === "demo" ? "Aperçus de planification et de réception disponibles en démo. Les écritures ne sont pas activées." : "Certaines questions sont disponibles ; les actions guidées Cloud ne sont pas encore activées."}</p><form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); submit(); }}><input className="min-w-0 flex-1 border p-2" aria-label="Question" data-testid="pati-assistant-input" maxLength={400} value={input} onChange={event => setInput(event.target.value)} /><button className="pg-button" data-testid="pati-assistant-send" type="submit">Envoyer</button></form>{preview && <div data-testid="pati-action-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}><strong>Aperçu avant exécution</strong><p className="my-2">{preview.description}</p><p className="my-2">Exécution indisponible : la protection contre les modifications concurrentes reste à compléter.</p><button type="button" data-testid="pati-action-cancel" className="pg-button" onClick={() => { setPreview(null); setAnswer("Aperçu fermé. Aucune écriture effectuée."); }}>Fermer</button></div>}{answer && <p role="status" className="mt-3">{answer}</p>}</>}
         </div>
       </aside>
     </>}

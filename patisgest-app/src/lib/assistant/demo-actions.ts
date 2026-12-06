@@ -1,8 +1,7 @@
 "use client";
 
-import { DEMO_STORAGE_KEY } from "../demo-workspace";
-import { createProduction, receive, upgradeState, type State } from "../patisgest-store";
-import { dateIsoValide, jourLocal, plusJours } from "../workspace-data";
+import { type State } from "../patisgest-store";
+import { plusJours } from "../workspace-data";
 import { convertQuantity, extractAmountDa, normalizeText, type QuantityUnit } from "./nlu-deterministic";
 
 export type DemoActionPreview = {
@@ -73,34 +72,4 @@ export function prepareDemoAction(text: string, state: State, today: string): De
   if (!site) return null;
   return { kind: "entree_stock", idempotencyKey: crypto.randomUUID(), date: today, articleId: article.id, articleName: article.nom, qty: converted.quantity, unit: article.unite, unitPriceDa: price, siteId: site.id,
     description: `Réceptionner ${converted.quantity} ${article.unite} de ${article.nom} à ${price} DA/${article.unite} sur ${site.nom}.${converted.note ? ` Hypothèse : ${converted.note}. Vérifiez le conditionnement et le prix par colis.` : ""}` };
-}
-
-/** Idempotence persistée dans le même enregistrement local que la mutation métier. */
-export async function confirmDemoAction(preview: DemoActionPreview, save: (state: State) => boolean): Promise<string> {
-  if (!navigator.locks) throw new Error("Validation indisponible : ce navigateur ne protège pas les écritures entre onglets.");
-  return navigator.locks.request("patisgest-assistant-demo-write", async () => {
-    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
-    if (!raw) throw new Error("Espace démo introuvable ; rechargez la page.");
-    const state = upgradeState(JSON.parse(raw) as State);
-    if (!dateIsoValide(preview.date) || !Number.isFinite(preview.qty) || preview.qty <= 0 || preview.qty > 100000 || !/^[a-f0-9-]{36}$/i.test(preview.idempotencyKey)) throw new Error("Aperçu invalide.");
-    if (preview.kind === "production_plan") {
-      const existing = state.productions.find(p => p.clientRef === preview.idempotencyKey);
-      if (existing) return `${existing.numero} déjà planifié.`;
-      const recipe = state.recipes.find(r => r.id === preview.recipeId && r.productId === preview.articleId && r.versions.at(-1)?.version === preview.recipeVersion);
-      if (!recipe) throw new Error("La recette a changé depuis l’aperçu ; recommencez.");
-      const next = createProduction(state, preview.qty, recipe.id, preview.date, preview.idempotencyKey, preview.recipeVersion);
-      if (!save(next)) throw new Error("La sauvegarde locale a échoué.");
-      const created = next.productions.find(p => p.clientRef === preview.idempotencyKey);
-      return `${created?.numero ?? "OF"} planifié pour le ${preview.date} (${preview.qty}).`;
-    }
-    const numero = `ASS-${preview.idempotencyKey}`;
-    if (state.lots.some(l => l.numero === numero)) return "Cette réception est déjà enregistrée.";
-    if (preview.date !== jourLocal()) throw new Error("L’aperçu a expiré ; recommencez.");
-    const article = state.articles.find(a => a.id === preview.articleId && a.niveau === "matiere" && a.unite === preview.unit);
-    const site = state.sites?.find(s => s.id === preview.siteId && s.type === "laboratoire");
-    if (!article || !site || preview.unitPriceDa == null || !Number.isFinite(preview.unitPriceDa) || preview.unitPriceDa < 0) throw new Error("Article, site ou prix invalide ; recommencez.");
-    const next = receive(state, { articleId: article.id, site: site.id, numero, qte: preview.qty, pu: preview.unitPriceDa, dlc: "" });
-    if (!save(next)) throw new Error("La sauvegarde locale a échoué.");
-    return `Entrée stock enregistrée : ${preview.qty} ${article.unite} de ${article.nom}.`;
-  });
 }

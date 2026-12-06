@@ -17,6 +17,7 @@ export interface CockpitSnapshot {
 }
 export interface CockpitSummary {
   todayRevenueDa: number;
+  yesterdayRevenueDa: number;
   openCreditsDa: number;
   cashVarianceDa: number | null;
   alerts: { articleId: string; name: string; text: string }[];
@@ -30,6 +31,8 @@ export interface CockpitSummary {
 /** Synthèse pure : l'écart porte sur toutes les boutiques de la dernière date. */
 export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
   const todayRevenueDa = snapshot.sales.filter(s => s.date.slice(0, 10) === snapshot.today)
+    .reduce((sum, sale) => sum + Number(sale.totalTTC ?? 0), 0);
+  const yesterdayRevenueDa = snapshot.sales.filter(s => s.date.slice(0, 10) === plusJours(snapshot.today, -1))
     .reduce((sum, sale) => sum + Number(sale.totalTTC ?? 0), 0);
   const cash = computeCashReconciliation(snapshot.closings, snapshot.sales);
   const latestDate = cash.reduce((date, row) => row.date > date ? row.date : date, "");
@@ -83,5 +86,5 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
     return [{ name: a.nom, label }];
   });
   const supplierWhatsappHref = supplierItems.length ? whatsappUrl(null, `Salam, demande de prix pour ${snapshot.shopName ?? "notre boutique"} :\n${supplierItems.map(i => `• ${i.name} : ${i.label}`).join("\n")}\nMerci de confirmer disponibilité et conditionnements.`) : null;
-  return { todayRevenueDa, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction, cakes, supplierItems, supplierWhatsappHref };
+  return { todayRevenueDa, yesterdayRevenueDa, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction, cakes, supplierItems, supplierWhatsappHref };
 }
