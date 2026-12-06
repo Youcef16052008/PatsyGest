@@ -7,6 +7,17 @@ Ce dossier regroupe l’ensemble de la documentation consolidée, des guides de 
 - [`GUIDE-PILOTE.md`](guides/GUIDE-PILOTE.md) : Déploiement et mise en service chez le pilote commerçant (clic par clic).
 - [`PROTOCOLE-QUALIFICATION-MATERIELLE.md`](guides/PROTOCOLE-QUALIFICATION-MATERIELLE.md) : Protocole de recette sur tablette, imprimante thermique ESC/POS 58/80 mm et scanner OCR.
 
+## 1 bis. Dossier Zero-Papier DZ — exploitation et administration (`docs/zero-papier/`)
+
+**Référence : schéma 66** (migration appliquée en production le 2026-12-05).
+
+- [`zero-papier/INDEX-ZERO-PAPIER.md`](zero-papier/INDEX-ZERO-PAPIER.md) : carte du dossier, ordre de lecture, sources de vérité.
+- [`zero-papier/00-SOCLE-TECHNIQUE.md`](zero-papier/00-SOCLE-TECHNIQUE.md) : les trois règles de conception, l'état vérifié, ce qui reste hors code.
+- [`zero-papier/guides/GUIDE-EXPLOITATION-CAISSE.md`](zero-papier/guides/GUIDE-EXPLOITATION-CAISSE.md) : vendre, rendre un avoir, clôturer à l'aveugle, lire un écart.
+- [`zero-papier/guides/GUIDE-ADMINISTRATION-DZ.md`](zero-papier/guides/GUIDE-ADMINISTRATION-DZ.md) : ordre des migrations, sauvegarde, sonde de santé, retour arrière, incidents.
+- [`zero-papier/rapports/NOTE-SCHEMA-V66.md`](zero-papier/rapports/NOTE-SCHEMA-V66.md) : ce que la 66 ajoute, colonne par colonne.
+- [`zero-papier/rapports/NOTE-LIMITES-CONNUES.md`](zero-papier/rapports/NOTE-LIMITES-CONNUES.md) : ce qui n'est pas couvert, et la décision qui le lèverait.
+
 ## 2. Rapports d'audit, de marché et de conformité (`docs/rapports/`)
 
 - [`AUDIT-CONFORMITE-CDC-CODE.md`](rapports/AUDIT-CONFORMITE-CDC-CODE.md) : Audit de conformité fonctionnelle et technique avec le Cahier des Charges.
