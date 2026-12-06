@@ -167,14 +167,17 @@ Contrôle de non-résidu après `rollback` : 3 clients, 14 ventes, 0 client
 
 ## 7. Côté application
 
-Le déploiement de production Vercel (`dpl_9u9w1woEbeyWRLzAh87TbGP4n7fy`) tourne
-toujours le commit `main` `4223672`, soit l'application **avant** ce lot : elle
-ne connaît ni les avoirs ouverts au vendeur, ni le montant avoir renvoyé par la
-base, ni le formulaire de motif, ni `PromptDialog`. La base est en avance sur
-l'application, ce qui est sans danger (la 66 est strictement additive), mais les
-corrections d'interface ne seront visibles qu'après fusion de la PR #48 et
-redéploiement de `main`.
+**Mise à jour du 2026-12-06 : la PR #48 est fusionnée.** `main` est à `1bc9a83`
+(merge commit), et le déploiement de production `dpl_EXTW2u9EoWdZnQQaNfPCabVRpAQc`
+a été construit sur ce commit en **47 s**, état **READY / PROMOTED**, alias
+`patsy-gest.vercel.app` et `patsy-gest-git-main-all-intelligence.vercel.app`.
 
-Un déploiement de préversion à jour existe : `dpl_13R3TvDf71wTCb6UVPHPVdFBYUpP`
-(`arena/aa310e85-patsygest` @ `4fd4179`, READY), sur l'alias de branche
-`patsy-gest-git-arena-aa310e85-patsygest-all-intelligence.vercel.app`.
+L'application déployée connaît donc maintenant les avoirs ouverts au vendeur, le
+montant d'avoir renvoyé par la base, le formulaire de motif et `PromptDialog` :
+le décalage base ≥ application décrit ci-dessous est **résorbé**.
+
+Historique (avant la fusion) : la production tournait `dpl_9u9w1woEbeyWRLzAh87TbGP4n7fy`
+= `main` `4223672`, antérieur au lot. Un déploiement de préversion existait sur
+`arena/aa310e85-patsygest` @ `4fd4179`
+(`dpl_13R3TvDf71wTCb6UVPHPVdFBYUpP`, alias de branche
+`patsy-gest-git-arena-aa310e85-patsygest-all-intelligence.vercel.app`).

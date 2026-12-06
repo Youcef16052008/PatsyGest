@@ -104,11 +104,14 @@ restauration réel suppose une base de recette dédiée.
 
 ### 5.1 La version déployée peut être en retard sur la base
 
-C'est le cas au 2026-12-05 : la base est en **66**, le déploiement de production Vercel tourne
-encore le commit `main` `4223672`. Aucune incompatibilité (la 66 est additive), mais les
-corrections d'écran de ce lot ne sont pas en ligne.
+Ça **a été** le cas du 2026-12-05 au 2026-12-06 : la base était en **66** alors que la
+production Vercel tournait encore `main` `4223672`. Aucune incompatibilité (la 66 est additive),
+mais les corrections d'écran n'étaient pas en ligne.
 
-- **Pour lever** : fusionner la PR #48 et redéployer `main`.
+**État au 2026-12-06** : la PR #48 est fusionnée (`main` = `1bc9a83`) et le déploiement de
+production `dpl_EXTW2u9EoWdZnQQaNfPCabVRpAQc` est READY/PROMOTED sur ce commit. Le décalage est
+résorbé — mais la limite structurelle demeure : **rien n'empêche** un futur déploiement de
+`main` de prendre du retard sur une base déjà migrée.
 - **Garde-fou existant** : `VERSION_SCHEMA_MINIMALE = 61` refuse une base trop ancienne, mais
   **ne refuse pas** une application plus ancienne que la base. C'est assumé : un déploiement en
   retard ne doit pas éteindre une pâtisserie en pleine journée.
