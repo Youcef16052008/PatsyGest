@@ -69,6 +69,13 @@ export async function validerComptageTiroir(input: {
   siteId: string;
   fondInitial: number;
   especesComptees: number;
+  /**
+   * Ancien paramètre, conservé pour ne casser aucun appelant : il n'est
+   * **plus transmis** au serveur. Depuis la migration 66, `valider_tiroir_jour`
+   * recalcule l'attendu depuis les ventes, avoirs, sorties de tiroir et
+   * avances réels ; un montant venu du navigateur (périmé après une vente
+   * hors ligne, ou forgé) fausserait le rapprochement de caisse.
+   */
   attendu?: number;
   note?: string;
 }): Promise<{ ok: boolean; erreur?: string; succes?: string }> {
@@ -89,7 +96,9 @@ export async function validerComptageTiroir(input: {
       p_site_id: input.siteId,
       p_fond_initial: input.fondInitial,
       p_especes_comptees: input.especesComptees,
-      p_attendu: ctx.role === "proprietaire" ? (input.attendu ?? 0) : 0,
+      // Toujours 0 : le serveur l'ignore pour les rôles de comptoir et
+      // recalcule l'attendu lui-même (voir la doc du paramètre ci-dessus).
+      p_attendu: 0,
       p_note: (input.note ?? "").trim().slice(0, 250),
     });
     if (error) {

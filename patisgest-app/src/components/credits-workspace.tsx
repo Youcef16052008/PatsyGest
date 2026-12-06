@@ -14,6 +14,7 @@ import {
 import { cancelCreditCloud, createCreditCloud, payCreditCloud, updateCreditTotalCloud } from "@/lib/actions-credits";
 import { whatsappCreditReminderUrl } from "@/lib/whatsapp";
 import { dinars } from "@/lib/workspace-data";
+import ConfirmDialog from "./confirm-dialog";
 
 export default function CreditsWorkspace({
   mode,
@@ -75,6 +76,7 @@ export default function CreditsWorkspace({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTotal, setEditTotal] = useState("");
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [creditAAnnuler, setCreditAAnnuler] = useState<CreditEntry | null>(null);
   const [pending, startTransition] = useTransition();
 
   function persistDemo(next: CreditEntry[]) {
@@ -213,7 +215,14 @@ export default function CreditsWorkspace({
 
   function handleCancelCredit(credit: CreditEntry) {
     if (!canManageAdmin) return;
-    if (!window.confirm(`Annuler la dette de ${credit.nomDebiteur} ?`)) return;
+    // Confirmation en application (pas window.confirm : bloqué en PWA/kiosque).
+    setCreditAAnnuler(credit);
+  }
+
+  function confirmerAnnulation() {
+    const credit = creditAAnnuler;
+    if (!credit) return;
+    setCreditAAnnuler(null);
     setFeedback(null);
     if (mode === "demo") {
       persistDemo(credits.map((c) => (c.id === credit.id ? { ...c, statut: "annule" } : c)));
@@ -442,6 +451,20 @@ export default function CreditsWorkspace({
           })}
         </div>
       )}
+      <ConfirmDialog
+        open={creditAAnnuler !== null}
+        destructif
+        titre="Annuler cette dette ?"
+        message={
+          creditAAnnuler
+            ? `La dette de ${creditAAnnuler.nomDebiteur} (${dinars(creditAAnnuler.montantTotalDa)}) passera en « annulée ». Les règlements déjà encaissés ne sont pas remboursés automatiquement.`
+            : ""
+        }
+        libelleConfirmer="Annuler la dette"
+        libelleAnnuler="Conserver la dette"
+        onConfirm={confirmerAnnulation}
+        onCancel={() => setCreditAAnnuler(null)}
+      />
     </section>
   );
 }

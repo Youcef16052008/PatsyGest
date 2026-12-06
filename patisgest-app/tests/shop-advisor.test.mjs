@@ -108,7 +108,9 @@ test("Multi-sector DZ starter pack supports Boulangerie, Cake Shop & Algerian TV
 
   const mixteReel = filterPackByActivityAndVat("mixte", "reel_dz");
   assert.equal(mixteReel.find((i) => i.code === "PF-BAG")?.tva, 0);
-  assert.equal(mixteReel.find((i) => i.code === "MP-FAR")?.tva, 9);
+    assert.equal(mixteReel.find((i) => i.code === "PF-BAG")?.pvHt, 10);
+  assert.equal(mixteReel.find((i) => i.code === "MP-FAR")?.tva, 0);
+    assert.equal(mixteReel.find((i) => i.code === "MP-FAR")?.pvHt, 20);
   assert.equal(mixteReel.find((i) => i.code === "PF-BAK")?.tva, 19);
 });
 

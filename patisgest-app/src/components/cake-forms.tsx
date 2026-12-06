@@ -3,7 +3,8 @@
 import {CakeDzMetaBar,CakeDzMorningAndSeasonPanel} from "./cake-dz-tools";
 import {useSuitePro} from "./suite-pro-provider";
 import Link from "next/link";
-import { useActionState, useState, useSyncExternalStore } from "react";
+import { useActionState, useRef, useState, useSyncExternalStore } from "react";
+import ConfirmDialog from "./confirm-dialog";
 import { accepterCgvReal, assignCakeProductionReal, createCakeReal, editerCakeReal, evolveCakeReal } from "@/lib/actions-cakes";
 import { clearEstimatorDraft, ESTIMATOR_DRAFT_KEY, loadEstimatorDraft } from "@/lib/portion-estimator";
 import { traiterDemandeVitrine } from "@/lib/actions-vitrine";
@@ -96,6 +97,31 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
   const termines = sorted.filter((c) => ["livre", "annule"].includes(c.statut));
   const [cakeFilter, setCakeFilter] = useState<"tous" | "devis" | "acompte" | "confirme" | "produit">("tous");
   const [cakeSearch, setCakeSearch] = useState("");
+  /**
+   * Annulation d'une commande gâteau : la confirmation vit dans le DOM, pas
+   * dans `window.confirm` (bloqué en PWA/kiosque). Le bouton submit est retenu
+   * jusqu'à la décision ; ensuite on rejoue la soumission programmatiquement.
+   */
+  const [annulationDemandee, setAnnulationDemandee] = useState(false);
+  const formulaireRetenu = useRef<HTMLFormElement | null>(null);
+  const boutonRetenu = useRef<HTMLButtonElement | null>(null);
+  function confirmerAnnulationCake(e: React.MouseEvent<HTMLButtonElement>): boolean {
+    if (annulationDemandee) return true;
+    formulaireRetenu.current = e.currentTarget.form;
+    boutonRetenu.current = e.currentTarget;
+    setAnnulationDemandee(true);
+    return false;
+  }
+  function rejouerAnnulation() {
+    setAnnulationDemandee(false);
+    const formulaire = formulaireRetenu.current;
+    const bouton = boutonRetenu.current;
+    if (formulaire && bouton && typeof formulaire.requestSubmit === "function") {
+      formulaire.requestSubmit(bouton);
+    } else {
+      formulaire?.submit();
+    }
+  }
 
   // Listes courtes (quelques dizaines de dossiers) : calcul direct à chaque rendu.
   let cakeReste = 0;
@@ -472,7 +498,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                           name="transition"
                           value="annule"
                           disabled={evolvePending || !!c.ofId}
-                          onClick={(e) => { if (!window.confirm("Annuler cette commande ? Aucun remboursement automatique.")) e.preventDefault(); }}
+                          onClick={(e) => { if (!confirmerAnnulationCake(e)) e.preventDefault(); }}
                           className="pg-button pg-button-secondary pg-danger"
                         >
                           <Tr fr="Annuler la commande" ar="ألغي الطلبية" />
@@ -590,6 +616,16 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
           st.succes ? <p key={`s${i}`} role="status" className="pg-form-ok">{st.succes}</p> : null,
         )}
       </section>
+      <ConfirmDialog
+        open={annulationDemandee}
+        destructif
+        titre="Annuler cette commande ?"
+        message="Aucun remboursement automatique : les acomptes déjà encaissés restent acquis et la commande passe en « annulée »."
+        libelleConfirmer="Annuler la commande"
+        libelleAnnuler="Garder la commande"
+        onConfirm={rejouerAnnulation}
+        onCancel={() => setAnnulationDemandee(false)}
+      />
     </div>
   );
 }

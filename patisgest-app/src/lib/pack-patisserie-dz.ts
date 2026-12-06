@@ -17,7 +17,8 @@ export type StarterDzArticle = {
 
 export const PACK_PATISSERIE_DZ: StarterDzArticle[] = [
   // Boulangerie & Viennoiserie
-  { code: "PF-BAG", nom: "Baguette traditionnelle", niveau: "produit", unite: "pcs", seuil: 40, prixDa: 15, tvaReel: 0, secteur: "boulangerie" },
+  // Invariant fiscal DZ : la baguette courante est à 10 DA, TVA 0 % (exonérée).
+  { code: "PF-BAG", nom: "Baguette traditionnelle", niveau: "produit", unite: "pcs", seuil: 40, prixDa: 10, tvaReel: 0, secteur: "boulangerie" },
   { code: "PF-PCM", nom: "Pain complet / céréales", niveau: "produit", unite: "pcs", seuil: 20, prixDa: 50, tvaReel: 9, secteur: "boulangerie" },
   { code: "PF-BRI", nom: "Brioche artisanale", niveau: "produit", unite: "pcs", seuil: 12, prixDa: 160, tvaReel: 19, secteur: "boulangerie" },
   { code: "PF-CRO", nom: "Croissant au beurre", niveau: "produit", unite: "pcs", seuil: 20, prixDa: 60, tvaReel: 19, secteur: "boulangerie" },
@@ -34,7 +35,8 @@ export const PACK_PATISSERIE_DZ: StarterDzArticle[] = [
   { code: "PF-BEN", nom: "Bento Cake personnalisé", niveau: "produit", unite: "pcs", seuil: 4, prixDa: 1600, tvaReel: 19, secteur: "cake_shop" },
   { code: "PF-CUP", nom: "Boîte 6 Cupcakes décorés", niveau: "produit", unite: "boîte", seuil: 4, prixDa: 1200, tvaReel: 19, secteur: "cake_shop" },
   // Matières premières essentielles (TVA algérienne LF 2026)
-  { code: "MP-FAR", nom: "Farine pâtissière / boulangère", niveau: "matiere", unite: "kg", seuil: 25, prixDa: 95, tvaReel: 9, secteur: "commun" },
+  // Invariant fiscal DZ : la farine de base (panification) est à 20 DA/kg, TVA 0 %.
+  { code: "MP-FAR", nom: "Farine pâtissière / boulangère", niveau: "matiere", unite: "kg", seuil: 25, prixDa: 20, tvaReel: 0, secteur: "commun" },
   { code: "MP-LEV", nom: "Levure boulangère fraîche", niveau: "matiere", unite: "kg", seuil: 3, prixDa: 420, tvaReel: 9, secteur: "boulangerie" },
   { code: "MP-BEU", nom: "Beurre de tourage / pâtissier", niveau: "matiere", unite: "kg", seuil: 10, prixDa: 950, tvaReel: 19, secteur: "commun" },
   { code: "MP-SUC", nom: "Sucre cristallisé", niveau: "matiere", unite: "kg", seuil: 15, prixDa: 110, tvaReel: 9, secteur: "commun" },

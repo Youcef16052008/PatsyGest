@@ -95,7 +95,7 @@ export function CakeOperations(props:Props) {
         <summary><Tr fr="Plus" ar="زيادة"/></summary>
         <div className="pg-cake-details-body">
           {canCreateOrEditQuotes && ['devis','acompte','confirme'].includes(c.status) && (
-            <EditPanel title={<Tr fr="Modifier la commande" ar="عدّل الطلبية"/>} onDelete={()=>{ if(window.confirm('Supprimer cette commande de gâteau ?')) act(()=>deleteCake(data,c.id),props,'Commande supprimée.'); }}>
+            <EditPanel title={<Tr fr="Modifier la commande" ar="عدّل الطلبية"/>} onDelete={()=>act(()=>deleteCake(data,c.id),props,'Commande supprimée.')} deleteLabel="Supprimer cette commande">
               {(close)=><form onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);if(act(()=>updateCake(data,c.id,{client:String(f.get('client')),telephone:String(f.get('telephone')),eventDate:String(f.get('eventDate')),portions:Number(f.get('portions')),priceCents:moneyToCents(String(f.get('price'))),notes:String(f.get('notes'))}),props,'Commande mise à jour.')) close();}}>
                 <label className="pg-field"><Tr fr="Client" ar="الزبون"/><input name="client" defaultValue={c.client} maxLength={120} required className="pg-input"/></label>
                 <label className="pg-field"><Tr fr="Téléphone" ar="الهاتف"/><input name="telephone" defaultValue={c.telephone} maxLength={32} required className="pg-input"/></label>

@@ -141,7 +141,7 @@ export function buildEscPosSaleReceipt(p: { widthMm: ThermalWidthMm; shopName: s
   const cols = p.widthMm === 58 ? 32 : 48, sep = "-".repeat(cols);
   const lines = [ascii(p.shopName.toUpperCase()), ...wrap(p.shopAddress ?? "", cols), ascii(p.shopPhone ?? ""), ascii(`Ticket ${p.numero ?? ""}`), sep, twoCols(p.dateStr, p.timeStr, cols), sep];
   for (const l of p.lines) lines.push(twoCols(`${l.qty} ${l.unit ?? ""} x ${l.label}`, l.totalDa === undefined ? "" : da(l.totalDa), cols));
-  return escPos([...lines, sep, twoCols("TOTAL A PAYER", da(p.totalDa), cols), twoCols("Reglement", p.modePaiement ?? "", cols), sep, ...wrap(p.footer ?? "Merci de votre visite !", cols)]);
+  return escPos([...lines, sep, twoCols("TOTAL A PAYER", da(p.totalDa), cols), twoCols("Reglement", ascii(p.modePaiement ?? ""), cols), sep, ...wrap(p.footer ?? "Merci de votre visite !", cols)]);
 }
 export function buildEscPosKitchenTicket(p: { widthMm: ThermalWidthMm; shopName: string; numero: string; clientNom: string; eventDate: string; nbParts: number; statut: string; notes?: string }): Uint8Array {
   const cols = p.widthMm === 58 ? 32 : 48;

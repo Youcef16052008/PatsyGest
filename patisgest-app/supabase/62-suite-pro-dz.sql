@@ -153,7 +153,10 @@ do $$ declare src text; target regprocedure; before_text text; after_text text; 
   select pg_get_functiondef(target) into src;
   before_text:='''source'', case when v_role';
   after_text:='''avances_salariales_da'', public.avances_tiroir_jour(p_site_id,p_date), ''source'', case when v_role';
-  if position(after_text in src)=0 then
+  -- Idempotence : la migration 66 réinstalle un corps qui déduit déjà les avances
+  -- (`v_avances_salaires`). Un rejeu de 62 après 66 ne doit donc pas soustraire
+  -- une seconde fois le même montant.
+  if position(after_text in src)=0 and position('v_avances_salaires' in src)=0 then
     if position(before_text in src)=0 then raise exception 'Corps valider_tiroir_jour inattendu'; end if;
     src:=replace(src,before_text,after_text);
     -- Le patron et le vendeur rapprochent le même tiroir depuis les ventes/avoirs,

@@ -47,7 +47,7 @@ test('Migration 64 : table charges_factures, RLS stricte par rôle et sauvegarde
   const { db, version } = await creerChaineActive();
   const sql64 = await readFile(new URL('../supabase/64-charges-factures-et-cohesion.sql', import.meta.url), 'utf8');
   try {
-    assert.equal(version, 65);
+    assert.equal(version, 66);
     // Idempotence : rejouer 64 ne doit provoquer aucune erreur.
     await db.exec(sql64);
 
@@ -144,8 +144,8 @@ test('Migration 64 : table charges_factures, RLS stricte par rôle et sauvegarde
     });
 
     await t.test('sauvegarde / restauration complète inclut charges_factures et bloque un site_id inter-tenant', async () => {
-      assert.equal(ORDRE_RESTAURATION.length, 39);
-      assert.equal(ORDRE_RESTAURATION.at(-1), 'charges_factures');
+      assert.equal(ORDRE_RESTAURATION.length, 44);
+      assert.equal(ORDRE_RESTAURATION.at(-1), 'dettes_grossistes');
 
       const dumpTables = [];
       for (const table of ORDRE_RESTAURATION) {

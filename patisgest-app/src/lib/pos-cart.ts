@@ -15,10 +15,18 @@ import type { CatalogProduct, SiteStock } from "./workspace-data.ts";
 export const MAX_CART_QTE = 100_000_000;
 export const MAX_CART_LINES = 50;
 
-export type PaymentMode = "especes" | "cheque_virement" | "paiement_mixte";
+/**
+ * Modes de règlement algériens (migration 66) : espèces, CIB/Edahabia (carte),
+ * BaridiMob (mobile) et chèque/virement. Le mode `paiement_mixte` reste un
+ * mode de SAISIE : il ventile un ticket en plusieurs règlements et la vente
+ * est enregistrée sous « especes » côté base, comme avant.
+ */
+export type PaymentMode = "especes" | "carte" | "mobile" | "cheque_virement" | "paiement_mixte";
 
 export const PAYMENT_MODE_LABELS: Record<PaymentMode, string> = {
   especes: "Espèces",
+  carte: "Carte CIB / Edahabia",
+  mobile: "BaridiMob / mobile",
   cheque_virement: "Chèque / virement",
   paiement_mixte: "Paiement mixte",
 };
@@ -28,19 +36,26 @@ export function libelleModePaiement(value: unknown): string {
   return isPaymentMode(value) ? PAYMENT_MODE_LABELS[value] : "Non précisé";
 }
 
-/** Modes proposés à la saisie en caisse (la carte CIB/Edahabia est retirée). */
-export const PAYMENT_MODES_SAISIE: readonly PaymentMode[] = ["especes", "cheque_virement"];
+/**
+ * Modes proposés à la saisie en caisse, dans l'ordre du comptoir algérien :
+ * espèces (dominant), CIB/Edahabia, BaridiMob, puis chèque/virement (B2B).
+ */
+export const PAYMENT_MODES_SAISIE: readonly PaymentMode[] = ["especes", "carte", "mobile", "cheque_virement"];
+
+/** Modes acceptés par la base depuis la migration 66 (`ventes_mode_paiement_dz_check`). */
+export const PAYMENT_MODES_DB: readonly string[] = ["especes", "carte", "mobile", "cheque_virement"];
 
 export function isPaymentMode(value: unknown): value is PaymentMode {
-  return value === "especes" || value === "cheque_virement" || value === "paiement_mixte";
+  return value === "especes" || value === "carte" || value === "mobile"
+    || value === "cheque_virement" || value === "paiement_mixte";
 }
 
 /**
- * Vente à plusieurs règlements : un ticket unique, deux enveloppes (espèces
- * et/ou mobile/chèque). Le détail est une information de comptoir (rapprochement
- * du tiroir) : la contrainte SQL ventes_mode_paiement_valid reste inchangée, la
- * vente est donc enregistrée sous « especes » côté serveur tant qu'un mode dédié
- * n'existe pas côté base.
+ * Vente à plusieurs règlements : un ticket unique, plusieurs enveloppes
+ * (espèces, CIB, BaridiMob, chèque). Le détail est conservé pour le
+ * rapprochement du tiroir (`ventes.paiements_detail`, migration 66) ; la
+ * vente reste enregistrée sous « especes » pour ne pas changer le solde
+ * d'espèces attendu, et seule la part espèces alimente le tiroir.
  */
 /** Parties d'un paiement mixte, tous modes de saisie confondus. */
 export type SplitPaymentPart = { mode: string; amountDa: number };
@@ -316,6 +331,13 @@ export type ParsedCartSaleInput = {
   ticket: string | null;
   modePaiement: PaymentMode;
   lignes: { articleId: string; qte: number }[];
+  /** Remise anti-gaspillage (DA) ; bornée à 90 % du ticket côté base. */
+  remiseDa: number;
+  /** Surcharge d'emballage (DA) et son libellé comptoir. */
+  emballageDa: number;
+  emballageLibelle: string | null;
+  /** Ventilation espèces/carte/mobile d'un paiement mixte. */
+  paiementsDetail: SplitPaymentPart[];
 };
 
 /**
@@ -331,6 +353,40 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
   // reste journalisée sous « especes » (voir summarizeSplitPayment).
   if (modeRaw === "paiement_mixte") throw new Error("Paiement mixte : détail illisible, reclenchez le ticket.");
   if (!isPaymentMode(modeRaw)) throw new Error("Mode de règlement invalide.");
+
+  // Remise anti-gaspillage : montant positif borné, refusé au-delà du panier.
+  const remiseRaw = Number(String(formData.get("remiseAntiGaspiDa") ?? "0").replace(",", "."));
+  const remiseDa = Number.isFinite(remiseRaw) && remiseRaw > 0 ? Math.round(remiseRaw * 100) / 100 : 0;
+  if (remiseDa > 100_000_000) throw new Error("Remise anti-gaspillage hors limites.");
+
+  // Emballage / boîte : surcharge de comptoir, jamais négative.
+  const emballageRaw = Number(String(formData.get("emballageDa") ?? "0").replace(",", "."));
+  const emballageDa = Number.isFinite(emballageRaw) && emballageRaw > 0 ? Math.round(emballageRaw * 100) / 100 : 0;
+  if (emballageDa > 1_000_000) throw new Error("Surcharge d'emballage hors limites.");
+  const emballageLibelleRaw = String(formData.get("emballageLibelle") ?? "").trim().slice(0, 80);
+  const emballageLibelle = emballageLibelleRaw || null;
+
+  // Détail d'un paiement mixte : au plus 4 lignes, montants positifs.
+  const detailRaw = String(formData.get("paiementsDetailJson") ?? "").trim();
+  let paiementsDetail: SplitPaymentPart[] = [];
+  if (detailRaw) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(detailRaw);
+    } catch {
+      throw new Error("Paiement mixte illisible.");
+    }
+    if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 4) {
+      throw new Error("Paiement mixte : 1 à 4 règlements attendus.");
+    }
+    paiementsDetail = parsed.map((entree) => {
+      const e = (entree ?? {}) as { mode?: unknown; amountDa?: unknown };
+      const amount = Number(e.amountDa);
+      if (!isPaymentMode(e.mode) || e.mode === "paiement_mixte") throw new Error("Mode de règlement mixte invalide.");
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000_000) throw new Error("Montant de règlement invalide.");
+      return { mode: e.mode, amountDa: Math.round(amount * 100) / 100 };
+    });
+  }
 
   const ticketRaw = String(formData.get("ticket") ?? "").trim();
   if (ticketRaw !== "" && !UUID_RE.test(ticketRaw)) throw new Error("Référence de ticket invalide.");
@@ -383,5 +439,9 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
     ticket: ticketRaw || null,
     modePaiement: modeRaw,
     lignes: [...merged.entries()].map(([articleId, qte]) => ({ articleId, qte })),
+    remiseDa,
+    emballageDa,
+    emballageLibelle,
+    paiementsDetail,
   };
 }
