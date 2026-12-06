@@ -23,6 +23,7 @@ import { SuiteProProvider } from "@/components/suite-pro-provider";
 import { lireStatutEssaiPartage } from "@/lib/trial-server";
 import { essaiActif } from "@/lib/licence-mode";
 import type { ServerLicenseBundle } from "@/lib/trial-lock-client";
+import PatiAssistantDrawer from "@/components/pati-assistant-drawer";
 
 export const dynamic = "force-dynamic";
 const navCouts = new Set(["/recettes", "/simulation"]);
@@ -136,6 +137,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </StaffAccessGuard>
       )}
+      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && <PatiAssistantDrawer mode={demo ? "demo" : "supabase"} />}
       </SuiteProProvider>
     </main>
     <GuidedTourOverlay
