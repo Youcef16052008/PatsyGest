@@ -92,12 +92,12 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey }: { mode
       if (proposal) { setPreview(proposal); return; }
       const current = mode === "supabase" && !isOnline ? null : await load();
       const href = parsed.intent === "action_relance_client" && current ? uniqueCatalogMatch(text, current.allDebtors)?.whatsappHref : undefined;
-      const response = mode === "supabase" && !isOnline ? "Connexion requise pour accéder aux données Cloud. Réessayez en ligne." : answerReadQuestion(text, current);
+      const response = mode === "supabase" && !isOnline ? "Connexion requise pour accéder aux données Cloud. Réessayez en ligne." : answerReadQuestion(text, current, ar ? "ar" : "fr");
       saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: response, ...(href ? { href } : {}) }]);
     } finally { busy.current = false; }
   };
   return <div data-i18n-skip="" dir={ar ? "rtl" : "ltr"}>
-    {!open && <button ref={launcher} type="button" data-testid="pati-assistant-launcher" className="pg-button fixed bottom-4 end-4 z-40" onClick={openDrawer}>PâtiAssistant</button>}
+    {!open && <button ref={launcher} type="button" data-testid="pati-assistant-launcher" className="pg-button fixed bottom-20 end-4 z-40" onClick={openDrawer}>PâtiAssistant</button>}
     {open && <>
       <div className="fixed inset-0 z-40 bg-black/35" onClick={dismiss} aria-hidden="true" />
       <aside ref={dialog} role="dialog" aria-modal="true" aria-label="PâtiAssistant" data-testid="pati-assistant-drawer" className="fixed inset-y-0 end-0 z-50 flex w-full max-w-[440px] flex-col border-s" style={{ background: "var(--pg-bg)", color: "var(--pg-ink)", borderColor: "var(--pg-line)" }}>

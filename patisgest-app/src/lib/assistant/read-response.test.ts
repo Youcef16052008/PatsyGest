@@ -13,6 +13,8 @@ describe("réponses partagées", () => {
     assert.match(answerReadQuestion("ventes aujourd'hui", summary), /1[\s\u00a0\u202f]?200/);
     assert.match(answerReadQuestion("ventes hier", summary), /725/);
     assert.match(answerReadQuestion("مبيعات البارح", summary), /725/);
+    assert.match(answerReadQuestion("مبيعات البارح", summary, "ar"), /مبيعات البارح.*725/);
+    assert.match(answerReadQuestion("مبيعات هذا الأسبوع", summary, "ar"), /حدد/);
     assert.match(answerReadQuestion("ventes les 7 derniers jours", summary), /1[\s\u00a0\u202f]?925/);
     assert.match(answerReadQuestion("ventes les 30 derniers jours", summary), /1[\s\u00a0\u202f]?925/);
     assert.match(answerReadQuestion("ba3na lyom", summary), /1[\s\u00a0\u202f]?200/);

@@ -5,7 +5,8 @@ import type { CockpitSummary } from "./engine";
 import { classifyReadIntent, normalizeText } from "./nlu-deterministic";
 
 /** Réponses identiques en Cloud et démo, fondées uniquement sur la synthèse autorisée. */
-export function answerReadQuestion(input: string, summary: CockpitSummary | null): string {
+export function answerReadQuestion(input: string, summary: CockpitSummary | null, locale: "fr" | "ar" = "fr"): string {
+  if (locale === "ar") return answerArabic(input, summary);
   const intent = classifyReadIntent(input);
   if (intent === "action_interdite") return "Action non autorisée depuis l’assistant.";
   if (intent === "inconnu") return "Cette demande n’est pas encore disponible ou est ambiguë. Consultez le module correspondant.";
@@ -53,5 +54,46 @@ export function answerReadQuestion(input: string, summary: CockpitSummary | null
       return summary.cashVarianceDa === null ? "Aucune clôture disponible." : `Écart de la dernière clôture : ${money(summary.cashVarianceDa)}.`;
     case "commande_fournisseur":
       return summary.supplierItems.length ? summary.supplierItems.map(i => `${i.name} : ${i.label}`).join(" · ") : "Aucun réapprovisionnement suggéré selon les seuils configurés.";
+  }
+}
+
+/** Réponses en arabe basées sur les mêmes données et décisions que le moteur français. */
+function answerArabic(input: string, summary: CockpitSummary | null): string {
+  const intent = classifyReadIntent(input);
+  if (intent === "action_interdite") return "هذا الإجراء غير مسموح من المساعد.";
+  if (intent === "inconnu") return "الطلب غير واضح أو غير متاح بعد. يرجى التوضيح أو استعمال القسم المناسب.";
+  if (!summary) return "البيانات غير متاحة. يرجى تحديث لوحة المتابعة.";
+  const money = (n: number) => dinars(n, false);
+  switch (intent) {
+    case "brief_matin": return `مبيعات اليوم: ${money(summary.todayRevenueDa)} · الديون المفتوحة: ${money(summary.openCreditsDa)} · تنبيهات المخزون: ${summary.alerts.length}.`;
+    case "bilan_periode": {
+      // La version française décide de la période : ne jamais deviner un calendrier.
+      const response = answerReadQuestion(input, summary);
+      if (response.startsWith("CA d’hier")) return `مبيعات البارح: ${money(summary.yesterdayRevenueDa)}.`;
+      if (response.startsWith("CA du jour")) return `مبيعات اليوم: ${money(summary.todayRevenueDa)}.`;
+      if (response.startsWith("CA des 7")) return `مبيعات آخر 7 أيام: ${money(summary.weekRevenueDa)}.`;
+      if (response.startsWith("CA des 30")) return `مبيعات آخر 30 يوما: ${money(summary.monthRevenueDa)}.`;
+      return "حدد اليوم أو البارح أو آخر 7 أيام أو آخر 30 يوما.";
+    }
+    case "etat_stock": {
+      const item = uniqueCatalogMatch(input, summary.stock);
+      return item ? `المخزون المتاح من ${item.name}: ${item.quantity} ${item.unit}، دون الدفعات المحظورة أو المنتهية.` : "حدد مادة واحدة من القائمة؛ الاسم غير موجود أو يحتمل أكثر من نتيجة.";
+    }
+    case "credits_impayes": return `الديون المفتوحة: ${money(summary.openCreditsDa)}. ${summary.debtors.length ? `أهم المدينين (4 كحد أقصى): ${summary.debtors.map(d => `${d.name}: ${money(d.balanceDa)}`).join(" · ")}` : "لا توجد ديون مفتوحة."}`;
+    case "action_relance_client": {
+      const debtor = uniqueCatalogMatch(input, summary.allDebtors);
+      return debtor ? `تم إعداد تذكير لـ ${debtor.name}: الباقي ${money(debtor.balanceDa)}. افتح مسودة واتساب إن توفرت؛ لا يتم إرسال أي رسالة تلقائيا.` : "حدد اسم زبون واحد للتذكير؛ لا يتم إرسال الرسائل تلقائيا.";
+    }
+    case "commandes_gateaux":
+      if (/(?:semaine|mois|hier|اسبوع|شهر|البارح|امس)/.test(normalizeText(input))) return "المتاح هنا هو طلبات اليوم وغدا فقط. راجع قسم الطلبات للفترة الأخرى.";
+      return summary.cakes.length ? `طلبات اليوم وغدا (4 كحد أقصى): ${summary.cakes.map(c => `${c.name} · ${c.date} · الباقي ${money(c.balanceDa)}`).join(" · ")}` : "لا توجد طلبات نشطة لليوم أو غدا.";
+    case "alertes_urgentes": {
+      const labels: Record<string, string> = { "DLC dépassée": "انتهت الصلاحية", "DLC proche (48 h)": "الصلاحية قريبة (48 ساعة)", "Rupture": "نفاد", "Stock bas": "مخزون منخفض" };
+      return summary.alerts.length ? summary.alerts.map(a => `${a.name}: ${labels[a.text] ?? a.text}`).join(" · ") : "لا توجد تنبيهات مخزون.";
+    }
+    case "controle_ecarts": return summary.cashVarianceDa === null ? "لا توجد إغلاقات متاحة." : `فرق آخر إغلاق: ${money(summary.cashVarianceDa)}.`;
+    case "commande_fournisseur": return summary.supplierItems.length ? `اقتراح التموين حسب الحدود المضبوطة: ${summary.supplierItems.map(i => `${i.name}: ${i.label}`).join(" · ")}. تحقق من التغليف.` : "لا يوجد تموين مقترح حسب الحدود المضبوطة.";
+    case "action_production_plan": case "action_production_faite": case "action_entree_stock": case "action_declarer_pertes": case "action_encaisser_credit": return "هذه العملية غير مفعلة في المساعد. يرجى استخدام القسم المخصص.";
+    case "rentabilite_marges": case "impact_prix": return answerReadQuestion(input, summary); // Résultat détaillé partagé, sans traduction automatique des données métier.
   }
 }
