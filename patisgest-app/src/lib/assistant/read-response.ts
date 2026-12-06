@@ -1,4 +1,5 @@
 import { dinars } from "../workspace-data";
+import { answerMarginAnalysis, answerPriceImpact } from "./analysis";
 import { uniqueCatalogMatch } from "./catalog-match";
 import type { CockpitSummary } from "./engine";
 import { classifyReadIntent, normalizeText } from "./nlu-deterministic";
@@ -36,8 +37,8 @@ export function answerReadQuestion(input: string, summary: CockpitSummary | null
       const debtor = uniqueCatalogMatch(input, summary.allDebtors);
       return debtor ? `Relance préparée pour ${debtor.name} : solde ${money(debtor.balanceDa)}. Utilisez le lien WhatsApp ci-dessous si disponible ; aucun envoi automatique.` : "Précisez le nom unique du client à relancer ; aucune relance n’est envoyée automatiquement.";
     }
-    case "rentabilite_marges": return "Analyse des marges indisponible : les coûts et recettes ne sont pas encore chargés par cet assistant. Consultez Recettes & prix.";
-    case "impact_prix": return "Simulation indisponible : les coûts et recettes ne sont pas encore chargés par cet assistant. Consultez Simulation.";
+    case "rentabilite_marges": return answerMarginAnalysis(summary.analysis);
+    case "impact_prix": return answerPriceImpact(input, summary.analysis);
     case "action_production_plan": case "action_production_faite": case "action_entree_stock": case "action_declarer_pertes": case "action_encaisser_credit":
       return "Cette écriture n’est pas activée : une exécution atomique et idempotente doit d’abord être garantie. Consultez le module dédié.";
     case "credits_impayes":

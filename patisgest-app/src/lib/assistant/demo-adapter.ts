@@ -1,4 +1,5 @@
 import { DEMO_CREDITS_KEY_PREFIX, starterDemoCredits, type CreditEntry } from "../credits";
+import { demoImpactVersions } from "../demo-workspace";
 import { cakeTotals, type State } from "../patisgest-store";
 import type { CockpitSnapshot } from "./engine";
 
@@ -12,8 +13,18 @@ export function demoCredits(today: string): CreditEntry[] | null {
   } catch { return null; }
 }
 export function buildDemoSnapshot(state: State, credits: CreditEntry[], today: string, shopName = "Boutique"): CockpitSnapshot {
+  const versions = demoImpactVersions(state);
+  const rateVersions = versions.filter(v => v.moMin > 0);
+  const consistentRates = rateVersions.every(v => v.tauxHoraire === rateVersions[0]?.tauxHoraire && v.chargesPct === rateVersions[0]?.chargesPct);
   return {
     today,
+    analysis: {
+      today, articles: state.articles.map(a => ({ id: a.id, nom: a.nom, code: a.code, unite: a.unite, niveau: a.niveau })),
+      versions,
+      lots: state.lots.filter(l => l.site === "Labo" && !l.costEstimated).map(l => ({ articleId: l.articleId, lot: { id: l.id, qte_rest: l.qte, pu: l.pu, dlc: l.dlc || null, date_reception: l.date, congele: l.congele, bloque: l.bloque } })),
+      conversions: [{ uniteFrom: "g", uniteTo: "kg", facteur: 0.001 }, { uniteFrom: "ml", uniteTo: "L", facteur: 0.001 }, { uniteFrom: "cl", uniteTo: "L", facteur: 0.01 }],
+      hourlyRate: consistentRates && rateVersions.length ? rateVersions[0].tauxHoraire : null, chargesPct: consistentRates && rateVersions.length ? rateVersions[0].chargesPct : 0,
+    },
     sites: (state.sites ?? []).map(s => ({ id: s.id, label: s.nom, type: s.type })),
     articles: state.articles,
     lots: state.lots.map(l => ({ id: l.id, articleId: l.articleId, siteId: l.site, numero: l.numero, qte: l.qte, dlc: l.dlc || null, bloque: l.bloque, congele: l.congele, recu: l.date })),

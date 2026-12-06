@@ -7,6 +7,7 @@ import type { CashDrawerDeclaration, ClosingLine, ClosingRecord } from "../recon
 import { createClient } from "../supabase/server";
 import { jourLocal, plusJours } from "../workspace-data";
 import { lireArticles, lireLots, lirePages, lireSites, lireVentesPeriode } from "../workspace-read";
+import { loadCloudCostAnalysis } from "./cloud-analysis";
 import { buildCockpitSummary, type CockpitSummary } from "./engine";
 
 type RawCredit = { id: string; nom_debiteur: string; telephone: string | null; type_compte: string; montant_total_da: number; montant_regle_da: number; date_echeance: string | null; note: string | null; statut: string; created_at: string };
@@ -30,8 +31,9 @@ export async function getPatiCockpitAction(): Promise<{ ok: true; cockpit: Cockp
     ]);
     // Refuser des indicateurs incomplets, même si une seule source a échoué.
     if (!articles || !lots || !sites || !sales || sales.truncated || !closings || !credits || !cakes) return { ok: false, error: "Données Cloud indisponibles ou incomplètes. Réessayez." };
+    const analysis = await loadCloudCostAnalysis(db, ctx.clientId, today, articles, sites);
     const mappedCredits: CreditEntry[] = credits.map(c => ({ id: c.id, nomDebiteur: c.nom_debiteur, telephone: c.telephone ?? "", typeCompte: c.type_compte === "cafe_entreprise" ? "cafe_entreprise" : "particulier", montantTotalDa: Number(c.montant_total_da), montantRegleDa: Number(c.montant_regle_da), dateEcheance: c.date_echeance, note: c.note ?? "", statut: c.statut === "solde" || c.statut === "annule" ? c.statut : "ouvert", reglements: [], createdAt: c.created_at }));
     const mappedClosings: ClosingRecord[] = closings.map(c => ({ id: c.id, siteId: c.site_id, date: c.date_cloture.slice(0, 10), revision: c.revision ?? 1, lignes: Array.isArray(c.lignes) ? c.lignes as ClosingLine[] : [], caisseBilan: c.caisse_bilan }));
-    return { ok: true, cockpit: buildCockpitSummary({ today, articles, lots, sites, sales: sales.rows, closings: mappedClosings, credits: mappedCredits, shopName: ctx.clientNom, cakes: cakes.map(c => ({ id: c.id, numero: c.numero, client: c.client_nom, telephone: c.telephone ?? "", date: c.date_event.slice(0, 10), parts: Number(c.nb_parts), balanceDa: cakeConnectedTotals(Number(c.prix_ht), Number(c.tva_pct), Number(c.acompte)).balance, status: c.statut })) }) };
+    return { ok: true, cockpit: buildCockpitSummary({ today, analysis, articles, lots, sites, sales: sales.rows, closings: mappedClosings, credits: mappedCredits, shopName: ctx.clientNom, cakes: cakes.map(c => ({ id: c.id, numero: c.numero, client: c.client_nom, telephone: c.telephone ?? "", date: c.date_event.slice(0, 10), parts: Number(c.nb_parts), balanceDa: cakeConnectedTotals(Number(c.prix_ht), Number(c.tva_pct), Number(c.acompte)).balance, status: c.statut })) }) };
   } catch { return { ok: false, error: "Impossible de charger les données Cloud." }; }
 }

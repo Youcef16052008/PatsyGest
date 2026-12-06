@@ -3,9 +3,12 @@ import { whatsappUrl, normalizeAlgerianPhone } from "../whatsapp";
 import { computeCashReconciliation, type ClosingRecord, type SaleRecord } from "../reconciliation";
 import { estLotEligible, plusJours, type StockArticle, type StockLot, type WorkspaceSite } from "../workspace-data";
 
+import type { CostAnalysisData } from "./analysis";
+
 /** Données déjà chargées et autorisées par l'adaptateur ; jamais de valeurs de démonstration implicites. */
 export interface CockpitSnapshot {
   today: string;
+  analysis?: CostAnalysisData;
   sites: WorkspaceSite[];
   articles: StockArticle[];
   lots: StockLot[];
@@ -16,6 +19,7 @@ export interface CockpitSnapshot {
   cakes?: { id: string; numero: string; client: string; telephone: string; date: string; parts: number; balanceDa: number; status: string }[];
 }
 export interface CockpitSummary {
+  analysis?: CostAnalysisData;
   todayRevenueDa: number;
   yesterdayRevenueDa: number;
   weekRevenueDa: number;
@@ -95,5 +99,5 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
     return [{ name: a.nom, label }];
   });
   const supplierWhatsappHref = supplierItems.length ? whatsappUrl(null, `Salam, demande de prix pour ${snapshot.shopName ?? "notre boutique"} :\n${supplierItems.map(i => `• ${i.name} : ${i.label}`).join("\n")}\nMerci de confirmer disponibilité et conditionnements.`) : null;
-  return { todayRevenueDa, yesterdayRevenueDa, weekRevenueDa, monthRevenueDa, stock, allDebtors, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction, cakes, supplierItems, supplierWhatsappHref };
+  return { analysis: snapshot.analysis, todayRevenueDa, yesterdayRevenueDa, weekRevenueDa, monthRevenueDa, stock, allDebtors, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction, cakes, supplierItems, supplierWhatsappHref };
 }
