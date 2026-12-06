@@ -18,6 +18,10 @@ export interface CockpitSnapshot {
 export interface CockpitSummary {
   todayRevenueDa: number;
   yesterdayRevenueDa: number;
+  weekRevenueDa: number;
+  monthRevenueDa: number;
+  stock: { id: string; name: string; code: string; unit: string; quantity: number }[];
+  allDebtors: { id: string; name: string; balanceDa: number; whatsappHref?: string }[];
   openCreditsDa: number;
   cashVarianceDa: number | null;
   alerts: { articleId: string; name: string; text: string }[];
@@ -34,6 +38,8 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
     .reduce((sum, sale) => sum + Number(sale.totalTTC ?? 0), 0);
   const yesterdayRevenueDa = snapshot.sales.filter(s => s.date.slice(0, 10) === plusJours(snapshot.today, -1))
     .reduce((sum, sale) => sum + Number(sale.totalTTC ?? 0), 0);
+  const revenueSince = (days: number) => snapshot.sales.filter(s => s.date.slice(0, 10) >= plusJours(snapshot.today, 1 - days) && s.date.slice(0, 10) <= snapshot.today).reduce((sum, sale) => sum + Number(sale.totalTTC ?? 0), 0);
+  const weekRevenueDa = revenueSince(7), monthRevenueDa = revenueSince(30);
   const cash = computeCashReconciliation(snapshot.closings, snapshot.sales);
   const latestDate = cash.reduce((date, row) => row.date > date ? row.date : date, "");
   const latest = cash.filter(row => row.date === latestDate);
@@ -44,11 +50,13 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
     rows.push(lot);
     lotsByArticle.set(lot.articleId, rows);
   }
+  const stock: CockpitSummary["stock"] = [];
   const alerts: CockpitSummary["alerts"] = [];
   for (const article of snapshot.articles) {
     const lots = lotsByArticle.get(article.id) ?? [];
     const valid = lots.filter(l => estLotEligible(l, snapshot.today));
     const qty = valid.reduce((sum, l) => sum + l.qte, 0);
+    stock.push({ id: article.id, name: article.nom, code: article.code, unit: article.unite, quantity: Math.round(qty * 10000) / 10000 });
     const expired = lots.some(l => !l.bloque && l.qte > 0 && l.dlc && l.dlc < snapshot.today);
     const soon = valid.some(l => l.dlc && l.dlc <= plusJours(snapshot.today, 2));
     if (expired) alerts.push({ articleId: article.id, name: article.nom, text: "DLC dépassée" });
@@ -64,9 +72,10 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
   const suggestedProduction = snapshot.articles.filter(a => a.niveau === "produit" && a.origine !== "revente" && (sold.get(a.id) ?? 0) > 0)
     .map(a => ({ articleId: a.id, name: a.nom, quantity: sold.get(a.id) ?? 0, unit: a.unite }))
     .sort((a, b) => b.quantity - a.quantity).slice(0, 4);
-  const debtors = snapshot.credits.filter(c => creditBalanceDa(c) > 0)
+  const allDebtors = snapshot.credits.filter(c => creditBalanceDa(c) > 0)
     .map(c => ({ id: c.id, name: c.nomDebiteur, balanceDa: creditBalanceDa(c), whatsappHref: normalizeAlgerianPhone(c.telephone) ? whatsappUrl(c.telephone, `Salam ${c.nomDebiteur}, rappel de ${snapshot.shopName ?? "notre boutique"} : solde de ${creditBalanceDa(c)} DA. Merci !`) : undefined }))
-    .sort((a, b) => b.balanceDa - a.balanceDa).slice(0, 4);
+    .sort((a, b) => b.balanceDa - a.balanceDa);
+  const debtors = allDebtors.slice(0, 4);
   const cakes = (snapshot.cakes ?? []).filter(c => !["livre", "annule"].includes(c.status) && c.date >= snapshot.today && c.date <= plusJours(snapshot.today, 1))
     .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4)
     .map(c => ({ id: c.id, name: `${c.client} · ${c.numero}`, date: c.date, balanceDa: c.balanceDa,
@@ -86,5 +95,5 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
     return [{ name: a.nom, label }];
   });
   const supplierWhatsappHref = supplierItems.length ? whatsappUrl(null, `Salam, demande de prix pour ${snapshot.shopName ?? "notre boutique"} :\n${supplierItems.map(i => `• ${i.name} : ${i.label}`).join("\n")}\nMerci de confirmer disponibilité et conditionnements.`) : null;
-  return { todayRevenueDa, yesterdayRevenueDa, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction, cakes, supplierItems, supplierWhatsappHref };
+  return { todayRevenueDa, yesterdayRevenueDa, weekRevenueDa, monthRevenueDa, stock, allDebtors, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction, cakes, supplierItems, supplierWhatsappHref };
 }

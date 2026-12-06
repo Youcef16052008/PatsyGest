@@ -8,21 +8,48 @@ export function normalizeText(input: string): string {
     .replace(/\s+/g, " ").trim();
 }
 
-export type ReadIntent = "brief_matin" | "bilan_periode" | "alertes_urgentes" | "credits_impayes" | "commande_fournisseur" | "controle_ecarts" | "action_interdite" | "inconnu";
+import type { AssistantIntent, ParsedIntent } from "./types";
+export type ReadIntent = AssistantIntent;
 
-/** Classifie uniquement les demandes non ambiguës ; ne réalise aucune écriture. */
-export function classifyReadIntent(text: string): ReadIntent {
+/** Classifieur fermé : en cas de conflit, aucune intention opérationnelle n'est devinée. */
+export function parseIntent(text: string): ParsedIntent {
   const s = normalizeText(text);
-  if (/(supprim|effac|vider|detruir|حذف|مسح|افراغ|chang|modifi|تغيير|تعديل|export|تصدير)/.test(s)) return "action_interdite";
-  const candidates: ReadIntent[] = [];
-  if (/(brief|matin|sbah|sabah|ملخص الصباح)/.test(s)) candidates.push("brief_matin");
-  if (/(bilan|chiffre d affaires|\bca\b|ventes?|ba3na|بعنا|مبيعات)/.test(s)) candidates.push("bilan_periode");
-  if (/(alerte|rupture|dlc|تنبيهات|نواقص)/.test(s)) candidates.push("alertes_urgentes");
-  if (/(qui (nous )?doit|credits? impayes?|kredi|kridi|كريدي|الديون)/.test(s)) candidates.push("credits_impayes");
-  if (/(grossiste|liste de courses|commande fournisseur|المشتريات|المورد)/.test(s)) candidates.push("commande_fournisseur");
-  if (/(ecarts?|coulage|tiroir|فوارق|الصندوق)/.test(s)) candidates.push("controle_ecarts");
-  return candidates.length === 1 ? candidates[0] : "inconnu";
+  if (/(supprim|effac|vider|detruir|حذف|مسح|افراغ|chang|modifi|تغيير|تعديل|export|تصدير)/.test(s) ||
+      /(?:virement|paiement bancaire|تحويل بنكي|envoy(?:er|e).*automati|ارسل.*تلقائ)/.test(s)) return { intent: "action_interdite", confidence: 1 };
+  if (!s || /(?:^| )(?:ne|pas|non|jamais|sans|لا|ما)(?: |$)/.test(s)) return { intent: "inconnu", confidence: 0 };
+  const candidates: AssistantIntent[] = [];
+  const add = (intent: AssistantIntent, yes: boolean) => { if (yes) candidates.push(intent); };
+  const supplier = /(?:grossiste|liste de courses|commande fournisseur|المشتريات|المورد)/.test(s);
+  const actionCredit = /(?:a paye|a regle|encaisser|versement|خلص|خلصت|دفع)/.test(s);
+  const relance = /(?:relanc|rappel.*(?:client|credit|dette)|واتساب.*كريدي|تذكير.*(?:زبون|كريدي))/.test(s);
+  const receipt = /(?:ajouter|ajoute|reception|recu|recevoir|اضف|اضافه|استلام)/.test(s);
+  const loss = /(?:invendu|declarer.*perte|perte.*\d|jeter|رمينا|طيشنا|تالف)/.test(s);
+  const future = /(?:demain|ghodwa|ghedwa|غدوه|غدا)/.test(s);
+  const knownProduct = /(?:eclairs?|croissants?|baguettes?|brioches?|makrout|baklawa|mille.?feuille|اكلير|كرواسون|مقروط|خبز)/.test(s);
+  const prodVerb = /(?:produire|produit|fournee|fabriqu|planifier|planifie|انتاج|حضر|تحضير)/.test(s);
+  const quantity = /(?:^| )\d+(?: |$)/.test(s);
+  const cakes = /(?:commandes?.*(?:gateau|cake)|gateaux?.*(?:livrer|commande)|acompte|arbon|عربون|طلبيات|طلبيه)/.test(s) && !supplier;
+  const priceImpact = /(?:impact.*prix|simulation.*prix|hausse.*prix|si .* (?:passe|monte|augmente)|(?:لو|اذا|الي).*(?:طلع|طلعت|زاد|ارتفع))/.test(s);
+  add("impact_prix", priceImpact);
+  add("commande_fournisseur", supplier);
+  add("action_encaisser_credit", actionCredit);
+  add("action_relance_client", relance);
+  add("action_declarer_pertes", loss);
+  add("action_entree_stock", receipt);
+  add("action_production_plan", !cakes && (/(?:planifier|planifie|تخطيط)/.test(s) || (future && (prodVerb || (quantity && knownProduct)))));
+  add("action_production_faite", prodVerb && !future && !/(?:planifier|planifie|تخطيط)/.test(s));
+  add("brief_matin", /(?:brief|matin|sbah|sabah|ملخص الصباح)/.test(s));
+  add("bilan_periode", /(?:bilan|chiffre d affaires|\bca\b|ventes?|ba3na|بعنا|مبيعات|c etait comment)/.test(s));
+  add("commandes_gateaux", cakes);
+  add("credits_impayes", !actionCredit && !relance && /(?:qui (?:nous )?doit|credits? impayes?|kredi|kridi|كريدي|الديون)/.test(s));
+  add("alertes_urgentes", /(?:alerte|rupture|dlc|تنبيهات|نواقص)/.test(s));
+  add("rentabilite_marges", !loss && /(?:rentabilite|marges?|produits?.*a perte|ربحيه|هامش)/.test(s));
+  add("controle_ecarts", /(?:ecarts?|coulage|tiroir|فوارق|الصندوق)/.test(s));
+  add("etat_stock", !receipt && !priceImpact && !/(?:alerte|rupture|dlc|تنبيهات|نواقص)/.test(s) && /(?:il reste|reste combien|combien.*stock|stock de|stock |bqa|baqi|مخزون|بقالنا|شحال.*(?:زبده|فرينه))/.test(s));
+  if (candidates.length !== 1) return { intent: "inconnu", confidence: 0 };
+  return { intent: candidates[0], confidence: 0.9 };
 }
+export function classifyReadIntent(text: string): ReadIntent { return parseIntent(text).intent; }
 
 export type QuantityUnit = "kg" | "g" | "l" | "ml" | "pcs" | "sac" | "plateau" | "carton" | "bidon";
 export interface ConvertedQuantity {

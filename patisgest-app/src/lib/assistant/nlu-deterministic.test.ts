@@ -15,7 +15,7 @@ describe("assistant deterministic read-only foundation", () => {
   it("refuse les actions et ne devine pas une intention ambiguë", () => {
     assert.equal(classifyReadIntent("Supprimer tous les stocks"), "action_interdite");
     assert.equal(classifyReadIntent("ventes et alertes"), "inconnu");
-    assert.equal(classifyReadIntent("Demain 20 éclairs"), "inconnu");
+    assert.equal(classifyReadIntent("Demain 20 éclairs"), "action_production_plan");
   });
 });
 
@@ -35,4 +35,20 @@ describe("conversions and money", () => {
     assert.equal(extractAmountDa("2 200,50 DA"), 2200.5);
     assert.equal(extractAmountDa("20 croissants"), null);
   });
+});
+
+describe("les intentions du hand-off", () => {
+  const examples = [
+    ["Brief du matin", "brief_matin"], ["ventes hier", "bilan_periode"],
+    ["Il reste du beurre ?", "etat_stock"], ["Alertes DLC", "alertes_urgentes"],
+    ["Qui nous doit", "credits_impayes"], ["Commandes de gâteaux", "commandes_gateaux"],
+    ["Rentabilité et marges", "rentabilite_marges"], ["Liste grossiste", "commande_fournisseur"],
+    ["Contrôle écarts", "controle_ecarts"], ["Si le beurre passe à 1200 DA", "impact_prix"],
+    ["Relancer Karim", "action_relance_client"], ["Demain 20 éclairs", "action_production_plan"],
+    ["Produire 15 croissants aujourd'hui", "action_production_faite"], ["Ajouter 2 sacs farine", "action_entree_stock"],
+    ["Déclarer 6 croissants invendus", "action_declarer_pertes"], ["Karim a payé 2000 DA", "action_encaisser_credit"],
+  ] as const;
+  for (const [text, expected] of examples) it(`${text} → ${expected}`, () => assert.equal(classifyReadIntent(text), expected));
+  it("refuse les demandes mêlant plusieurs intentions", () => assert.equal(classifyReadIntent("ventes et alertes"), "inconnu"));
+  it("ne transforme pas une météo en plan de production", () => assert.equal(classifyReadIntent("demain 20 degrés"), "inconnu"));
 });

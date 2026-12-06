@@ -1,4 +1,5 @@
 import { dinars } from "../workspace-data";
+import { uniqueCatalogMatch } from "./catalog-match";
 import type { CockpitSummary } from "./engine";
 import { classifyReadIntent, normalizeText } from "./nlu-deterministic";
 
@@ -16,10 +17,29 @@ export function answerReadQuestion(input: string, summary: CockpitSummary | null
       const text = normalizeText(input);
       const today = /(?:aujourd hui|aujourdhui|ce jour|du jour|lyoum|lyom|اليوم)/.test(text);
       const yesterday = /(?:hier|barah|bareh|البارح|امس)/.test(text);
-      const otherPeriod = /(?:semaine|mois|annee|demain|hebdomadaire|mensuel|اسبوع|شهر|سنه|غدا|غدوه|(?:^| )\d)/.test(text);
-      if (otherPeriod || today === yesterday) return "Précisez « aujourd’hui » ou « hier » ; les autres périodes ne sont pas encore disponibles.";
+      const week = /(?:semaine|اسبوع)/.test(text);
+      const month = /(?:mois|شهر)/.test(text);
+      const otherPeriod = /(?:annee|demain|سنه|غدا|غدوه|(?:^| )\d)/.test(text);
+      if (otherPeriod || [today, yesterday, week, month].filter(Boolean).length !== 1) return "Précisez aujourd’hui, hier, les 7 derniers jours ou les 30 derniers jours.";
+      if (week) return `CA des 7 derniers jours : ${money(summary.weekRevenueDa)}.`;
+      if (month) return `CA des 30 derniers jours : ${money(summary.monthRevenueDa)}.`;
       return yesterday ? `CA d’hier : ${money(summary.yesterdayRevenueDa)}.` : `CA du jour : ${money(summary.todayRevenueDa)}.`;
     }
+    case "etat_stock": {
+      const item = uniqueCatalogMatch(input, summary.stock);
+      return item ? `Stock disponible de ${item.name} : ${item.quantity} ${item.unit} (lots bloqués et périmés exclus).` : "Précisez un article unique du catalogue ; plusieurs correspondances ou aucune ne permettent pas de répondre.";
+    }
+    case "commandes_gateaux":
+      if (/(?:semaine|mois|hier|اسبوع|شهر|البارح|امس)/.test(normalizeText(input))) return "Seules les commandes d’aujourd’hui et de demain sont disponibles dans le cockpit. Consultez Cake Design pour cette période.";
+      return summary.cakes.length ? `Gâteaux aujourd’hui et demain (4 maximum) : ${summary.cakes.map(c => `${c.name} · ${c.date} · reste ${money(c.balanceDa)}`).join(" · ")}` : "Aucune commande active aujourd’hui ou demain.";
+    case "action_relance_client": {
+      const debtor = uniqueCatalogMatch(input, summary.allDebtors);
+      return debtor ? `Relance préparée pour ${debtor.name} : solde ${money(debtor.balanceDa)}. Utilisez le lien WhatsApp ci-dessous si disponible ; aucun envoi automatique.` : "Précisez le nom unique du client à relancer ; aucune relance n’est envoyée automatiquement.";
+    }
+    case "rentabilite_marges": return "Analyse des marges indisponible : les coûts et recettes ne sont pas encore chargés par cet assistant. Consultez Recettes & prix.";
+    case "impact_prix": return "Simulation indisponible : les coûts et recettes ne sont pas encore chargés par cet assistant. Consultez Simulation.";
+    case "action_production_plan": case "action_production_faite": case "action_entree_stock": case "action_declarer_pertes": case "action_encaisser_credit":
+      return "Cette écriture n’est pas activée : une exécution atomique et idempotente doit d’abord être garantie. Consultez le module dédié.";
     case "credits_impayes":
       return `Crédits ouverts : ${money(summary.openCreditsDa)}. ${summary.debtors.length ? `Principaux débiteurs (4 maximum) : ${summary.debtors.map(d => `${d.name} : ${money(d.balanceDa)}`).join(" · ")}` : "Aucun débiteur ouvert."}`;
     case "alertes_urgentes":
