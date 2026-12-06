@@ -1,4 +1,4 @@
-# Rapport — validation de la migration 66 sur le pilote
+# Rapport — validation et application de la migration 66
 
 **Projet** : `gmmjrzyhvihxvaqvuoxy` (« PatsyGest Test », eu-west-1)
 **Date** : 2026-12-05
@@ -110,3 +110,71 @@ total, et les deux modes de paiement sont persistés.
   à 65. Seule `charges_factures` y a été créée, en préparation.
 - Les tests PGlite de la suite (`npm test`) restent la référence de
   non-régression ; ce rejeu valide l'exécution réelle côté PostgreSQL Supabase.
+
+## 6. Application en production (2026-12-05)
+
+Après validation sur le pilote et accord explicite de l'utilisateur.
+
+**Procédure** : le fichier a été chargé par `public.http_get` depuis GitHub à la
+révision `4fd4179` (pas depuis un `main` mouvant), son **SHA-256 vérifié**
+(`6ea540bc…`, identique au fichier local et au manifeste), puis exécuté par
+`execute` dans un bloc `do`.
+
+Deux corrections ont été nécessaires, toutes deux sans effet sur le SQL lui-même :
+
+- le fichier contient ses propres `begin;` / `commit;` ; le connecteur exécute
+  déjà dans une transaction et refuse les commandes de transaction explicites :
+  `0A000`. Les lignes ont été retirées **avant** exécution, par
+  `regexp_replace(..., '(^|' || chr(10) || ')[[:space:]]*(begin|commit)[[:space:]]*;', ...)`
+  (`chr(10)` et non `\n` : le `\n` littéral est mangé par le dollar-quoting).
+- `charges_factures` avait été créée juste avant (migration 67), ce qui levait
+  la cause du blocage.
+
+**Résultat** : `app_schema_version = 66`.
+
+| Contrôle | Valeur |
+|---|---|
+| `charges_factures` + policies | présente, 4 |
+| `clotures.shift_label` | 1 |
+| Colonnes POS `ventes` | 4/4 |
+| Colonnes fiscales `clients` | 6/6 |
+| `_vendre_panier_coeur` | présente |
+| Signatures `vendre_panier` | 2 (8 args + relais 4 args) |
+| `valider_tiroir_jour` | calcule et écrit `v_shift` |
+| `saisir_cloture` | porte `shift_label` |
+| Restauration sauvegarde | filtre `v_presentes` |
+| `public.rls_auto_enable` | intacte (non détruite : pas de `drop schema`) |
+| Tables / fonctions | 68 / 142 |
+| Données métier | 3 clients, 14 ventes — **inchangées** |
+
+**Preuves fonctionnelles en production**, dans une transaction annulée avec un
+tenant jetable :
+
+```json
+[{"etape": "1_valider_tiroir_jour",
+  "resultat": {"conforme": true, "shift_ecrit": "matin", "attendu_serveur": true}},
+ {"etape": "2_saisir_cloture",
+  "resultat": {"conforme": true, "shift_ecrit": "matin"}},
+ {"etape": "3_vendre_panier_8",
+  "resultat": {"remise_da": 5, "emballage_da": 15, "libelle": "Boite preuve",
+               "total_ttc": 30,
+               "paiements": [{"mode": "especes", "amountDa": 20},
+                             {"mode": "mobile", "amountDa": 20}]}}]
+```
+
+Contrôle de non-résidu après `rollback` : 3 clients, 14 ventes, 0 client
+« Preuve 66 », 0 utilisateur de test.
+
+## 7. Côté application
+
+Le déploiement de production Vercel (`dpl_9u9w1woEbeyWRLzAh87TbGP4n7fy`) tourne
+toujours le commit `main` `4223672`, soit l'application **avant** ce lot : elle
+ne connaît ni les avoirs ouverts au vendeur, ni le montant avoir renvoyé par la
+base, ni le formulaire de motif, ni `PromptDialog`. La base est en avance sur
+l'application, ce qui est sans danger (la 66 est strictement additive), mais les
+corrections d'interface ne seront visibles qu'après fusion de la PR #48 et
+redéploiement de `main`.
+
+Un déploiement de préversion à jour existe : `dpl_13R3TvDf71wTCb6UVPHPVdFBYUpP`
+(`arena/aa310e85-patsygest` @ `4fd4179`, READY), sur l'alias de branche
+`patsy-gest-git-arena-aa310e85-patsygest-all-intelligence.vercel.app`.
