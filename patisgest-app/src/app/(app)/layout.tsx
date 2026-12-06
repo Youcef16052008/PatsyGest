@@ -137,7 +137,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </StaffAccessGuard>
       )}
-      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && <PatiAssistantDrawer mode={demo ? "demo" : "supabase"} shopName={ctx.clientNom ?? "Boutique"} />}
+      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && <PatiAssistantDrawer mode={demo ? "demo" : "supabase"} scopeKey={`${ctx.clientId}:${ctx.authUserId}`} shopName={ctx.clientNom ?? "Boutique"} />}
       </SuiteProProvider>
     </main>
     <GuidedTourOverlay

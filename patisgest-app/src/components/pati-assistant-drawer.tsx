@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getPatiCockpitAction } from "@/lib/assistant/actions-assistant";
 import { useLocale } from "@/components/locale-provider";
 import { useOptionalDemoWorkspace } from "@/components/demo-workspace";
@@ -10,10 +10,15 @@ import { buildCockpitSummary, type CockpitSummary } from "@/lib/assistant/engine
 import { parseIntent } from "@/lib/assistant/nlu-deterministic";
 import { uniqueCatalogMatch } from "@/lib/assistant/catalog-match";
 import { answerReadQuestion } from "@/lib/assistant/read-response";
+import { HISTORY_PREFIX, MAX_HISTORY, parseHistory, type HistoryMessage } from "@/lib/assistant/history";
 import { dinars, jourLocal } from "@/lib/workspace-data";
 
+const subscribeOnline = (notify: () => void) => { window.addEventListener("online", notify); window.addEventListener("offline", notify); return () => { window.removeEventListener("online", notify); window.removeEventListener("offline", notify); }; };
+const onlineSnapshot = () => navigator.onLine;
+const serverOnlineSnapshot = () => true;
+
 /** Aperçu en lecture seule : aucune action opérationnelle n'est exécutée ici. */
-export default function PatiAssistantDrawer({ mode, shopName }: { mode: "demo" | "supabase"; shopName: string }) {
+export default function PatiAssistantDrawer({ mode, shopName, scopeKey }: { mode: "demo" | "supabase"; shopName: string; scopeKey: string }) {
   const demo = useOptionalDemoWorkspace();
   const { locale } = useLocale();
   const ar = locale === "ar";
@@ -23,12 +28,24 @@ export default function PatiAssistantDrawer({ mode, shopName }: { mode: "demo" |
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [input, setInput] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [draftHref, setDraftHref] = useState<string | null>(null);
+  const [messages, setMessages] = useState<HistoryMessage[]>([]);
+  const busy = useRef(false);
+  const messagesRef = useRef<HistoryMessage[]>([]);
+  const isOnline = useSyncExternalStore(subscribeOnline, onlineSnapshot, serverOnlineSnapshot);
   const [preview, setPreview] = useState<DemoActionPreview | null>(null);
   const launcher = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLElement>(null);
+  const saveMessages = (next: HistoryMessage[]) => {
+    const limited = next.slice(-MAX_HISTORY);
+    messagesRef.current = limited;
+    setMessages(limited);
+    try { localStorage.setItem(`${HISTORY_PREFIX}${scopeKey}`, JSON.stringify(limited)); } catch { /* L'interface reste utilisable sans stockage. */ }
+  };
+  const openDrawer = () => {
+    try { const stored = parseHistory(localStorage.getItem(`${HISTORY_PREFIX}${scopeKey}`)); messagesRef.current = stored; setMessages(stored); } catch { messagesRef.current = []; setMessages([]); }
+    setTab("cockpit"); setOpen(true); void load();
+  };
   const load = async () => {
     setError(null);
     if (mode === "supabase") {
@@ -63,18 +80,24 @@ export default function PatiAssistantDrawer({ mode, shopName }: { mode: "demo" |
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [open]);
-  const submit = async () => {
-    setPreview(null);
-    setDraftHref(null);
-    const parsed = parseIntent(input);
-    const proposal = mode === "demo" && demo?.data && ["action_production_plan", "action_entree_stock"].includes(parsed.intent) ? prepareDemoAction(input, demo.data, jourLocal()) : null;
-    if (proposal) { setPreview(proposal); setAnswer(""); return; }
-    const current = await load();
-    if (parsed.intent === "action_relance_client" && current) setDraftHref(uniqueCatalogMatch(input, current.allDebtors)?.whatsappHref ?? null);
-    setAnswer(answerReadQuestion(input, current));
+  const submit = async (query: string) => {
+    const text = query.trim().slice(0, 400);
+    if (!text || busy.current) return;
+    busy.current = true;
+    setTab("assistant"); setInput(""); setPreview(null);
+    saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "user", text }]);
+    try {
+      const parsed = parseIntent(text);
+      const proposal = mode === "demo" && demo?.data && ["action_production_plan", "action_entree_stock"].includes(parsed.intent) ? prepareDemoAction(text, demo.data, jourLocal()) : null;
+      if (proposal) { setPreview(proposal); return; }
+      const current = mode === "supabase" && !isOnline ? null : await load();
+      const href = parsed.intent === "action_relance_client" && current ? uniqueCatalogMatch(text, current.allDebtors)?.whatsappHref : undefined;
+      const response = mode === "supabase" && !isOnline ? "Connexion requise pour accéder aux données Cloud. Réessayez en ligne." : answerReadQuestion(text, current);
+      saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: response, ...(href ? { href } : {}) }]);
+    } finally { busy.current = false; }
   };
   return <div data-i18n-skip="" dir={ar ? "rtl" : "ltr"}>
-    {!open && <button ref={launcher} type="button" data-testid="pati-assistant-launcher" className="pg-button fixed bottom-4 end-4 z-40" onClick={() => { void load(); setTab("cockpit"); setOpen(true); }}>PâtiAssistant</button>}
+    {!open && <button ref={launcher} type="button" data-testid="pati-assistant-launcher" className="pg-button fixed bottom-4 end-4 z-40" onClick={openDrawer}>PâtiAssistant</button>}
     {open && <>
       <div className="fixed inset-0 z-40 bg-black/35" onClick={dismiss} aria-hidden="true" />
       <aside ref={dialog} role="dialog" aria-modal="true" aria-label="PâtiAssistant" data-testid="pati-assistant-drawer" className="fixed inset-y-0 end-0 z-50 flex w-full max-w-[440px] flex-col border-s" style={{ background: "var(--pg-bg)", color: "var(--pg-ink)", borderColor: "var(--pg-line)" }}>
@@ -84,7 +107,8 @@ export default function PatiAssistantDrawer({ mode, shopName }: { mode: "demo" |
           <button type="button" role="tab" aria-selected={tab === "assistant"} data-testid="pati-tab-assistant" className="pg-button" onClick={() => setTab("assistant")}>{ar ? "المساعد" : "Assistant"}</button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {loading ? <p role="status">Chargement…</p> : error ? <p role="alert">{error}</p> : !summary ? <p role="status">{ar ? "تعذر قراءة البيانات المحلية." : (mode === "demo" ? "Données locales indisponibles ou illisibles." : "Données Cloud indisponibles.")}</p> : tab === "cockpit" ? <>
+          {mode === "supabase" && !isOnline && <p role="status" className="mb-3 rounded border p-2" style={{ background: "var(--pg-warn-bg)", color: "var(--pg-warn-ink)", borderColor: "var(--pg-line)" }}>{ar ? "الاتصال مطلوب للوصول إلى البيانات السحابية." : "Hors ligne : les données Cloud nécessitent une connexion."}</p>}
+          {tab === "cockpit" ? (loading ? <p role="status">Chargement…</p> : error ? <p role="alert">{error}</p> : !summary ? <p role="status">{ar ? "تعذر قراءة البيانات المحلية." : (mode === "demo" ? "Données locales indisponibles ou illisibles." : "Données Cloud indisponibles.")}</p> : <>
             <p className="mb-3 text-sm">{ar ? (mode === "demo" ? "معاينة للقراءة فقط · بيانات تجريبية" : "معاينة للقراءة فقط · بيانات سحابية") : (mode === "demo" ? "Aperçu en lecture seule · Démo locale" : "Aperçu en lecture seule · Cloud")}</p>
             <div className="grid grid-cols-2 gap-2">{[
               [ar ? "مبيعات اليوم" : "CA aujourd’hui", dinars(summary.todayRevenueDa, false)],
@@ -98,7 +122,16 @@ export default function PatiAssistantDrawer({ mode, shopName }: { mode: "demo" |
             <section className="mt-5"><h3 className="font-bold">{ar ? "الديون المفتوحة" : "Crédits ouverts"}</h3><ul>{summary.debtors.map(d => <li className="border-b py-2 text-sm" key={d.id} style={{ borderColor: "var(--pg-line)" }}>{d.name} · <span dir="ltr" style={{ unicodeBidi: "isolate" }}>{dinars(d.balanceDa, false)}</span> {d.whatsappHref && <a href={d.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp</a>}</li>)}</ul></section>
             <section className="mt-5"><h3 className="font-bold">{ar ? "مبيعات الأسبوع الماضي" : "Ventes J-7"}</h3><ul>{summary.suggestedProduction.map(p => <li className="border-b py-2 text-sm" key={p.articleId} style={{ borderColor: "var(--pg-line)" }}>{p.name} · {p.quantity} {p.unit}</li>)}</ul></section>
             <button type="button" className="pg-button mt-4" onClick={() => void load()}>{ar ? "تحديث" : "Actualiser"}</button>
-          </> : <><p>{ar ? "بعض الأسئلة متاحة فقط، والعمليات غير متاحة بعد." : mode === "demo" ? "Aperçus de planification et de réception disponibles en démo. Les écritures ne sont pas activées." : "Certaines questions sont disponibles ; les actions guidées Cloud ne sont pas encore activées."}</p><form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); void submit(); }}><input className="min-w-0 flex-1 border p-2" aria-label="Question" data-testid="pati-assistant-input" maxLength={400} value={input} onChange={event => setInput(event.target.value)} /><button className="pg-button" data-testid="pati-assistant-send" type="submit">Envoyer</button></form>{preview && <div data-testid="pati-action-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}><strong>Aperçu avant exécution</strong><p className="my-2">{preview.description}</p><p className="my-2">Exécution indisponible : la protection contre les modifications concurrentes reste à compléter.</p><button type="button" data-testid="pati-action-cancel" className="pg-button" onClick={() => { setPreview(null); setAnswer("Aperçu fermé. Aucune écriture effectuée."); }}>Fermer</button></div>}{answer && <p role="status" className="mt-3">{answer}</p>}{draftHref && <p className="mt-2"><a href={draftHref} target="_blank" rel="noopener noreferrer" className="pg-button">Ouvrir le brouillon WhatsApp</a></p>}</>}
+          </>) : <>
+            <p className="text-sm">{ar ? "الأسئلة متاحة؛ الكتابة غير متاحة بعد." : "Lectures et aperçus disponibles ; les écritures ne sont pas activées."}</p>
+            <div className="mt-3 flex flex-nowrap gap-2 overflow-x-auto" aria-label={ar ? "أسئلة سريعة" : "Questions rapides"}>
+              {(ar ? [["ملخص الصباح", "ملخص الصباح"], ["مبيعات البارح", "مبيعات البارح"], ["تنبيهات", "تنبيهات المخزون"], ["فوارق الصندوق", "فوارق الصندوق"]] : [["Brief matin", "Brief du matin"], ["Bilan hier", "ventes hier"], ["Alertes", "alertes urgentes"], ["Marges", "rentabilité et marges"], ["Écarts", "contrôle écarts"]]).map(([label, query]) => <button key={label} type="button" className="pg-button shrink-0 whitespace-nowrap" onClick={() => void submit(query)}>{label}</button>)}
+            </div>
+            <div className="mt-4 space-y-3" aria-live="polite">{messages.map(m => <article key={m.id} className="break-words rounded-lg border p-3 text-sm" style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}><strong>{m.role === "user" ? (ar ? "أنت" : "Vous") : "PâtiAssistant"}</strong><p dir="auto" className="mt-1">{m.text}</p>{m.href && <a href={m.href} target="_blank" rel="noopener noreferrer" className="pg-button mt-2">{ar ? "فتح مسودة واتساب" : "Ouvrir le brouillon WhatsApp"}</a>}{m.role === "assistant" && <div className="mt-2 flex gap-2"><button type="button" aria-pressed={m.feedback === "up"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "up" } : x))}>{ar ? "مفيد" : "Utile"}</button><button type="button" aria-pressed={m.feedback === "down"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "down" } : x))}>{ar ? "غير مفيد" : "Pas utile"}</button></div>}</article>)}</div>
+            {preview && <div data-testid="pati-action-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}><strong>Aperçu avant exécution</strong><p className="my-2">{preview.description}</p><p className="my-2">Exécution indisponible : la protection contre les modifications concurrentes reste à compléter.</p><button type="button" data-testid="pati-action-cancel" className="pg-button" onClick={() => { setPreview(null); saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: "Aperçu fermé. Aucune écriture effectuée." }]); }}>Fermer</button></div>}
+            <form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); void submit(input); }}><input className="min-w-0 flex-1 border p-2" aria-label={ar ? "سؤال" : "Question"} data-testid="pati-assistant-input" maxLength={400} value={input} onChange={event => setInput(event.target.value)} /><button className="pg-button" data-testid="pati-assistant-send" type="submit" disabled={loading || !input.trim()}>{ar ? "إرسال" : "Envoyer"}</button></form>
+            {messages.length > 0 && <button type="button" className="pg-button mt-3" onClick={() => saveMessages([])}>{ar ? "مسح المحادثة" : "Effacer la conversation"}</button>}
+          </>}
         </div>
       </aside>
     </>}

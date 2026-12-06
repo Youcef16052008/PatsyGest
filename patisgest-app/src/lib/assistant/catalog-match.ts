@@ -16,7 +16,7 @@ export function uniqueCatalogMatch<T extends { name: string }>(text: string, ite
     const name = normalizeText(item.name);
     if (name.length >= 3 && (` ${query} `).includes(` ${name} `)) return true;
     const first = name.split(" ")[0];
-    const variants = aliases[first];
+    const variants = Object.entries(aliases).find(([canonical, values]) => canonical === first || values.some(value => normalizeText(value) === first))?.[1];
     if (variants) return variants.some(v => words.includes(normalizeText(v)));
     return first.length >= 4 && words.includes(first);
   });
