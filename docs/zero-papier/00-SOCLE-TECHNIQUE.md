@@ -50,9 +50,9 @@ d'une décision qui n'appartient pas au code (déploiement, recette terrain), c'
 
 ## Ce qui reste à faire, et qui ne dépend pas du code
 
-- **Déployer l'application.** Le déploiement Vercel de production tourne encore le commit
-  `main` `4223672`, antérieur à ce lot. La base est en avance de façon strictement additive :
-  il n'y a pas d'incompatibilité, mais les écrans corrigés (avoirs ouverts au vendeur, montant
-  d'avoir renvoyé par la base, dialogues internes) ne sont **pas encore en ligne**.
+- ~~**Déployer l'application.**~~ **Fait le 2026-12-06.** La PR #48 est fusionnée dans `main`
+  (`1bc9a83`) et le déploiement de production `dpl_EXTW2u9EoWdZnQQaNfPCabVRpAQc` est **READY /
+  PROMOTED** sur ce commit, en 47 s. Les écrans corrigés (avoirs ouverts au vendeur, montant
+  d'avoir renvoyé par la base, dialogues internes) sont **en ligne**. Reste la recette terrain.
 - **Recetter sur le terrain** avec la vraie imprimante et la vraie tablette : le code ne peut
   pas prouver qu'un ticket sort lisiblement.

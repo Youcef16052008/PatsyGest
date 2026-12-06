@@ -167,14 +167,15 @@ Le journal complet de ces incidents (reproduits puis corrigés) est dans
 
 Le code et la base sont deux choses distinctes, et cette distinction a déjà coûté une
 incompréhension : au 2026-12-05, la base était en **66** alors que le déploiement de production
-tournait encore le commit `main` `4223672`.
+tournait encore le commit `main` `4223672`. Le décalage a été résorbé le **2026-12-06** par la
+fusion de la PR #48 (voir le tableau ci-dessous).
 
-| Élément | Valeur (2026-12-05) |
+| Élément | Valeur (2026-12-06) |
 |---|---|
 | Projet Vercel | `patsy-gest` (`prj_UpFyCGQfqxP4BsO5JPAmWboeBp1z`) |
 | Équipe | `team_Zs0MWAYqYN2fjolkybUsUqbK` |
-| Déploiement de production | `dpl_9u9w1woEbeyWRLzAh87TbGP4n7fy` = `main@4223672` (ancien code) |
-| Préversion de la branche | `dpl_13R3TvDf71wTCb6UVPHPVdFBYUpP` = `@4fd4179`, alias `patsy-gest-git-arena-aa310e85-patsygest-all-intelligence.vercel.app` |
+| Déploiement de production | `dpl_EXTW2u9EoWdZnQQaNfPCabVRpAQc` = `main@1bc9a83` (READY/PROMOTED, alias `patsy-gest.vercel.app`) |
+| Déploiement précédent (retour arrière) | `dpl_9u9w1woEbeyWRLzAh87TbGP4n7fy` = `main@4223672`, `isRollbackCandidate: true` |
 | Variable d'environnement production | projet Supabase `evepzygucfxarpdnflzv` |
 
 **Ce qu'il faut retenir**
