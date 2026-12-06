@@ -1,4 +1,5 @@
 import { creditBalanceDa, sumOpenCreditsDa, type CreditEntry } from "../credits";
+import { whatsappUrl, normalizeAlgerianPhone } from "../whatsapp";
 import { computeCashReconciliation, type ClosingRecord, type SaleRecord } from "../reconciliation";
 import { estLotEligible, plusJours, type StockArticle, type StockLot, type WorkspaceSite } from "../workspace-data";
 
@@ -11,13 +12,18 @@ export interface CockpitSnapshot {
   sales: SaleRecord[];
   closings: ClosingRecord[];
   credits: CreditEntry[];
+  shopName?: string;
+  cakes?: { id: string; numero: string; client: string; telephone: string; date: string; parts: number; balanceDa: number; status: string }[];
 }
 export interface CockpitSummary {
   todayRevenueDa: number;
   openCreditsDa: number;
   cashVarianceDa: number | null;
   alerts: { articleId: string; name: string; text: string }[];
-  debtors: { id: string; name: string; balanceDa: number }[];
+  debtors: { id: string; name: string; balanceDa: number; whatsappHref?: string }[];
+  cakes: { id: string; name: string; date: string; balanceDa: number; whatsappHref?: string }[];
+  supplierItems: { name: string; label: string }[];
+  supplierWhatsappHref: string | null;
   suggestedProduction: { articleId: string; name: string; quantity: number; unit: string }[];
 }
 
@@ -56,7 +62,26 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
     .map(a => ({ articleId: a.id, name: a.nom, quantity: sold.get(a.id) ?? 0, unit: a.unite }))
     .sort((a, b) => b.quantity - a.quantity).slice(0, 4);
   const debtors = snapshot.credits.filter(c => creditBalanceDa(c) > 0)
-    .map(c => ({ id: c.id, name: c.nomDebiteur, balanceDa: creditBalanceDa(c) }))
+    .map(c => ({ id: c.id, name: c.nomDebiteur, balanceDa: creditBalanceDa(c), whatsappHref: normalizeAlgerianPhone(c.telephone) ? whatsappUrl(c.telephone, `Salam ${c.nomDebiteur}, rappel de ${snapshot.shopName ?? "notre boutique"} : solde de ${creditBalanceDa(c)} DA. Merci !`) : undefined }))
     .sort((a, b) => b.balanceDa - a.balanceDa).slice(0, 4);
-  return { todayRevenueDa, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction };
+  const cakes = (snapshot.cakes ?? []).filter(c => !["livre", "annule"].includes(c.status) && c.date >= snapshot.today && c.date <= plusJours(snapshot.today, 1))
+    .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4)
+    .map(c => ({ id: c.id, name: `${c.client} · ${c.numero}`, date: c.date, balanceDa: c.balanceDa,
+      whatsappHref: normalizeAlgerianPhone(c.telephone) ? whatsappUrl(c.telephone, `Bonjour ${c.client}, votre commande ${c.numero} (${c.parts} parts) est prévue le ${c.date}. Reste à régler : ${c.balanceDa} DA.`) : undefined }));
+  // Proposition fondée sur le seuil configuré, avec colisages indiqués comme hypothèses.
+  const supplierItems = snapshot.articles.filter(a => a.niveau === "matiere" && a.seuil > 0).flatMap(a => {
+    const qty = (lotsByArticle.get(a.id) ?? []).filter(l => estLotEligible(l, snapshot.today)).reduce((n, l) => n + l.qte, 0);
+    if (qty > a.seuil) return [];
+    const missing = Math.max(0, a.seuil - qty);
+    if (!missing) return [];
+    const name = a.nom.toLowerCase().replace(/œ/g, "oe");
+    let label = `${Math.round(missing * 100) / 100} ${a.unite}`;
+    if (a.unite.toLowerCase() === "kg" && /farine|sucre|semoule/.test(name)) { const size = name.includes("semoule") ? 50 : 25; label = `${Math.ceil(missing / size)} sac(s) de ${size} kg (à vérifier)`; }
+    else if (["pcs", "u"].includes(a.unite.toLowerCase()) && name.includes("oeuf")) label = `${Math.ceil(missing / 30)} plateau(x) de 30 (à vérifier)`;
+    else if (a.unite.toLowerCase() === "kg" && /beurre|margarine|chocolat/.test(name)) label = `${Math.ceil(missing / 10)} carton(s) de 10 kg (à vérifier)`;
+    else if (a.unite.toLowerCase() === "l" && /huile|lait/.test(name)) label = `${Math.ceil(missing / 5)} bidon(s) de 5 L (à vérifier)`;
+    return [{ name: a.nom, label }];
+  });
+  const supplierWhatsappHref = supplierItems.length ? whatsappUrl(null, `Salam, demande de prix pour ${snapshot.shopName ?? "notre boutique"} :\n${supplierItems.map(i => `• ${i.name} : ${i.label}`).join("\n")}\nMerci de confirmer disponibilité et conditionnements.`) : null;
+  return { todayRevenueDa, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction, cakes, supplierItems, supplierWhatsappHref };
 }
