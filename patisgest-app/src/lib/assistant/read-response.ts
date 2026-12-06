@@ -18,9 +18,13 @@ export function answerReadQuestion(input: string, summary: CockpitSummary | null
       const text = normalizeText(input);
       const today = /(?:aujourd hui|aujourdhui|ce jour|du jour|lyoum|lyom|اليوم)/.test(text);
       const yesterday = /(?:hier|barah|bareh|البارح|امس)/.test(text);
-      const week = /(?:semaine|اسبوع)/.test(text);
-      const month = /(?:mois|شهر)/.test(text);
-      const otherPeriod = /(?:annee|demain|سنه|غدا|غدوه|(?:^| )\d)/.test(text);
+      // « Cette semaine » et « ce mois » ne signifient pas sept ou trente jours glissants.
+      const weekPattern = /(?:les? )?(?:7|sept) derniers? jours?|(?:اخر|آخر) 7 ايام/;
+      const monthPattern = /(?:les? )?(?:30|trente) derniers? jours?|(?:اخر|آخر) 30 يوما/;
+      const week = weekPattern.test(text);
+      const month = monthPattern.test(text);
+      const remaining = text.replace(weekPattern, " ").replace(monthPattern, " ");
+      const otherPeriod = /(?:annee|demain|semaine|mois|سنه|غدا|غدوه|اسبوع|شهر|(?:^| )\d)/.test(remaining);
       if (otherPeriod || [today, yesterday, week, month].filter(Boolean).length !== 1) return "Précisez aujourd’hui, hier, les 7 derniers jours ou les 30 derniers jours.";
       if (week) return `CA des 7 derniers jours : ${money(summary.weekRevenueDa)}.`;
       if (month) return `CA des 30 derniers jours : ${money(summary.monthRevenueDa)}.`;

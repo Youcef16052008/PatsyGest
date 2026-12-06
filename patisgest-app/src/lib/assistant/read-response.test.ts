@@ -13,11 +13,12 @@ describe("réponses partagées", () => {
     assert.match(answerReadQuestion("ventes aujourd'hui", summary), /1[\s\u00a0\u202f]?200/);
     assert.match(answerReadQuestion("ventes hier", summary), /725/);
     assert.match(answerReadQuestion("مبيعات البارح", summary), /725/);
-    assert.match(answerReadQuestion("ventes cette semaine", summary), /1[\s\u00a0\u202f]?925/);
+    assert.match(answerReadQuestion("ventes les 7 derniers jours", summary), /1[\s\u00a0\u202f]?925/);
+    assert.match(answerReadQuestion("ventes les 30 derniers jours", summary), /1[\s\u00a0\u202f]?925/);
     assert.match(answerReadQuestion("ba3na lyom", summary), /1[\s\u00a0\u202f]?200/);
   });
   it("demande une précision plutôt que d’inventer une période", () => {
-    for (const input of ["bilan", "ventes hier et aujourd'hui", "ventes le 10 mai"]) assert.match(answerReadQuestion(input, summary), /Précisez/);
+    for (const input of ["bilan", "ventes hier et aujourd'hui", "ventes le 10 mai", "ventes cette semaine", "ventes ce mois", "ventes les 7 derniers jours et le 10 mai"]) assert.match(answerReadQuestion(input, summary), /Précisez/);
   });
   it("lit le stock réel, écarte les lots inéligibles et refuse une correspondance ambiguë", () => {
     const withStock = buildCockpitSummary({ ...snapshot, articles: [

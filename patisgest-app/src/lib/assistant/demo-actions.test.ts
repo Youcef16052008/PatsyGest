@@ -19,5 +19,9 @@ describe("aperçus démo en lecture seule", () => {
     assert.equal(proposal?.qty, 50);
     assert.equal(proposal?.unitPriceDa, 88);
     assert.equal(prepareDemoAction("Ajouter 2 sacs de farine", state, "2026-05-10"), null);
+    const sites = state.sites ?? [];
+    const laboratory = sites.find(site => site.type === "laboratoire");
+    assert.ok(laboratory);
+    assert.equal(prepareDemoAction("Ajouter 2 sacs de farine à 2200 DA", { ...state, sites: [...sites, { ...laboratory, id: "second-labo" }] }, "2026-05-10"), null);
   });
 });

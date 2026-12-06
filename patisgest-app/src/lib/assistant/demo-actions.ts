@@ -68,8 +68,10 @@ export function prepareDemoAction(text: string, state: State, today: string): De
   // Un coût réel doit être explicitement saisi, sans estimation implicite.
   if (amount === null || !/(?:\bà|\ba|prix)/i.test(text)) return null;
   const price = Math.round((amount / (converted.quantity / value)) * 100) / 100;
-  const site = (state.sites ?? []).find(s => s.type === "laboratoire");
-  if (!site) return null;
+  const sites = (state.sites ?? []).filter(s => s.type === "laboratoire");
+  // Une réception ne doit jamais choisir arbitrairement entre plusieurs laboratoires.
+  if (sites.length !== 1) return null;
+  const site = sites[0];
   return { kind: "entree_stock", idempotencyKey: crypto.randomUUID(), date: today, articleId: article.id, articleName: article.nom, qty: converted.quantity, unit: article.unite, unitPriceDa: price, siteId: site.id,
     description: `Réceptionner ${converted.quantity} ${article.unite} de ${article.nom} à ${price} DA/${article.unite} sur ${site.nom}.${converted.note ? ` Hypothèse : ${converted.note}. Vérifiez le conditionnement et le prix par colis.` : ""}` };
 }
