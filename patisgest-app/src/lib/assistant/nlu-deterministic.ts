@@ -22,7 +22,7 @@ export function parseIntent(text: string): ParsedIntent {
   const supplier = /(?:grossiste|liste de courses|commande fournisseur|المشتريات|المورد)/.test(s);
   const actionCredit = /(?:a paye|a regle|encaisser|versement|خلص|خلصت|دفع)/.test(s);
   const relance = /(?:relanc|rappel.*(?:client|credit|dette)|واتساب.*كريدي|تذكير.*(?:زبون|كريدي))/.test(s);
-  const receipt = /(?:ajouter|ajoute|reception|recu|recevoir|اضف|اضافه|استلام)/.test(s);
+  const receipt = /(?:ajouter|ajoute|reception|recu|recevoir|اضف|اضافه|استلام|استلم)/.test(s);
   const loss = /(?:invendu|declarer.*perte|perte.*\d|jeter|رمينا|طيشنا|تالف)/.test(s);
   const future = /(?:demain|ghodwa|ghedwa|غدوه|غدا)/.test(s);
   const knownProduct = /(?:eclairs?|croissants?|baguettes?|brioches?|makrout|baklawa|mille.?feuille|اكلير|كرواسون|مقروط|خبز)/.test(s);

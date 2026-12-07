@@ -15,3 +15,12 @@ test("réception : montant, quantité et destination doivent être explicites et
   assert.equal(prepareStockPreview("Ajouter 0,1234 g de farine à 1 DA", articles, sites, key), null);
   assert.equal(prepareStockPreview("Ajouter 2 sacs de farine à 2200 DA", [...articles, { ...articles[0], id: "33333333-3333-4333-8333-333333333334" }], sites, key), null);
 });
+
+test("réception en arabe : prix et unité explicites, mêmes garde-fous", () => {
+  const preview = prepareStockPreview("استلام ٢ كيس فرينة بسعر ٢٢٠٠ دج", articles, sites, key);
+  assert.equal(preview?.quantity, 50);
+  assert.equal(preview?.unitPriceDa, 88);
+  assert.equal(prepareStockPreview("استلام ٢ كيس فرينة ٢٢٠٠ دج", articles, sites, key), null);
+  assert.equal(prepareStockPreview("استلام ٢ كيس فرينة بسعر ٢٢٠٠ دج المجموع", articles, sites, key), null);
+  assert.equal(prepareStockPreview("لا تستلم ٢ كيس فرينة بسعر ٢٢٠٠ دج", articles, sites, key), null);
+});
