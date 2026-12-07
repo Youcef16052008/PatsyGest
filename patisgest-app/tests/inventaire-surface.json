@@ -189,6 +189,7 @@
       "autoStockFromDocumentAction",
       "createArticle",
       "discardBoutiqueStockAction",
+      "receiveColisage",
       "receiveLot",
       "recordDailyProductionAction",
       "transferReal",
@@ -213,6 +214,7 @@
       "confirmPatiLossAction",
       "confirmPatiProductionAction",
       "confirmPatiStockAction",
+      "confirmerReglementPati",
       "getPatiCockpitAction",
       "preparePatiLossAction",
       "preparePatiStockAction"

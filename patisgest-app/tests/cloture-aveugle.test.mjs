@@ -132,7 +132,7 @@ test('Migration 66 : la chaîne s’applique même quand la 64 n’a jamais cré
   // migration 64 n'a jamais été jouée, donc `charges_factures` n'existe pas.
   // La 66 échouait alors entièrement (sa restauration listait la table) et le
   // durcissement de caisse/avoirs ne pouvait pas être installé.
-  const { db } = await creerChaineActive();
+  const { db } = await creerChaineActive({ through: '67-charges-factures-rattrapage.sql' });
   try {
     await db.exec('drop table if exists public.charges_factures cascade');
     const { readFile } = await import('node:fs/promises');

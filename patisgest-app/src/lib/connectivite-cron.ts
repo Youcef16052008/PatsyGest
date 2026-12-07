@@ -67,31 +67,36 @@ export function borneConnectivite(checkedAt: string, thresholdMin: number) {
   return { checkedAtMs, cutoffMs, cutoffIso: new Date(cutoffMs).toISOString() };
 }
 
-export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepResult> {
+export type EquipeContact = {
+  client_id: string;
+  role: "proprietaire" | "labo" | "vendeur";
+  telephone: string | null;
+};
+
+export interface ConnectiviteCronDeps {
+  loadOfflineUsers: (cutoffIso: string) => Promise<{ data: unknown[] | null; error: { message?: string } | null }>;
+  loadTeamContacts: (clientIds: string[]) => Promise<{ data: EquipeContact[] | null; error: { message?: string } | null }>;
+  recordAlert: (payload: Record<string, unknown>) => Promise<{ error: { message?: string } | null }>;
+  markAlertSent: (userId: string, checkedAt: string, nextCount: number) => Promise<{ error: { message?: string } | null }>;
+  dispatchAlert?: typeof sendSmsAndWhatsAppAlerts;
+  masterPhone?: string;
+  nowIso?: () => string;
+  thresholdMin?: number;
+}
+
+export async function runOfflineDisconnectAlertsWithDeps(
+  deps: ConnectiviteCronDeps,
+): Promise<ConnectivitySweepResult> {
   const thresholdMin = Math.max(
     60,
-    Number(process.env.PATISGEST_OFFLINE_ALERT_MINUTES ?? 60) || 60,
+    deps.thresholdMin ?? (Number(process.env.PATISGEST_OFFLINE_ALERT_MINUTES ?? 60) || 60),
   );
-  const checkedAt = new Date().toISOString();
-  const admin = createAdminClient();
-  if (!admin) {
-    return {
-      ok: false,
-      checkedAt,
-      thresholdMinutes: thresholdMin,
-      disconnectedFound: 0,
-      alertsDispatched: 0,
-      alertsFailed: 0,
-      error: "SUPABASE_SERVICE_ROLE_KEY manquant pour la surveillance de connectivité.",
-    };
-  }
+  const checkedAt = deps.nowIso ? deps.nowIso() : new Date().toISOString();
+  const dispatchFn = deps.dispatchAlert ?? sendSmsAndWhatsAppAlerts;
+  const masterPhone = deps.masterPhone ?? process.env.PATISGEST_MASTER_PHONE;
 
   const { checkedAtMs, cutoffMs, cutoffIso } = borneConnectivite(checkedAt, thresholdMin);
-  const { data: users, error } = await admin
-    .from("utilisateurs")
-    .select("id, client_id, nom, email, role, telephone, last_seen_at, offline_alert_sent_at, offline_alert_count, clients ( id, nom )")
-    .in("role", ["proprietaire", "labo", "vendeur"])
-    .lt("last_seen_at", cutoffIso);
+  const { data: users, error } = await deps.loadOfflineUsers(cutoffIso);
 
   if (error || !users) {
     return {
@@ -130,11 +135,29 @@ export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepRes
       error: `Aucune ligne utilisateur exploitable (${lignesIgnorees} ignorée(s)).`,
     };
   }
-  const byClient = new Map<string, LigneUtilisateur[]>();
+
+  // Charger TOUS les contacts de chaque établissement touché (y compris le propriétaire
+  // EN LIGNE !). Filtrer les destinataires sur les seuls utilisateurs hors-ligne empêchait
+  // le propriétaire connecté de recevoir l'alerte quand son labo ou son vendeur coupait.
+  const affectedClientIds = Array.from(new Set(rows.map((r) => r.client_id)));
+  const contactsByClient = new Map<string, { role: "proprietaire" | "labo" | "vendeur"; telephone: string | null }[]>();
+  if (affectedClientIds.length > 0) {
+    const { data: teamContacts } = await deps.loadTeamContacts(affectedClientIds);
+    for (const c of Array.isArray(teamContacts) ? teamContacts : []) {
+      if (!c || typeof c.client_id !== "string") continue;
+      if (!ROLES_CONNUS.includes(c.role)) continue;
+      const arr = contactsByClient.get(c.client_id) ?? [];
+      arr.push({ role: c.role, telephone: c.telephone });
+      contactsByClient.set(c.client_id, arr);
+    }
+  }
+  // Repli si loadTeamContacts n'a rien renvoyé pour un client : on inclut les lignes déjà lues.
   for (const r of rows) {
-    const arr = byClient.get(r.client_id) ?? [];
-    arr.push(r);
-    byClient.set(r.client_id, arr);
+    if (!contactsByClient.has(r.client_id)) {
+      const arr = contactsByClient.get(r.client_id) ?? [];
+      arr.push({ role: r.role, telephone: r.telephone });
+      contactsByClient.set(r.client_id, arr);
+    }
   }
 
   let disconnectedFound = 0;
@@ -153,10 +176,10 @@ export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepRes
     }
 
     disconnectedFound += 1;
-    const team = byClient.get(u.client_id) ?? [];
+    const team = contactsByClient.get(u.client_id) ?? [];
     const recipients = collectDisconnectAlertRecipients({
-      masterPhone: process.env.PATISGEST_MASTER_PHONE,
-      teamUsers: team.map((m) => ({ role: m.role, telephone: m.telephone })),
+      masterPhone,
+      teamUsers: team,
     });
 
     const disconnectedMinutes = Math.round((checkedAtMs - lastSeenMs) / 60_000);
@@ -173,7 +196,7 @@ export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepRes
       disconnectedMinutes,
     });
 
-    const dispatch = await sendSmsAndWhatsAppAlerts({
+    const dispatch = await dispatchFn({
       recipients,
       message,
       meta: {
@@ -185,7 +208,7 @@ export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepRes
       },
     });
 
-    await admin.from("connectivite_alertes").insert({
+    const { error: insertErr } = await deps.recordAlert({
       client_id: u.client_id,
       utilisateur_id: u.id,
       role: u.role,
@@ -199,6 +222,9 @@ export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepRes
         results: dispatch.results,
       },
     });
+    if (insertErr) {
+      console.error("[connectivite-cron] Échec enregistrement alerte:", insertErr.message ?? insertErr);
+    }
 
     // « Simulation », « partiel » et « echec » ne sont PAS une livraison :
     // marquer `offline_alert_sent_at` supprimerait la prochaine tentative et
@@ -211,13 +237,16 @@ export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepRes
       continue;
     }
 
-    await admin
-      .from("utilisateurs")
-      .update({
-        offline_alert_sent_at: checkedAt,
-        offline_alert_count: (u.offline_alert_count ?? 0) + 1,
-      })
-      .eq("id", u.id);
+    const { error: updErr } = await deps.markAlertSent(
+      u.id,
+      checkedAt,
+      (u.offline_alert_count ?? 0) + 1,
+    );
+    if (updErr) {
+      console.error("[connectivite-cron] Échec mise à jour offline_alert_sent_at:", updErr.message ?? updErr);
+      alertsFailed += 1;
+      continue;
+    }
 
     alertsDispatched += 1;
   }
@@ -233,4 +262,64 @@ export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepRes
       ? { error: `${alertsFailed} alerte(s) non livrée(s) : aucune confirmation d'envoi n'a été obtenue.` }
       : {}),
   };
+}
+
+export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepResult> {
+  const thresholdMin = Math.max(
+    60,
+    Number(process.env.PATISGEST_OFFLINE_ALERT_MINUTES ?? 60) || 60,
+  );
+  const checkedAt = new Date().toISOString();
+  const admin = createAdminClient();
+  if (!admin) {
+    return {
+      ok: false,
+      checkedAt,
+      thresholdMinutes: thresholdMin,
+      disconnectedFound: 0,
+      alertsDispatched: 0,
+      alertsFailed: 0,
+      error: "SUPABASE_SERVICE_ROLE_KEY manquant pour la surveillance de connectivité.",
+    };
+  }
+
+  return runOfflineDisconnectAlertsWithDeps({
+    thresholdMin,
+    nowIso: () => checkedAt,
+    loadOfflineUsers: async (cutoffIso) => {
+      const q = admin
+        .from("utilisateurs")
+        .select("id, client_id, nom, email, role, telephone, last_seen_at, offline_alert_sent_at, offline_alert_count, clients ( id, nom )")
+        .in("role", ["proprietaire", "labo", "vendeur"])
+        .lt("last_seen_at", cutoffIso);
+      const res = typeof (q as { limit?: unknown }).limit === "function" ? await q.limit(500) : await q;
+      return { data: res.data, error: res.error };
+    },
+    loadTeamContacts: async (clientIds) => {
+      const q = admin
+        .from("utilisateurs")
+        .select("client_id, role, telephone")
+        .in("client_id", clientIds)
+        .in("role", ["proprietaire", "labo", "vendeur"]);
+      const res = typeof (q as { limit?: unknown }).limit === "function" ? await q.limit(1000) : await q;
+      return {
+        data: (res.data ?? null) as EquipeContact[] | null,
+        error: res.error,
+      };
+    },
+    recordAlert: async (payload) => {
+      const res = await admin.from("connectivite_alertes").insert(payload);
+      return { error: res.error };
+    },
+    markAlertSent: async (userId, sentAt, nextCount) => {
+      const res = await admin
+        .from("utilisateurs")
+        .update({
+          offline_alert_sent_at: sentAt,
+          offline_alert_count: nextCount,
+        })
+        .eq("id", userId);
+      return { error: res.error };
+    },
+  });
 }

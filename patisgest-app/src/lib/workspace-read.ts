@@ -198,7 +198,7 @@ export async function lireVentesJours(db: WorkspaceDB, clientId: string, today: 
   return rows?.map(v => ({ date: v.date_vente, totalTTC: Number(v.total_ttc) })) ?? null;
 }
 
-export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, articles: readonly StockArticle[], sites: readonly WorkspaceSite[]): Promise<SaleSummary[] | null> {
+export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, articles: readonly StockArticle[], sites: readonly WorkspaceSite[], role: "proprietaire" | "labo" | "vendeur" = "proprietaire"): Promise<SaleSummary[] | null> {
   type VenteHistRow = {
     id: string;
     numero?: string | null;
@@ -212,7 +212,8 @@ export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, ar
     lignes: unknown;
   };
   let rows: VenteHistRow[] | null = null;
-  let full = await db.from("ventes").select("id, numero, source, mode_paiement, vente_a_credit, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id", clientId)
+  const source = role === "vendeur" ? "vendeur_ventes" : "ventes";
+  let full = await db.from(source).select("id, numero, source, mode_paiement, vente_a_credit, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id", clientId)
     .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50).overrideTypes<VenteHistRow[], {merge:false}>();
   if (full.error && ["42703","PGRST204"].includes(full.error.code)) {
     full = await db.from("ventes").select("id, numero, source, mode_paiement, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id",clientId)
@@ -234,7 +235,8 @@ export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, ar
     totalTTC: Number(v.total_ttc), source: v.source, modePaiement: v.vente_a_credit ? "credit" : v.mode_paiement ?? null,
     items: (Array.isArray(v.lignes) ? v.lignes : []).flatMap(l => {
       if (!l || typeof l !== "object") return [];
-      const row = l as { articleId?: string; nom?: string; qty?: number };
+      const row = l as { type?: string; articleId?: string; nom?: string; qty?: number };
+      if (row.type === "remise" || row.type === "emballage") return [];
       const qte = Number(row.qty);
       if (!Number.isFinite(qte) || qte <= 0) return [];
       const product = row.articleId ? produits.get(row.articleId) : undefined;

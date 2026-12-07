@@ -199,7 +199,8 @@ export default function ExpressOnboarding({
                 onChange={(e) => setActivity(e.target.value as StarterDzActivity)}
               >
                 <option value="mixte">Tout : Boulangerie + Viennoiserie + Pâtisserie + Cake</option>
-                <option value="boulangerie">Boulangerie &amp; Viennoiserie</option>
+                <option value="viennoiserie">Viennoiserie</option>
+                <option value="boulangerie">Boulangerie</option>
                 <option value="patisserie">Pâtisserie &amp; Orientale</option>
                 <option value="cake_shop">Cake Shop &amp; Gâteaux sur mesure</option>
               </select>

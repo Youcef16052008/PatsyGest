@@ -833,11 +833,12 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    }
    assert.match(await envoyerVente(authIds[1]),/La session a changé/);
    assert.equal((await sql`select count(*)::int n from ventes where ticket=${saleTicket}`)[0].n,0,'Changement de compte : aucune vente');
-   const venteHttp=await envoyerVente(authIds[0]);
-   if (!/Vente enregistrée/.test(venteHttp)) throw new Error(`Réponse vente HTTP inattendue : ${venteHttp.replace(/\s+/g,' ').slice(0,1000)}`);
-   assert.match(await envoyerVente(authIds[0]),/déjà enregistré/);
-   assert.match(await envoyerVente(authIds[0],saleTicket,2),/Ticket deja utilise pour une autre vente/);
-   assert.equal((await sql`select count(*)::int n from ventes where ticket=${saleTicket}`)[0].n,1,'Rejeu : une seule vente');
+   // Cette reconstitution des brouillons historiques ne contient pas la 68 :
+   // elle doit refuser la vente plutôt que retomber sur une écriture non atomique.
+   // Le parcours HTTP complet, son rejeu et les collisions sont testés sur une
+   // pile séparée avec la chaîne principale réellement migrée (auth-caisse-68).
+   assert.match(await envoyerVente(authIds[0]),/Migration SQL 68 requise/);
+   assert.equal((await sql`select count(*)::int n from ventes where ticket=${saleTicket}`)[0].n,0,'RPC absente : aucune vente');
 
    // Deux requêtes réellement concurrentes par PostgREST : une seule vente,
    // l'autre réponse ne confirme que le ticket de ce même site.
@@ -854,19 +855,6 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    denied(interSite,'Ticket deja utilise pour une autre vente');
    assert.ok(!JSON.stringify(interSite).includes(results[0].sale_id),'Pas de fuite de la vente d’un autre site');
 
-   // Collision d’un autre index : le brouillon 128 propage 23505 plutôt
-   // que de confirmer un ticket inexistant.
-   const conflitTicket='cccccccc-cccc-4ccc-8ccc-ccccccccccc2';
-   await sql.unsafe(`create function public.test_collision_vente() returns trigger language plpgsql as $$begin if new.ticket='cccccccc-cccc-4ccc-8ccc-ccccccccccc2' then raise exception 'collision fictive' using errcode='23505'; end if; return new; end$$`);
-   await sql.unsafe('create trigger test_collision_vente before insert on public.ventes for each row execute function public.test_collision_vente()');
-   try {
-    const collision=await envoyerVente(authIds[0],conflitTicket);
-    assert.match(collision,/Conflit lors de la vente/);
-    assert.equal((await sql`select count(*)::int n from ventes where ticket=${conflitTicket}`)[0].n,0);
-   } finally {
-    await sql.unsafe('drop trigger test_collision_vente on public.ventes');
-    await sql.unsafe('drop function public.test_collision_vente()');
-   }
    const settings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
    assert.equal(settings.status,200,'Paramètres propriétaire accessibles');
    const settingsHtml=await settings.text();

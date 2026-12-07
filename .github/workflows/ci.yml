@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_b2_production:
+        description: "Activer explicitement les mesures et sondes de production B.2"
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -53,7 +59,21 @@ jobs:
       - name: Suite Pro DZ · trois suites métier (24 tests)
         run: npm run test:suite-pro
       # Comprend les tests PGlite et ceux de concurrence; aucun ne certifie le pilote.
-      - run: npm test
+      - name: Tests applicatifs
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/tests-app.log"
+      - name: Diagnostic des tests applicatifs
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/tests-app.log" ]; then
+            grep -A 16 '^not ok' "$RUNNER_TEMP/tests-app.log" | head -100 | while IFS= read -r line; do
+              line=${line//'%'/'%25'}; line=${line//$'\r'/'%0D'}; line=${line//$'\n'/'%0A'}
+              echo "::error::$line"
+            done || true
+          fi
       - name: Build sans accès ni secrets de production
         run: npm run build
         env:
@@ -186,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        schema: [historique, vitrine]
+        schema: [historique, vitrine, active-68]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -214,15 +234,22 @@ jobs:
         working-directory: patisgest-app
         env:
           PATSYGEST_TEST_VITRINE: ${{ matrix.schema == 'vitrine' && 'yes' || 'no' }}
+          PATSYGEST_SCHEMA_TEST: ${{ matrix.schema }}
         run: |
           set -euo pipefail
           set -a
           source "$RUNNER_TEMP/supabase-test.env"
           set +a
           export PATSYGEST_DISPOSABLE=yes
+          test_file=tests/integration/auth-postgrest.mjs
+          if [ "$PATSYGEST_SCHEMA_TEST" = active-68 ]; then
+            # Une vraie chaîne principale jusqu'à 68, dans une pile distincte.
+            node tests/e2e/bootstrap-ci.mjs
+            test_file=tests/integration/auth-caisse-68.mjs
+          fi
           # Conserver le diagnostic dans les annotations même si les logs
           # détaillés du runner ne sont pas accessibles depuis le poste de revue.
-          if ! node --test tests/integration/auth-postgrest.mjs > "$RUNNER_TEMP/auth-postgrest.log" 2>&1; then
+          if ! node --test "$test_file" > "$RUNNER_TEMP/auth-postgrest.log" 2>&1; then
             cat "$RUNNER_TEMP/auth-postgrest.log"
             while IFS= read -r line; do
               line="${line//'%'/'%25'}"
@@ -251,7 +278,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        spec: [caisse, stock, transfert, vitrine]
+        spec: [caisse, stock, transfert, vitrine, pati-assistant-cloud]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       PATSYGEST_E2E_BASE: http://127.0.0.1:3416
@@ -313,6 +340,9 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
           export SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
           export VITRINE_SECRET_ANTI_ABUS="ci-e2e-disposable-vitrine-anti-abus-secret-32chars"
+          if [ "${{ matrix.spec }}" = "pati-assistant-cloud" ]; then
+            export PATISGEST_ASSISTANT_CREDIT_V68_WRITES=1
+          fi
           nohup npm run start -- -p 3416 > "$RUNNER_TEMP/app.log" 2>&1 &
           for _ in $(seq 1 60); do
             if curl -fsS "$PATSYGEST_E2E_BASE/api/health" > /dev/null; then exit 0; fi
@@ -330,6 +360,7 @@ jobs:
           source "$RUNNER_TEMP/supabase-e2e.env"
           set +a
           export PATSYGEST_PG_URL="$DB_URL"
+          export PATSYGEST_DISPOSABLE=yes
           set +e
           node --test "tests/e2e/${{ matrix.spec }}.spec.mjs" 2>&1 | tee "$RUNNER_TEMP/e2e-result.txt"
           result=${PIPESTATUS[0]}
@@ -353,7 +384,8 @@ jobs:
 
   b2-mesures:
     name: Mesures B.2 (Chromium FCP, AR/RTL, Accessibilité, Charge, Sondes)
-    if: github.event_name == 'workflow_dispatch'
+    # Inclut des requêtes de charge sur la production : opt-in explicite.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_b2_production == true
     needs: [quality]
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -46,7 +46,8 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
     assert.equal(state.lots.at(-1).qte,2);
     // Les coûts se règlent désormais dans Calcul & Prix, pas dans Achats.
     await go(page,'simulation');
-    await page.getByRole('button',{name:'Matières & Hausses',exact:true}).click();
+    // Le nom accessible comprend aussi le sous-titre visible sur écran large.
+    await page.getByRole('button',{name:/^Matières & Hausses(?:\s|$)/}).click();
     const material=page.locator('form').filter({has:page.getByText('Farine pâtissière',{exact:true})});
     await material.getByLabel('Prix d’achat Farine pâtissière',{exact:true}).fill('1000');
     await material.getByRole('button',{name:'Mettre à jour',exact:true}).click();
@@ -61,9 +62,9 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
       data.closings=data.closings.filter(c=>!(c.site==='Boutique'&&c.date===today));
       localStorage.setItem('patisgest-demo-v1',JSON.stringify(data));window.dispatchEvent(new Event('patisgest-demo-workspace-updated'));
     });
-    const showAll=page.getByRole('button',{name:'Afficher tout l’atelier',exact:true});
-    if (await showAll.count()) await showAll.click();
-    await page.getByRole('button',{name:'Rentabilité & SIG',exact:true}).first().click();
+    await page.locator('.pg-dash-workspace-bar').getByRole('button',{name:'Afficher tout l’atelier',exact:true}).click();
+    await page.locator('#pg-tab-reseau').click();
+    await page.getByRole('tab',{name:'Rentabilité & SIG',exact:true}).first().click();
     await page.getByRole('button',{name:'Injecter achats + CA des 30 jours (réseau)',exact:true}).click();
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('patisgest-monthly-finance-v1-demo')??'null')?.bySite?.Labo?.manualMaterialsDa===2000);
     const config=await read(page,'patisgest-monthly-finance-v1-demo');
@@ -100,7 +101,7 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
     assert.equal((await read(page)).closings.at(-1).caisseBilan.ecart,0);
     const evening=page.getByRole('region',{name:'Bilan du soir WhatsApp et Ticket Z'});
     const allToday=(await read(page)).sales.filter(s=>s.date.slice(0,10)===attendance.date).reduce((sum,s)=>sum+Math.round(s.totalTTC*100),0)/100;
-    assert.ok(normalize(await evening.locator('pre').innerText()).includes(`Ventes du jour : ${money(Math.round(allToday))}`), `Ticket: ${normalize(await evening.locator('pre').innerText())} ; attendu ${money(Math.round(allToday))}`);
+    assert.ok(normalize(await evening.locator('pre').innerText()).includes(`Ventes du jour : ${money(Math.round(allToday))}`));
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 });

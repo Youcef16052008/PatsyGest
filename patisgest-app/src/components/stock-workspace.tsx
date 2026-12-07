@@ -3,9 +3,7 @@ import { canReadCosts, canWrite, type SessionContext } from "@/lib/auth";
 import { articleAffiche, lireArticles, lireLots, lireSites, type WorkspaceDB } from "@/lib/workspace-read";
 import { jourLocal, stockParSite } from "@/lib/workspace-data";
 import StockColisageInventoryPanel from "./stock-colisage-inventory-panel";
-import { createClient } from "@/lib/supabase/server";
-import { messageUtilisateur } from "@/lib/erreurs-db";
-import { revalidatePath } from "next/cache";
+import { receiveColisage } from "@/lib/actions-stock";
 import { allergenesDerives, verifierDeclaration } from "@/lib/allergenes";
 import type { LabelIngredient, LabelLot } from "@/lib/label-model";
 import StockWriteForms from "./stock-write-forms";
@@ -93,26 +91,7 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
           }))}
           canViewMoney={ctx.role !== "labo"}
           today={today}
-          onReceive={async (input) => {
-            try {
-              const supabase = await createClient();
-              const { error } = await supabase.rpc("receptionner_lot", {
-                p_article_id: input.articleId,
-                p_site_id: (sites ?? []).find((s) => s.type === "laboratoire")?.id ?? (sites ?? [])[0]?.id ?? "",
-                p_numero: input.numero,
-                p_qte: input.qte,
-                p_pu: ctx.role !== "labo" ? input.pu : 0,
-                p_dlc: input.dlc ?? null,
-                p_fournisseur_id: null,
-                p_ref: "vrac-colisage",
-              });
-              if (error) return { ok: false, message: messageUtilisateur(error, "Réception refusée") };
-              revalidatePath("/stocks");
-              return { ok: true, message: "Lot réceptionné." };
-            } catch {
-              return { ok: false, message: "Supabase est inaccessible depuis ce serveur." };
-            }
-          }}
+          onReceive={receiveColisage.bind(null, ctx.clientId, ctx.authUserId, (sites ?? []).find((s) => s.type === "laboratoire")?.id ?? (sites ?? [])[0]?.id ?? "")}
         />
         {produits.length > 0 && (
           <Disclosure title="Photos des gâteaux" description="Une photo par gâteau : elle s’affiche sur la caisse tactile." icon="cake">

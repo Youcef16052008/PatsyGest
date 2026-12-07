@@ -149,3 +149,29 @@ test('PâtiAssistant : une perte incertaine reste visible et bloque toute nouvel
     assert.equal(await drawer.getByTestId('pati-loss-confirm').count(), 0);
   } finally { await browser.close(); }
 });
+
+test('PâtiAssistant : ancien aperçu 68 et sa référence restent récupérables après rechargement', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage();
+    await login(page, 'Propriétaire');
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText(/CA d’hier/).waitFor();
+    await page.evaluate(() => {
+      const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
+      if (!historyKey) throw new Error('scope absent');
+      const key = historyKey.replace('patisgest.assistant.history.v1.', 'patisgest.assistant.reglement.v1.');
+      localStorage.setItem(key, JSON.stringify({ cle: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', creditId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', nom: 'Karim', montantDa: 250, attempted: true }));
+    });
+    await page.reload(); await page.waitForLoadState('networkidle');
+    await page.getByTestId('pati-assistant-launcher').click();
+    await drawer.getByTestId('pati-credit-v68-pending').getByText(/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/).waitFor();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    assert.equal(await drawer.getByTestId('pati-assistant-send').isDisabled(), true);
+    assert.equal(await drawer.getByTestId('pati-credit-v68-pending').getByText('Vérifier / réessayer').count(), 0);
+  } finally { await browser.close(); }
+});

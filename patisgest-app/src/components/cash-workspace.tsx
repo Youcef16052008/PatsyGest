@@ -52,7 +52,7 @@ export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; 
   const [articles, sites, lots, identite, creditsRes] = await Promise.all([
     lireArticles(db, clientId, true), lireSites(db, clientId), lireLots(db, clientId, ctx.role), lireIdentiteCaisse(db, ctx), loadCreditsCloud(),
   ]);
-  const sales = await lireHistoriqueCaisse(db, clientId, (articles ?? []).map(articleAffiche), sites ?? []);
+  const sales = await lireHistoriqueCaisse(db, clientId, (articles ?? []).map(articleAffiche), sites ?? [], ctx.role);
   return <>
     <PageIntro title="Caisse rapide" label="Boutique" description="Touchez les produits, pesez en grammes, encaissez : le ticket s’imprime."
       actions={<><Link href="/cake-design" className="pg-button pg-button-secondary"><Icon name="cake" size={18}/> Commandes</Link><Link href="/stocks" className="pg-button pg-button-secondary"><Icon name="box" size={18}/> Stocks</Link></>}/>

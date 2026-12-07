@@ -45,26 +45,14 @@ test('F-19 migration 35 : lecture réservée aux authentifiés, pas d’écritur
 });
 
 test('F-19 vérification application : absent, ancien, à jour', () => {
-  // S18-F003 : la constante était restée à 37 alors que la base atteignait 58.
-  // Une base arrêtée à la 37 se croyait à jour et les correctifs de sécurité
-  // des migrations 38..59 n'étaient jamais exigés. Elle doit suivre la
-  // dernière migration livrée.
-  assert.equal(VERSION_SCHEMA_REQUISE, 66);
+  assert.equal(VERSION_SCHEMA_REQUISE, 68);
+  assert.equal(VERSION_SCHEMA_MINIMALE, 68);
   assert.equal(verifierVersionSchema(null, { code: '42P01' }).ok, false);
   assert.equal(verifierVersionSchema(null, null).ok, false);
-  const ancien = verifierVersionSchema({ version: 35 }, null);
+  const ancien = verifierVersionSchema({ version: 66 }, null);
   assert.equal(ancien.ok, false);
   assert.equal(ancien.raison, 'ancien');
-  assert.match(ancien.message, /35.*66/);
-  assert.deepEqual(verifierVersionSchema({ version: 66 }, null), { ok: true, version: 66 });
-  assert.equal(verifierVersionSchema({ version: 60 }, null).ok, false, 'La migration coûts sans stock 61 est requise');
-  assert.equal(verifierVersionSchema({ version: 64 }, null).ok, false);
-  assert.equal(verifierVersionSchema({ version: 66 }, null).ok, true);
-});
-
-test('Suite Pro : repli additif sur le socle 61 sécurisé', () => {
-  assert.equal(VERSION_SCHEMA_MINIMALE, 61);
-  assert.equal(verifierVersionSchema({version:61},null).ok,false);
-  assert.equal(verifierVersionSchema({version:61},null,VERSION_SCHEMA_MINIMALE).ok,true);
-  assert.equal(verifierVersionSchema({version:60},null,VERSION_SCHEMA_MINIMALE).ok,false);
+  assert.match(ancien.message, /66.*68/);
+  assert.deepEqual(verifierVersionSchema({ version: 68 }, null), { ok: true, version: 68 });
+  assert.equal(verifierVersionSchema({ version: 67 }, null, VERSION_SCHEMA_MINIMALE).ok, false);
 });

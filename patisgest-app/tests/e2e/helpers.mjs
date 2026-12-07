@@ -44,6 +44,17 @@ export async function ouvrirNavigateur() {
 }
 
 /** Connexion par le formulaire réel, puis attente du tableau de bord. */
+// Diagnostic limité aux données fictives de la pile jetable ; évite un simple
+// timeout de sélecteur lorsque la page est en réalité bloquée ou redirigée.
+export async function attendreEcran(page, selector) {
+  try {
+    await page.locator(selector).first().waitFor({ timeout: 15000 });
+  } catch {
+    const text = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 800);
+    throw new Error(`Écran E2E indisponible sur ${new URL(page.url()).pathname} : ${text}`);
+  }
+}
+
 export async function connecter(page, email = PROPRIETAIRE.email) {
   await page.goto(`${BASE}/connexion`, { waitUntil: 'networkidle' });
   await page.fill('input[name=email]', email);

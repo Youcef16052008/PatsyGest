@@ -84,8 +84,12 @@ export default function StockColisageInventoryPanel({
       setColisageFeedback({ kind: "err", text: "Nombre de colisages invalide." });
       return;
     }
+    if (article.unite.trim().toLowerCase() !== preset.baseUnit.toLowerCase()) {
+      setColisageFeedback({ kind: "err", text: `Unité incompatible : ce colisage exige un article stocké en ${preset.baseUnit}.` });
+      return;
+    }
     const qte = preview.totalBaseQty;
-    const pu = Number.isFinite(price) && price > 0 ? Math.round((price / count) * 100) / 100 : 0;
+    const pu = preview.unitCostDa;
     const numero =
       lotNumero.trim() ||
       `VRAC-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${articleId.slice(0, 4).toUpperCase()}`;

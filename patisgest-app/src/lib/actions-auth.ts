@@ -1,6 +1,6 @@
 "use server";
 
-import { logIgnoredError } from "./safe-error.ts";
+import { logIgnoredError } from "./safe-error";
 import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -10,8 +10,17 @@ import { comptePilotePropre } from "./pilot-account";
 import { equipeExperimentaleActive } from "./equipe-experimental";
 import { createClient } from "./supabase/server";
 import { authenticateDemoStaff } from "./demo-staff-store";
+import { createRateLimiter } from "./rate-limit";
+import {
+  consumePersistentRateLimit,
+  getRequestClientIp,
+  resetPersistentRateLimit,
+} from "./rate-limit-server";
 
 export interface LoginState { erreur: string }
+
+const loginLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 15 * 60_000 });
+const ownerReturnLimiter = createRateLimiter({ maxAttempts: 5, windowMs: 15 * 60_000 });
 
 /** Pose le cookie de session démo signé (comptes pilote ET comptes employés créés). */
 async function setSignedPilotCookie(email: string): Promise<void> {
@@ -30,6 +39,16 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("motdepasse") ?? "");
   if (!email || !password) return { erreur: "E-mail et mot de passe obligatoires." };
+
+  const ip = await getRequestClientIp();
+  const loginBucket = `login:${ip}:${email.slice(0, 80)}`;
+  const rateDecision = await consumePersistentRateLimit(loginBucket, 10, 15 * 60, loginLimiter);
+  if (!rateDecision.allowed) {
+    const minutes = Math.max(1, Math.ceil(rateDecision.retryAfterMs / 60_000));
+    return {
+      erreur: `Trop de tentatives de connexion. Réessayez dans ${minutes} min.`,
+    };
+  }
 
   const supabaseConfigured = Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim(),
@@ -70,6 +89,7 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
         loginError = "Connexion impossible : vérifiez votre e-mail et votre mot de passe.";
       }
     } else {
+      await resetPersistentRateLimit(loginBucket, loginLimiter);
       const store = await cookies();
       store.delete(PILOT_COOKIE_NAME);
       store.delete(OWNER_SWITCH_COOKIE);
@@ -192,15 +212,21 @@ export async function switchOwnerToAccount(formData: FormData): Promise<void> {
 
   if (!resolved) redirect("/parametres");
 
-  const token = signOwnerSwitchToken({
-    ownerAuthUserId: realOwner.authUserId,
-    clientId: realOwner.clientId,
-    targetRole: resolved.role,
-    targetEmail: resolved.email,
-    targetNom: resolved.nom,
-    targetUtilisateurId: resolved.utilisateurId,
-    expires: Date.now() + 8 * 3600_000,
-  });
+  let token: string;
+  try {
+    token = signOwnerSwitchToken({
+      ownerAuthUserId: realOwner.authUserId,
+      clientId: realOwner.clientId,
+      targetRole: resolved.role,
+      targetEmail: resolved.email,
+      targetNom: resolved.nom,
+      targetUtilisateurId: resolved.utilisateurId,
+      expires: Date.now() + 8 * 3600_000,
+    });
+  } catch (err) {
+    logIgnoredError("actions-auth:owner-switch-secret", err);
+    redirect("/parametres");
+  }
   (await cookies()).set(OWNER_SWITCH_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -254,6 +280,21 @@ export async function returnToOwnerAccount(
     return { erreur: "Saisissez le mot de passe du compte Propriétaire." };
   }
 
+  const ip = await getRequestClientIp();
+  const returnBucket = `owner-return:${realOwner.authUserId}:${ip}`;
+  const rateDecision = await consumePersistentRateLimit(
+    returnBucket,
+    5,
+    15 * 60,
+    ownerReturnLimiter,
+  );
+  if (!rateDecision.allowed) {
+    const minutes = Math.max(1, Math.ceil(rateDecision.retryAfterMs / 60_000));
+    return {
+      erreur: `Trop de tentatives de retour Propriétaire. Réessayez dans ${minutes} min.`,
+    };
+  }
+
   try {
     const supabase = await createClient();
     const { error } = await supabase.auth.signInWithPassword({
@@ -267,6 +308,7 @@ export async function returnToOwnerAccount(
     return { erreur: "Vérification impossible (base injoignable). Réessayez dans un instant." };
   }
 
+  await resetPersistentRateLimit(returnBucket, ownerReturnLimiter);
   (await cookies()).delete(OWNER_SWITCH_COOKIE);
   redirect("/parametres");
 }

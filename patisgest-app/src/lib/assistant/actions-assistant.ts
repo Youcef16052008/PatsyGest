@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { cakeConnectedTotals } from "../cake-money";
 import { getSessionContext } from "../auth";
+import { lireModulesDesactives } from "../modules-access";
+import { assistantModulesAutorises } from "./access";
 import type { CreditEntry } from "../credits";
 import type { CashDrawerDeclaration, ClosingLine, ClosingRecord } from "../reconciliation";
 import { createClient } from "../supabase/server";
@@ -29,6 +31,7 @@ export async function getPatiCockpitAction(): Promise<{ ok: true; cockpit: Cockp
   const ctx = await getSessionContext();
   if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté." };
   try {
+    if (!assistantModulesAutorises(await lireModulesDesactives(ctx))) return { ok: false, error: "Modules requis désactivés ou indisponibles." };
     const db = await createClient();
     const today = jourLocal();
     const from = plusJours(today, -30);
@@ -49,13 +52,14 @@ export async function getPatiCockpitAction(): Promise<{ ok: true; cockpit: Cockp
 }
 
 /** Aucune solution de repli non idempotente : une RPC absente échoue fermée. */
-export async function confirmPatiCreditAction(input: { creditId: string; amountDa: number; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
+export async function confirmPatiCreditAction(input: { clientId: string; authUserId: string; creditId: string; amountDa: number; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
   if (process.env.PATISGEST_ASSISTANT_CREDIT_WRITES !== "1") return { ok: false, error: "Règlement assistant non activé.", uncertain: false };
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire" || ctx.clientId !== input?.clientId || ctx.authUserId !== input?.authUserId) return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!input || !uuid.test(input.creditId) || !uuid.test(input.idempotencyKey) || typeof input.amountDa !== "number" || !Number.isFinite(input.amountDa) || input.amountDa <= 0 || input.amountDa > 100_000_000 || Math.abs(Math.round(input.amountDa * 100) - input.amountDa * 100) > 1e-6) return { ok: false, error: "Données de règlement invalides.", uncertain: false };
   try {
+    if (!assistantModulesAutorises(await lireModulesDesactives(ctx))) return { ok: false, error: "Modules requis désactivés ou indisponibles.", uncertain: false };
     const db = await createClient();
     const check = await db.from("credits_clients").select("id").eq("client_id", ctx.clientId).eq("id", input.creditId).maybeSingle();
     if (check.error) return { ok: false, error: "Impossible de vérifier le crédit.", uncertain: true };
@@ -80,6 +84,7 @@ export async function preparePatiStockAction(text: string): Promise<{ ok: true; 
   if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté." };
   if (typeof text !== "string" || text.length > 400) return { ok: false, error: "Demande invalide." };
   try {
+    if (!assistantModulesAutorises(await lireModulesDesactives(ctx))) return { ok: false, error: "Modules requis désactivés ou indisponibles." };
     const db = await createClient();
     const [articles, sites] = await Promise.all([lireArticles(db, ctx.clientId), lireSitesAssistant(db, ctx.clientId)]);
     if (!articles || !sites) return { ok: false, error: "Catalogue ou sites indisponibles." };
@@ -89,13 +94,14 @@ export async function preparePatiStockAction(text: string): Promise<{ ok: true; 
 }
 
 /** Confirmation réservée au propriétaire ; ne jamais utiliser la RPC non idempotente en repli. */
-export async function confirmPatiStockAction(input: { articleId: string; siteId: string; quantity: number; unitPriceDa: number; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
+export async function confirmPatiStockAction(input: { clientId: string; authUserId: string; articleId: string; siteId: string; quantity: number; unitPriceDa: number; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
   if (process.env.PATISGEST_ASSISTANT_STOCK_WRITES !== "1") return { ok: false, error: "Réception assistant non activée.", uncertain: false };
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire" || ctx.clientId !== input?.clientId || ctx.authUserId !== input?.authUserId) return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!input || !uuid.test(input.articleId) || !uuid.test(input.siteId) || !uuid.test(input.idempotencyKey) || typeof input.quantity !== "number" || !Number.isFinite(input.quantity) || input.quantity <= 0 || input.quantity >= 100_000_000 || Math.abs(Math.round(input.quantity * 10000) - input.quantity * 10000) > 1e-5 || typeof input.unitPriceDa !== "number" || !Number.isFinite(input.unitPriceDa) || input.unitPriceDa <= 0 || input.unitPriceDa > 100_000_000 || Math.abs(Math.round(input.unitPriceDa * 100) - input.unitPriceDa * 100) > 1e-6) return { ok: false, error: "Données de réception invalides.", uncertain: false };
   try {
+    if (!assistantModulesAutorises(await lireModulesDesactives(ctx))) return { ok: false, error: "Modules requis désactivés ou indisponibles.", uncertain: false };
     const db = await createClient();
     const [article, site] = await Promise.all([
       db.from("articles").select("id").eq("client_id", ctx.clientId).eq("id", input.articleId).eq("niveau", "matiere").maybeSingle(),
@@ -115,13 +121,14 @@ export async function confirmPatiStockAction(input: { articleId: string; siteId:
 }
 
 /** Confirme un lot de production déjà démarré ; aucune RPC non idempotente en repli. */
-export async function confirmPatiProductionAction(input: { ofId: string; quantity: number; lotNumber: string; expiryDate: string; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
+export async function confirmPatiProductionAction(input: { clientId: string; authUserId: string; ofId: string; quantity: number; lotNumber: string; expiryDate: string; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
   if (process.env.PATISGEST_ASSISTANT_PRODUCTION_WRITES !== "1") return { ok: false, error: "Production assistant non activée.", uncertain: false };
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire" || ctx.clientId !== input?.clientId || ctx.authUserId !== input?.authUserId) return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!input || !uuid.test(input.ofId) || !uuid.test(input.idempotencyKey) || typeof input.quantity !== "number" || !Number.isFinite(input.quantity) || input.quantity <= 0 || input.quantity >= 100_000_000 || Math.abs(Math.round(input.quantity * 1000) - input.quantity * 1000) > 1e-6 || typeof input.lotNumber !== "string" || !input.lotNumber.trim() || input.lotNumber !== input.lotNumber.trim() || input.lotNumber.length > 80 || typeof input.expiryDate !== "string" || !dateIsoValide(input.expiryDate)) return { ok: false, error: "Données de production invalides.", uncertain: false };
   try {
+    if (!assistantModulesAutorises(await lireModulesDesactives(ctx))) return { ok: false, error: "Modules requis désactivés ou indisponibles.", uncertain: false };
     const db = await createClient();
     const check = await db.from("ordres_fabrication").select("id").eq("client_id", ctx.clientId).eq("id", input.ofId).maybeSingle();
     if (check.error) return { ok: false, error: "Impossible de vérifier l’ordre de fabrication.", uncertain: true };
@@ -134,13 +141,14 @@ export async function confirmPatiProductionAction(input: { ofId: string; quantit
 }
 
 /** Confirme une perte sur un lot précis et conserve la référence en cas d'incertitude. */
-export async function confirmPatiLossAction(input: { lotId: string; quantity: number; reason: string; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
+export async function confirmPatiLossAction(input: { clientId: string; authUserId: string; lotId: string; quantity: number; reason: string; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
   if (process.env.PATISGEST_ASSISTANT_LOSS_WRITES !== "1") return { ok: false, error: "Pertes assistant non activées.", uncertain: false };
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire" || ctx.clientId !== input?.clientId || ctx.authUserId !== input?.authUserId) return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!input || !uuid.test(input.lotId) || !uuid.test(input.idempotencyKey) || typeof input.quantity !== "number" || !Number.isFinite(input.quantity) || input.quantity <= 0 || input.quantity >= 100_000_000 || Math.abs(Math.round(input.quantity * 10000) - input.quantity * 10000) > 1e-5 || typeof input.reason !== "string" || !input.reason.trim() || input.reason !== input.reason.trim() || input.reason.length > 120) return { ok: false, error: "Données de perte invalides.", uncertain: false };
   try {
+    if (!assistantModulesAutorises(await lireModulesDesactives(ctx))) return { ok: false, error: "Modules requis désactivés ou indisponibles.", uncertain: false };
     const db = await createClient();
     const check = await db.from("lots").select("id").eq("client_id", ctx.clientId).eq("id", input.lotId).maybeSingle();
     if (check.error) return { ok: false, error: "Impossible de vérifier le lot.", uncertain: true };
@@ -158,10 +166,43 @@ export async function preparePatiLossAction(text: string): Promise<{ ok: true; p
   if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté." };
   if (typeof text !== "string" || text.length > 400) return { ok: false, error: "Demande invalide." };
   try {
+    if (!assistantModulesAutorises(await lireModulesDesactives(ctx))) return { ok: false, error: "Modules requis désactivés ou indisponibles." };
     const db = await createClient();
     const [articles, lots, sites] = await Promise.all([lireArticles(db, ctx.clientId), lireLots(db, ctx.clientId, "proprietaire"), lireSitesAssistant(db, ctx.clientId)]);
     if (!articles || !lots || !sites) return { ok: false, error: "Catalogue, lots ou sites indisponibles." };
     const preview = prepareLossPreview(text, articles, lots, sites, crypto.randomUUID());
     return preview ? { ok: true, preview } : { ok: false, error: "Précisez une quantité et un produit unique. Le produit doit avoir un seul lot restant ; sinon utilisez le module Stocks pour choisir le lot." };
   } catch { return { ok: false, error: "Impossible de préparer la perte." }; }
+}
+
+/** Même clé et mêmes paramètres = même règlement, même après une réponse perdue. */
+export async function confirmerReglementPati(input: {
+  clientId: string; authUserId: string; cle: string; creditId: string; montantDa: number;
+}): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string }> {
+  if (process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES !== "1") return { ok: false, error: "Règlement assistant non activé." };
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire" ||
+      ctx.clientId !== input?.clientId || ctx.authUserId !== input?.authUserId) {
+    return { ok: false, error: "Session modifiée ou accès refusé. Actualisez avant de continuer." };
+  }
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(input.cle) || !uuid.test(input.creditId) || typeof input.montantDa !== "number" ||
+      !Number.isFinite(input.montantDa) || input.montantDa <= 0 || input.montantDa > 100000000 ||
+      Math.abs(input.montantDa * 100 - Math.round(input.montantDa * 100)) > 1e-6) {
+    return { ok: false, error: "Règlement invalide." };
+  }
+  try {
+    if (!assistantModulesAutorises(await lireModulesDesactives(ctx))) return { ok: false, error: "Modules requis désactivés ou indisponibles." };
+    const db = await createClient();
+    const { data, error } = await db.rpc("pati_regler_credit", {
+      p_client_attendu: ctx.clientId, p_utilisateur_attendu: ctx.authUserId,
+      p_cle: input.cle, p_credit_id: input.creditId, p_montant_da: input.montantDa,
+    });
+    if (error || !data || typeof data !== "object" || typeof data.duplicate !== "boolean") {
+      return { ok: false, error: "Résultat non confirmé. Vérifiez le carnet ou réessayez avec le même aperçu." };
+    }
+    return { ok: true, duplicate: data.duplicate };
+  } catch {
+    return { ok: false, error: "Résultat non confirmé. Vérifiez le carnet ou réessayez avec le même aperçu." };
+  }
 }

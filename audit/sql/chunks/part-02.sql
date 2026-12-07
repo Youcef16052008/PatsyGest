@@ -1,149 +1,3 @@
-create or replace function public.maj_non_conformite(p_id uuid, p_statut text, p_action text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  nc record;
-  v_new text;
-  v_hist jsonb;
-  v_action text := nullif(trim(coalesce(p_action, '')), '');
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
-
-  if p_statut not in ('ouverte','cloturee') then raise exception 'Statut invalide.'; end if;
-  if length(coalesce(p_action, '')) > 500 then raise exception 'Action corrective trop longue (500 max).'; end if;
-
-  select c.* into nc from public.non_conformites c where c.id = p_id for update;
-  if not found then raise exception 'Non-conformite introuvable.'; end if;
-  if nc.client_id <> v_client then raise exception 'Non-conformite hors perimetre.'; end if;
-
-  if p_statut = 'cloturee' and v_action is null then
-    raise exception 'Renseignez une action corrective avant de cloturer.';
-  end if;
-
-  v_new := case when lower(nc.statut) in ('ouverte') then 'ouverte' else 'cloturee' end;
-  if p_statut = v_new then
-    raise exception 'Statut deja applique.';
-  end if;
-
-  v_hist := coalesce(nc.historique, '[]'::jsonb) || jsonb_build_object(
-    'at', now(), 'statut', p_statut, 'action', coalesce(v_action, ''));
-
-  update public.non_conformites c
-    set statut = p_statut,
-        action = coalesce(nullif(trim(v_action), ''), c.action),
-        historique = v_hist
-   where c.id = p_id
-   returning c.id, c.statut into nc;
-
-  return jsonb_build_object('id', nc.id, 'statut', nc.statut);
-end;
-$$;
-
-revoke execute on function public.maj_non_conformite(uuid, text, text) from public, anon;
-grant execute on function public.maj_non_conformite(uuid, text, text) to authenticated, service_role;
-
--- =====================================================================
--- RPC : creer_cake — devis Cake Design (rétroplanning J-3/J-1/J)
--- =====================================================================
-create or replace function public.creer_cake(
-  p_client_nom text, p_telephone text, p_date_event date, p_nb_parts int,
-  p_prix_ht numeric, p_options jsonb, p_notes text, p_cgv boolean
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_id uuid;
-  v_numero text;
-  v_retro jsonb;
-  v_opts jsonb := '[]'::jsonb;
-  o jsonb;
-  v_cout numeric;
-  v_min int;
-  v_nom text;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-
-  if p_client_nom is null or length(trim(p_client_nom)) < 1 or length(trim(p_client_nom)) > 100 then
-    raise exception 'Nom du client requis (1 a 100 caracteres).';
-  end if;
-  if p_telephone is not null and length(p_telephone) > 40 then
-    raise exception 'Telephone trop long (40 max).';
-  end if;
-  if p_date_event is null or p_date_event < DATE '2000-01-04' then
-    raise exception 'Date d''evenement invalide.';
-  end if;
-  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
-    raise exception 'Nombre de parts invalide (1 a 10000).';
-  end if;
-  if p_prix_ht is null or p_prix_ht <= 0 or p_prix_ht > 100000000000 then
-    raise exception 'Prix HT invalide.';
-  end if;
-  if coalesce(p_notes, '') <> '' and length(p_notes) > 500 then
-    raise exception 'Notes trop longues (500 max).';
-  end if;
-
-  if p_options is not null and jsonb_typeof(p_options) = 'array' then
-    if jsonb_array_length(p_options) > 50 then
-      raise exception 'Trop d''options (50 max).';
-    end if;
-    for o in select value from jsonb_array_elements(p_options) loop
-      v_nom := trim(coalesce(o->>'name', ''));
-      v_cout := (o->>'cout')::numeric;
-      v_min := (o->>'minutes')::integer;
-      if v_nom = '' or length(v_nom) > 100 then raise exception 'Option : nom requis (100 max).'; end if;
-      if v_cout is null or v_cout < 0 or v_cout > 1000000000 then
-        raise exception 'Option : cout invalide.'; end if;
-      if v_min is null or v_min < 0 or v_min > 100000 then
-        raise exception 'Option : duree invalide.'; end if;
-      v_opts := v_opts || jsonb_build_object('name', v_nom, 'cout', v_cout, 'minutes', v_min);
-    end loop;
-  end if;
-
-  v_numero := 'DEV-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
-  v_retro := jsonb_build_array(
-    jsonb_build_object('date', p_date_event - 3, 'task', 'Valider le devis', 'done', false),
-    jsonb_build_object('date', p_date_event - 1, 'task', 'Préparer structure + crémage', 'done', false),
-    jsonb_build_object('date', p_date_event, 'task', 'Décorer + livrer', 'done', false));
-
-  insert into public.cakes (
-    client_id, numero, client_nom, telephone, date_event, retro, nb_parts,
-    options, prix_ht, acompte, statut, notes, cgv, agent_id)
-  values (
-    v_client, v_numero, trim(p_client_nom), nullif(trim(coalesce(p_telephone, '')), ''),
-    p_date_event, v_retro, p_nb_parts, v_opts, p_prix_ht, 0, 'devis',
-    nullif(trim(coalesce(p_notes, '')), ''), coalesce(p_cgv, false), v_auth)
-  returning id into v_id;
-
-  return jsonb_build_object('cake_id', v_id, 'numero', v_numero);
-end;
-$$;
-
-revoke execute on function public.creer_cake(text, text, date, integer, numeric, jsonb, text, boolean) from public, anon;
-grant execute on function public.creer_cake(text, text, date, integer, numeric, jsonb, text, boolean) to authenticated, service_role;
-
--- =====================================================================
--- RPC : evoluer_cake — paiements et transitions verrouillées
--- =====================================================================
 create or replace function public.evoluer_cake(p_id uuid, p_transition text, p_montant numeric)
 returns jsonb
 language plpgsql
@@ -1350,3 +1204,294 @@ begin
             end loop;
           end if;
         end if;
+      end loop;
+    end loop;
+    v_frontier := v_next;
+    v_depth := v_depth + 1;
+  end loop;
+
+  -- Ventes des lots descendants (via leurs mouvements de vente)
+  declare
+    v_desc_ventes jsonb := '[]'::jsonb;
+    v_d uuid;
+  begin
+    for v_d in select unnest(v_visited) loop
+      if v_d = p_lot_id then continue; end if;
+      v_desc_ventes := v_desc_ventes || (select coalesce(jsonb_agg(jsonb_build_object(
+          'ticket', vt.ticket, 'date_vente', vt.date_vente, 'total_ht', vt.total_ht,
+          'code', a.code, 'nom', a.nom)), '[]'::jsonb)
+        from public.mouvements m
+        join public.ventes vt on vt.client_id = m.client_id and vt.ticket = m.ref
+        join public.articles a on a.id = m.article_id
+       where m.client_id = v_client and m.lot_id = v_d and m.type = 'vente');
+    end loop;
+    return jsonb_build_object(
+      'lot', jsonb_build_object(
+        'id', v_lot.id, 'numero', v_lot.numero, 'code', v_lot.code, 'nom', v_lot.nom,
+        'dlc', v_lot.dlc, 'site_id', v_lot.site_id,
+        'bloque', v_lot.bloque, 'bloque_motif', v_lot.bloque_motif),
+      'of_producteur', v_of_prod,
+      'ventes', coalesce(v_ventes, '[]'::jsonb),
+      'of_consigneurs', coalesce(v_of_cons, '[]'::jsonb),
+      'transferts', coalesce(v_transferts, '[]'::jsonb),
+      'descendants', coalesce(v_desc, '[]'::jsonb),
+      'ventes_descendants', coalesce(v_desc_ventes, '[]'::jsonb));
+  end;
+end;
+$$;
+revoke execute on function public.rappel_lot(uuid) from public, anon;
+grant execute on function public.rappel_lot(uuid) to authenticated, service_role;
+
+-- ===== 14-cake-edition-cgv-ticket.sql =====
+-- =====================================================================
+-- Migration 14 — Cake Design complet : édition, preuve CGV, TVA, ticket.
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+--   * cakes.tva_pct / cgv_accepted_at / cgv_version : TVA configurable et
+--     preuve d'acceptation des CGV horodatée + version
+--   * editer_cake  : édition d'un devis (statut 'devis' uniquement —
+--                    verrouillé ensuite), régénère le rétroplanning
+--   * accepter_cgv : enregistre l'acceptation (tous les rôles, comme
+--                    creer_cake)
+--   * Paiements/transitions : déjà couverts par evoluer_cake (09).
+--   * Ticket imprimable : UI (cake-ticket.tsx, format80 mm).
+-- Rejouable.
+-- =====================================================================
+
+alter table public.cakes add column if not exists tva_pct numeric not null default 0;
+alter table public.cakes add column if not exists cgv_accepted_at timestamptz;
+alter table public.cakes add column if not exists cgv_version text;
+
+create or replace function public.editer_cake(
+  p_id uuid,
+  p_client_nom text,
+  p_telephone text,
+  p_date_event date,
+  p_nb_parts int,
+  p_prix_ht numeric,
+  p_tva_pct numeric,
+  p_notes text,
+  p_options jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  c record;
+  v_opts jsonb := '[]'::jsonb;
+  o jsonb;
+  v_nom text;
+  v_cout numeric;
+  v_min int;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
+  if p_client_nom is null or length(trim(p_client_nom)) < 1 or length(trim(p_client_nom)) > 100 then
+    raise exception 'Nom du client requis (1 a 100 caracteres).';
+  end if;
+  if p_telephone is not null and length(p_telephone) > 40 then
+    raise exception 'Telephone trop long (40 max).';
+  end if;
+  if p_date_event is null or p_date_event < DATE '2000-01-04' then
+    raise exception 'Date d''evenement invalide.';
+  end if;
+  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
+    raise exception 'Nombre de parts invalide (1 a 10000).';
+  end if;
+  if p_prix_ht is null or p_prix_ht <= 0 or p_prix_ht > 100000000000 then
+    raise exception 'Prix HT invalide.';
+  end if;
+  if p_tva_pct is null or p_tva_pct < 0 or p_tva_pct > 100 then
+    raise exception 'TVA invalide (0 a 100).';
+  end if;
+  if coalesce(p_notes, '') <> '' and length(p_notes) > 500 then
+    raise exception 'Notes trop longues (500 max).';
+  end if;
+  if p_options is not null and jsonb_typeof(p_options) = 'array' then
+    if jsonb_array_length(p_options) > 50 then
+      raise exception 'Trop d''options (50 max).';
+    end if;
+    for o in select value from jsonb_array_elements(p_options) loop
+      v_nom := trim(coalesce(o->>'name', ''));
+      v_cout := (o->>'cout')::numeric;
+      v_min := (o->>'minutes')::integer;
+      if v_nom = '' or length(v_nom) > 100 then raise exception 'Option : nom requis (100 max).'; end if;
+      if v_cout is null or v_cout < 0 or v_cout > 1000000000 then
+        raise exception 'Option : cout invalide.';
+      end if;
+      if v_min is null or v_min < 0 or v_min > 100000 then
+        raise exception 'Option : duree invalide.';
+      end if;
+      v_opts := v_opts || jsonb_build_object('name', v_nom, 'cout', v_cout, 'minutes', v_min);
+    end loop;
+  end if;
+
+  select k.* into c from public.cakes k where k.id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if c.client_id <> v_client then raise exception 'Devis hors perimetre.'; end if;
+  if c.statut <> 'devis' then
+    raise exception 'Edition possible uniquement depuis le devis (statut actuel : %).', c.statut;
+  end if;
+
+  update public.cakes k set
+    client_nom = trim(p_client_nom),
+    telephone = nullif(trim(coalesce(p_telephone, '')), ''),
+    date_event = p_date_event,
+    retro = jsonb_build_array(
+      jsonb_build_object('date', p_date_event - 3, 'task', 'Valider le devis', 'done', false),
+      jsonb_build_object('date', p_date_event - 1, 'task', 'Préparer structure + crémage', 'done', false),
+      jsonb_build_object('date', p_date_event, 'task', 'Décorer + livrer', 'done', false)),
+    nb_parts = p_nb_parts,
+    prix_ht = p_prix_ht,
+    tva_pct = p_tva_pct,
+    options = coalesce(nullif(v_opts, '[]'::jsonb), k.options),
+    notes = nullif(trim(coalesce(p_notes, '')), '')
+   where k.id = p_id
+   returning k.numero, k.prix_ht, k.tva_pct into c;
+
+  return jsonb_build_object('cake_id', p_id, 'numero', c.numero, 'prix_ht', c.prix_ht, 'tva_pct', c.tva_pct);
+end;
+$$;
+revoke execute on function public.editer_cake(uuid, text, text, date, int, numeric, numeric, text, jsonb) from public, anon;
+grant execute on function public.editer_cake(uuid, text, text, date, int, numeric, numeric, text, jsonb) to authenticated, service_role;
+
+create or replace function public.accepter_cgv(p_id uuid, p_version text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  c record;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
+  if p_version is null or length(trim(p_version)) < 1 or length(trim(p_version)) > 50 then
+    raise exception 'Version des CGV requise (50 max).';
+  end if;
+  select k.* into c from public.cakes k where k.id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if c.client_id <> v_client then raise exception 'Devis hors perimetre.'; end if;
+  update public.cakes k set
+    cgv = true,
+    cgv_accepted_at = now(),
+    cgv_version = trim(p_version)
+   where k.id = p_id;
+  return jsonb_build_object('cake_id', p_id, 'cgv', true, 'version', trim(p_version));
+end;
+$$;
+revoke execute on function public.accepter_cgv(uuid, text) from public, anon;
+grant execute on function public.accepter_cgv(uuid, text) to authenticated, service_role;
+
+-- ===== 15-parametres-couts.sql =====
+-- =====================================================================
+-- Migration 15 — Paramètres de coûts (Sprint3, RC-04).
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+--   * parametres_couts :1 ligne par tenant — taux horaire + charges %,
+--     entrées de la MO chargée RC-04 = (min ÷ 60) × taux × (1 + charges %).
+--   * Fiche de coût RC-01..RC-10 : lib cost-sheet.ts + tests (10 recettes
+--     de référence au centime) — calcul côté app, aucune RPC.
+--   * Caisse hors-ligne : file localStorage + idempotence par ticket
+--     (vendre_article, migration06) — pas de DDL.
+-- Rejouable.
+-- =====================================================================
+
+create table if not exists public.parametres_couts (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null unique references public.clients(id) on delete cascade,
+  taux_horaire numeric not null default 0,
+  charges_pct numeric not null default 0,
+  updated_at timestamptz not null default now(),
+  constraint pc_taux_positif check (taux_horaire >= 0 and taux_horaire <= 1000000),
+  constraint pc_charges_positif check (charges_pct >= 0 and charges_pct <= 1000)
+);
+alter table public.parametres_couts enable row level security;
+create policy select_pc on public.parametres_couts for select using (client_id = public.patisgest_mon_client());
+create policy insert_pc on public.parametres_couts for insert to authenticated with check (client_id = public.patisgest_mon_client() and public.patisgest_mon_role() in ('proprietaire','labo'));
+create policy update_pc on public.parametres_couts for update to authenticated using (client_id = public.patisgest_mon_client() and public.patisgest_mon_role() in ('proprietaire','labo')) with check (client_id = public.patisgest_mon_client() and public.patisgest_mon_role() in ('proprietaire','labo'));
+
+-- ===== 16-creer-of-idempotent.sql =====
+-- =====================================================================
+-- Migration 16 — Idempotence de creer_of (Sprint4 : file OF hors-ligne).
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+--   * ordres_fabrication.client_ref : référence fournie par le client
+--     (file hors-ligne) — index unique partiel par tenant : resynchroniser
+--     la file ne crée jamais2 OF (réponse duplicate:true).
+--   * creer_of(..., p_client_ref) : avant insertion, retourne l'OF
+--     existant si le client_ref est déjà connu.
+-- Rejouable. Le corps complet ci-dessous =07-of-production.sql mis à jour.
+-- =====================================================================
+
+alter table public.ordres_fabrication add column if not exists client_ref text;
+create unique index if not exists ofs_client_ref_uniq
+  on public.ordres_fabrication (client_id, client_ref) where client_ref is not null;
+
+create or replace function public.creer_of(
+  p_version_id uuid,
+  p_site_id uuid,
+  p_qte_prevue numeric,
+  p_date_prevue date,
+  p_client_ref text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_famille uuid;
+  v_fam_client_check uuid;
+  v_produit uuid;
+  v_fam_nom text;
+  v_ver_client uuid;
+  v_version integer;
+  v_rendement numeric;
+  v_ingredients jsonb;
+  v_site_client uuid;
+  v_scale numeric;
+  v_besoins jsonb := '[]'::jsonb;
+  v_snapshot jsonb;
+  v_numero text;
+  v_of_id uuid;
+  v_code text;
+  v_qty numeric;
+  v_article uuid;
+  b jsonb;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  if p_version_id is null or p_site_id is null then
+    raise exception 'Recette et site obligatoires.';
+  end if;
+  if p_qte_prevue is null or p_qte_prevue <= 0 or p_qte_prevue > 100000000 then
+    raise exception 'Quantite prevue invalide.';
+  end if;
+  if p_date_prevue is null then
+    raise exception 'Date prevue obligatoire.';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role not in ('proprietaire', 'labo') then

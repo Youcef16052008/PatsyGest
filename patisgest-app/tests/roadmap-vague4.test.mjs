@@ -169,12 +169,12 @@ test('B.4 : photo, validation humaine et entrée en stock explicite sont dans le
 });
 
 test('Migration D : pack DZ, filtres TVA et RPC SQL 57 sont cohérents', async () => {
-  assert.equal(PACK_PATISSERIE_DZ.length, 24);
-  assert.equal(new Set(PACK_PATISSERIE_DZ.map((x) => x.code)).size, 24);
-  assert.equal(filterPackByActivityAndVat('mixte', 'ifu_0').length, 24);
-  assert.equal(filterPackByActivityAndVat('boulangerie', 'ifu_0').length, 13);
-  assert.equal(filterPackByActivityAndVat('patisserie', 'ifu_0').length, 15);
-  assert.equal(filterPackByActivityAndVat('cake_shop', 'ifu_0').length, 10);
+  assert.equal(PACK_PATISSERIE_DZ.length, 35);
+  assert.equal(new Set(PACK_PATISSERIE_DZ.map((x) => x.code)).size, 35);
+  assert.equal(filterPackByActivityAndVat('mixte', 'ifu_0').length, 35);
+  assert.equal(filterPackByActivityAndVat('boulangerie', 'ifu_0').length, 17);
+  assert.equal(filterPackByActivityAndVat('patisserie', 'ifu_0').length, 19);
+  assert.equal(filterPackByActivityAndVat('cake_shop', 'ifu_0').length, 11);
   // Migration 66 : la farine de base passe à 0 % (invariant fiscal DZ).
   assert.equal(filterPackByActivityAndVat('mixte', 'ifu_0').every((x) => x.tva === 0), true);
   const reel = filterPackByActivityAndVat('mixte', 'reel_dz');
@@ -192,8 +192,9 @@ test('Migration D : pack DZ, filtres TVA et RPC SQL 57 sont cohérents', async (
   assert.match(sql, /Reserve au proprietaire/);
   assert.match(sql, /on conflict \(client_id, code\) do nothing/);
   assert.match(sql, /values \(1, 57\)/);
+  const sql68 = await lire('../supabase/68-solidification-backend-et-bases.sql');
   for (const item of PACK_PATISSERIE_DZ) {
-    assert.ok(sql.includes(`'${item.code}'`), `code absent de la RPC SQL : ${item.code}`);
+    assert.ok(sql68.includes(`'${item.code}'`), `code absent de la RPC SQL : ${item.code}`);
   }
   // La 57 est figée (append-only) : l'alignement fiscal vit dans la 66.
   const sql66 = await lire('../supabase/66-durcissement-zero-papier-dz.sql');
@@ -206,6 +207,6 @@ test('Migration D : pack DZ, filtres TVA et RPC SQL 57 sont cohérents', async (
     entree.sha256,
     createHash('sha256').update(await readFile(new URL('../supabase/57-onboarding-pack-dz-rpc.sql', import.meta.url))).digest('hex'),
   );
-  assert.equal(chaineDeploiement().length, 66);
-  assert.equal(chaineDeploiement().at(-1), '67-charges-factures-rattrapage.sql');
+  assert.equal(chaineDeploiement().length, 67);
+  assert.equal(chaineDeploiement().at(-1), '68-solidification-backend-et-bases.sql');
 });

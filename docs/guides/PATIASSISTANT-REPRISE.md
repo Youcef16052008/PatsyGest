@@ -1,5 +1,7 @@
 # PâtiAssistant v1 — état et travail restant
 
+Note de réconciliation : le protocole crédit 68 est distinct du protocole crédit historique décrit ci-dessous. Il utilise `pati_regler_credit` et le flag `PATISGEST_ASSISTANT_CREDIT_V68_WRITES` ; les clés en attente ne doivent jamais être transférées entre les deux journaux. Voir `patisgest-app/migrations/DEPLOIEMENT-68.md`.
+
 Cette note accompagne la fusion d'un **travail incomplet**. Elle ne constitue ni une validation du hand-off à 100 %, ni une autorisation d'activer les écritures ou de déployer en production. Les changements existants doivent rester en échec fermé jusqu'à la fin des étapes ci-dessous.
 
 ## État livré

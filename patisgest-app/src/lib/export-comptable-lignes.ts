@@ -13,7 +13,7 @@ export type LigneVenteComptableBrute = {
   date_vente: string;
   total_ht: number;
   total_ttc: number;
-  lignes: { tva?: number }[] | null;
+  lignes: { tva?: number; ht?: number; ttc?: number; qte?: number; puHT?: number }[] | null;
 };
 
 export type LigneAvoirComptableBrute = {
@@ -55,7 +55,7 @@ export function validerLignesVentesComptables(lignes: unknown): Resultat<LigneVe
     if (totalHt === null || totalTtc === null) {
       return { ok: false, raison: `vente ${i + 1} : montant non numérique` };
     }
-    let detail: { tva?: number }[] | null = null;
+    let detail: { tva?: number; ht?: number; ttc?: number; qte?: number; puHT?: number }[] | null = null;
     if (brut.lignes !== null && brut.lignes !== undefined) {
       if (!Array.isArray(brut.lignes)) return { ok: false, raison: `vente ${i + 1} : lignes non tabulaires` };
       detail = [];
@@ -65,7 +65,21 @@ export function validerLignesVentesComptables(lignes: unknown): Resultat<LigneVe
         if (tva === null || (tva !== undefined && !Number.isFinite(tva))) {
           return { ok: false, raison: `vente ${i + 1} : TVA non numérique` };
         }
-        detail.push(tva === undefined ? {} : { tva });
+        const rawHt = l.ht ?? l.totalHT ?? l.total_ht;
+        const rawTtc = l.ttc ?? l.totalTTC ?? l.total_ttc;
+        const rawQte = l.qte ?? l.qty;
+        const rawPu = l.pu_ht ?? l.puHT ?? l.pu;
+        const ht = rawHt !== undefined && rawHt !== null ? nombreFin(rawHt) ?? undefined : undefined;
+        const ttc = rawTtc !== undefined && rawTtc !== null ? nombreFin(rawTtc) ?? undefined : undefined;
+        const qte = rawQte !== undefined && rawQte !== null ? nombreFin(rawQte) ?? undefined : undefined;
+        const puHT = rawPu !== undefined && rawPu !== null ? nombreFin(rawPu) ?? undefined : undefined;
+        detail.push({
+          ...(tva !== undefined ? { tva } : {}),
+          ...(ht !== undefined ? { ht } : {}),
+          ...(ttc !== undefined ? { ttc } : {}),
+          ...(qte !== undefined ? { qte } : {}),
+          ...(puHT !== undefined ? { puHT } : {}),
+        });
       }
     }
     sortie.push({

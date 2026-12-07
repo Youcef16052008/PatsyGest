@@ -31,7 +31,7 @@ grant execute on function auth.uid() to authenticated,anon,service_role;`;
  */
 export async function creerChaineActive(options = {}) {
   const db = new PGlite();
-  const fichiers = chaineDeploiement();
+  const fichiers = chaineDeploiement().filter(file => !options.through || file <= options.through);
   try {
     await db.exec(PREAMBULE);
     for (const file of fichiers) {

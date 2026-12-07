@@ -1,7 +1,7 @@
 // Parcours 1/4 — Caisse : composer un panier et encaisser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE, ouvrirNavigateur, connecter } from './helpers.mjs';
+import { BASE, ouvrirNavigateur, connecter, attendreEcran } from './helpers.mjs';
 import { seed } from './seed.mjs';
 
 test('parcours caisse : composer un panier et encaisser', async () => {
@@ -12,6 +12,7 @@ test('parcours caisse : composer un panier et encaisser', async () => {
     await connecter(page);
     await page.goto(`${BASE}/caisse`, { waitUntil: 'networkidle' });
 
+    await attendreEcran(page, 'button.pg-product');
     await page.click('button.pg-product');
     await page.waitForSelector('.pg-sale-submit', { timeout: 15_000 });
     await page.click('button.pg-sale-submit');

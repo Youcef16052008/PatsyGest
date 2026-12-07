@@ -37,6 +37,8 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
  v_auth uuid := auth.uid(); v_client uuid; v_role text; v_of record; v_perte record;
  v_motif text := trim(coalesce(p_motif,'')); v_matiere numeric; v_quantite numeric; v_montant numeric;
+ v_energie numeric; v_emballage numeric; v_frais numeric; v_rendement numeric; v_produit uuid;
+ v_n integer; v_distinct integer; v_quantite_lots numeric; v_alloue numeric; v_incoherent boolean;
 begin
  if v_auth is null then raise exception 'Non authentifie.'; end if;
  perform public.patisgest_exiger_modules(array['production']);
@@ -64,19 +66,42 @@ begin
  end if;
  select sum((t.val->>'qty')::numeric * (t.val->>'pu')::numeric) into v_matiere
   from jsonb_array_elements(v_of.consommations) t(val);
- -- Le brouillon 102 arrondit le coût unitaire des lots au centime. Sans
- -- réconciliation explicite des résidus, une fraction (1 DA / 3) fausserait
- -- silencieusement le total matière. Refuser plutôt qu'inventer une perte.
- if round(v_matiere / v_of.qte_prevue,2) * v_of.qte_prevue <> v_matiere then
-  raise exception 'Arrondi matiere non resolu : cloture refusee.';
+ -- Cette proposition ne peut isoler la matière dans un coût qui inclut des
+ -- frais : refuser plutôt que d'affecter arbitrairement des charges à la perte.
+ select rv.rendement_qte, rv.energie, rv.emballage, rv.frais_generaux, rf.produit_id
+   into v_rendement, v_energie, v_emballage, v_frais, v_produit
+   from public.recette_versions rv join public.recette_familles rf on rf.id=rv.famille_id and rf.client_id=rv.client_id
+   where rv.id=v_of.version_id and rv.famille_id=v_of.famille_id and rv.client_id=v_client;
+ if not found or v_produit is null or coalesce(v_rendement,0) <= 0 or v_energie is distinct from 0
+    or v_emballage is distinct from 0 or v_frais is distinct from 0 then
+   raise exception 'Frais ou rendement inconnus : reconciliation matiere refusee.';
+ end if;
+ if jsonb_typeof(v_of.lots_produits) is distinct from 'array' or jsonb_array_length(v_of.lots_produits)=0 then
+   raise exception 'Lots produits inconnus : reconciliation matiere refusee.';
+ end if;
+ -- Recalculer les arrondis effectivement imputés par chaque clôture. Vérifier
+ -- la provenance et l'intégrité des lots avant de compenser le résidu dans la
+ -- perte ; ne jamais réévaluer les lots ou corriger des coûts historiques.
+ select count(*), count(distinct l.id), sum((e.val->>'qty')::numeric),
+        sum(round(l.pu * (e.val->>'qty')::numeric, 2)),
+        bool_or(l.id is null or l.client_id is distinct from v_client
+          or l.site_id is distinct from v_of.site_id or l.article_id is distinct from v_produit or l.ref is distinct from v_of.numero
+          or jsonb_typeof(e.val->'qty') is distinct from 'number' or (e.val->>'qty')::numeric <= 0
+          or l.qte_init is distinct from (e.val->>'qty')::numeric
+          or l.pu is distinct from round(v_matiere / v_of.qte_prevue, 2))
+   into v_n, v_distinct, v_quantite_lots, v_alloue, v_incoherent
+   from jsonb_array_elements(v_of.lots_produits) e(val)
+   left join public.lots l on l.id=(e.val->>'lotId')::uuid;
+ if v_n <> v_distinct or coalesce(v_incoherent, true)
+    or v_quantite_lots is distinct from v_of.qte_realisee
+    or v_alloue is distinct from v_of.cout_reel then
+   raise exception 'Lots ou couts incoherents : reconciliation matiere refusee.';
  end if;
  v_quantite := v_of.qte_prevue-v_of.qte_realisee;
- -- Une quantité fractionnaire peut créer un demi-centime même si le coût
- -- unitaire est exact. Ce refus ne réconcilie pas les arrondis multi-lots.
- if round(v_matiere*v_quantite/v_of.qte_prevue,2) <> v_matiere*v_quantite/v_of.qte_prevue then
-  raise exception 'Arrondi matiere non resolu : cloture refusee.';
+ v_montant := round(v_matiere,2)-v_alloue;
+ if v_montant < 0 or v_montant > 100000000 then
+   raise exception 'Montant de perte incoherent : reconciliation refusee.';
  end if;
- v_montant := round(v_matiere*v_quantite/v_of.qte_prevue,2);
  insert into public.of_pertes_matiere_experimentales(client_id,of_id,quantite_perdue,montant_matiere,motif,auteur_auth_id)
  values(v_client,p_of_id,v_quantite,v_montant,v_motif,v_auth) returning * into v_perte;
  update public.ordres_fabrication set statut='termine' where id=p_of_id and client_id=v_client;

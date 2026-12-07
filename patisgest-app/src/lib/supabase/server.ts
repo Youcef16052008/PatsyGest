@@ -1,7 +1,7 @@
 import { logIgnoredError } from "../safe-error.ts";
 import { createServerClient, type CookieMethodsServer } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import { previewBloquee } from "../preview-guard";
+import { previewBloqueeCourante } from "../preview-guard";
 
 /**
  * Client Supabase côté serveur, AVEC la session de l'utilisateur.
@@ -10,7 +10,7 @@ import { previewBloquee } from "../preview-guard";
 export async function createClient() {
   // Défense indépendante du proxy : une action serveur ou une route qui
   // le contournerait ne peut pas se connecter au pilote depuis un aperçu.
-  if (previewBloquee(process.env.VERCEL_ENV, process.env.PATISGEST_PREVIEW_BLOCKED)) throw new Error("Accès Supabase désactivé en aperçu non isolé.");
+  if (previewBloqueeCourante()) throw new Error("Accès Supabase désactivé en aperçu non isolé.");
   const cookieStore = await cookies();
 
   return createServerClient(
