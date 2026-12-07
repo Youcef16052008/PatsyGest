@@ -46,7 +46,8 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
     assert.equal(state.lots.at(-1).qte,2);
     // Les coûts se règlent désormais dans Calcul & Prix, pas dans Achats.
     await go(page,'simulation');
-    await page.getByRole('button',{name:'Matières & Hausses',exact:true}).click();
+    // Le nom accessible comprend aussi le sous-titre visible sur écran large.
+    await page.getByRole('button',{name:/^Matières & Hausses(?:\s|$)/}).click();
     const material=page.locator('form').filter({has:page.getByText('Farine pâtissière',{exact:true})});
     await material.getByLabel('DA / kg',{exact:true}).fill('1000');
     await material.getByRole('button',{name:'Mettre à jour',exact:true}).click();
