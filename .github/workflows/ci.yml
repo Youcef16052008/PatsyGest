@@ -59,7 +59,21 @@ jobs:
       - name: Suite Pro DZ · trois suites métier (24 tests)
         run: npm run test:suite-pro
       # Comprend les tests PGlite et ceux de concurrence; aucun ne certifie le pilote.
-      - run: npm test
+      - name: Tests applicatifs
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/tests-app.log"
+      - name: Diagnostic des tests applicatifs
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/tests-app.log" ]; then
+            grep -A 16 '^not ok' "$RUNNER_TEMP/tests-app.log" | head -100 | while IFS= read -r line; do
+              line=${line//'%'/'%25'}; line=${line//$'\r'/'%0D'}; line=${line//$'\n'/'%0A'}
+              echo "::error::$line"
+            done || true
+          fi
       - name: Build sans accès ni secrets de production
         run: npm run build
         env:
