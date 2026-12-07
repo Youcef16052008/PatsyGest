@@ -129,7 +129,7 @@ test('F-19 matrice application × schéma : tout objet lu existe dans la chaîne
   }
 });
 
-test('F-19 matrice : les 9 vues labo/vendeur sont présentes dans la chaîne déployée', async () => {
+test('F-19 matrice : les 10 vues labo/vendeur sont présentes dans la chaîne déployée', async () => {
   const { db, relations } = await schemaDeploye();
   try {
     const vuesLabo = [...relations].filter((r) => /^(labo|vendeur)_/.test(r)).sort();
@@ -143,6 +143,7 @@ test('F-19 matrice : les 9 vues labo/vendeur sont présentes dans la chaîne dé
       'labo_ventes_quantites',
       'vendeur_lots',
       'vendeur_ordres_fabrication',
+      'vendeur_ventes',
     ]);
   } finally {
     await db.close();

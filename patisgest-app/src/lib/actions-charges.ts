@@ -145,7 +145,7 @@ export async function updateExpenseBillAction(
 
   try {
     const supabase = await createClient();
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("charges_factures")
       .update({
         site_id: input.siteId,
@@ -158,9 +158,11 @@ export async function updateExpenseBillAction(
         note: input.note,
       })
       .eq("id", id)
-      .eq("client_id", ctx.clientId);
+      .eq("client_id", ctx.clientId)
+      .select("id");
 
     if (error) return { erreur: erreurCharge(error, "Impossible de modifier cette facture") };
+    if (!data || data.length === 0) return { erreur: "Facture de charge introuvable." };
     revalidatePath("/stocks");
     revalidatePath("/tableau-de-bord");
     return { succes: `Facture ${input.organisme} mise à jour.`, id };
@@ -189,13 +191,15 @@ export async function deleteExpenseBillAction(
 
   try {
     const supabase = await createClient();
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("charges_factures")
       .delete()
       .eq("id", id)
-      .eq("client_id", ctx.clientId);
+      .eq("client_id", ctx.clientId)
+      .select("id");
 
     if (error) return { erreur: erreurCharge(error, "Impossible de supprimer cette facture") };
+    if (!data || data.length === 0) return { erreur: "Facture de charge introuvable." };
     revalidatePath("/stocks");
     revalidatePath("/tableau-de-bord");
     return { succes: "Facture supprimée.", id };

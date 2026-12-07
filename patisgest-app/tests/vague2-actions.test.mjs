@@ -38,45 +38,38 @@ test('H05-11 : un prix de recette négatif est refusé, 0 reste le sentinelle', 
   assert.ok(zero.appels.some((a) => a.op === 'insert'));
 });
 
-test('H07-04 : le repli vendre_article ne transforme pas un virement en espèces', async () => {
-  const vente = { sale_id: 's1', duplicate: false, modePaiement: 'especes', totalHT: 0, totalTTC: 0, lots: [] };
+test('H07-04 : aucune vente non atomique si la migration 68 est absente', async () => {
   const absent = { code: 'PGRST202', message: 'fonction absente' };
-  const client = fauxClient({
-    rpc: (nom) => nom === 'vendre_panier'
-      ? { data: null, error: absent, status: 404 }
-      : { data: vente, error: null, status: 200 },
-  });
-  installer({ session: session(), client });
-  const fd = forme({
-    expectedClientId: '11111111-1111-4111-8111-111111111111',
-    expectedAuthUserId: 'auth-1',
-    siteId: UUID,
-    ticket: UUID2,
-    modePaiement: 'cheque_virement',
-    lignesJson: JSON.stringify([{ articleId: UUID, qte: 1 }]),
-  });
-  const r = await sellCart({}, fd);
-  assert.match(r.erreur, /Migration SQL 21 requise/);
-  const rpcs = client.appels.filter((a) => a.op === 'rpc');
-  assert.equal(rpcs.length, 1, 'aucun appel vendre_article ne doit être fait');
-  assert.equal(rpcs[0].nom, 'vendre_panier');
+  for (const mode of ['cheque_virement', 'especes']) {
+    const client = fauxClient({ rpc: () => ({ data: null, error: absent, status: 404 }) });
+    installer({ session: session(), client });
+    const fd = forme({ expectedClientId: '11111111-1111-4111-8111-111111111111', expectedAuthUserId: 'auth-1', siteId: UUID, ticket: UUID2, modePaiement: mode, lignesJson: JSON.stringify([{ articleId: UUID, qte: 1 }]) });
+    const r = await sellCart({}, fd);
+    assert.match(r.erreur, /Migration SQL 68 requise/);
+    const rpcs = client.appels.filter(a => a.op === 'rpc');
+    assert.equal(rpcs.length, 1);
+    assert.equal(rpcs[0].nom, 'vendre_panier_complet');
+    assert.equal(rpcs[0].args.p_mode_paiement, mode);
+  }
+});
 
-  // Non-régression : le repli « especes » reste disponible sur une base pré-21.
-  const clientEspeces = fauxClient({
-    rpc: (nom) => nom === 'vendre_panier'
-      ? { data: null, error: absent, status: 404 }
-      : { data: vente, error: null, status: 200 },
+test('caisse : transmet tous les ajustements à la RPC unique et confirme le rejeu vendeur sans coûts', async () => {
+  const lignes = [{ articleId: UUID, qty: 1, nom: 'Produit', totalTTC: 100 }, { type: 'remise', qty: 1, totalTTC: -10 }];
+  const client = fauxClient({
+    data: { id: 'sale-1', numero: 'V-1', total_ttc: 110, lignes, mode_paiement: 'especes', created_at: '2026-12-06T12:00:00Z' },
+    rpc: () => ({ data: { sale_id: 'sale-1', duplicate: true, totalHT: 100, totalTTC: 110, lots: [] }, error: null, status: 200 }),
   });
-  installer({ session: session(), client: clientEspeces });
-  const fdEspeces = forme({
-    expectedClientId: '11111111-1111-4111-8111-111111111111',
-    expectedAuthUserId: 'auth-1',
-    siteId: UUID,
-    ticket: UUID2,
-    modePaiement: 'especes',
-    lignesJson: JSON.stringify([{ articleId: UUID, qte: 1 }]),
-  });
-  const ok = await sellCart({}, fdEspeces);
-  assert.equal(ok.erreur, undefined);
-  assert.equal(clientEspeces.appels.filter((a) => a.op === 'rpc').length, 2);
+  installer({ session: session({ role: 'vendeur' }), client });
+  const parts = [{ mode: 'especes', amountDa: 70 }, { mode: 'carte', amountDa: 40 }];
+  const fd = forme({ expectedClientId: '11111111-1111-4111-8111-111111111111', expectedAuthUserId: 'auth-1', siteId: UUID, ticket: UUID2, modePaiement: 'especes', lignesJson: JSON.stringify([{ articleId: UUID, qte: 1 }]), remiseAntiGaspiDa: '10', emballageDa: '20', emballageLibelle: 'Boîte', paiementsDetailJson: JSON.stringify(parts) });
+  const result = await sellCart({}, fd);
+  assert.equal(result.duplicate, true);
+  assert.equal(result.lignesTicket.length, 1);
+  const call = client.appels.find(a => a.op === 'rpc');
+  assert.equal(call.nom, 'vendre_panier_complet');
+  assert.equal(call.args.p_remise_da, 10);
+  assert.equal(call.args.p_emballage_da, 20);
+  assert.deepEqual(call.args.p_paiements_detail, parts);
+  assert.ok(client.appels.some(a => a.op === 'from' && a.table === 'vendeur_ventes'));
+  assert.ok(!client.appels.some(a => a.op === 'select' && String(a.args[0]).includes('total_ht')));
 });

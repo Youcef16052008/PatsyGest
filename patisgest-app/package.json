@@ -15,7 +15,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "db:push": "node scripts/db-push-disabled.mjs",
-    "test": "node --experimental-strip-types --experimental-test-module-mocks --import ./tests/mocks/register-hooks.mjs --test --test-concurrency=2 tests/*.test.mjs",
+    "test": "node --experimental-strip-types --experimental-test-module-mocks --import ./tests/mocks/register-hooks.mjs --test --test-concurrency=2 tests/*.test.mjs src/lib/assistant/*.test.ts",
     "test:suite-pro": "node --experimental-strip-types --test src/lib/suite-pro-dz.test.ts src/lib/monthly-finance.test.ts src/lib/multi-boutique-analytics.test.ts",
     "test:e2e:suite-pro": "node --test --test-concurrency=1 tests/e2e/recipe-dashboard-demo.spec.mjs tests/e2e/suite-pro-demo.spec.mjs",
     "test:smoke": "node --test tests/smoke-http.mjs",

@@ -509,6 +509,12 @@
       "sha256": "40fa4eaa8fa7db073c8c73da60db921d3ed5244fc076e7eed723997d03aa6fef",
       "hors_fixture_pilote": true,
       "note": "Rattrapage de la table `charges_factures` (migration 64) absente de la production, qui empêchait la 66 de s'appliquer. Idempotent, sans changement de contrat."
+    },
+    {
+      "file": "68-solidification-backend-et-bases.sql",
+      "sha256": "eecc3cfa5af3d84e01d07eb952c2562982cededcc184c995b1c9b2b9dba6dbaf",
+      "hors_fixture_pilote": true,
+      "note": "Solidification backend : isolation terrain, caisse atomique, limites de débit et idempotence."
     }
   ],
   "exclus": [

@@ -208,6 +208,10 @@
       "supprimerRecetteVitrine",
       "traiterDemandeVitrine"
     ],
+    "src/lib/assistant/actions-assistant.ts": [
+      "confirmerReglementPati",
+      "getPatiCockpitAction"
+    ],
     "src/lib/courses-server.ts": [
       "lireListeCourses"
     ]

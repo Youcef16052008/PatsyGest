@@ -1,0 +1,73 @@
+// Démo locale uniquement ; aucune écriture vers Supabase.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ouvrirNavigateur, BASE } from './helpers.mjs';
+
+const options = { skip: process.env.PATISGEST_DEMO_E2E !== 'true', timeout: 120000 };
+async function login(page, role) {
+  await page.goto(`${BASE}/connexion`);
+  await page.getByRole('button', { name: `Essayer · ${role}`, exact: true }).click();
+  await page.waitForURL('**/tableau-de-bord');
+  await page.waitForLoadState('networkidle');
+}
+
+test('PâtiAssistant : conversation propriétaire, rechargement et aucune écriture', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = []; page.on('pageerror', error => errors.push(error.message));
+    await login(page, 'Propriétaire');
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    const before = await page.evaluate(() => localStorage.getItem('patisgest-demo-v1'));
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText('ventes hier', { exact: true }).waitFor();
+    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByTestId('pati-assistant-input').fill('Demain 20 éclairs');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByTestId('pati-action-preview').waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('patisgest-demo-v1')), before);
+    await drawer.getByTestId('pati-action-cancel').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByTestId('pati-assistant-launcher').count(), 1);
+    await page.reload(); await page.waitForLoadState('networkidle');
+    await page.getByTestId('pati-assistant-launcher').click();
+    await drawer.getByTestId('pati-tab-assistant').click();
+    assert.equal(await drawer.getByText('ventes hier', { exact: true }).count(), 1);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test('PâtiAssistant : invisible pour labo et vendeur', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    for (const role of ['Laboratoire', 'Vendeur']) {
+      const context = await browser.newContext(); const page = await context.newPage();
+      await login(page, role);
+      assert.equal(await page.getByTestId('pati-assistant-launcher').count(), 0);
+      assert.equal(await page.getByTestId('pati-assistant-drawer').count(), 0);
+      await context.close();
+    }
+  } finally { await browser.close(); }
+});
+
+test('PâtiAssistant : mobile arabe RTL sans débordement du tiroir', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
+    await login(page, 'Propriétaire');
+    await page.getByRole('button', { name: 'Langue : Français — basculer en arabe' }).first().click();
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    assert.equal(await drawer.locator('..').getAttribute('dir'), 'rtl');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    await drawer.getByTestId('pati-assistant-input').fill('مبيعات البارح');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.locator('article p').filter({ hasText: 'مبيعات البارح' }).last().waitFor();
+    await drawer.locator('article p').filter({ hasText: /مبيعات البارح.*DA/ }).waitFor();
+    assert.equal(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  } finally { await browser.close(); }
+});

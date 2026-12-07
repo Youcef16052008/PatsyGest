@@ -18,10 +18,13 @@ let runtimeFallbackSecret: string | null = null;
 function resolveSigningSecret(explicitSecret?: string): string {
   const candidate =
     explicitSecret ??
-    process.env.PATISGEST_DEMO_SECRET ??
-    process.env.SUPABASE_SERVICE_ROLE_KEY ??
-    process.env.PATISGEST_MASTER_KEY;
+    process.env.PATISGEST_OWNER_SWITCH_SECRET;
   if (candidate && candidate.length >= 16) return candidate;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "PATISGEST_OWNER_SWITCH_SECRET doit être défini en production (16 caractères minimum).",
+    );
+  }
   if (!runtimeFallbackSecret) {
     runtimeFallbackSecret = randomBytes(32).toString("hex");
   }
@@ -55,7 +58,12 @@ export function verifyOwnerSwitchToken(
   const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
 
-  const key = resolveSigningSecret(secret);
+  let key: string;
+  try {
+    key = resolveSigningSecret(secret);
+  } catch {
+    return null;
+  }
   const expectedSig = createHmac("sha256", key).update(encoded).digest("hex");
   const a = Buffer.from(sig, "utf8");
   const b = Buffer.from(expectedSig, "utf8");

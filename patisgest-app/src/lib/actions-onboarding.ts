@@ -62,41 +62,27 @@ export async function importerPackPatisserieDz(
   }
   try {
     const db = await createClient();
-    const existing = await db
-      .from("articles")
-      .select("code")
-      .eq("client_id", ctx.clientId)
-      .limit(1000);
-    if (existing.error) {
-      return { erreur: messageUtilisateur(existing.error, "Lecture catalogue impossible") };
+    const { data, error } = await db.rpc("importer_pack_patisserie_dz", {
+      p_activite: activity,
+      p_tva: tvaRegime,
+    });
+    if (error) {
+      if (error.code === "PGRST202" || error.code === "42883") {
+        return { erreur: "Migration SQL 57 requise pour importer le pack métier algérien." };
+      }
+      return { erreur: messageUtilisateur(error, "Import refusé") };
     }
-    const existingCodes = new Set(
-      (existing.data ?? []).map((a) => String((a as { code?: string }).code ?? "").toLowerCase()),
-    );
-    const toInsert = selectedPack.filter((item) => !existingCodes.has(item.code.toLowerCase())).map((item) => ({
-      client_id: ctx.clientId,
-      code: item.code,
-      nom: item.nom,
-      niveau: item.niveau,
-      unite: item.unite,
-      seuil: item.seuil,
-      pv_ht: item.pvHt,
-      tva: item.tva,
-      allergenes: [],
-      traces: [],
-    }));
-    if (toInsert.length === 0) {
-      return { ok: true, imported: 0, succes: "Votre catalogue contient déjà les produits du pack !" };
-    }
-    const { error } = await db.from("articles").insert(toInsert);
-    if (error) return { erreur: messageUtilisateur(error, "Import refusé") };
+    const imported = Number((data as { imported?: number } | null)?.imported ?? 0);
     revalidatePath("/tableau-de-bord");
     revalidatePath("/stocks");
     revalidatePath("/caisse");
+    if (imported === 0) {
+      return { ok: true, imported: 0, succes: "Votre catalogue contient déjà les produits du pack !" };
+    }
     return {
       ok: true,
-      imported: toInsert.length,
-      succes: `${toInsert.length} produits et ingrédients algériens ajoutés ! Votre caisse est prête.`,
+      imported,
+      succes: `${imported} produits et ingrédients algériens ajoutés ! Votre caisse est prête.`,
     };
   } catch {
     return { erreur: "Supabase inaccessible." };

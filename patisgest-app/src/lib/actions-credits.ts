@@ -157,12 +157,14 @@ export async function cancelCreditCloud(creditId: string): Promise<{ ok: boolean
   if (!/^[0-9a-f-]{36}$/i.test(creditId)) return { ok: false, erreur: "Crédit invalide." };
   try {
     const db = await createClient();
-    const { error } = await db
+    const { data, error } = await db
       .from("credits_clients")
       .update({ statut: "annule", updated_at: new Date().toISOString() })
       .eq("id", creditId)
-      .eq("client_id", ctx.clientId);
+      .eq("client_id", ctx.clientId)
+      .select("id");
     if (error) return { ok: false, erreur: messageUtilisateur(error, "Annulation refusée") };
+    if (!data || data.length === 0) return { ok: false, erreur: "Crédit introuvable." };
     revalidatePath("/tableau-de-bord");
     revalidatePath("/caisse");
     return { ok: true };
@@ -187,16 +189,36 @@ export async function updateCreditTotalCloud(
   if (!Number.isFinite(total) || total <= 0) return { ok: false, erreur: "Montant invalide." };
   try {
     const db = await createClient();
-    const { error } = await db
+    const { data: current, error: readErr } = await db
+      .from("credits_clients")
+      .select("id, montant_regle_da, statut")
+      .eq("id", creditId)
+      .eq("client_id", ctx.clientId)
+      .maybeSingle();
+    if (readErr) return { ok: false, erreur: messageUtilisateur(readErr, "Lecture crédit impossible") };
+    if (!current) return { ok: false, erreur: "Crédit introuvable." };
+    const regle = Number((current as { montant_regle_da?: number }).montant_regle_da ?? 0);
+    if (total < regle) {
+      return { ok: false, erreur: `Le montant total ne peut pas être inférieur au déjà réglé (${regle} DA).` };
+    }
+    const nextStatut = (current as { statut?: string }).statut === "annule"
+      ? "annule"
+      : total <= regle
+        ? "solde"
+        : "ouvert";
+    const { data, error } = await db
       .from("credits_clients")
       .update({
         montant_total_da: total,
+        statut: nextStatut,
         ...(note !== undefined ? { note: note.trim().slice(0, 400) } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq("id", creditId)
-      .eq("client_id", ctx.clientId);
+      .eq("client_id", ctx.clientId)
+      .select("id");
     if (error) return { ok: false, erreur: messageUtilisateur(error, "Modification refusée") };
+    if (!data || data.length === 0) return { ok: false, erreur: "Crédit introuvable." };
     revalidatePath("/tableau-de-bord");
     revalidatePath("/caisse");
     return { ok: true };

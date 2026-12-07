@@ -42,8 +42,6 @@ export async function GET(request: Request) {
   if (!estProprietaireSeul(ctx.role)) {
     return NextResponse.json({ erreur: "Export comptable réservé au propriétaire." }, { status: 403 });
   }
-  // Mode démo / pilote local : pas de base Supabase à exporter — message
-  // explicite plutôt qu'une erreur implicite de createClient().
   if (ctx.mode !== "supabase") {
     return NextResponse.json(
       { erreur: "Export comptable serveur indisponible en mode démonstration locale : connectez une base Supabase pour exporter les écritures certifiées." },
@@ -98,8 +96,8 @@ export async function GET(request: Request) {
             .from("avoirs")
             .select("id, numero, cree_le, site_id, total_ht, total_ttc, tva_pct")
             .eq("client_id", ctx.clientId);
-          if (periode.du) q = q.gte("cree_le", `${periode.du}T00:00:00`);
-          if (periode.au) q = q.lte("cree_le", `${periode.au}T23:59:59`);
+          if (periode.du) q = q.gte("cree_le", `${periode.du}T00:00:00+01:00`);
+          if (periode.au) q = q.lte("cree_le", `${periode.au}T23:59:59.999+01:00`);
           const { data, error } = await q.order("id").range(offset, offset + limite - 1);
           return { data: (data ?? null) as {
             id: string; numero: string; cree_le: string; total_ht: number; total_ttc: number; tva_pct: number;
@@ -132,10 +130,20 @@ export async function GET(request: Request) {
           { status: 500 },
         );
       }
+      const fmtAlgiersDate = (iso: string): string => {
+        const dt = new Date(iso);
+        if (Number.isNaN(dt.getTime())) return String(iso).slice(0, 10);
+        return new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Africa/Algiers",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(dt);
+      };
       avoirs = avoirsValides.lignes.map((a) => ({
         id: a.id,
         numero: a.numero,
-        date: String(a.cree_le).slice(0, 10),
+        date: fmtAlgiersDate(a.cree_le),
         site: ctx.clientNom,
         totalHT: a.total_ht,
         totalTTC: a.total_ttc,
@@ -159,7 +167,15 @@ export async function GET(request: Request) {
       const taux = lignes
         .map((l) => l.tva)
         .filter((t): t is number => typeof t === "number" && Number.isFinite(t));
-      const tva = taux.length ? Math.max(...taux) : 0;
+      const uniqueTaux = Array.from(new Set(taux));
+      const tva =
+        uniqueTaux.length === 1
+          ? uniqueTaux[0]
+          : v.total_ht > 0
+            ? Math.round(((v.total_ttc - v.total_ht) / v.total_ht) * 10000) / 100
+            : uniqueTaux.length
+              ? Math.max(...uniqueTaux)
+              : 0;
       return {
         id: v.id,
         numero: v.numero,
@@ -168,6 +184,7 @@ export async function GET(request: Request) {
         totalHT: v.total_ht,
         totalTTC: v.total_ttc,
         tva,
+        lignes: lignes.length > 0 ? lignes : undefined,
       };
     });
 

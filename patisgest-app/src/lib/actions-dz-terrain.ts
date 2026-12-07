@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getSessionContext } from "./auth";
 import { createClient } from "./supabase/server";
 import { messageUtilisateur } from "./erreurs-db";
+import { resolveDefaultSiteId } from "./workspace-read";
 import {
   isSafeCompressedImageDataUrl,
   normalizeWorkerKey,
@@ -206,11 +207,13 @@ export async function upsertDrawerCashOutCloudAction(entry: DrawerCashOutEntry):
 
   try {
     const db = await createClient();
+    const resolvedSiteId = await resolveDefaultSiteId(db, ctx.clientId, entry.siteId);
+    if (!resolvedSiteId) return { ok: false, erreur: "Aucune boutique configurée pour cette sortie." };
     const { error } = await db.from("sorties_tiroir").upsert(
       {
         id: entry.id,
         client_id: ctx.clientId,
-        site_id: (entry.siteId ?? "default").slice(0, 64),
+        site_id: resolvedSiteId,
         date_sortie: entry.date,
         categorie: entry.kind,
         montant_da: amount,
@@ -219,7 +222,7 @@ export async function upsertDrawerCashOutCloudAction(entry: DrawerCashOutEntry):
         worker_name: entry.workerName ? entry.workerName.slice(0, 80) : null,
         auteur_id: ctx.authUserId,
       },
-      { onConflict: "id" },
+      { onConflict: "client_id,id" },
     );
     if (error) {
       return {
@@ -478,7 +481,7 @@ export async function upsertWholesalerDebtCloudAction(entry: WholesalerDebtEntry
         auteur_id: ctx.authUserId,
         updated_at: new Date().toISOString(),
       },
-      { onConflict: "id" },
+      { onConflict: "client_id,id" },
     );
     if (error) {
       return {
@@ -510,36 +513,11 @@ export async function payWholesalerDebtCloudAction(input: {
 
   try {
     const db = await createClient();
-    const { data: row, error: readErr } = await db
-      .from("dettes_grossistes")
-      .select("montant_total_da, montant_regle_da, statut, reglements")
-      .eq("id", input.debtId)
-      .eq("client_id", ctx.clientId)
-      .maybeSingle();
-    if (readErr) {
-      return { ok: false, tableAvailable: !isMissingTableError(readErr), erreur: messageUtilisateur(readErr, "Lecture refusée") };
-    }
-    if (!row || row.statut !== "ouvert") return { ok: false, erreur: "Dette introuvable ou déjà soldée." };
-    const total = Number(row.montant_total_da) || 0;
-    const paid = Number(row.montant_regle_da) || 0;
-    const applied = Math.min(Math.max(0, total - paid), pay);
-    const nextPaid = Math.round((paid + applied) * 100) / 100;
-    const prevRegs = Array.isArray(row.reglements) ? row.reglements : [];
-    const nextRegs = [
-      ...prevRegs,
-      { montantDa: applied, mode: input.mode, note: (input.note ?? "").trim().slice(0, 140), at: new Date().toISOString() },
-    ];
-    const { error: updErr } = await db
-      .from("dettes_grossistes")
-      .update({
-        montant_regle_da: nextPaid,
-        statut: nextPaid >= total ? "solde" : "ouvert",
-        reglements: nextRegs,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", input.debtId)
-      .eq("client_id", ctx.clientId);
-    if (updErr) return { ok: false, tableAvailable: true, erreur: messageUtilisateur(updErr, "Règlement refusé") };
+    const { error } = await db.rpc("enregistrer_paiement_dette_grossiste", {
+      p_dette_id: input.debtId, p_montant_da: pay, p_mode: input.mode,
+      p_note: (input.note ?? "").trim().slice(0, 140),
+    });
+    if (error) return { ok: false, tableAvailable: !isMissingTableError(error), erreur: error.code === "P0001" ? error.message : messageUtilisateur(error, "Règlement refusé") };
     revalidatePath("/tableau-de-bord");
     return { ok: true, tableAvailable: true };
   } catch {

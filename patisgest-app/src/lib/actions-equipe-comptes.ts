@@ -1,6 +1,6 @@
 "use server";
 
-import { logIgnoredError } from "./safe-error.ts";
+import { logIgnoredError } from "./safe-error";
 import { revalidatePath } from "next/cache";
 import { getSessionContext } from "./auth";
 import { createAdminClient } from "./supabase/admin";
@@ -340,18 +340,30 @@ export async function modifierSitesCompteEquipe(
     );
     if (!check.ok) return { erreur: check.erreur };
 
-    const { error: delErr } = await admin.from("equipe_sites").delete().eq("utilisateur_id", id);
-    if (delErr) {
-      if (estRelationAbsente(delErr)) return { erreur: PREREQUIS_EQUIPE_SITES };
-      return { erreur: "Mise à jour des sites refusée." };
-    }
+    const rpcRes = await admin.rpc("equipe_definir_sites_admin", {
+      p_client_id: ctx.clientId,
+      p_utilisateur_id: id,
+      p_site_ids: check.data,
+    });
+    if (rpcRes.error) {
+      if (rpcRes.error.code === "42883" || rpcRes.error.code === "PGRST202") {
+        // Repli transitoire pré-migration 67
+        const { error: delErr } = await admin.from("equipe_sites").delete().eq("utilisateur_id", id);
+        if (delErr) {
+          if (estRelationAbsente(delErr)) return { erreur: PREREQUIS_EQUIPE_SITES };
+          return { erreur: "Mise à jour des sites refusée." };
+        }
 
-    const { error: insErr } = await admin
-      .from("equipe_sites")
-      .insert(check.data.map((site_id) => ({ utilisateur_id: id, site_id })));
-    if (insErr) {
-      if (estRelationAbsente(insErr)) return { erreur: PREREQUIS_EQUIPE_SITES };
-      return { erreur: "Enregistrement des sites refusé." };
+        const { error: insErr } = await admin
+          .from("equipe_sites")
+          .insert(check.data.map((site_id) => ({ utilisateur_id: id, site_id })));
+        if (insErr) {
+          if (estRelationAbsente(insErr)) return { erreur: PREREQUIS_EQUIPE_SITES };
+          return { erreur: "Enregistrement des sites refusé." };
+        }
+      } else {
+        return { erreur: messageUtilisateur(rpcRes.error, "Mise à jour des sites refusée") };
+      }
     }
 
     revalidatePath("/parametres");
@@ -399,12 +411,37 @@ export async function revoquerCompteEquipe(
       return { erreur: "Compte employé introuvable." };
     }
 
-    // Tolérant : sur une base sans `equipe_sites`, la révocation doit aboutir quand même.
-    await admin.from("equipe_sites").delete().eq("utilisateur_id", id);
-    const { error: delErr } = await admin.from("utilisateurs").delete().eq("id", id);
-    if (delErr) return { erreur: "Suppression du profil refusée." };
+    // 1. Révoquer d'abord l'identité Supabase Auth pour couper toute session active
+    //    et ne pas laisser de compte Auth orphelin si la suppression échoue.
+    const authUserId = String(target.auth_user_id ?? "").trim();
+    if (authUserId) {
+      const authDel = await admin.auth.admin.deleteUser(authUserId);
+      if (authDel.error) {
+        const errObj = authDel.error as { status?: number; code?: string };
+        const notFound = errObj.status === 404 || errObj.code === "user_not_found";
+        if (!notFound) {
+          return {
+            erreur: messageUtilisateur(
+              authDel.error,
+              "Révocation Auth impossible : réessayez pour garantir la coupure d’accès.",
+            ),
+          };
+        }
+      }
+    }
 
-    await admin.auth.admin.deleteUser(String(target.auth_user_id)).catch(() => null);
+    // 2. Supprimer les affectations et le profil DB.
+    // Tolérant : sur une base sans `equipe_sites`, la révocation doit aboutir quand même.
+    const { error: eqDelErr } = await admin.from("equipe_sites").delete().eq("utilisateur_id", id);
+    if (eqDelErr && !estRelationAbsente(eqDelErr)) {
+      logIgnoredError("actions-equipe-comptes:equipe_sites-delete", eqDelErr);
+    }
+    const { error: delErr } = await admin
+      .from("utilisateurs")
+      .delete()
+      .eq("id", id)
+      .eq("client_id", ctx.clientId);
+    if (delErr) return { erreur: "Suppression du profil refusée." };
 
     revalidatePath("/parametres");
     revalidatePath("/", "layout");

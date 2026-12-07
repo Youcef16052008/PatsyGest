@@ -1,7 +1,6 @@
 "use server";
 
-import { logIgnoredError } from "./safe-error.ts";
-import { headers } from "next/headers";
+import { logIgnoredError } from "./safe-error";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getSessionContext } from "./auth";
@@ -14,7 +13,12 @@ import {
   isMasterConfigured,
   verifyMasterCredentials,
 } from "./master-auth";
-import { createRateLimiter, extractClientIpFromHeaders } from "./rate-limit";
+import { createRateLimiter } from "./rate-limit";
+import {
+  consumePersistentRateLimit,
+  getRequestClientIp,
+  resetPersistentRateLimit,
+} from "./rate-limit-server";
 import { createAdminClient } from "./supabase/admin";
 import { createClient } from "./supabase/server";
 import { clampTrialDays, TRIAL_DURATION_DEFAULT_DAYS } from "./trial-crypto";
@@ -28,17 +32,9 @@ export type LicenceActionState = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Limiteurs mémoire bornés (première barrière anti-abus par instance).
+// Limiteurs mémoire bornés (repli si mode démo ou pré-migration 67).
 const signupLimiter = createRateLimiter({ maxAttempts: 3, windowMs: 60 * 60_000 });
 const masterLoginLimiter = createRateLimiter({ maxAttempts: 5, windowMs: 15 * 60_000 });
-
-async function getRequestIp(): Promise<string> {
-  try {
-    return extractClientIpFromHeaders(await headers());
-  } catch {
-    return "unknown";
-  }
-}
 
 type AdminSupabase = NonNullable<ReturnType<typeof createAdminClient>>;
 
@@ -198,8 +194,13 @@ export async function creerComptePatisserie(
     return { erreur: "Mot de passe de 8 caractères minimum requis." };
   }
 
-  const ip = await getRequestIp();
-  const limitDecision = signupLimiter.consume(`signup:${ip}`);
+  const ip = await getRequestClientIp();
+  const limitDecision = await consumePersistentRateLimit(
+    `signup:${ip}`,
+    3,
+    60 * 60,
+    signupLimiter,
+  );
   if (!limitDecision.allowed) {
     const minutes = Math.max(1, Math.ceil(limitDecision.retryAfterMs / 60_000));
     return {
@@ -326,9 +327,9 @@ export async function masterLogin(
         "Espace Master non configuré (définissez PATISGEST_MASTER_EMAIL et PATISGEST_MASTER_KEY).",
     };
   }
-  const ip = await getRequestIp();
+  const ip = await getRequestClientIp();
   const limitKey = `master:${ip}`;
-  const check = masterLoginLimiter.check(limitKey);
+  const check = await consumePersistentRateLimit(limitKey, 5, 15 * 60, masterLoginLimiter);
   if (!check.allowed) {
     const minutes = Math.max(1, Math.ceil(check.retryAfterMs / 60_000));
     return {
@@ -339,10 +340,9 @@ export async function masterLogin(
   const email = String(formData.get("email") ?? "").trim();
   const key = String(formData.get("masterKey") ?? "");
   if (!verifyMasterCredentials(email, key)) {
-    masterLoginLimiter.consume(limitKey);
     return { erreur: "Identifiants Master invalides." };
   }
-  masterLoginLimiter.reset(limitKey);
+  await resetPersistentRateLimit(limitKey, masterLoginLimiter);
   await createMasterSessionCookie(email);
   revalidatePath("/master");
   return { ok: true, succes: "Session Master ouverte." };

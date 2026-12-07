@@ -23,6 +23,8 @@ import { SuiteProProvider } from "@/components/suite-pro-provider";
 import { lireStatutEssaiPartage } from "@/lib/trial-server";
 import { essaiActif } from "@/lib/licence-mode";
 import type { ServerLicenseBundle } from "@/lib/trial-lock-client";
+import PatiAssistantDrawer from "@/components/pati-assistant-drawer";
+import { assistantModulesAutorises } from "@/lib/assistant/access";
 
 export const dynamic = "force-dynamic";
 const navCouts = new Set(["/recettes", "/simulation"]);
@@ -136,6 +138,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </StaffAccessGuard>
       )}
+      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && assistantModulesAutorises(disabled) && <PatiAssistantDrawer key={`${ctx.clientId}:${ctx.authUserId}`} mode={demo ? "demo" : "supabase"} scopeKey={`${ctx.clientId}:${ctx.authUserId}`} clientId={ctx.clientId} authUserId={ctx.authUserId} shopName={ctx.clientNom ?? "Boutique"} />}
       </SuiteProProvider>
     </main>
     <GuidedTourOverlay

@@ -46,7 +46,14 @@ export async function enregistrerPhotoVitrine(
 
   if (!/^[0-9a-f-]{36}$/i.test(familleId)) return { erreur: "Recette invalide." };
   if (!chemin) return { erreur: "Aucune photo à enregistrer." };
-  if (chemin.length > 500) return { erreur: "Chemin de photo trop long." };
+  if (
+    chemin.length > 500 ||
+    chemin.includes("..") ||
+    /^(?:https?:|data:|javascript:|\/\/)/i.test(chemin) ||
+    !/^[a-zA-Z0-9/_\-.]+$/.test(chemin)
+  ) {
+    return { erreur: "Chemin de photo non autorisé." };
+  }
   if (legende.length > 120) return { erreur: "Légende trop longue (120 caractères)." };
 
   try {
@@ -67,19 +74,22 @@ export async function enregistrerPhotoVitrine(
 
     if (legende) {
       // Le client_id vient de la session, jamais du formulaire.
-      await supabase.from("vitrine_photos").insert({
+      const { error: photoErr } = await supabase.from("vitrine_photos").insert({
         client_id: ctx.clientId,
         famille_id: familleId,
         chemin,
         legende,
       });
+      if (photoErr) {
+        return { erreur: messageUtilisateur(photoErr, "Légende photo refusée"), reessayer: true };
+      }
     }
 
-    revalidatePath("/etablissement");
+    revalidatePath("/parametres");
     return { succes: "Photo de vitrine mise à jour." };
-  } catch (e) {
+  } catch {
     return {
-      erreur: e instanceof Error ? e.message : "Enregistrement impossible.",
+      erreur: "Enregistrement impossible pour le moment. Réessayez dans un instant.",
       reessayer: true,
     };
   }
@@ -125,11 +135,11 @@ export async function reglerVitrineRecette(
     });
 
     if (error) return { erreur: messageUtilisateur(error, "Vitrine"), reessayer: true };
-    revalidatePath("/etablissement");
+    revalidatePath("/parametres");
     return { succes: visible ? "Recette publiée sur la vitrine." : "Recette retirée de la vitrine." };
-  } catch (e) {
+  } catch {
     return {
-      erreur: e instanceof Error ? e.message : "Enregistrement impossible.",
+      erreur: "Enregistrement impossible pour le moment. Réessayez dans un instant.",
       reessayer: true,
     };
   }
@@ -171,9 +181,9 @@ export async function traiterDemandeVitrine(
           ? "Demande acceptée : elle devient un devis à chiffrer."
           : "Demande refusée.",
     };
-  } catch (e) {
+  } catch {
     return {
-      erreur: e instanceof Error ? e.message : "Traitement impossible.",
+      erreur: "Traitement impossible pour le moment. Réessayez dans un instant.",
       reessayer: true,
     };
   }
@@ -204,11 +214,11 @@ export async function supprimerRecetteVitrine(
     });
     if (error) return { erreur: messageUtilisateur(error, "Suppression"), reessayer: true };
     revalidatePath("/recettes");
-    revalidatePath("/etablissement");
+    revalidatePath("/parametres");
     return { succes: "Recette supprimée." };
-  } catch (e) {
+  } catch {
     return {
-      erreur: e instanceof Error ? e.message : "Suppression impossible.",
+      erreur: "Suppression impossible pour le moment. Réessayez dans un instant.",
       reessayer: true,
     };
   }
@@ -248,9 +258,9 @@ export async function reserverSousDomaine(
     return {
       succes: `Adresse réservée : ${brut}.${process.env.PATISGEST_DOMAINE ?? "patisgest.dz"}`,
     };
-  } catch (e) {
+  } catch {
     return {
-      erreur: e instanceof Error ? e.message : "Réservation impossible.",
+      erreur: "Réservation impossible pour le moment. Réessayez dans un instant.",
       reessayer: true,
     };
   }
@@ -292,9 +302,9 @@ export async function publierVitrine(
           ? "Vitrine en ligne : les visiteurs voient vos recettes publiées."
           : "Vitrine retirée du public. Les recettes restent intactes.",
     };
-  } catch (e) {
+  } catch {
     return {
-      erreur: e instanceof Error ? e.message : "Publication impossible.",
+      erreur: "Publication impossible pour le moment. Réessayez dans un instant.",
       reessayer: true,
     };
   }

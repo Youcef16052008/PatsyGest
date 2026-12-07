@@ -66,9 +66,9 @@ after(async () => {
 
 test('profil langue 56 : socle 66, défaut FR et contrainte stricte', async () => {
   const { db, version, fichiers } = etat;
-  assert.equal(version, 66);
-  assert.equal(fichiers.length, 66);
-  assert.equal(fichiers.at(-1), '67-charges-factures-rattrapage.sql');
+  assert.equal(version, 68);
+  assert.equal(fichiers.length, 67);
+  assert.equal(fichiers.at(-1), '68-solidification-backend-et-bases.sql');
 
   await superutilisateur(db);
   const colonne = await db.query(`select data_type, column_default, is_nullable
@@ -120,11 +120,11 @@ test('migration D 57 : pack idempotent, filtré et isolé par client_id', async 
   await enTantQue(db, A1);
   const premier = await rpc(db, 'select public.importer_pack_patisserie_dz($1::text,$2::text) as r', ['mixte', 'ifu_0']);
   assert.equal(premier.ok, true);
-  assert.equal(Number(premier.imported), 24);
-  assert.equal(Number(premier.total), 24);
+  assert.equal(Number(premier.imported), 35);
+  assert.equal(Number(premier.total), 35);
   const rejeu = await rpc(db, 'select public.importer_pack_patisserie_dz($1::text,$2::text) as r', ['mixte', 'ifu_0']);
   assert.equal(Number(rejeu.imported), 0, 'un second appel ne doit rien réinsérer');
-  assert.equal(Number(rejeu.total), 24);
+  assert.equal(Number(rejeu.total), 35);
 
   await enTantQue(db, A3);
   await assert.rejects(
@@ -134,9 +134,9 @@ test('migration D 57 : pack idempotent, filtré et isolé par client_id', async 
 
   await enTantQue(db, A2);
   const boulangerie = await rpc(db, 'select public.importer_pack_patisserie_dz($1::text,$2::text) as r', ['boulangerie', 'reel_dz']);
-  assert.equal(Number(boulangerie.imported), 13);
-  assert.equal(Number(boulangerie.total), 13);
-  assert.equal(await compte(db, 'select count(*)::int as n from public.articles'), 13, 'RLS : B ne voit que ses articles');
+  assert.equal(Number(boulangerie.imported), 17);
+  assert.equal(Number(boulangerie.total), 17);
+  assert.equal(await compte(db, 'select count(*)::int as n from public.articles'), 17, 'RLS : B ne voit que ses articles');
   assert.equal(
     await compte(db, "select count(*)::int as n from public.articles where code='PF-ANN'"),
     0,
@@ -149,7 +149,7 @@ test('migration D 57 : pack idempotent, filtré et isolé par client_id', async 
   await superutilisateur(db);
   const codesA = await db.query('select code from public.articles where client_id=$1 order by code', [C1]);
   assert.deepEqual(codesA.rows.map((r) => r.code), PACK_PATISSERIE_DZ.map((x) => x.code).sort());
-  assert.equal(await compte(db, 'select count(*)::int as n from public.articles where client_id=$1', [C2]), 13);
+  assert.equal(await compte(db, 'select count(*)::int as n from public.articles where client_id=$1', [C2]), 17);
   await assert.rejects(
     enTantQue(db, A2).then(() => rpc(db, 'select public.importer_pack_patisserie_dz($1::text,$2::text) as r', ['inconnu', 'ifu_0'])),
     /Activite invalide/,

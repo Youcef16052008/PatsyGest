@@ -99,6 +99,12 @@ test('proposition locale : rejette données incohérentes sans enregistrer de pe
     await db.query('update ordres_fabrication set consommations=$1::jsonb,manquants=\'[]\'::jsonb where id=$2',
       [JSON.stringify([{qty:10,pu:5},{qty:20,pu:3.5}]),ofId]);
     await db.exec('set role authenticated');
+    await assert.rejects(close(db), /Lots ou couts incoherents/);
+    // Reconstituer un lot fictif cohérent avec les nouvelles consommations.
+    await db.exec('reset role');
+    await db.query("update lots set pu=1.5 where ref='OF-TEST'");
+    await db.query("update ordres_fabrication set cout_reel=117 where id=$1", [ofId]);
+    await db.exec('set role authenticated');
     const result=(await close(db)).rows[0].r;
     assert.equal(Number(result.montant_matiere),3);
     assert.equal(Number(result.quantite_perdue),2);
@@ -127,7 +133,7 @@ test('proposition locale : une erreur après insertion annule aussi la perte', a
   } finally { await db.close(); }
 });
 
-test('proposition locale : allocation matière et arrondi fractionnaire à réconcilier', async (t) => {
+test('proposition locale : compense le résidu matière dans la perte', async () => {
   const db = await baseMain();
   try {
     for (const file of ['102-cout-of-partiel.sql'])
@@ -137,18 +143,14 @@ test('proposition locale : allocation matière et arrondi fractionnaire à réco
     await db.query("update ordres_fabrication set qte_prevue=3,consommations='[{\"qty\":1,\"pu\":1}]' where id=$1",[ofId]);
     await db.exec('set role authenticated');
     await db.query("select public.terminer_of($1,2,'LOT-ARRONDI',current_date+1)",[ofId]);
-    await assert.rejects(close(db), /Arrondi matiere non resolu/);
-    assert.equal((await db.query('select count(*)::int n from of_pertes_matiere_experimentales')).rows[0].n,0);
-    await t.test('matière affectée aux pièces et perte doivent totaliser la matière consommée',
-      { todo: 'compenser le résidu, puis retirer le refus conservateur' }, async () => {
-        const loss=(await close(db)).rows[0].r;
-        const order=(await db.query('select cout_reel from ordres_fabrication where id=$1',[ofId])).rows[0];
-        assert.equal(Math.round((Number(order.cout_reel)+Number(loss.montant_matiere))*100),100);
-      });
+    const loss=(await close(db)).rows[0].r;
+    const order=(await db.query('select cout_reel from ordres_fabrication where id=$1',[ofId])).rows[0];
+    assert.equal(Number(loss.montant_matiere), 0.34);
+    assert.equal(Math.round((Number(order.cout_reel)+Number(loss.montant_matiere))*100),100);
   } finally { await db.close(); }
 });
 
-test('proposition locale : refuse une perte fractionnaire au demi-centime', async (t) => {
+test('proposition locale : réconcilie une perte fractionnaire au demi-centime', async () => {
   const db = await baseMain();
   try {
     for (const file of ['102-cout-of-partiel.sql'])
@@ -158,14 +160,39 @@ test('proposition locale : refuse une perte fractionnaire au demi-centime', asyn
     await db.query("update ordres_fabrication set qte_prevue=3,consommations='[{\"qty\":3,\"pu\":0.01}]' where id=$1",[ofId]);
     await db.exec('set role authenticated');
     await db.query("select public.terminer_of($1,1.5,'LOT-FRACTION',current_date+1)",[ofId]);
-    await assert.rejects(close(db), /Arrondi matiere non resolu/);
-    assert.equal((await db.query('select count(*)::int n from of_pertes_matiere_experimentales')).rows[0].n,0);
     const order=(await db.query('select statut,cout_reel from ordres_fabrication where id=$1',[ofId])).rows[0];
     assert.equal(order.statut,'partiel');
     assert.equal(Number(order.cout_reel),0.02);
-    await t.test('les deux affectations doivent totaliser 0,03 DA', { todo: 'quantité fractionnaire et compensation à définir' }, async () => {
-      const loss=(await close(db)).rows[0].r;
-      assert.equal(Math.round((Number(order.cout_reel)+Number(loss.montant_matiere))*100),3);
-    });
+    const loss=(await close(db)).rows[0].r;
+    assert.equal(Number(loss.montant_matiere),0.01);
+    assert.equal(Math.round((Number(order.cout_reel)+Number(loss.montant_matiere))*100),3);
+  } finally { await db.close(); }
+});
+
+test('proposition locale : réconciliation multi-lots, frais ou lots altérés refusés', async () => {
+  const db = await baseMain();
+  try {
+    await db.exec(await readFile(new URL('../supabase/brouillons/102-cout-of-partiel.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../migrations/propositions/cloture-of-perte-experimentale.sql', import.meta.url), 'utf8'));
+    await creerFixtureOfCout(db);
+    await db.query("update ordres_fabrication set qte_prevue=3,consommations='[{\"qty\":1,\"pu\":1}]' where id=$1",[ofId]);
+    await db.exec('set role authenticated');
+    await db.query("select public.terminer_of($1,1,'LOT-A',current_date+1)", [ofId]);
+    await db.query("select public.terminer_of($1,1,'LOT-B',current_date+1)", [ofId]);
+    await db.exec('reset role');
+    await db.query('update recette_versions set energie=1 where id=(select version_id from ordres_fabrication where id=$1)', [ofId]);
+    await db.exec('set role authenticated');
+    await assert.rejects(close(db), /Frais ou rendement inconnus/);
+    await db.exec('reset role');
+    await db.query('update recette_versions set energie=0 where id=(select version_id from ordres_fabrication where id=$1)', [ofId]);
+    await db.query("update lots set pu=0.34 where numero='LOT-A'");
+    await db.exec('set role authenticated');
+    await assert.rejects(close(db), /Lots ou couts incoherents/);
+    await db.exec('reset role');
+    await db.query("update lots set pu=0.33 where numero='LOT-A'");
+    await db.exec('set role authenticated');
+    const result = (await close(db)).rows[0].r;
+    assert.equal(Number(result.montant_matiere), 0.34);
+    assert.equal((await close(db)).rows[0].r.deja_enregistree, true);
   } finally { await db.close(); }
 });

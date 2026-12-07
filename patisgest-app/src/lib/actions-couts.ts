@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { canManagePrices, canWrite, canReadCosts, getSessionContext } from "./auth";
 import { messageUtilisateur } from "./erreurs-db";
+import { estProprietaireSeul } from "./permissions";
 import {
   aggregatePertes,
   tenterFicheCoutScaled,
@@ -78,7 +79,7 @@ export type ImpactActionState = {
 export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormData): Promise<CoutsState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (!canReadCosts(ctx.role)) return { erreur: "Réservé au propriétaire." };
+  if (!estProprietaireSeul(ctx.role)) return { erreur: "Réservé au propriétaire." };
   // Saisie à la journée : le taux horaire RC-04 est dérivé (salaire ÷ heures payées).
   const salaire = Number(formData.get("salaireJournalier"));
   const heures = Number(formData.get("heuresParJour") ?? HEURES_PAYEES_PAR_JOUR_DEFAUT);
@@ -561,6 +562,8 @@ export async function updateRawMaterialPurchasePriceAction(_prev:PricingUpdateSt
  try{const db=await createClient();const {data:art,error:readError}=await db.from('articles').select('id,niveau').eq('client_id',ctx.clientId).eq('id',articleId).maybeSingle();
  if(readError)return {erreur:messageUtilisateur(readError,'Lecture impossible')};if(!art||!['matiere','sous_recette'].includes(art.niveau))return {erreur:'Matière introuvable.'};
  const cleanPu=Math.round(pu*100)/100;const {data,error}=await db.from('lots').update({pu:cleanPu}).eq('client_id',ctx.clientId).eq('article_id',articleId).gt('qte_rest',0).select('id');
- if(error)return {erreur:messageUtilisateur(error,'Mise à jour refusée')};if(!data?.length)return {erreur:'Aucun lot actif : réceptionnez du stock avant de fixer son coût.'};
- revalidatePath('/simulation');revalidatePath('/tableau-de-bord');return {succes:`Coût mis à jour sur ${data.length} lot(s) actif(s).`,articleId,pu:cleanPu};}catch{return {erreur:'Serveur inaccessible.'};}
+ if(error)return {erreur:messageUtilisateur(error,'Mise à jour refusée')};
+ const {error:histError}=await db.from('historique_prix').insert({client_id:ctx.clientId,article_id:articleId,fournisseur_id:null,date_prix:jourLocal(),pu:cleanPu});
+ if(histError)return {erreur:messageUtilisateur(histError,'Historique non enregistré ; les lots actifs peuvent déjà avoir été modifiés. Vérifiez leurs coûts')};
+ revalidatePath('/simulation');revalidatePath('/tableau-de-bord');return {succes:`Coût de référence enregistré ; ${data?.length ?? 0} lot(s) actif(s) mis à jour.`,articleId,pu:cleanPu};}catch{return {erreur:'Serveur inaccessible.'};}
 }

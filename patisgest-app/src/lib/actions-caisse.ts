@@ -57,6 +57,7 @@ function readTicketLines(raw: unknown): SaleReceiptLine[] {
   return raw.flatMap((l) => {
     if (!l || typeof l !== "object") return [];
     const r = l as Record<string, unknown>;
+    if (r.type === "remise" || r.type === "emballage") return [];
     const qty = Number(r.qty);
     if (!Number.isFinite(qty) || qty <= 0) return [];
     const lots = Array.isArray(r.lots)
@@ -115,67 +116,23 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
     const credit = { nomDebiteur:String(formData.get("creditNom") ?? "").trim(), telephone:String(formData.get("creditTelephone") ?? "").trim(), typeCompte:String(formData.get("creditType") ?? "particulier") };
     if (creditMode && (!credit.nomDebiteur || credit.nomDebiteur.length > 140 || credit.telephone.length > 40 || !["particulier","cafe_entreprise"].includes(credit.typeCompte) || input.modePaiement !== "cheque_virement")) return {erreur:"Fiche crédit invalide."};
     if (loyaltyPhone || creditMode) { const access = await verifierAccesEquipe({role:ctx.role,demo:false}); if (!access.autorise) return {erreur:access.message}; }
-    // Migration 66 : remise anti-gaspi, emballage et détail du paiement mixte
-    // sont persistés sur la vente. La surcharge 8 arguments est appelée quand
-    // la base la connaît ; sinon on retombe sur la RPC historique 4 arguments
-    // (aucune perte de vente, la remise reste alors affichée sur le ticket local).
-    const extras = {
-      p_remise_da: input.remiseDa,
-      p_emballage_da: input.emballageDa,
-      p_emballage_libelle: input.emballageLibelle,
-      p_paiements_detail: input.paiementsDetail,
-    };
-    const avecExtras = input.remiseDa > 0 || input.emballageDa > 0 || input.paiementsDetail.length > 0;
-    let rpcRes = creditMode ? await supabase.rpc("vendre_panier_carnet", {p_site_id:input.siteId,p_lignes:input.lignes,p_ticket:pTicket,p_credit:credit,p_telephone:loyaltyPhone}) : await supabase.rpc(loyaltyPhone ? "vendre_panier_fidelite" : "vendre_panier", {
+    // Une seule transaction enregistre la vente, ses ajustements et ses paiements.
+    const rpcRes = await supabase.rpc("vendre_panier_complet", {
       p_site_id: input.siteId,
       p_lignes: input.lignes,
       p_ticket: pTicket,
       p_mode_paiement: input.modePaiement,
-      ...(loyaltyPhone ? { p_telephone: loyaltyPhone } : {}),
-      ...(!loyaltyPhone && avecExtras ? extras : {}),
+      p_remise_da: input.remiseDa,
+      p_emballage_da: input.emballageDa,
+      p_emballage_libelle: input.emballageLibelle || null,
+      p_paiements_detail: input.paiementsDetail,
+      p_credit: creditMode ? credit : null,
+      p_telephone: loyaltyPhone,
     });
-
-    // Base antérieure à la migration 66 : la surcharge n'existe pas encore.
-    // On rejoue la vente SANS les extras plutôt que de perdre l'encaissement.
-    if (rpcRes.error && avecExtras && !loyaltyPhone && !creditMode
-        && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
-      rpcRes = await supabase.rpc("vendre_panier", {
-        p_site_id: input.siteId,
-        p_lignes: input.lignes,
-        p_ticket: pTicket,
-        p_mode_paiement: input.modePaiement,
-      });
-    }
-
-    // Repli transitoire si la migration 21 n'a pas encore été appliquée sur la base distante :
-    // un ticket à 1 article continue de fonctionner via `vendre_article` ; un panier >1 article
-    // demande explicitement l'application de la migration 21.
-    if (rpcRes.error && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
-      if (loyaltyPhone || creditMode) return { erreur: "Migration 62 requise pour la fidélité / le carnet atomique. Ticket conservé, aucun point attribué sans vente confirmée." };
-      if (input.lignes.length > 1) {
-        return {
-          erreur:
-            "Le panier multiproduit nécessite l’application de la migration SQL 21 sur la base Supabase.",
-        };
-      }
-      // `vendre_article` (signature 4 args, migration pré-21) force « especes ».
-      // Un autre mode ne peut donc pas être rejoué sans être silencieusement
-      // transformé : on refuse explicitement plutôt que d'encaisser un faux tiroir.
-      if (input.modePaiement !== "especes") {
-        return {
-          erreur: "Migration SQL 21 requise pour enregistrer ce mode de règlement.",
-        };
-      }
-      rpcRes = await supabase.rpc("vendre_article", {
-        p_article_id: input.lignes[0].articleId,
-        p_site_id: input.siteId,
-        p_qte: input.lignes[0].qte,
-        p_ticket: pTicket,
-      });
-    }
 
     const { data, error, status } = rpcRes;
     if (error) {
+      if (error.code === "PGRST202" || error.code === "42883") return { erreur: "Migration SQL 68 requise pour enregistrer la vente de façon atomique." };
       if (error.code === "P0001") return { erreur: error.message };
       if (error.code === "42501") return { erreur: "Votre rôle n'autorise pas cette vente." };
       if (error.code === "23505") return { erreur: "Conflit lors de la vente. Vérifiez l’historique avant toute reprise." };
@@ -194,14 +151,17 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
     revalidatePath("/stocks");
     revalidatePath("/planning");
 
+    const source = ctx.role === "vendeur" ? "vendeur_ventes" : "ventes";
+    const cols = ctx.role === "vendeur" ? "id, numero, total_ttc, lignes, mode_paiement, created_at" : "id, numero, total_ht, total_ttc, lignes, mode_paiement, created_at";
     if (result?.duplicate) {
-      const { data: vente } = await supabase
-        .from("ventes")
-        .select("id, numero, total_ht, total_ttc, lignes, mode_paiement, created_at")
+      const { data: venteRaw } = await supabase
+        .from(source)
+        .select(cols)
         .eq("client_id", ctx.clientId)
         .eq("site_id", input.siteId)
         .eq("ticket", pTicket)
         .maybeSingle();
+      const vente = venteRaw as unknown as { id: string; numero: string; total_ht?: number; total_ttc: number; lignes: unknown; mode_paiement: string | null; created_at: string } | null;
       if (vente && vente.id === result.sale_id && sameSaleReplay(input, vente)) {
         const lignesTicket = readTicketLines(vente.lignes);
         const allLots = lignesTicket.flatMap((l) => l.lots ?? []);
@@ -212,7 +172,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
           numero: vente.numero,
           modePaiement: result.modePaiement ?? input.modePaiement,
           enregistreeA: vente.created_at,
-          totalHT: Number(vente.total_ht),
+          totalHT: Number((vente as { total_ht?: number }).total_ht ?? result.totalHT ?? 0),
           totalTTC: Number(vente.total_ttc),
           lots: allLots,
           lignesTicket,
@@ -223,7 +183,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
 
     const { data: vente } = result?.sale_id
       ? await supabase
-          .from("ventes")
+          .from(source)
           .select("numero, lignes, created_at")
           .eq("client_id", ctx.clientId)
           .eq("id", result.sale_id)
