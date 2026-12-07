@@ -50,6 +50,7 @@ test('PostgreSQL réel : deux requêtes simultanées ne créent ni double règle
       try { await db.query(sql); } catch (error) { throw new Error(`Migration ${file} : ${error.message}`); }
     }
     await db.query(await readFile(new URL('../supabase/assistant/ecritures-idempotentes-brouillon.sql', import.meta.url), 'utf8'));
+    await db.query(await readFile(new URL('../supabase/assistant/production-pertes-brouillon.sql', import.meta.url), 'utf8'));
     await db.query(`
       insert into auth.users(id,email) values('${owner}','pati-test@example.test');
       insert into public.clients(id,nom) values('${client}','Atelier test');
@@ -91,6 +92,20 @@ test('PostgreSQL réel : deux requêtes simultanées ne créent ni double règle
     assert.match(stockError.reason.message, /Cle deja utilisee/);
     const conflictLots = await db.query('select count(*)::int n from public.lots where client_id=$1 and numero=$2', [client, `PATI-${key4}`]);
     assert.equal(conflictLots.rows[0].n, 1);
+    const loss = "select public.pati_declarer_perte($1,$2,'Invendus',$3) r";
+    const kLoss = '99999999-9999-4999-8999-999999999999';
+    const lossResults = await Promise.all([call(loss,[received[0].lot_id,2,kLoss]),call(loss,[received[0].lot_id,2,kLoss])]);
+    assert.deepEqual(lossResults.map(x => x.duplicate).sort(), [false,true]);
+    const left = await db.query('select qte_rest from lots where id=$1',[received[0].lot_id]);
+    assert.equal(Number(left.rows[0].qte_rest), 3);
+    const concurrentLoss = await Promise.allSettled([
+      call(loss,[received[0].lot_id,2,'aaaaaaaa-1111-4111-8111-111111111111']),
+      call(loss,[received[0].lot_id,2,'bbbbbbbb-1111-4111-8111-111111111111'])
+    ]);
+    assert.equal(concurrentLoss.filter(x => x.status === 'fulfilled').length, 1);
+    assert.match(concurrentLoss.find(x => x.status === 'rejected').reason.message, /insuffisante/);
+    assert.equal(Number((await db.query('select qte_rest from lots where id=$1',[received[0].lot_id])).rows[0].qte_rest),1);
+
   } finally {
     if (db) await db.end();
     if (created) await admin.query(`drop database ${name} with (force)`);
