@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { confirmPatiCreditAction, confirmPatiStockAction, getPatiCockpitAction, preparePatiStockAction } from "@/lib/assistant/actions-assistant";
+import { confirmPatiCreditAction, confirmPatiStockAction, getPatiCockpitAction, preparePatiStockAction, preparePatiLossAction } from "@/lib/assistant/actions-assistant";
 import { useLocale } from "@/components/locale-provider";
 import { useOptionalDemoWorkspace } from "@/components/demo-workspace";
 import { prepareDemoAction, type DemoActionPreview } from "@/lib/assistant/demo-actions";
 import { buildDemoSnapshot, demoCredits } from "@/lib/assistant/demo-adapter";
 import { buildCockpitSummary, type CockpitSummary } from "@/lib/assistant/engine";
 import { parseIntent } from "@/lib/assistant/nlu-deterministic";
+import type { LossPreview } from "@/lib/assistant/loss-preview";
 import type { StockPreview } from "@/lib/assistant/stock-preview";
 import { STOCK_PENDING_PREFIX, parsePendingStock, type PendingStock } from "@/lib/assistant/stock-confirm";
 import { prepareCreditPreview, type CreditPreview } from "@/lib/assistant/credit-preview";
@@ -37,6 +38,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
   const messagesRef = useRef<HistoryMessage[]>([]);
   const isOnline = useSyncExternalStore(subscribeOnline, onlineSnapshot, serverOnlineSnapshot);
   const [preview, setPreview] = useState<DemoActionPreview | null>(null);
+  const [lossPreview, setLossPreview] = useState<LossPreview | null>(null);
   const [stockPreview, setStockPreview] = useState<StockPreview | null>(null);
   const [creditPreview, setCreditPreview] = useState<CreditPreview | null>(null);
   const [pendingCredit, setPendingCredit] = useState<PendingCredit | null>(null);
@@ -104,7 +106,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
     if (!text || busy.current || pendingCredit || pendingStock || creditBusy) return;
     try { if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une opération doit d’abord être vérifiée."); return; } } catch { setCreditError("Stockage indisponible."); return; }
     busy.current = true;
-    setTab("assistant"); setInput(""); setPreview(null); setCreditPreview(null); setStockPreview(null);
+    setTab("assistant"); setInput(""); setPreview(null); setCreditPreview(null); setStockPreview(null); setLossPreview(null);
     saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "user", text }]);
     try {
       const parsed = parseIntent(text);
@@ -113,6 +115,12 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
       if (mode === "supabase" && isOnline && parsed.intent === "action_entree_stock") {
         const prepared = await preparePatiStockAction(text);
         if (prepared.ok) setStockPreview(prepared.preview);
+        else saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: prepared.error }]);
+        return;
+      }
+      if (mode === "supabase" && isOnline && parsed.intent === "action_declarer_pertes") {
+        const prepared = await preparePatiLossAction(text);
+        if (prepared.ok) setLossPreview(prepared.preview);
         else saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: prepared.error }]);
         return;
       }
@@ -206,6 +214,12 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
               {(ar ? [["ملخص الصباح", "ملخص الصباح"], ["مبيعات البارح", "مبيعات البارح"], ["تنبيهات", "تنبيهات المخزون"], ["فوارق الصندوق", "فوارق الصندوق"]] : [["Brief matin", "Brief du matin"], ["Bilan hier", "ventes hier"], ["Alertes", "alertes urgentes"], ["Marges", "rentabilité et marges"], ["Écarts", "contrôle écarts"]]).map(([label, query]) => <button key={label} type="button" className="pg-button shrink-0 whitespace-nowrap" onClick={() => void submit(query)}>{label}</button>)}
             </div>
             <div className="mt-4 space-y-3" aria-live="polite">{messages.map(m => <article key={m.id} className="break-words rounded-lg border p-3 text-sm" style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}><strong>{m.role === "user" ? (ar ? "أنت" : "Vous") : "PâtiAssistant"}</strong><p dir="auto" className="mt-1">{m.text}</p>{m.href && <a href={m.href} target="_blank" rel="noopener noreferrer" className="pg-button mt-2">{ar ? "فتح مسودة واتساب" : "Ouvrir le brouillon WhatsApp"}</a>}{m.role === "assistant" && <div className="mt-2 flex gap-2"><button type="button" aria-pressed={m.feedback === "up"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "up" } : x))}>{ar ? "مفيد" : "Utile"}</button><button type="button" aria-pressed={m.feedback === "down"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "down" } : x))}>{ar ? "غير مفيد" : "Pas utile"}</button></div>}</article>)}</div>
+            {lossPreview && <div data-testid="pati-loss-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
+              <strong>{ar ? "معاينة الخسارة" : "Aperçu de la perte"}</strong>
+              <p className="my-2" dir="auto">{lossPreview.quantity} {lossPreview.unit} · {lossPreview.articleName} · {lossPreview.siteName} · lot {lossPreview.lotNumber} · {ar ? "المتبقي قبل العملية" : "Reste avant opération"} : {lossPreview.available} {lossPreview.unit}</p>
+              <p>{ar ? "التسجيل غير مفعّل بعد؛ لم تتغير أي بيانات." : "Enregistrement non activé : aucune donnée n’a été modifiée."}</p>
+              <button type="button" className="pg-button mt-2" onClick={() => setLossPreview(null)}>{ar ? "إغلاق" : "Fermer"}</button>
+            </div>}
             {(pendingStock || stockPreview) && <div data-testid="pati-stock-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
               <strong>{pendingStock ? "Réception à vérifier" : "Aperçu de réception"}</strong>
               <p className="my-2">{(pendingStock ?? stockPreview)?.quantity} {(pendingStock ?? stockPreview)?.unit} de {(pendingStock ?? stockPreview)?.articleName} · {(pendingStock ?? stockPreview)?.siteName} · {dinars((pendingStock ?? stockPreview)?.unitPriceDa ?? 0)} / {(pendingStock ?? stockPreview)?.unit}</p>

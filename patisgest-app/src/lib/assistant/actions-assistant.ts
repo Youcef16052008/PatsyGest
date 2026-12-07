@@ -6,11 +6,12 @@ import { getSessionContext } from "../auth";
 import type { CreditEntry } from "../credits";
 import type { CashDrawerDeclaration, ClosingLine, ClosingRecord } from "../reconciliation";
 import { createClient } from "../supabase/server";
-import { jourLocal, plusJours } from "../workspace-data";
+import { dateIsoValide, jourLocal, plusJours } from "../workspace-data";
 import { lireArticles, lireLots, lirePages, lireVentesPeriode, type WorkspaceDB } from "../workspace-read";
 import { loadCloudCostAnalysis } from "./cloud-analysis";
 import { buildCockpitSummary, type CockpitSummary } from "./engine";
 import { prepareStockPreview, type StockPreview } from "./stock-preview";
+import { prepareLossPreview, type LossPreview } from "./loss-preview";
 
 type RawCredit = { id: string; nom_debiteur: string; telephone: string | null; type_compte: string; montant_total_da: number; montant_regle_da: number; date_echeance: string | null; note: string | null; statut: string; created_at: string };
 type RawCake = { id: string; numero: string; client_nom: string; telephone: string | null; date_event: string; nb_parts: number; prix_ht: number; tva_pct: number; acompte: number; statut: string };
@@ -111,4 +112,56 @@ export async function confirmPatiStockAction(input: { articleId: string; siteId:
     revalidatePath("/stocks"); revalidatePath("/tableau-de-bord"); revalidatePath("/production");
     return { ok: true, duplicate: result.data.duplicate };
   } catch { return { ok: false, error: "Connexion interrompue. Réessayez avec la même référence.", uncertain: true }; }
+}
+
+/** Confirme un lot de production déjà démarré ; aucune RPC non idempotente en repli. */
+export async function confirmPatiProductionAction(input: { ofId: string; quantity: number; lotNumber: string; expiryDate: string; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
+  if (process.env.PATISGEST_ASSISTANT_PRODUCTION_WRITES !== "1") return { ok: false, error: "Production assistant non activée.", uncertain: false };
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!input || !uuid.test(input.ofId) || !uuid.test(input.idempotencyKey) || typeof input.quantity !== "number" || !Number.isFinite(input.quantity) || input.quantity <= 0 || input.quantity >= 100_000_000 || Math.abs(Math.round(input.quantity * 1000) - input.quantity * 1000) > 1e-6 || typeof input.lotNumber !== "string" || !input.lotNumber.trim() || input.lotNumber !== input.lotNumber.trim() || input.lotNumber.length > 80 || typeof input.expiryDate !== "string" || !dateIsoValide(input.expiryDate)) return { ok: false, error: "Données de production invalides.", uncertain: false };
+  try {
+    const db = await createClient();
+    const check = await db.from("ordres_fabrication").select("id").eq("client_id", ctx.clientId).eq("id", input.ofId).maybeSingle();
+    if (check.error) return { ok: false, error: "Impossible de vérifier l’ordre de fabrication.", uncertain: true };
+    if (!check.data) return { ok: false, error: "Ordre introuvable dans votre établissement.", uncertain: false };
+    const result = await db.rpc("pati_terminer_of", { p_of_id: input.ofId, p_qte: input.quantity, p_numero_lot: input.lotNumber, p_dlc: input.expiryDate, p_cle: input.idempotencyKey });
+    if (result.error || !result.data || typeof result.data !== "object" || typeof result.data.duplicate !== "boolean") return { ok: false, error: "Résultat non confirmé. Vérifiez l’ordre et réessayez uniquement avec la même référence.", uncertain: true };
+    revalidatePath("/production"); revalidatePath("/stocks"); revalidatePath("/tableau-de-bord");
+    return { ok: true, duplicate: result.data.duplicate };
+  } catch { return { ok: false, error: "Connexion interrompue. Réessayez avec la même référence.", uncertain: true }; }
+}
+
+/** Confirme une perte sur un lot précis et conserve la référence en cas d'incertitude. */
+export async function confirmPatiLossAction(input: { lotId: string; quantity: number; reason: string; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
+  if (process.env.PATISGEST_ASSISTANT_LOSS_WRITES !== "1") return { ok: false, error: "Pertes assistant non activées.", uncertain: false };
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!input || !uuid.test(input.lotId) || !uuid.test(input.idempotencyKey) || typeof input.quantity !== "number" || !Number.isFinite(input.quantity) || input.quantity <= 0 || input.quantity >= 100_000_000 || Math.abs(Math.round(input.quantity * 10000) - input.quantity * 10000) > 1e-5 || typeof input.reason !== "string" || !input.reason.trim() || input.reason !== input.reason.trim() || input.reason.length > 120) return { ok: false, error: "Données de perte invalides.", uncertain: false };
+  try {
+    const db = await createClient();
+    const check = await db.from("lots").select("id").eq("client_id", ctx.clientId).eq("id", input.lotId).maybeSingle();
+    if (check.error) return { ok: false, error: "Impossible de vérifier le lot.", uncertain: true };
+    if (!check.data) return { ok: false, error: "Lot introuvable dans votre établissement.", uncertain: false };
+    const result = await db.rpc("pati_declarer_perte", { p_lot_id: input.lotId, p_qte: input.quantity, p_motif: input.reason, p_cle: input.idempotencyKey });
+    if (result.error || !result.data || typeof result.data !== "object" || typeof result.data.duplicate !== "boolean") return { ok: false, error: "Résultat non confirmé. Vérifiez le lot et réessayez uniquement avec la même référence.", uncertain: true };
+    revalidatePath("/stocks"); revalidatePath("/tableau-de-bord");
+    return { ok: true, duplicate: result.data.duplicate };
+  } catch { return { ok: false, error: "Connexion interrompue. Réessayez avec la même référence.", uncertain: true }; }
+}
+
+/** Aperçu d'une perte : lecture seule, périmètre du propriétaire et lot unique. */
+export async function preparePatiLossAction(text: string): Promise<{ ok: true; preview: LossPreview } | { ok: false; error: string }> {
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté." };
+  if (typeof text !== "string" || text.length > 400) return { ok: false, error: "Demande invalide." };
+  try {
+    const db = await createClient();
+    const [articles, lots, sites] = await Promise.all([lireArticles(db, ctx.clientId), lireLots(db, ctx.clientId, "proprietaire"), lireSitesAssistant(db, ctx.clientId)]);
+    if (!articles || !lots || !sites) return { ok: false, error: "Catalogue, lots ou sites indisponibles." };
+    const preview = prepareLossPreview(text, articles, lots, sites, crypto.randomUUID());
+    return preview ? { ok: true, preview } : { ok: false, error: "Précisez une quantité et un produit unique. Le produit doit avoir un seul lot restant ; sinon utilisez le module Stocks pour choisir le lot." };
+  } catch { return { ok: false, error: "Impossible de préparer la perte." }; }
 }

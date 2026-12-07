@@ -98,3 +98,32 @@ test('réception assistant : périmètre de session et unique RPC idempotente', 
   assert.equal((await confirmPatiStockAction(receipt)).ok, false);
   assert.deepEqual(missing.appels.filter(a => a.op === 'rpc').map(a => a.nom), ['pati_receptionner_lot']);
 });
+
+test('production et pertes : flags, session, périmètre, précision et RPC idempotentes', async () => {
+  const { confirmPatiProductionAction, confirmPatiLossAction } = await import('../src/lib/assistant/actions-assistant.ts');
+  const production = { ofId: '33333333-3333-4333-8333-333333333333', quantity: 3, lotNumber: 'LOT-1', expiryDate: '2027-12-31', idempotencyKey: input.idempotencyKey };
+  const loss = { lotId: production.ofId, quantity: 2, reason: 'Invendus', idempotencyKey: input.idempotencyKey };
+  delete process.env.PATISGEST_ASSISTANT_PRODUCTION_WRITES; delete process.env.PATISGEST_ASSISTANT_LOSS_WRITES;
+  let db = fauxClient(); installer({ session: session(), client: db });
+  assert.equal((await confirmPatiProductionAction(production)).ok,false);
+  assert.equal((await confirmPatiLossAction(loss)).ok,false); assert.equal(db.appels.length,0);
+  process.env.PATISGEST_ASSISTANT_PRODUCTION_WRITES='1'; process.env.PATISGEST_ASSISTANT_LOSS_WRITES='1';
+  for (const ctx of [null, session({ role: 'labo' }), session({ role: 'vendeur' }), session({ mode: 'pilote-local' })]) {
+    db = fauxClient(); installer({ session: ctx, client: db });
+    assert.equal((await confirmPatiProductionAction(production)).ok,false);
+    assert.equal((await confirmPatiLossAction(loss)).ok,false); assert.equal(db.appels.length,0);
+  }
+  db = fauxClient({ data: { id: production.ofId }, rpc: () => ({ data: { duplicate: true }, error: null, status: 200 }) });
+  installer({ session: session({clientId:'tenant-test'}), client: db });
+  assert.equal((await confirmPatiProductionAction({...production,quantity:1.0001})).ok,false);
+  assert.equal((await confirmPatiProductionAction({...production,expiryDate:'2027-02-30'})).ok,false);
+  assert.equal((await confirmPatiLossAction({...loss,quantity:1.00001})).ok,false);
+  assert.equal(db.appels.length,0);
+  assert.deepEqual(await confirmPatiProductionAction(production),{ok:true,duplicate:true});
+  assert.deepEqual(await confirmPatiLossAction(loss),{ok:true,duplicate:true});
+  assert.equal(db.appels.filter(a=>a.op==='eq' && a.args[0]==='client_id' && a.args[1]==='tenant-test').length,2);
+  assert.deepEqual(db.appels.filter(a=>a.op==='rpc').map(a=>a.nom),['pati_terminer_of','pati_declarer_perte']);
+  db=fauxClient({data:{id:loss.lotId},rpc:()=>({data:null,error:{code:'PGRST202'},status:404})}); installer({session:session(),client:db});
+  assert.equal((await confirmPatiLossAction(loss)).uncertain,true);
+  assert.deepEqual(db.appels.filter(a=>a.op==='rpc').map(a=>a.nom),['pati_declarer_perte']);
+});
