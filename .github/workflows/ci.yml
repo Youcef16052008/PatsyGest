@@ -278,7 +278,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        spec: [caisse, stock, transfert, vitrine]
+        spec: [caisse, stock, transfert, vitrine, pati-assistant-cloud]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       PATSYGEST_E2E_BASE: http://127.0.0.1:3416
@@ -340,6 +340,9 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
           export SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
           export VITRINE_SECRET_ANTI_ABUS="ci-e2e-disposable-vitrine-anti-abus-secret-32chars"
+          if [ "${{ matrix.spec }}" = "pati-assistant-cloud" ]; then
+            export PATISGEST_ASSISTANT_CREDIT_V68_WRITES=1
+          fi
           nohup npm run start -- -p 3416 > "$RUNNER_TEMP/app.log" 2>&1 &
           for _ in $(seq 1 60); do
             if curl -fsS "$PATSYGEST_E2E_BASE/api/health" > /dev/null; then exit 0; fi
@@ -357,6 +360,7 @@ jobs:
           source "$RUNNER_TEMP/supabase-e2e.env"
           set +a
           export PATSYGEST_PG_URL="$DB_URL"
+          export PATSYGEST_DISPOSABLE=yes
           set +e
           node --test "tests/e2e/${{ matrix.spec }}.spec.mjs" 2>&1 | tee "$RUNNER_TEMP/e2e-result.txt"
           result=${PIPESTATUS[0]}
