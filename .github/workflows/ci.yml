@@ -186,7 +186,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        schema: [historique, vitrine]
+        schema: [historique, vitrine, active-68]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -214,15 +214,22 @@ jobs:
         working-directory: patisgest-app
         env:
           PATSYGEST_TEST_VITRINE: ${{ matrix.schema == 'vitrine' && 'yes' || 'no' }}
+          PATSYGEST_SCHEMA_TEST: ${{ matrix.schema }}
         run: |
           set -euo pipefail
           set -a
           source "$RUNNER_TEMP/supabase-test.env"
           set +a
           export PATSYGEST_DISPOSABLE=yes
+          test_file=tests/integration/auth-postgrest.mjs
+          if [ "$PATSYGEST_SCHEMA_TEST" = active-68 ]; then
+            # Une vraie chaîne principale jusqu'à 68, dans une pile distincte.
+            node tests/e2e/bootstrap-ci.mjs
+            test_file=tests/integration/auth-caisse-68.mjs
+          fi
           # Conserver le diagnostic dans les annotations même si les logs
           # détaillés du runner ne sont pas accessibles depuis le poste de revue.
-          if ! node --test tests/integration/auth-postgrest.mjs > "$RUNNER_TEMP/auth-postgrest.log" 2>&1; then
+          if ! node --test "$test_file" > "$RUNNER_TEMP/auth-postgrest.log" 2>&1; then
             cat "$RUNNER_TEMP/auth-postgrest.log"
             while IFS= read -r line; do
               line="${line//'%'/'%25'}"
