@@ -1,29 +1,18 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { parseCreditPreview, prepareCreditPreview } from './credit-preview.ts';
-import type { CockpitSummary } from './engine.ts';
+import { test } from "node:test";
+import { strict as assert } from "node:assert";
+import { prepareCreditPreview } from "./credit-preview.ts";
 
-const cle = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-const summary = { allDebtors: [{ id, name: 'Ahmed Benali', balanceDa: 500 }] } as CockpitSummary;
-describe('assistant : aperçu règlement', () => {
-  it('exige un nom unique, un montant explicite et un solde suffisant', () => {
-    const p = prepareCreditPreview('Ahmed Benali a payé 250 DA', summary, cle);
-    assert.deepEqual(p, { cle, creditId: id, nom: 'Ahmed Benali', montantDa: 250, attempted: false });
-    assert.equal(prepareCreditPreview('Ahmed Benali a payé 600 DA', summary, cle), null);
-    assert.equal(prepareCreditPreview('Ahmed Benali a payé 250 DA et 10 DA', summary, cle), null);
-    assert.equal(prepareCreditPreview('Ahmed Benali a payé moins 250 DA', summary, cle), null);
-    assert.equal(prepareCreditPreview('Ahmed Benali a payé -250 DA', summary, cle), null);
-    assert.equal(prepareCreditPreview('Ahmed Benali a payé 250 DA puis 10', summary, cle), null);
-    assert.equal(prepareCreditPreview('Ahmed Benali ne paye pas 250 DA', summary, cle), null);
-    assert.equal(prepareCreditPreview('Ahmed Benali a payé 250', summary, cle), null);
-    assert.equal(prepareCreditPreview('Ahmed a payé 250 DA', { ...summary, allDebtors: [...summary.allDebtors, { id: cle, name: 'Ahmed Salhi', balanceDa: 500 }] }, cle), null);
-  });
-  it('restaure seulement un aperçu strictement valide, avec la même clé', () => {
-    const p = prepareCreditPreview('Ahmed Benali a payé 250 DA', summary, cle)!;
-    assert.deepEqual(parseCreditPreview(JSON.stringify({ ...p, attempted: true })), { ...p, attempted: true });
-    assert.equal(parseCreditPreview(JSON.stringify({ ...p, montantDa: -1 })), null);
-    assert.equal(parseCreditPreview(JSON.stringify({ ...p, cle: 'x' })), null);
-    assert.equal(parseCreditPreview('{'), null);
-  });
+const key = "55555555-5555-4555-8555-555555555555";
+const customers = [{ id: "44444444-4444-4444-8444-444444444444", name: "Karim", balanceDa: 3000 }];
+test("aperçu crédit : montant unique, client unique, clé et solde vérifiés", () => {
+  const preview = prepareCreditPreview("Karim a payé 2 000 DA", customers, key);
+  assert.equal(preview?.amountDa, 2000);
+  assert.equal(preview?.balanceDa, 3000);
+  assert.equal(prepareCreditPreview("Karim a payé 4000 DA", customers, key), null);
+  assert.equal(prepareCreditPreview("Karim a payé - 2000 DA", customers, key), null);
+  assert.equal(prepareCreditPreview("Karim a payé 2000 DA et 500 DA", customers, key), null);
+  assert.equal(prepareCreditPreview("Karim a payé 2000 DA", [...customers, { ...customers[0], id: "44444444-4444-4444-8444-444444444445" }], key), null);
+  assert.equal(prepareCreditPreview("Karim a payé 2000 DA", customers, "invalid"), null);
+  assert.equal(prepareCreditPreview("ne pas encaisser Karim 2000 DA", customers, key), null);
+  assert.equal(prepareCreditPreview("Karim a payé ٢٠٠٠ دج", customers, key)?.amountDa, 2000);
 });

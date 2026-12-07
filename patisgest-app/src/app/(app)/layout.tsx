@@ -138,7 +138,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </StaffAccessGuard>
       )}
-      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && assistantModulesAutorises(disabled) && <PatiAssistantDrawer key={`${ctx.clientId}:${ctx.authUserId}`} mode={demo ? "demo" : "supabase"} scopeKey={`${ctx.clientId}:${ctx.authUserId}`} clientId={ctx.clientId} authUserId={ctx.authUserId} shopName={ctx.clientNom ?? "Boutique"} />}
+      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && assistantModulesAutorises(disabled) && <PatiAssistantDrawer key={`${ctx.clientId}:${ctx.authUserId}`} mode={demo ? "demo" : "supabase"} scopeKey={`${ctx.clientId}:${ctx.authUserId}`} clientId={ctx.clientId} authUserId={ctx.authUserId} shopName={ctx.clientNom ?? "Boutique"} creditWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_CREDIT_WRITES === "1"} v68WritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES === "1"} stockWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_STOCK_WRITES === "1"} lossWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_LOSS_WRITES === "1"} />}
       </SuiteProProvider>
     </main>
     <GuidedTourOverlay

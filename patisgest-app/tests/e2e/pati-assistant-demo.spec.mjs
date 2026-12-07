@@ -71,3 +71,107 @@ test('PâtiAssistant : mobile arabe RTL sans débordement du tiroir', options, a
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   } finally { await browser.close(); }
 });
+
+test('PâtiAssistant : une référence incertaine survive au rechargement et bloque une nouvelle saisie', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage();
+    await login(page, 'Propriétaire');
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText(/CA d’hier/).waitFor();
+    await page.evaluate(() => {
+      const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
+      if (!historyKey) throw new Error('scope absent');
+      const key = historyKey.replace('patisgest.assistant.history.v1.', 'patisgest.assistant.pending-credit.v1.');
+      localStorage.setItem(key, JSON.stringify({ creditId: '44444444-4444-4444-8444-444444444444', idempotencyKey: '55555555-5555-4555-8555-555555555555', customer: 'Karim', amountDa: 2000, balanceDa: 3000, state: 'submitted' }));
+    });
+    await page.reload(); await page.waitForLoadState('networkidle');
+    await page.getByTestId('pati-assistant-launcher').click();
+    await drawer.getByText(/55555555-5555-4555-8555-555555555555/).waitFor();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    assert.equal(await drawer.getByTestId('pati-assistant-send').isDisabled(), true);
+    assert.equal(await drawer.getByTestId('pati-credit-confirm').count(), 0);
+  } finally { await browser.close(); }
+});
+
+test('PâtiAssistant : une réception incertaine reste visible après rechargement', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage();
+    await login(page, 'Propriétaire');
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText(/CA d’hier/).waitFor();
+    await page.evaluate(() => {
+      const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
+      if (!historyKey) throw new Error('scope absent');
+      const key = historyKey.replace('patisgest.assistant.history.v1.', 'patisgest.assistant.pending-stock.v1.');
+      localStorage.setItem(key, JSON.stringify({ state: 'submitted', idempotencyKey: '55555555-5555-4555-8555-555555555555', articleId: '33333333-3333-4333-8333-333333333333', articleName: 'Farine', siteId: '22222222-2222-4222-8222-222222222222', siteName: 'Labo', quantity: 50, unit: 'kg', unitPriceDa: 88, inputPriceDa: 2200, inputUnit: 'sac', assumption: '2 sacs × 25 kg' }));
+    });
+    await page.reload(); await page.waitForLoadState('networkidle');
+    await page.getByTestId('pati-assistant-launcher').click();
+    await drawer.getByTestId('pati-stock-preview').getByText(/55555555-5555-4555-8555-555555555555/).waitFor();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    assert.equal(await drawer.getByTestId('pati-assistant-send').isDisabled(), true);
+    assert.equal(await drawer.getByTestId('pati-stock-confirm').count(), 0);
+  } finally { await browser.close(); }
+});
+
+test('PâtiAssistant : une perte incertaine reste visible et bloque toute nouvelle écriture', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage();
+    await login(page, 'Propriétaire');
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText(/CA d’hier/).waitFor();
+    await page.evaluate(() => {
+      const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
+      if (!historyKey) throw new Error('scope absent');
+      const key = historyKey.replace('patisgest.assistant.history.v1.', 'patisgest.assistant.pending-loss.v1.');
+      localStorage.setItem(key, JSON.stringify({ state: 'submitted', idempotencyKey: '55555555-5555-4555-8555-555555555555', lotId: '44444444-4444-4444-8444-444444444444', lotNumber: 'LOT-1', siteName: 'Boutique', articleName: 'Éclair', unit: 'pcs', reason: 'Invendus', quantity: 3, available: 5 }));
+    });
+    await page.reload(); await page.waitForLoadState('networkidle');
+    await page.getByTestId('pati-assistant-launcher').click();
+    await drawer.getByTestId('pati-loss-preview').getByText(/55555555-5555-4555-8555-555555555555/).waitFor();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    assert.equal(await drawer.getByTestId('pati-assistant-send').isDisabled(), true);
+    assert.equal(await drawer.getByTestId('pati-loss-confirm').count(), 0);
+  } finally { await browser.close(); }
+});
+
+test('PâtiAssistant : ancien aperçu 68 et sa référence restent récupérables après rechargement', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage();
+    await login(page, 'Propriétaire');
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText(/CA d’hier/).waitFor();
+    await page.evaluate(() => {
+      const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
+      if (!historyKey) throw new Error('scope absent');
+      const key = historyKey.replace('patisgest.assistant.history.v1.', 'patisgest.assistant.reglement.v1.');
+      localStorage.setItem(key, JSON.stringify({ cle: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', creditId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', nom: 'Karim', montantDa: 250, attempted: true }));
+    });
+    await page.reload(); await page.waitForLoadState('networkidle');
+    await page.getByTestId('pati-assistant-launcher').click();
+    await drawer.getByTestId('pati-credit-v68-pending').getByText(/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/).waitFor();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    assert.equal(await drawer.getByTestId('pati-assistant-send').isDisabled(), true);
+    assert.equal(await drawer.getByTestId('pati-credit-v68-pending').getByText('Vérifier / réessayer').count(), 0);
+  } finally { await browser.close(); }
+});

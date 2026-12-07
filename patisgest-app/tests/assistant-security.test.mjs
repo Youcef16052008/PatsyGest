@@ -32,6 +32,7 @@ test('assistant : modules requis activés, refus en cas de panne ou désactivati
 
 test('assistant : confirmation propriétaire et session exacte, RPC unique et rejeu', async () => {
   const { confirmerReglementPati } = await import('../src/lib/assistant/actions-assistant.ts');
+  process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES = '1';
   const ctx = session();
   const input = { clientId: ctx.clientId, authUserId: ctx.authUserId, cle: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', creditId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', montantDa: 25.5 };
   for (const context of [null, session({ role: 'vendeur' }), session({ mode: 'pilote-local' }), session({clientId: '99999999-9999-4999-8999-999999999999'})]) {
@@ -51,4 +52,18 @@ test('assistant : confirmation propriétaire et session exacte, RPC unique et re
   assert.deepEqual(calls.map(x => x.nom), ['mes_modules_desactives', 'pati_regler_credit']);
   assert.equal(calls[1].args.p_cle, input.cle);
   assert.equal(calls[1].args.p_client_attendu, ctx.clientId);
+});
+
+test('assistant 68 : flag explicite et modules requis avant tout règlement', async () => {
+  const { confirmerReglementPati } = await import('../src/lib/assistant/actions-assistant.ts');
+  const ctx = session();
+  const input = { clientId: ctx.clientId, authUserId: ctx.authUserId, cle: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', creditId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', montantDa: 25 };
+  delete process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES;
+  let db = fauxClient(); installer({ session:ctx, client:db });
+  assert.equal((await confirmerReglementPati(input)).ok, false);
+  assert.equal(db.appels.length, 0);
+  process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES = '1';
+  db = fauxClient({rpc: () => ({data: ['caisse'], error: null})}); installer({session:ctx, client:db});
+  assert.equal((await confirmerReglementPati(input)).ok, false);
+  assert.deepEqual(db.appels.filter(a => a.op === 'rpc').map(a => a.nom), ['mes_modules_desactives']);
 });
