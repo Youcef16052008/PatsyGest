@@ -12,18 +12,18 @@ test('parcours transfert : déplacer des lots entre deux sites', async () => {
     await connecter(page);
     await page.goto(`${BASE}/transferts`, { waitUntil: 'networkidle' });
 
-    await attendreEcran(page, 'select[name=articleId]');
-    await page.selectOption('select[name=articleId]', { index: 0 });
-    await page.selectOption('select[name=fromSiteId]', { index: 0 });
-    await page.selectOption('select[name=toSiteId]', { index: 1 });
-    await page.fill('input[name=qte]', '2');
-    await page.fill('input[name=motif]', 'Réassort E2E');
-    await page.click('button:has-text("Transférer")');
+    await attendreEcran(page, 'select[name=article]');
+    await page.selectOption('select[name=article]', '66666666-6666-4666-8666-666666666602');
+    await page.selectOption('select[name=from]', '22222222-2222-4222-8222-222222222202');
+    await page.selectOption('select[name=to]', '22222222-2222-4222-8222-222222222201');
+    await page.fill('input[name=qty]', '2');
+    await page.fill('input[name=signature]', 'Réassort E2E');
+    await page.getByRole('button', { name: /Signer & enregistrer le départ/ }).click();
 
-    await page.locator('text=/Transfert enregistré/').first().waitFor({ timeout: 30_000 });
+    await page.getByText('Bon signé enregistré ; stock transféré une seule fois.').waitFor({ timeout: 30_000 });
     const texte = await page.innerText('body');
-    assert.match(texte, /Transfert enregistré \(TR-/, 'le transfert est confirmé avec sa référence');
-    assert.match(texte, /Réassort E2E/, 'le motif saisi est repris');
+    assert.match(texte, /Bon signé enregistré ; stock transféré une seule fois/, 'le départ est confirmé');
+    assert.match(texte, /Réassort E2E/, 'la signature est reprise');
   } finally {
     await browser.close();
   }

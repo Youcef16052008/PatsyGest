@@ -147,6 +147,31 @@ export async function receiveLot(_prev: StockState, formData: FormData): Promise
   return { succes: `Lot ${input.numero} réceptionné (${input.qte}).` };
 }
 
+/** Réception du panneau colisage : revalider la session à chaque appel, pas au rendu. */
+export async function receiveColisage(
+  expectedClientId: string,
+  expectedAuthUserId: string,
+  siteId: string,
+  input: { articleId: string; numero: string; qte: number; pu: number; dlc?: string },
+): Promise<{ ok: boolean; message: string }> {
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || !canWrite(ctx.role) ||
+      ctx.clientId !== expectedClientId || ctx.authUserId !== expectedAuthUserId) {
+    return { ok: false, message: "Session modifiée ou accès refusé. Actualisez avant de continuer." };
+  }
+  if (!input || typeof input !== "object") return { ok: false, message: "Réception invalide." };
+  const form = new FormData();
+  form.set("siteId", siteId);
+  form.set("articleId", String(input.articleId ?? ""));
+  form.set("numero", String(input.numero ?? ""));
+  form.set("qte", String(input.qte ?? ""));
+  form.set("pu", String(canManagePrices(ctx.role) ? input.pu ?? "" : 0));
+  form.set("dlc", String(input.dlc ?? ""));
+  form.set("ref", "vrac-colisage");
+  const result = await receiveLot({}, form);
+  return result.erreur ? { ok: false, message: result.erreur } : { ok: true, message: result.succes ?? "Lot réceptionné." };
+}
+
 export type TransferState = { erreur?: string; succes?: string };
 
 /**
