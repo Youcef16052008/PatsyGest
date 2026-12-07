@@ -18,6 +18,13 @@ const nextConfig: NextConfig = {
   // booléen non secret à la compilation, en plus du contrôle côté serveur.
   env: {
     PATISGEST_PREVIEW_BLOCKED: process.env.VERCEL_ENV === "preview" ? "1" : "0",
+    // Drapeau non secret figé : jamais de promotion d'un build relié au test.
+    PATISGEST_ISOLATED_TEST_BUILD: process.env.VERCEL_ENV === "preview" &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
+    PATISGEST_ISOLATED_TEST_ENABLED: process.env.VERCEL_ENV === "preview" &&
+      process.env.PATISGEST_ISOLATED_TEST_PREVIEW === "1" &&
+      process.env.VERCEL_GIT_COMMIT_REF === "arena/265d0f29-patsygest" &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
     // Mode « tout gratuit » : pas d'essai, pas de verrouillage, pas de paiement
     // tant que l'abonnement n'est pas ouvert. Piloté par `lib/licence-mode.ts`.
     NEXT_PUBLIC_PATISGEST_MODE_GRATUIT: process.env.PATISGEST_MODE_GRATUIT ?? "1",

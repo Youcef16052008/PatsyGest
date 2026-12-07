@@ -3,7 +3,16 @@
  * n'est pas configurée et vérifiée, aucun accès métier n'y est autorisé.
  * Il s'agit d'un garde-fou applicatif, pas d'une modification des droits API.
  */
-export function previewBloquee(vercelEnv: string | undefined, buildFlag?: string): boolean {
+type TestPreview = { build?: string; enabled?: string; branch?: string; supabaseUrl?: string };
+
+export function previewBloquee(vercelEnv: string | undefined, buildFlag?: string, test?: TestPreview): boolean {
+  // Un build de test ne peut jamais être promu en production : les valeurs
+  // NEXT_PUBLIC_* y sont figées à la compilation. Même une configuration
+  // partielle ou un environnement inconnu échoue fermé.
+  if (test?.build === "1") {
+    return !(vercelEnv === "preview" && test.enabled === "1" && test.branch === "arena/265d0f29-patsygest" &&
+      test.supabaseUrl === "https://gmmjrzyhvihxvaqvuoxy.supabase.co");
+  }
   /*
    * `buildFlag` est figé à la compilation par `next.config.ts` : il vaut "1"
    * si le build a été fait sur un déploiement `preview`. Après une PROMOTION
@@ -23,4 +32,14 @@ export function previewBloquee(vercelEnv: string | undefined, buildFlag?: string
 /** Seul le calculateur sans compte est servi dans l'aperçu désactivé. */
 export function routePubliquePreview(pathname: string, method: string): boolean {
   return pathname === "/estimation" && (method === "GET" || method === "HEAD");
+}
+
+/** Même vérification dans le proxy et dans chaque client serveur. */
+export function previewBloqueeCourante(): boolean {
+  return previewBloquee(process.env.VERCEL_ENV, process.env.PATISGEST_PREVIEW_BLOCKED, {
+    build: process.env.PATISGEST_ISOLATED_TEST_BUILD,
+    enabled: process.env.PATISGEST_ISOLATED_TEST_ENABLED,
+    branch: process.env.VERCEL_GIT_COMMIT_REF,
+    supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+  });
 }

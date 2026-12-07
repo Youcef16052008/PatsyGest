@@ -77,3 +77,27 @@ test('verrou d’aperçu : seule l’estimation publique survit au blocage', () 
     assert.equal(routePubliquePreview(chemin, 'GET'), false, `${chemin} ne doit pas être public`);
   }
 });
+
+test('exception de test : branche et projet exacts uniquement, promotion interdite', () => {
+  const test = { build: '1', enabled: '1', branch: 'arena/265d0f29-patsygest', supabaseUrl: 'https://gmmjrzyhvihxvaqvuoxy.supabase.co' };
+  assert.equal(previewBloquee('preview', '1', test), false);
+  for (const env of [undefined, 'production', 'development']) assert.equal(previewBloquee(env, '1', test), true);
+  for (const branch of [undefined, '', 'main', 'arena/autre']) assert.equal(previewBloquee('preview', '1', { ...test, branch }), true);
+  for (const supabaseUrl of [undefined, '', 'https://evepzygucfxarpdnflzv.supabase.co', 'https://gmmjrzyhvihxvaqvuoxy.supabase.co.attacker.invalid', 'https://gmmjrzyhvihxvaqvuoxy.supabase.co/']) {
+    assert.equal(previewBloquee('preview', '1', { ...test, supabaseUrl }), true);
+  }
+  assert.equal(previewBloquee('preview', '1', { ...test, build: '0' }), true);
+  assert.equal(previewBloquee('preview', '1', { ...test, enabled: '0' }), true);
+  assert.equal(previewBloquee('production', '1', { ...test, enabled: '0' }), true);
+});
+
+test('une clé privilégiée de production ou opaque est refusée en aperçu test', async () => {
+  const { cleServiceTestAutorisee } = await import('../src/lib/preview-service-key.ts');
+  const fakeJwt = (ref, role) => `x.${Buffer.from(JSON.stringify({ref, role})).toString('base64url')}.x`;
+  assert.equal(cleServiceTestAutorisee('preview', '1', fakeJwt('gmmjrzyhvihxvaqvuoxy', 'service_role')), true);
+  for (const key of [fakeJwt('evepzygucfxarpdnflzv', 'service_role'), fakeJwt('gmmjrzyhvihxvaqvuoxy', 'anon'), 'sb_secret_opaque', '']) {
+    assert.equal(cleServiceTestAutorisee('preview', '1', key), false);
+  }
+  assert.equal(cleServiceTestAutorisee('preview', '0', fakeJwt('gmmjrzyhvihxvaqvuoxy', 'service_role')), false);
+  assert.equal(cleServiceTestAutorisee('production', undefined, 'sb_secret_opaque'), true);
+});

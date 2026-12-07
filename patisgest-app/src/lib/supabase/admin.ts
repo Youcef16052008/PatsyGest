@@ -1,7 +1,8 @@
 import "server-only";
 
 import { createClient } from "@supabase/supabase-js";
-import { previewBloquee } from "../preview-guard";
+import { previewBloqueeCourante } from "../preview-guard";
+import { cleServiceTestAutorisee } from "../preview-service-key";
 
 /**
  * Client Supabase privilégié (service_role) réservé aux routes serveur
@@ -9,12 +10,12 @@ import { previewBloquee } from "../preview-guard";
  * Jamais importé côté client.
  */
 export function createAdminClient() {
-  if (previewBloquee(process.env.VERCEL_ENV, process.env.PATISGEST_PREVIEW_BLOCKED)) {
+  if (previewBloqueeCourante()) {
     throw new Error("Accès Supabase désactivé en aperçu non isolé.");
   }
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) return null;
+  if (!url || !serviceKey || !cleServiceTestAutorisee(process.env.VERCEL_ENV, process.env.PATISGEST_ISOLATED_TEST_BUILD, serviceKey)) return null;
   return createClient(url, serviceKey, {
     auth: {
       persistSession: false,

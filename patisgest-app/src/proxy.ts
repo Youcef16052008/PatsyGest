@@ -1,7 +1,7 @@
 import { logIgnoredError } from "./lib/safe-error.ts";
 import { createServerClient, type CookieMethodsServer } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { previewBloquee, routePubliquePreview } from "./lib/preview-guard";
+import { previewBloqueeCourante, routePubliquePreview } from "./lib/preview-guard";
 import { attendreRafraichissement, EN_TETE_SESSION_PERIMEE } from "./lib/proxy-session";
 import { DOMAINE_SERVICE_PAR_DEFAUT, deciderRoutage } from "@/lib/domaines";
 import { construireCsp, creerNonce, cspActive } from "@/lib/csp";
@@ -34,7 +34,7 @@ export async function proxy(request: NextRequest) {
 
   // Les variables Vercel Preview pointent actuellement sur la base pilote.
   // Bloquer même les POST/actions serveur ; ne pas dépendre du seul cookie.
-  if (previewBloquee(process.env.VERCEL_ENV, process.env.PATISGEST_PREVIEW_BLOCKED)) {
+  if (previewBloqueeCourante()) {
     if (routePubliquePreview(request.nextUrl.pathname, request.method)) return suite();
     return new NextResponse("Aperçu temporairement indisponible : la base de test n'est pas isolée. Utilisez la production ou le calculateur public.", {
       status: 503,

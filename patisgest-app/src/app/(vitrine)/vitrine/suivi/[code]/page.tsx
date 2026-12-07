@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { createRateLimiter, extractClientIpFromHeaders } from "@/lib/rate-limit";
 import { createClient } from "@supabase/supabase-js";
-import { previewBloquee } from "@/lib/preview-guard";
+import { previewBloqueeCourante } from "@/lib/preview-guard";
+import { cleServiceTestAutorisee } from "@/lib/preview-service-key";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Suivi de votre gâteau — PâtisGest", robots: { index: false, follow: false }, referrer: "no-referrer" };
@@ -22,7 +23,7 @@ export default async function CakeTrackingPage({ params }: { params: Promise<{ c
   // Le RPC est révoqué à anon/authenticated pour imposer ce passage borné.
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const allowed = limiter.consume(extractClientIpFromHeaders(await headers())).allowed;
-  if (!allowed || !url || !key || previewBloquee(process.env.VERCEL_ENV, process.env.PATISGEST_PREVIEW_BLOCKED)) unavailable = true;
+  if (!allowed || !url || !key || previewBloqueeCourante() || !cleServiceTestAutorisee(process.env.VERCEL_ENV, process.env.PATISGEST_ISOLATED_TEST_BUILD, key)) unavailable = true;
   else {
     try {
       const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store", signal: AbortSignal.timeout(7000) }) } });
