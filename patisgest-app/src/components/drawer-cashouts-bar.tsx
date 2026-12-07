@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { canDeleteDrawerCashOut } from "@/lib/permissions";
 import {
   DRAWER_CASHOUT_LABELS,
   DRAWER_CASHOUTS_EVENT,
@@ -79,6 +80,12 @@ type Props = {
   sites?: WorkspaceSite[];
   /** Clôture aveugle vendeur : lecture seule, aucune saisie ni suppression. */
   readOnly?: boolean;
+  /**
+   * Rôle de la session. Seul le propriétaire peut retirer une sortie déjà
+   * saisie (une sortie masque un manquant de tiroir). Le vendeur garde la
+   * création, jamais la suppression — cohérent avec la RLS migration 66.
+   */
+  role?: "proprietaire" | "labo" | "vendeur";
 };
 
 export default function DrawerCashOutsBar({
@@ -90,7 +97,13 @@ export default function DrawerCashOutsBar({
   siteId,
   sites = [],
   readOnly = false,
+  role,
 }: Props) {
+  // Sans rôle fourni (mode démo, écrans historiques), l'ancien comportement
+  // « Retirer dès que ce n'est pas readOnly » est conservé pour ne rien casser.
+  // Sinon la règle vient de `permissions.ts`, pas d'une comparaison locale :
+  // une règle de sécurité ne doit exister qu'à un seul endroit.
+  const peutRetirer = !readOnly && (role === undefined || canDeleteDrawerCashOut(role));
   const effectiveMode = mode ?? (scopeKey === "demo" ? "demo" : "supabase");
   const activeDate = date || jourLocal();
 
@@ -424,7 +437,7 @@ export default function DrawerCashOutsBar({
                 </div>
                 <div className="flex items-center gap-2 shrink-0 tabular-nums">
                   <strong>−{dinars(item.amountDa, false)}</strong>
-                  {!readOnly && (
+                  {peutRetirer && (
                     <button
                       type="button"
                       onClick={() => handleDelete(item.id)}

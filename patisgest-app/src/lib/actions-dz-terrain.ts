@@ -17,6 +17,7 @@ import {
   type WholesalerPaymentMode,
 } from "./dz-terrain-engine";
 import type { PricingHubConfig } from "./pricing-hub-engine";
+import { canDeleteDrawerCashOut } from "./permissions";
 
 const MISSING_TABLE_CODES = new Set(["42P01", "42703", "PGRST204", "PGRST205"]);
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -244,8 +245,11 @@ export async function deleteDrawerCashOutCloudAction(entryId: string): Promise<{
 }> {
   const ctx = await getSessionContext();
   if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
-  if (ctx.role !== "proprietaire" && ctx.role !== "vendeur") {
-    return { ok: false, erreur: "Action non autorisée." };
+  // RLS `sorties_tiroir_delete_owner_only` (migration 66) refuse déjà le
+  // vendeur ; on le refuse aussi ici, explicitement, avec un message clair :
+  // une sortie de tiroir masque un manquant, elle ne se supprime pas au comptoir.
+  if (!canDeleteDrawerCashOut(ctx.role)) {
+    return { ok: false, erreur: "Seul le propriétaire peut retirer une sortie de tiroir." };
   }
   if (!SAFE_ID_RE.test(entryId)) return { ok: false, erreur: "Identifiant invalide." };
 

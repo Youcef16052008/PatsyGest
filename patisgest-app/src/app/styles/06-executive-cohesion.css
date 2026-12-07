@@ -272,3 +272,8 @@
 .pg-help[data-tone='short'] { color: var(--pg-bad-ink); font-weight: 700; }
 .pg-batch-button { align-self: start; justify-self: start; font-weight: 800; }
 .pg-batch-button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Édition d'un avoir local : formulaire en ligne à la place de window.prompt
+   (bloqué en PWA/kiosque, où le bouton ne répondrait tout simplement pas). */
+.pg-avoir-history-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; margin-top: 8px; }
+.pg-avoir-history-edit .pg-input { flex: 1 1 220px; min-height: 40px; }

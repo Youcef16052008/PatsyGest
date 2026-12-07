@@ -21,6 +21,7 @@ import {
 import { useSuiteLocal, writeSuiteLocal } from "./suite-pro-provider";
 import { dinars } from "@/lib/workspace-data";
 import { Icon } from "./workspace-icons";
+import ConfirmDialog from "./confirm-dialog";
 
 type OccasionFilter = "toutes" | (typeof FETE_OCCASIONS)[number]["id"];
 
@@ -44,6 +45,8 @@ const EMPTY_CUSTOM: CustomSpecialite[] = [];
 export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }: { stockSnapshot?: FeteStockSnapshot; scopeKey?: string }) {
   const [occasion, setOccasion] = useState<OccasionFilter>("toutes");
   const plan = useSuiteLocal<PlanEntry[]>(`patisgest.fetes_plan.v1.${scopeKey}`, "patisgest-fetes-plan-updated", EMPTY_PLAN);
+  const [ajoutOuvert, setAjoutOuvert] = useState(false);
+  const [aSupprimer, setASupprimer] = useState<string | null>(null);
   const custom = useSuiteLocal<CustomSpecialite[]>(`patisgest.fetes_custom.v1.${scopeKey}`, "patisgest-fetes-custom-updated", EMPTY_CUSTOM);
   const [buyerPhone, setBuyerPhone] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
@@ -102,19 +105,39 @@ export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }:
     }
   }
 
-  function addCustom() {
-    const nom = window.prompt("Nom de la spécialité (ex. : Baklawa pistache)")?.trim();
-    if (!nom) return;
-    const prix = Number(window.prompt("Prix de vente repère (DA / unité)")?.replace(",", "."));
-    if (!Number.isFinite(prix) || prix <= 0) {
-      setCopyFeedback("Prix invalide.");
+  /**
+   * Création d'une spécialité : un seul formulaire, pas quatre `window.prompt`
+   * enchaînés. La version précédente perdait la saisie dès qu'un champ
+   * manquait (un nom vide annulait le prix déjà tapé) et ne répondait pas du
+   * tout en PWA/kiosque, où `prompt` est bloqué.
+   */
+  function ajouterSpecialite(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const nom = String(fd.get("nom") ?? "").trim();
+    const prix = Number(String(fd.get("prix") ?? "").replace(",", "."));
+    const unite = String(fd.get("unite") ?? "").trim() || "kg";
+    const saison = String(fd.get("saison") ?? "").trim() || "ramadan";
+    if (nom.length < 2) {
+      setCopyFeedback("Nom de spécialité trop court (2 caractères minimum).");
       return;
     }
-    const unite = window.prompt("Unité de vente (kg, plateau, pièce)…", "kg")?.trim() || "kg";
-    const saison = window.prompt("Occasion (ramadan, aid_fitr, aid_adha, mariage, anniversaire, fete_entreprise)", "ramadan")?.trim() || "ramadan";
-    const next: CustomSpecialite[] = [...custom, { id: `custom-${crypto.randomUUID().slice(0, 8)}`, nom, uniteVente: unite, prixVenteUniteDa: Math.round(prix), saison }];
+    if (!Number.isFinite(prix) || prix <= 0) {
+      setCopyFeedback("Prix de vente invalide.");
+      return;
+    }
+    if (!FETE_OCCASIONS.some((o) => o.id === saison)) {
+      setCopyFeedback("Occasion inconnue.");
+      return;
+    }
+    const next: CustomSpecialite[] = [
+      ...custom,
+      { id: `custom-${crypto.randomUUID().slice(0, 8)}`, nom, uniteVente: unite, prixVenteUniteDa: Math.round(prix), saison },
+    ];
     try {
       writeSuiteLocal(`patisgest.fetes_custom.v1.${scopeKey}`, "patisgest-fetes-custom-updated", next);
+      setAjoutOuvert(false);
+      setCopyFeedback("");
     } catch {
       setCopyFeedback("Spécialité non enregistrée : stockage indisponible.");
     }
@@ -155,7 +178,7 @@ export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }:
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={addCustom} className="pg-button pg-button-secondary text-xs">
+            <button type="button" onClick={() => setAjoutOuvert((v) => !v)} className="pg-button pg-button-secondary text-xs">
               <Icon name="plus" size={14} /> Ajouter une spécialité
             </button>
             <button
@@ -181,6 +204,49 @@ export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }:
             </button>
           ))}
         </div>
+
+        {ajoutOuvert ? (
+          <form onSubmit={ajouterSpecialite} className="pg-card pg-card-pad pg-stack" aria-label="Nouvelle spécialité">
+            <div className="pg-card-head">
+              <div>
+                <h3>Nouvelle spécialité</h3>
+                <p className="text-xs pg-muted">Elle rejoint la liste et le simulateur comme les spécialités pré-tarifées.</p>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="pg-field">
+                Nom
+                <input name="nom" className="pg-input" required minLength={2} maxLength={80} placeholder="Baklawa pistache" autoFocus />
+              </label>
+              <label className="pg-field">
+                Prix de vente repère (DA / unité)
+                <input name="prix" className="pg-input" type="number" min={1} step={1} required placeholder="4200" inputMode="numeric" />
+              </label>
+              <label className="pg-field">
+                Unité de vente
+                <input name="unite" className="pg-input" list="fetes-unites" defaultValue="kg" maxLength={20} />
+                <datalist id="fetes-unites">
+                  <option value="kg" />
+                  <option value="plateau" />
+                  <option value="pièce" />
+                  <option value="boîte" />
+                </datalist>
+              </label>
+              <label className="pg-field">
+                Occasion
+                <select name="saison" className="pg-input" defaultValue="ramadan">
+                  {FETE_OCCASIONS.map((o) => (
+                    <option key={o.id} value={o.id}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" className="pg-button pg-button-primary">Ajouter</button>
+              <button type="button" className="pg-button pg-button-secondary" onClick={() => setAjoutOuvert(false)}>Annuler</button>
+            </div>
+          </form>
+        ) : null}
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {visibleSpecs.map((spec) => {
@@ -208,7 +274,7 @@ export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }:
                   <button type="button" onClick={() => setQty(spec.id, q + 1)} className="pg-icon-button" aria-label={`Augmenter ${spec.nom}`}>+</button>
                   <span className="text-xs font-bold pg-muted">{spec.uniteVente}</span>
                   {spec.custom && (
-                    <button type="button" onClick={() => removeCustom(spec.id)} className="pg-button pg-button-danger ml-auto text-xs" aria-label={`Supprimer ${spec.nom}`}>
+                    <button type="button" onClick={() => setASupprimer(spec.id)} className="pg-button pg-button-danger ml-auto text-xs" aria-label={`Supprimer ${spec.nom}`}>
                       Supprimer
                     </button>
                   )}
@@ -218,6 +284,21 @@ export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }:
           })}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={aSupprimer !== null}
+        destructif
+        titre="Supprimer cette spécialité ?"
+        message="Elle disparaîtra de la liste et du simulateur. Les spécialités pré-tarifées ne sont jamais supprimées, seulement les vôtres."
+        libelleConfirmer="Supprimer"
+        libelleAnnuler="Conserver"
+        onConfirm={() => {
+          const cible = aSupprimer;
+          setASupprimer(null);
+          if (cible) removeCustom(cible);
+        }}
+        onCancel={() => setASupprimer(null)}
+      />
 
       {/* Simulateur financier complet */}
       <section className="pg-card pg-card-pad pg-stack">

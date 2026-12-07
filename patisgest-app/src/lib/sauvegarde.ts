@@ -65,6 +65,12 @@ export const ORDRE_RESTAURATION = [
   "crm_ventes", // FK vers ventes, crm_clients
   // Migration 64 (Factures de charges : gaz, électricité, eau, loyer)
   "charges_factures", // FK vers sites
+  // Migrations 65/66 (Terrain DZ : tiroir, brief gâteau, tarification, pointages, dettes)
+  "sorties_tiroir", // FK vers clients (site_id en texte)
+  "cake_dz_metadata", // FK vers clients et cakes
+  "pricing_hub_configs", // FK vers clients
+  "pointages_express", // FK vers clients et sites
+  "dettes_grossistes", // FK vers clients
 ] as const;
 
 /** Tables volontairement exclues, avec la raison (transparence RG-15.1). */

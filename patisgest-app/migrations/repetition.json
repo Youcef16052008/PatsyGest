@@ -476,7 +476,7 @@
     },
     {
       "file": "62-suite-pro-dz.sql",
-      "sha256": "3f7dc00e8774edd8a412493813f13eb720f144ca9c50e8b135fa8e6f5b3e980b",
+      "sha256": "88bfa9f8d6bfd2eabe70ec005deb42d2dd1e3aa24b4b87e85ed63fb7fb50d4ae",
       "hors_fixture_pilote": true,
       "note": "Suite Pro DZ : SIG, pointages/avances, CRM atomique, bons signes, operations idempotentes, suivi public minimal et agregation SQL."
     },
@@ -497,6 +497,18 @@
       "sha256": "f7257f701b52113f48cb4c0d0c504ef90c6f92250f01053944f8d4133aa62485",
       "hors_fixture_pilote": true,
       "note": "Synchro cloud + hors-ligne DZ : sorties_tiroir, cake_dz_metadata, pricing_hub_configs (propriétaire seul), pointages_express (propriétaire + labo sans salaires) et dettes_grossistes (propriétaire seul) avec RLS stricte."
+    },
+    {
+      "file": "66-durcissement-zero-papier-dz.sql",
+      "sha256": "6ea540bc9294b870031618b3225d6c34ba4fb252800eff20999432377edecfe1",
+      "hors_fixture_pilote": true,
+      "note": "Durcissement Zéro Papier DZ : fiscalité clients + profil_metier_json, 4 modes POS + remise/emballage/mixte sur ventes, shifts clôtures, brief_json cake, RLS sorties_tiroir + audit, RPC atomiques dettes grossistes et inventaire physique, restauration complète 44 tables."
+    },
+    {
+      "file": "67-charges-factures-rattrapage.sql",
+      "sha256": "40fa4eaa8fa7db073c8c73da60db921d3ed5244fc076e7eed723997d03aa6fef",
+      "hors_fixture_pilote": true,
+      "note": "Rattrapage de la table `charges_factures` (migration 64) absente de la production, qui empêchait la 66 de s'appliquer. Idempotent, sans changement de contrat."
     }
   ],
   "exclus": [
