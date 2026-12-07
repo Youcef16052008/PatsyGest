@@ -1,5 +1,6 @@
 "use client";
 
+import { logIgnoredError } from "@/lib/safe-error";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { confirmPatiCreditAction, confirmPatiStockAction, confirmPatiLossAction, getPatiCockpitAction, preparePatiStockAction, preparePatiLossAction } from "@/lib/assistant/actions-assistant";
 import { useLocale } from "@/components/locale-provider";
@@ -54,7 +55,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
     const limited = next.slice(-MAX_HISTORY);
     messagesRef.current = limited;
     setMessages(limited);
-    try { localStorage.setItem(`${HISTORY_PREFIX}${scopeKey}`, JSON.stringify(limited)); } catch { /* L'interface reste utilisable sans stockage. */ }
+    try { localStorage.setItem(`${HISTORY_PREFIX}${scopeKey}`, JSON.stringify(limited)); } catch (error) { logIgnoredError("pati-assistant-history-save", error); }
   };
   const openDrawer = () => {
     try { const stored = parseHistory(localStorage.getItem(`${HISTORY_PREFIX}${scopeKey}`)); messagesRef.current = stored; setMessages(stored); } catch { messagesRef.current = []; setMessages([]); }

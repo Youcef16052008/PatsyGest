@@ -1049,6 +1049,7 @@ export function PricingHubWorkspace({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
+              aria-label={tab.label}
               aria-current={active ? "page" : undefined}
               className={`min-h-[48px] rounded-lg px-3 py-2 text-left transition-colors ${
                 active
