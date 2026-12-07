@@ -45,3 +45,22 @@ test('règlement assistant : aucun repli en cas de RPC absente ou de réponse in
   installer({ session: session(), client: uncertain });
   assert.equal((await confirmPatiCreditAction(input)).uncertain, true);
 });
+
+test('aperçu réception : jamais de provisionnement automatique de site, même si la liste est vide', async () => {
+  const { preparePatiStockAction } = await import('../src/lib/assistant/actions-assistant.ts');
+  const db = fauxClient({ data: [] });
+  installer({ session: session(), client: db });
+  assert.equal((await preparePatiStockAction('Ajouter 2 sacs de farine à 2200 DA')).ok, false);
+  assert.equal(db.appels.some(a => a.op === 'insert' || a.op === 'upsert'), false);
+  assert.ok(db.appels.some(a => a.op === 'eq' && a.args[0] === 'client_id' && a.args[1] === session().clientId));
+  assert.deepEqual(db.appels.filter(a => a.op === 'rpc').map(a => a.nom), ['catalogue_liaison']);
+});
+
+test('aperçu réception : session propriétaire obligatoire', async () => {
+  const { preparePatiStockAction } = await import('../src/lib/assistant/actions-assistant.ts');
+  for (const ctx of [null, session({ role: 'labo' }), session({ role: 'vendeur' }), session({ mode: 'pilote-local' })]) {
+    const db = fauxClient(); installer({ session: ctx, client: db });
+    assert.equal((await preparePatiStockAction('Ajouter 2 sacs de farine à 2200 DA')).ok, false);
+    assert.equal(db.appels.length, 0);
+  }
+});

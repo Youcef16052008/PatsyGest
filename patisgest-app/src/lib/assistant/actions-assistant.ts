@@ -7,13 +7,21 @@ import type { CreditEntry } from "../credits";
 import type { CashDrawerDeclaration, ClosingLine, ClosingRecord } from "../reconciliation";
 import { createClient } from "../supabase/server";
 import { jourLocal, plusJours } from "../workspace-data";
-import { lireArticles, lireLots, lirePages, lireSites, lireVentesPeriode } from "../workspace-read";
+import { lireArticles, lireLots, lirePages, lireVentesPeriode, type WorkspaceDB } from "../workspace-read";
 import { loadCloudCostAnalysis } from "./cloud-analysis";
 import { buildCockpitSummary, type CockpitSummary } from "./engine";
+import { prepareStockPreview, type StockPreview } from "./stock-preview";
 
 type RawCredit = { id: string; nom_debiteur: string; telephone: string | null; type_compte: string; montant_total_da: number; montant_regle_da: number; date_echeance: string | null; note: string | null; statut: string; created_at: string };
 type RawCake = { id: string; numero: string; client_nom: string; telephone: string | null; date_event: string; nb_parts: number; prix_ht: number; tva_pct: number; acompte: number; statut: string };
 type RawClosing = { id: string; site_id: string; date_cloture: string; revision: number | null; lignes: unknown; caisse_bilan: CashDrawerDeclaration | null };
+
+/** Contrairement à lireSites, ne provisionne jamais un site pendant une lecture. */
+async function lireSitesAssistant(db: WorkspaceDB, clientId: string) {
+  type SiteRow = { id: string; nom: string; type: string };
+  const rows = await lirePages<SiteRow>((start, end) => db.from("sites").select("id,nom,type").eq("client_id", clientId).order("id").range(start, end).overrideTypes<SiteRow[], { merge: false }>());
+  return rows?.map(site => ({ id: site.id, label: site.nom, type: site.type })) ?? null;
+}
 
 /** Autorisation vérifiée côté serveur, périmètre tiré exclusivement de la session. */
 export async function getPatiCockpitAction(): Promise<{ ok: true; cockpit: CockpitSummary } | { ok: false; error: string }> {
@@ -24,7 +32,7 @@ export async function getPatiCockpitAction(): Promise<{ ok: true; cockpit: Cockp
     const today = jourLocal();
     const from = plusJours(today, -30);
     const [articles, lots, sites, sales, closings, credits, cakes] = await Promise.all([
-      lireArticles(db, ctx.clientId), lireLots(db, ctx.clientId, "proprietaire"), lireSites(db, ctx.clientId),
+      lireArticles(db, ctx.clientId), lireLots(db, ctx.clientId, "proprietaire"), lireSitesAssistant(db, ctx.clientId),
       lireVentesPeriode(db, ctx.clientId, from, today),
       lirePages<RawClosing>((start, end) => db.from("clotures").select("id,site_id,date_cloture,revision,lignes,caisse_bilan").eq("client_id", ctx.clientId).gte("date_cloture", from).lte("date_cloture", today).order("date_cloture").order("id").range(start, end).overrideTypes<RawClosing[], { merge: false }>()),
       lirePages<RawCredit>((start, end) => db.from("credits_clients").select("id,nom_debiteur,telephone,type_compte,montant_total_da,montant_regle_da,date_echeance,note,statut,created_at").eq("client_id", ctx.clientId).order("id").range(start, end).overrideTypes<RawCredit[], { merge: false }>()),
@@ -63,4 +71,18 @@ export async function confirmPatiCreditAction(input: { creditId: string; amountD
     revalidatePath("/caisse");
     return { ok: true, duplicate: result.data.duplicate };
   } catch { return { ok: false, error: "Connexion interrompue. Réessayez avec la même référence.", uncertain: true }; }
+}
+
+/** Prépare la réception depuis le catalogue et les sites du propriétaire, sans écriture. */
+export async function preparePatiStockAction(text: string): Promise<{ ok: true; preview: StockPreview } | { ok: false; error: string }> {
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté." };
+  if (typeof text !== "string" || text.length > 400) return { ok: false, error: "Demande invalide." };
+  try {
+    const db = await createClient();
+    const [articles, sites] = await Promise.all([lireArticles(db, ctx.clientId), lireSitesAssistant(db, ctx.clientId)]);
+    if (!articles || !sites) return { ok: false, error: "Catalogue ou sites indisponibles." };
+    const preview = prepareStockPreview(text, articles.filter(a => a.niveau === "matiere").map(a => ({ id: a.id, name: a.nom, unit: a.unite })), sites.filter(s => s.type === "laboratoire").map(s => ({ id: s.id, name: s.label })), crypto.randomUUID());
+    return preview ? { ok: true, preview } : { ok: false, error: "Précisez une matière unique, une quantité avec unité, un prix par unité ou colis en DA et un seul laboratoire. Les conversions doivent être exactes." };
+  } catch { return { ok: false, error: "Impossible de préparer la réception." }; }
 }

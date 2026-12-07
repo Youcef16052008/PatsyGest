@@ -35,6 +35,7 @@ function matches(query: string, name: string): boolean {
 
 /** Retourne null pour toute phrase ambiguë ; ne modifie aucune donnée. */
 export function prepareDemoAction(text: string, state: State, today: string): DemoActionPreview | null {
+  if (/(?:[-−]|\bmoins\b)\s*[0-9٠-٩۰-۹]/i.test(text)) return null;
   if (/\d[.,]\d/.test(text)) return null; // Les décimales ne doivent pas être silencieusement tronquées.
   const query = normalizeText(text);
   if (/(supprim|effac|changer|modifi|annul|حذف|مسح|تعديل|الغاء)/.test(query) || /(?:^| )(?:ne|pas|non|jamais|sans|لا|ما)(?: |$)/.test(query)) return null;

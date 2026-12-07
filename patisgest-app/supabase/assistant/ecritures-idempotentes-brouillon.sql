@@ -49,7 +49,7 @@ begin
   if v_client is null or v_role <> 'proprietaire' then raise exception 'Acces reserve au proprietaire.' using errcode = '42501'; end if;
   if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then raise exception 'Acces suspendu.' using errcode = '42501'; end if;
   perform public.patisgest_exiger_modules(array['stocks']);
-  if p_cle is null or p_article_id is null or p_site_id is null or p_qte is null or p_qte <= 0 or p_qte > 100000000 or p_pu is null or p_pu < 0 or p_pu > 100000000 then raise exception 'Saisie invalide.'; end if;
+  if p_cle is null or p_article_id is null or p_site_id is null or p_qte is null or p_qte <= 0 or p_qte >= 100000000 or p_qte <> round(p_qte, 4) or p_pu is null or p_pu < 0 or p_pu > 100000000 or p_pu <> round(p_pu, 2) then raise exception 'Saisie invalide.'; end if;
   if not exists (select 1 from public.articles where id = p_article_id and client_id = v_client and niveau = 'matiere') then raise exception 'Matiere introuvable.'; end if;
   if not exists (select 1 from public.sites where id = p_site_id and client_id = v_client) or not public.patisgest_site_autorise(p_site_id) then raise exception 'Site non autorise.' using errcode = '42501'; end if;
   v_ref := 'PATI-' || p_cle::text;

@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { confirmPatiCreditAction, getPatiCockpitAction } from "@/lib/assistant/actions-assistant";
+import { confirmPatiCreditAction, getPatiCockpitAction, preparePatiStockAction } from "@/lib/assistant/actions-assistant";
 import { useLocale } from "@/components/locale-provider";
 import { useOptionalDemoWorkspace } from "@/components/demo-workspace";
 import { prepareDemoAction, type DemoActionPreview } from "@/lib/assistant/demo-actions";
 import { buildDemoSnapshot, demoCredits } from "@/lib/assistant/demo-adapter";
 import { buildCockpitSummary, type CockpitSummary } from "@/lib/assistant/engine";
 import { parseIntent } from "@/lib/assistant/nlu-deterministic";
+import type { StockPreview } from "@/lib/assistant/stock-preview";
 import { prepareCreditPreview, type CreditPreview } from "@/lib/assistant/credit-preview";
 import { CREDIT_PENDING_PREFIX, parsePendingCredit, type PendingCredit } from "@/lib/assistant/credit-confirm";
 import { uniqueCatalogMatch } from "@/lib/assistant/catalog-match";
@@ -35,6 +36,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
   const messagesRef = useRef<HistoryMessage[]>([]);
   const isOnline = useSyncExternalStore(subscribeOnline, onlineSnapshot, serverOnlineSnapshot);
   const [preview, setPreview] = useState<DemoActionPreview | null>(null);
+  const [stockPreview, setStockPreview] = useState<StockPreview | null>(null);
   const [creditPreview, setCreditPreview] = useState<CreditPreview | null>(null);
   const [pendingCredit, setPendingCredit] = useState<PendingCredit | null>(null);
   const [creditError, setCreditError] = useState<string | null>(null);
@@ -98,12 +100,18 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
     if (!text || busy.current || pendingCredit || creditBusy) return;
     try { if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Un règlement doit d’abord être vérifié."); return; } } catch { setCreditError("Stockage indisponible."); return; }
     busy.current = true;
-    setTab("assistant"); setInput(""); setPreview(null); setCreditPreview(null);
+    setTab("assistant"); setInput(""); setPreview(null); setCreditPreview(null); setStockPreview(null);
     saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "user", text }]);
     try {
       const parsed = parseIntent(text);
       const proposal = mode === "demo" && demo?.data && ["action_production_plan", "action_entree_stock"].includes(parsed.intent) ? prepareDemoAction(text, demo.data, jourLocal()) : null;
       if (proposal) { setPreview(proposal); return; }
+      if (mode === "supabase" && isOnline && parsed.intent === "action_entree_stock") {
+        const prepared = await preparePatiStockAction(text);
+        if (prepared.ok) setStockPreview(prepared.preview);
+        else saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: prepared.error }]);
+        return;
+      }
       const current = mode === "supabase" && !isOnline ? null : await load();
       if (mode === "supabase" && parsed.intent === "action_encaisser_credit" && current) {
         const proposed = prepareCreditPreview(text, current.allDebtors, crypto.randomUUID());
@@ -169,6 +177,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
               {(ar ? [["ملخص الصباح", "ملخص الصباح"], ["مبيعات البارح", "مبيعات البارح"], ["تنبيهات", "تنبيهات المخزون"], ["فوارق الصندوق", "فوارق الصندوق"]] : [["Brief matin", "Brief du matin"], ["Bilan hier", "ventes hier"], ["Alertes", "alertes urgentes"], ["Marges", "rentabilité et marges"], ["Écarts", "contrôle écarts"]]).map(([label, query]) => <button key={label} type="button" className="pg-button shrink-0 whitespace-nowrap" onClick={() => void submit(query)}>{label}</button>)}
             </div>
             <div className="mt-4 space-y-3" aria-live="polite">{messages.map(m => <article key={m.id} className="break-words rounded-lg border p-3 text-sm" style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}><strong>{m.role === "user" ? (ar ? "أنت" : "Vous") : "PâtiAssistant"}</strong><p dir="auto" className="mt-1">{m.text}</p>{m.href && <a href={m.href} target="_blank" rel="noopener noreferrer" className="pg-button mt-2">{ar ? "فتح مسودة واتساب" : "Ouvrir le brouillon WhatsApp"}</a>}{m.role === "assistant" && <div className="mt-2 flex gap-2"><button type="button" aria-pressed={m.feedback === "up"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "up" } : x))}>{ar ? "مفيد" : "Utile"}</button><button type="button" aria-pressed={m.feedback === "down"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "down" } : x))}>{ar ? "غير مفيد" : "Pas utile"}</button></div>}</article>)}</div>
+            {stockPreview && <div data-testid="pati-stock-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}><strong>Aperçu de réception uniquement</strong><p className="my-2">{stockPreview.quantity} {stockPreview.unit} de {stockPreview.articleName} · {stockPreview.siteName} · {dinars(stockPreview.unitPriceDa)} / {stockPreview.unit}</p><p className="my-2">Interprétation : {dinars(stockPreview.inputPriceDa)} par {stockPreview.inputUnit}. {stockPreview.assumption ? `Conditionnement à vérifier : ${stockPreview.assumption}.` : ""} Aucune DLC n’a été renseignée.</p><p>Enregistrement non activé ; aucun stock n’a été modifié.</p><button type="button" className="pg-button mt-2" onClick={() => setStockPreview(null)}>Fermer</button></div>}
             {creditError && <p role="alert" className="mt-3">{creditError}</p>}
             {(pendingCredit || creditPreview) && <div data-testid="pati-credit-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
               <strong>{pendingCredit ? "Règlement à vérifier" : (ar ? "معاينة التسجيل" : "Aperçu du règlement")}</strong>

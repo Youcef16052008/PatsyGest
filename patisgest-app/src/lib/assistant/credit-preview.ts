@@ -13,7 +13,7 @@ const amountPattern = /(?:^|\s)(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,](\d{
 
 /** Aperçu uniquement : montant explicite, débiteur unique et solde suffisant. */
 export function prepareCreditPreview(text: string, debtors: readonly { id: string; name: string; balanceDa: number }[], key: string): CreditPreview | null {
-  if (parseIntent(text).intent !== "action_encaisser_credit" || !uuid.test(key)) return null;
+  if (/(?:[-−]|\bmoins\b)\s*[0-9٠-٩۰-۹]/i.test(text) || parseIntent(text).intent !== "action_encaisser_credit" || !uuid.test(key)) return null;
   const normalizedDigits = text.replace(/[٠-٩۰-۹]/g, c => String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(c) % 10));
   const match = amountPattern.exec(normalizedDigits);
   if (!match || /\d/.test(normalizedDigits.slice(0, match.index) + normalizedDigits.slice(match.index + match[0].length))) return null;

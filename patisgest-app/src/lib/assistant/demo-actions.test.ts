@@ -11,6 +11,7 @@ describe("aperçus démo en lecture seule", () => {
     assert.equal(proposal?.qty, 20);
     assert.equal(proposal?.date, "2026-05-11");
     assert.equal(prepareDemoAction("Supprimer tous les stocks", state, "2026-05-10"), null);
+    assert.equal(prepareDemoAction("Demain - 20 éclairs", state, "2026-05-10"), null);
     assert.equal(prepareDemoAction("Ajouter 2,5 sacs farine à 2200 DA", state, "2026-05-10"), null);
   });
   it("convertit les sacs et exige un prix explicite", () => {

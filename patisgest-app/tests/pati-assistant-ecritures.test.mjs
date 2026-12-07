@@ -30,6 +30,10 @@ test('RPC assistant : rejeu strict et refus des rôles non propriétaires', { ti
     const state = await db.query("select montant_regle_da, jsonb_array_length(reglements) as n from public.credits_clients where id='44444444-4444-4444-8444-444444444444'");
     assert.equal(Number(state.rows[0].montant_regle_da),300); assert.equal(state.rows[0].n,1);
     const receive = "select public.pati_receptionner_lot('33333333-3333-4333-8333-333333333333','22222222-2222-4222-8222-222222222222',$1,100,null,'66666666-6666-4666-8666-666666666666') as result";
+    // Refuser avant insertion les précisions qui seraient arrondies en base :
+    // autrement le rejeu strict pourrait échouer après un premier commit.
+    await assert.rejects(db.query(receive,[5.00001]), /Saisie invalide/);
+    await assert.rejects(db.query("select public.pati_receptionner_lot('33333333-3333-4333-8333-333333333333','22222222-2222-4222-8222-222222222222',5,1.001,null,'88888888-8888-4888-8888-888888888888')"), /Saisie invalide/);
     const first = (await db.query(receive,[5])).rows[0].result;
     const second = (await db.query(receive,[5])).rows[0].result;
     assert.equal(first.duplicate,false); assert.equal(second.duplicate,true); assert.equal(first.lot_id,second.lot_id);
