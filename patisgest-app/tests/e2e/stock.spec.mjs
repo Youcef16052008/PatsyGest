@@ -8,7 +8,7 @@
 // même coup que rien n'a été perdu en repliant l'écran.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE, ouvrirNavigateur, connecter } from './helpers.mjs';
+import { BASE, ouvrirNavigateur, connecter, attendreEcran } from './helpers.mjs';
 
 test('parcours stock : créer un article et réceptionner un lot', async () => {
   const browser = await ouvrirNavigateur();
@@ -20,6 +20,7 @@ test('parcours stock : créer un article et réceptionner un lot', async () => {
     const code = `E2E${Date.now().toString().slice(-6)}`;
 
     // 1. « Nouvel article » — nom, type, unité, prix visibles ; le reste replié.
+    await attendreEcran(page, '.pg-stock-action');
     await page.getByRole('button', { name: /Nouvel article/ }).first().click();
     await page.locator('input[name=nom]').fill('Éclair E2E');
     await page.locator('select[name=niveau]').selectOption('produit');

@@ -12,6 +12,9 @@ describe('assistant : aperçu règlement', () => {
     assert.deepEqual(p, { cle, creditId: id, nom: 'Ahmed Benali', montantDa: 250, attempted: false });
     assert.equal(prepareCreditPreview('Ahmed Benali a payé 600 DA', summary, cle), null);
     assert.equal(prepareCreditPreview('Ahmed Benali a payé 250 DA et 10 DA', summary, cle), null);
+    assert.equal(prepareCreditPreview('Ahmed Benali a payé moins 250 DA', summary, cle), null);
+    assert.equal(prepareCreditPreview('Ahmed Benali a payé -250 DA', summary, cle), null);
+    assert.equal(prepareCreditPreview('Ahmed Benali a payé 250 DA puis 10', summary, cle), null);
     assert.equal(prepareCreditPreview('Ahmed Benali ne paye pas 250 DA', summary, cle), null);
     assert.equal(prepareCreditPreview('Ahmed Benali a payé 250', summary, cle), null);
     assert.equal(prepareCreditPreview('Ahmed a payé 250 DA', { ...summary, allDebtors: [...summary.allDebtors, { id: cle, name: 'Ahmed Salhi', balanceDa: 500 }] }, cle), null);

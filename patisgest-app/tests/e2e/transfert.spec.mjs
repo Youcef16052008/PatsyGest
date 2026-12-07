@@ -1,7 +1,7 @@
 // Parcours 3/4 — Transfert : déplacer des lots entre deux sites.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE, ouvrirNavigateur, connecter } from './helpers.mjs';
+import { BASE, ouvrirNavigateur, connecter, attendreEcran } from './helpers.mjs';
 import { seed } from './seed.mjs';
 
 test('parcours transfert : déplacer des lots entre deux sites', async () => {
@@ -12,6 +12,7 @@ test('parcours transfert : déplacer des lots entre deux sites', async () => {
     await connecter(page);
     await page.goto(`${BASE}/transferts`, { waitUntil: 'networkidle' });
 
+    await attendreEcran(page, 'select[name=articleId]');
     await page.selectOption('select[name=articleId]', { index: 0 });
     await page.selectOption('select[name=fromSiteId]', { index: 0 });
     await page.selectOption('select[name=toSiteId]', { index: 1 });

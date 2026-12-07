@@ -10,11 +10,12 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Demande ambiguë, sans montant explicite ou supérieure au solde : aucun aperçu. */
 export function prepareCreditPreview(text: string, summary: CockpitSummary, cle: string): CreditPreview | null {
-  if (parseIntent(text).intent !== "action_encaisser_credit" || !uuid.test(cle)) return null;
-  // Un seul montant explicite : ne pas deviner parmi plusieurs sommes.
-  const amounts = text.replace(/[٠-٩۰-۹]/g, ch => String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(ch) % 10))
-    .match(/(?:^|\s)(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:da|dzd|dinars?|دج|دينار)(?=$|\s|[.,!?])/gi);
-  if (amounts?.length !== 1) return null;
+  if (/(?:[-−]|\bmoins\b)\s*[0-9٠-٩۰-۹]/i.test(text) || parseIntent(text).intent !== "action_encaisser_credit" || !uuid.test(cle)) return null;
+  // Un seul montant explicite et aucun autre nombre ambigu dans la demande.
+  const normalized = text.replace(/[٠-٩۰-۹]/g, ch => String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(ch) % 10));
+  const amountPattern = /(?:^|\s)(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:da|dzd|dinars?|دج|دينار)(?=$|\s|[.,!?])/gi;
+  const amounts = [...normalized.matchAll(amountPattern)];
+  if (amounts.length !== 1 || /\d/.test(normalized.slice(0, amounts[0].index) + normalized.slice(amounts[0].index + amounts[0][0].length))) return null;
   const debtor = uniqueCatalogMatch(text, summary.allDebtors);
   const amount = extractAmountDa(text);
   if (!debtor || !uuid.test(debtor.id) || amount === null || amount > debtor.balanceDa || amount > 100000000) return null;
