@@ -1,6 +1,8 @@
 import { normalizeText } from "./nlu-deterministic";
 
 const aliases: Record<string, string[]> = {
+  croissant: ["croissant", "croissants", "كرواسون"],
+  eclair: ["eclair", "eclairs", "اكلير"],
   beurre: ["beurre", "zebda", "zabda", "zbda", "زبده", "الزبده"],
   farine: ["farine", "farina", "ferina", "فرينه", "الفرينه", "دقيق"],
   sucre: ["sucre", "skour", "soukar", "سكر", "السكر"],
