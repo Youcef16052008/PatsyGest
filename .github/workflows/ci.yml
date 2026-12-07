@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_b2_production:
+        description: "Activer explicitement les mesures et sondes de production B.2"
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -360,7 +366,8 @@ jobs:
 
   b2-mesures:
     name: Mesures B.2 (Chromium FCP, AR/RTL, Accessibilité, Charge, Sondes)
-    if: github.event_name == 'workflow_dispatch'
+    # Inclut des requêtes de charge sur la production : opt-in explicite.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_b2_production == true
     needs: [quality]
     runs-on: ubuntu-latest
     timeout-minutes: 15
