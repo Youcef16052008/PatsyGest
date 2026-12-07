@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { confirmPatiCreditAction, confirmPatiStockAction, getPatiCockpitAction, preparePatiStockAction, preparePatiLossAction } from "@/lib/assistant/actions-assistant";
+import { confirmPatiCreditAction, confirmPatiStockAction, confirmPatiLossAction, getPatiCockpitAction, preparePatiStockAction, preparePatiLossAction } from "@/lib/assistant/actions-assistant";
 import { useLocale } from "@/components/locale-provider";
 import { useOptionalDemoWorkspace } from "@/components/demo-workspace";
 import { prepareDemoAction, type DemoActionPreview } from "@/lib/assistant/demo-actions";
 import { buildDemoSnapshot, demoCredits } from "@/lib/assistant/demo-adapter";
 import { buildCockpitSummary, type CockpitSummary } from "@/lib/assistant/engine";
 import { parseIntent } from "@/lib/assistant/nlu-deterministic";
+import { LOSS_PENDING_PREFIX, parsePendingLoss, type PendingLoss } from "@/lib/assistant/loss-confirm";
 import type { LossPreview } from "@/lib/assistant/loss-preview";
 import type { StockPreview } from "@/lib/assistant/stock-preview";
 import { STOCK_PENDING_PREFIX, parsePendingStock, type PendingStock } from "@/lib/assistant/stock-confirm";
@@ -23,7 +24,7 @@ const onlineSnapshot = () => navigator.onLine;
 const serverOnlineSnapshot = () => true;
 
 /** Les écritures Cloud ne sont actives que derrière leur indicateur de déploiement. */
-export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWritesEnabled, stockWritesEnabled }: { mode: "demo" | "supabase"; shopName: string; scopeKey: string; creditWritesEnabled: boolean; stockWritesEnabled: boolean }) {
+export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWritesEnabled, stockWritesEnabled, lossWritesEnabled }: { mode: "demo" | "supabase"; shopName: string; scopeKey: string; creditWritesEnabled: boolean; stockWritesEnabled: boolean; lossWritesEnabled: boolean }) {
   const demo = useOptionalDemoWorkspace();
   const { locale } = useLocale();
   const ar = locale === "ar";
@@ -42,6 +43,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
   const [stockPreview, setStockPreview] = useState<StockPreview | null>(null);
   const [creditPreview, setCreditPreview] = useState<CreditPreview | null>(null);
   const [pendingCredit, setPendingCredit] = useState<PendingCredit | null>(null);
+  const [pendingLoss, setPendingLoss] = useState<PendingLoss | null>(null);
   const [pendingStock, setPendingStock] = useState<PendingStock | null>(null);
   const [creditError, setCreditError] = useState<string | null>(null);
   const [creditBusy, setCreditBusy] = useState(false);
@@ -61,9 +63,11 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
       const saved = parsePendingCredit(raw);
       const rawStock = localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`);
       const savedStock = parsePendingStock(rawStock);
-      setPendingCredit(saved); setPendingStock(savedStock);
-      setCreditError((raw && !saved) || (rawStock && !savedStock) ? "Opération en attente illisible : vérifiez les données avant toute nouvelle opération." : null);
-      setTab(saved || savedStock ? "assistant" : "cockpit");
+      const rawLoss = localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`);
+      const savedLoss = parsePendingLoss(rawLoss);
+      setPendingCredit(saved); setPendingStock(savedStock); setPendingLoss(savedLoss);
+      setCreditError((raw && !saved) || (rawStock && !savedStock) || (rawLoss && !savedLoss) ? "Opération en attente illisible : vérifiez les données avant toute nouvelle opération." : null);
+      setTab(saved || savedStock || savedLoss ? "assistant" : "cockpit");
     } catch { setCreditError("Stockage indisponible : aucune écriture ne peut être lancée."); setTab("cockpit"); }
     setOpen(true); void load();
   };
@@ -103,8 +107,8 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
   }, [open]);
   const submit = async (query: string) => {
     const text = query.trim().slice(0, 400);
-    if (!text || busy.current || pendingCredit || pendingStock || creditBusy) return;
-    try { if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une opération doit d’abord être vérifiée."); return; } } catch { setCreditError("Stockage indisponible."); return; }
+    if (!text || busy.current || pendingCredit || pendingStock || pendingLoss || creditBusy) return;
+    try { if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une opération doit d’abord être vérifiée."); return; } } catch { setCreditError("Stockage indisponible."); return; }
     busy.current = true;
     setTab("assistant"); setInput(""); setPreview(null); setCreditPreview(null); setStockPreview(null); setLossPreview(null);
     saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "user", text }]);
@@ -142,6 +146,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
         const key = `${CREDIT_PENDING_PREFIX}${scopeKey}`;
         const raw = localStorage.getItem(key);
         if (localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une réception doit d’abord être vérifiée."); return; }
+        if (localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une perte doit d’abord être vérifiée."); return; }
         const existing = parsePendingCredit(raw);
         if (raw && !existing) { setCreditError("Règlement en attente illisible ; vérifiez le carnet."); return; }
         if (existing && existing.idempotencyKey !== candidate.idempotencyKey) { setPendingCredit(existing); setCreditError("Un autre règlement doit d’abord être vérifié."); return; }
@@ -167,6 +172,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
         const key = `${STOCK_PENDING_PREFIX}${scopeKey}`;
         const raw = localStorage.getItem(key);
         if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Un règlement doit d’abord être vérifié."); return; }
+        if (localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une perte doit d’abord être vérifiée."); return; }
         const existing = parsePendingStock(raw);
         if (raw && !existing) { setCreditError("Réception en attente illisible ; vérifiez les stocks."); return; }
         if (existing && existing.idempotencyKey !== candidate.idempotencyKey) { setPendingStock(existing); setCreditError("Une autre réception doit d’abord être vérifiée."); return; }
@@ -177,6 +183,32 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
         if (!result.ok) { setCreditError(`${result.error} Conservez la référence et vérifiez les stocks avant toute nouvelle saisie.`); return; }
         localStorage.removeItem(key); setPendingStock(null);
         saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: result.duplicate ? "Réception déjà enregistrée : aucun doublon créé." : "Réception enregistrée." }]);
+        void load();
+      });
+    } catch { setCreditError("Résultat ou stockage incertain : vérifiez les stocks et réessayez avec la même référence."); }
+    finally { setCreditBusy(false); }
+  };
+  const confirmLoss = async (candidate: LossPreview) => {
+    if (!lossWritesEnabled || !isOnline || creditBusy || !navigator.locks) { setCreditError("Connexion, stockage et verrouillage navigateur sont requis."); return; }
+    setCreditBusy(true); setCreditError(null);
+    try {
+      // Même verrou que les autres confirmations Cloud, partagé entre onglets.
+      await navigator.locks.request(`${CREDIT_PENDING_PREFIX}${scopeKey}`, async () => {
+        const key = `${LOSS_PENDING_PREFIX}${scopeKey}`;
+        if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une autre opération doit d’abord être vérifiée."); return; }
+        const raw = localStorage.getItem(key);
+        const existing = parsePendingLoss(raw);
+        if (raw && !existing) { setCreditError("Perte en attente illisible ; vérifiez les stocks."); return; }
+        if (existing && existing.idempotencyKey !== candidate.idempotencyKey) { setPendingLoss(existing); setCreditError("Une autre perte doit d’abord être vérifiée."); return; }
+        const record: PendingLoss = existing ?? { ...candidate, state: "submitted" };
+        const serialized = JSON.stringify(record);
+        if (!parsePendingLoss(serialized)) { setCreditError("Aperçu invalide : aucune perte enregistrée."); return; }
+        localStorage.setItem(key, serialized);
+        setPendingLoss(record); setLossPreview(null);
+        const result = await confirmPatiLossAction({ lotId: record.lotId, quantity: record.quantity, reason: record.reason, idempotencyKey: record.idempotencyKey });
+        if (!result.ok) { setCreditError(`${result.error} Conservez la référence et vérifiez les stocks avant toute nouvelle saisie.`); return; }
+        localStorage.removeItem(key); setPendingLoss(null);
+        saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: result.duplicate ? "Perte déjà enregistrée : aucun doublon créé." : "Perte enregistrée." }]);
         void load();
       });
     } catch { setCreditError("Résultat ou stockage incertain : vérifiez les stocks et réessayez avec la même référence."); }
@@ -209,16 +241,19 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
             <section className="mt-5"><h3 className="font-bold">{ar ? "مبيعات الأسبوع الماضي" : "Ventes J-7"}</h3><ul>{summary.suggestedProduction.map(p => <li className="border-b py-2 text-sm" key={p.articleId} style={{ borderColor: "var(--pg-line)" }}>{p.name} · {p.quantity} {p.unit}</li>)}</ul></section>
             <button type="button" className="pg-button mt-4" onClick={() => void load()}>{ar ? "تحديث" : "Actualiser"}</button>
           </>) : <>
-            <p className="text-sm">{ar ? (creditWritesEnabled || stockWritesEnabled ? "بعض العمليات متاحة بعد تأكيدك." : "الأسئلة متاحة؛ الكتابة غير متاحة بعد.") : (creditWritesEnabled || stockWritesEnabled ? "Certaines opérations Cloud sont disponibles après confirmation ; les autres restent désactivées." : "Lectures et aperçus disponibles ; les écritures ne sont pas activées.")}</p>
+            <p className="text-sm">{ar ? (creditWritesEnabled || stockWritesEnabled || lossWritesEnabled ? "بعض العمليات متاحة بعد تأكيدك." : "الأسئلة متاحة؛ الكتابة غير متاحة بعد.") : (creditWritesEnabled || stockWritesEnabled || lossWritesEnabled ? "Certaines opérations Cloud sont disponibles après confirmation ; les autres restent désactivées." : "Lectures et aperçus disponibles ; les écritures ne sont pas activées.")}</p>
             <div className="mt-3 flex flex-nowrap gap-2 overflow-x-auto" aria-label={ar ? "أسئلة سريعة" : "Questions rapides"}>
               {(ar ? [["ملخص الصباح", "ملخص الصباح"], ["مبيعات البارح", "مبيعات البارح"], ["تنبيهات", "تنبيهات المخزون"], ["فوارق الصندوق", "فوارق الصندوق"]] : [["Brief matin", "Brief du matin"], ["Bilan hier", "ventes hier"], ["Alertes", "alertes urgentes"], ["Marges", "rentabilité et marges"], ["Écarts", "contrôle écarts"]]).map(([label, query]) => <button key={label} type="button" className="pg-button shrink-0 whitespace-nowrap" onClick={() => void submit(query)}>{label}</button>)}
             </div>
             <div className="mt-4 space-y-3" aria-live="polite">{messages.map(m => <article key={m.id} className="break-words rounded-lg border p-3 text-sm" style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}><strong>{m.role === "user" ? (ar ? "أنت" : "Vous") : "PâtiAssistant"}</strong><p dir="auto" className="mt-1">{m.text}</p>{m.href && <a href={m.href} target="_blank" rel="noopener noreferrer" className="pg-button mt-2">{ar ? "فتح مسودة واتساب" : "Ouvrir le brouillon WhatsApp"}</a>}{m.role === "assistant" && <div className="mt-2 flex gap-2"><button type="button" aria-pressed={m.feedback === "up"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "up" } : x))}>{ar ? "مفيد" : "Utile"}</button><button type="button" aria-pressed={m.feedback === "down"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "down" } : x))}>{ar ? "غير مفيد" : "Pas utile"}</button></div>}</article>)}</div>
-            {lossPreview && <div data-testid="pati-loss-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
-              <strong>{ar ? "معاينة الخسارة" : "Aperçu de la perte"}</strong>
-              <p className="my-2" dir="auto">{lossPreview.quantity} {lossPreview.unit} · {lossPreview.articleName} · {lossPreview.siteName} · lot {lossPreview.lotNumber} · {ar ? "المتبقي قبل العملية" : "Reste avant opération"} : {lossPreview.available} {lossPreview.unit}</p>
-              <p>{ar ? "التسجيل غير مفعّل بعد؛ لم تتغير أي بيانات." : "Enregistrement non activé : aucune donnée n’a été modifiée."}</p>
-              <button type="button" className="pg-button mt-2" onClick={() => setLossPreview(null)}>{ar ? "إغلاق" : "Fermer"}</button>
+            {(pendingLoss || lossPreview) && <div data-testid="pati-loss-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
+              <strong>{pendingLoss ? "Perte à vérifier" : (ar ? "معاينة الخسارة" : "Aperçu de la perte")}</strong>
+              <p className="my-2" dir="auto">{(pendingLoss ?? lossPreview)?.quantity} {(pendingLoss ?? lossPreview)?.unit} · {(pendingLoss ?? lossPreview)?.articleName} · {(pendingLoss ?? lossPreview)?.siteName} · lot {(pendingLoss ?? lossPreview)?.lotNumber} · {ar ? "المتبقي قبل العملية" : "Reste avant opération"} : {(pendingLoss ?? lossPreview)?.available} {(pendingLoss ?? lossPreview)?.unit}</p>
+              <p>{ar ? "السبب" : "Motif"} : {(pendingLoss ?? lossPreview)?.reason}</p>
+              {pendingLoss && <p>Référence : {pendingLoss.idempotencyKey}. Une interruption ne prouve pas l’échec ; réessayez uniquement avec cette référence.</p>}
+              {!lossWritesEnabled && <p>{ar ? "التسجيل غير مفعّل بعد." : "Enregistrement non activé."}</p>}
+              {lossWritesEnabled && <button type="button" data-testid="pati-loss-confirm" disabled={creditBusy || !isOnline} className="pg-button mt-2" onClick={() => { const target = pendingLoss ?? lossPreview; if (target) void confirmLoss(target); }}>{pendingLoss ? "Vérifier / réessayer" : "Confirmer la perte"}</button>}
+              {!pendingLoss && <button type="button" className="pg-button mt-2" onClick={() => setLossPreview(null)}>{ar ? "إغلاق" : "Annuler"}</button>}
             </div>}
             {(pendingStock || stockPreview) && <div data-testid="pati-stock-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
               <strong>{pendingStock ? "Réception à vérifier" : "Aperçu de réception"}</strong>
@@ -239,7 +274,7 @@ export default function PatiAssistantDrawer({ mode, shopName, scopeKey, creditWr
               {!pendingCredit && <button type="button" className="pg-button mt-2" onClick={() => { setCreditPreview(null); saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: ar ? "تم إغلاق المعاينة دون تسجيل." : "Aperçu fermé sans enregistrement." }]); }}>{ar ? "إغلاق" : "Annuler"}</button>}
             </div>}
             {preview && <div data-testid="pati-action-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}><strong>Aperçu avant exécution</strong><p className="my-2">{preview.description}</p><p className="my-2">Exécution indisponible : la protection contre les modifications concurrentes reste à compléter.</p><button type="button" data-testid="pati-action-cancel" className="pg-button" onClick={() => { setPreview(null); saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: "Aperçu fermé. Aucune écriture effectuée." }]); }}>Fermer</button></div>}
-            <form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); void submit(input); }}><input className="min-w-0 flex-1 border p-2" aria-label={ar ? "سؤال" : "Question"} data-testid="pati-assistant-input" maxLength={400} value={input} onChange={event => setInput(event.target.value)} /><button className="pg-button" data-testid="pati-assistant-send" type="submit" disabled={loading || creditBusy || !!pendingCredit || !!pendingStock || !input.trim()}>{ar ? "إرسال" : "Envoyer"}</button></form>
+            <form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); void submit(input); }}><input className="min-w-0 flex-1 border p-2" aria-label={ar ? "سؤال" : "Question"} data-testid="pati-assistant-input" maxLength={400} value={input} onChange={event => setInput(event.target.value)} /><button className="pg-button" data-testid="pati-assistant-send" type="submit" disabled={loading || creditBusy || !!pendingCredit || !!pendingStock || !!pendingLoss || !input.trim()}>{ar ? "إرسال" : "Envoyer"}</button></form>
             {messages.length > 0 && <button type="button" className="pg-button mt-3" onClick={() => saveMessages([])}>{ar ? "مسح المحادثة" : "Effacer la conversation"}</button>}
           </>}
         </div>
