@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { cakeConnectedTotals } from "../cake-money";
 import { getSessionContext } from "../auth";
 import type { CreditEntry } from "../credits";
@@ -36,4 +37,30 @@ export async function getPatiCockpitAction(): Promise<{ ok: true; cockpit: Cockp
     const mappedClosings: ClosingRecord[] = closings.map(c => ({ id: c.id, siteId: c.site_id, date: c.date_cloture.slice(0, 10), revision: c.revision ?? 1, lignes: Array.isArray(c.lignes) ? c.lignes as ClosingLine[] : [], caisseBilan: c.caisse_bilan }));
     return { ok: true, cockpit: buildCockpitSummary({ today, analysis, articles, lots, sites, sales: sales.rows, closings: mappedClosings, credits: mappedCredits, shopName: ctx.clientNom, cakes: cakes.map(c => ({ id: c.id, numero: c.numero, client: c.client_nom, telephone: c.telephone ?? "", date: c.date_event.slice(0, 10), parts: Number(c.nb_parts), balanceDa: cakeConnectedTotals(Number(c.prix_ht), Number(c.tva_pct), Number(c.acompte)).balance, status: c.statut })) }) };
   } catch { return { ok: false, error: "Impossible de charger les données Cloud." }; }
+}
+
+/** Aucune solution de repli non idempotente : une RPC absente échoue fermée. */
+export async function confirmPatiCreditAction(input: { creditId: string; amountDa: number; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
+  if (process.env.PATISGEST_ASSISTANT_CREDIT_WRITES !== "1") return { ok: false, error: "Règlement assistant non activé.", uncertain: false };
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!input || !uuid.test(input.creditId) || !uuid.test(input.idempotencyKey) || typeof input.amountDa !== "number" || !Number.isFinite(input.amountDa) || input.amountDa <= 0 || input.amountDa > 100_000_000 || Math.abs(Math.round(input.amountDa * 100) - input.amountDa * 100) > 1e-6) return { ok: false, error: "Données de règlement invalides.", uncertain: false };
+  try {
+    const db = await createClient();
+    const check = await db.from("credits_clients").select("id").eq("client_id", ctx.clientId).eq("id", input.creditId).maybeSingle();
+    if (check.error) return { ok: false, error: "Impossible de vérifier le crédit.", uncertain: true };
+    if (!check.data) return { ok: false, error: "Crédit introuvable dans votre établissement.", uncertain: false };
+    const result = await db.rpc("pati_encaisser_credit", { p_credit_id: input.creditId, p_montant_da: input.amountDa, p_cle: input.idempotencyKey });
+    if (result.error) {
+      // Une réponse PostgreSQL est transactionnelle ; un échec de transport peut
+      // arriver après commit, donc seule la même clé doit être réessayée.
+      const rejected = result.status >= 400 && result.status < 500 && result.status !== 408;
+      return { ok: false, error: rejected ? "Règlement refusé ou fonction sécurisée indisponible. Vérifiez le crédit et la migration." : "Résultat inconnu. Réessayez avec la même référence.", uncertain: !rejected };
+    }
+    if (!result.data || typeof result.data !== "object" || typeof result.data.duplicate !== "boolean") return { ok: false, error: "Réponse illisible. Réessayez avec la même référence.", uncertain: true };
+    revalidatePath("/tableau-de-bord");
+    revalidatePath("/caisse");
+    return { ok: true, duplicate: result.data.duplicate };
+  } catch { return { ok: false, error: "Connexion interrompue. Réessayez avec la même référence.", uncertain: true }; }
 }

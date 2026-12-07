@@ -71,3 +71,29 @@ test('PâtiAssistant : mobile arabe RTL sans débordement du tiroir', options, a
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   } finally { await browser.close(); }
 });
+
+test('PâtiAssistant : une référence incertaine survive au rechargement et bloque une nouvelle saisie', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage();
+    await login(page, 'Propriétaire');
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText(/CA d’hier/).waitFor();
+    await page.evaluate(() => {
+      const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
+      if (!historyKey) throw new Error('scope absent');
+      const key = historyKey.replace('patisgest.assistant.history.v1.', 'patisgest.assistant.pending-credit.v1.');
+      localStorage.setItem(key, JSON.stringify({ creditId: '44444444-4444-4444-8444-444444444444', idempotencyKey: '55555555-5555-4555-8555-555555555555', customer: 'Karim', amountDa: 2000, balanceDa: 3000, state: 'submitted' }));
+    });
+    await page.reload(); await page.waitForLoadState('networkidle');
+    await page.getByTestId('pati-assistant-launcher').click();
+    await drawer.getByText(/55555555-5555-4555-8555-555555555555/).waitFor();
+    await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
+    assert.equal(await drawer.getByTestId('pati-assistant-send').isDisabled(), true);
+    assert.equal(await drawer.getByTestId('pati-credit-confirm').count(), 0);
+  } finally { await browser.close(); }
+});

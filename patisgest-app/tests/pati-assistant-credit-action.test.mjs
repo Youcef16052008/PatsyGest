@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { installer, session, fauxClient } from './harness-execution.mjs';
+
+const { confirmPatiCreditAction } = await import('../src/lib/assistant/actions-assistant.ts');
+const input = { creditId: '44444444-4444-4444-8444-444444444444', idempotencyKey: '55555555-5555-4555-8555-555555555555', amountDa: 300 };
+
+test('règlement assistant : arrêté par défaut, même pour le propriétaire', async () => {
+  delete process.env.PATISGEST_ASSISTANT_CREDIT_WRITES;
+  const db = fauxClient({ data: { id: input.creditId } }); installer({ session: session(), client: db });
+  assert.equal((await confirmPatiCreditAction(input)).ok, false);
+  assert.equal(db.appels.length, 0);
+});
+
+test('règlement assistant : authentification propriétaire et montant validés avant accès DB', async () => {
+  process.env.PATISGEST_ASSISTANT_CREDIT_WRITES = '1';
+  for (const ctx of [null, session({ mode: 'pilote-local' }), session({ role: 'vendeur' }), session({ role: 'labo' })]) {
+    const db = fauxClient(); installer({ session: ctx, client: db });
+    assert.equal((await confirmPatiCreditAction(input)).ok, false);
+    assert.equal(db.appels.length, 0);
+  }
+  const db = fauxClient(); installer({ session: session(), client: db });
+  assert.equal((await confirmPatiCreditAction({ ...input, amountDa: 0.001 })).ok, false);
+  assert.equal(db.appels.length, 0);
+});
+
+test('règlement assistant : périmètre session et référence identique transmis à la RPC', async () => {
+  process.env.PATISGEST_ASSISTANT_CREDIT_WRITES = '1';
+  const db = fauxClient({ data: { id: input.creditId }, rpc: () => ({ data: { duplicate: true }, error: null, status: 200 }) });
+  installer({ session: session({ clientId: 'tenant-test' }), client: db });
+  assert.deepEqual(await confirmPatiCreditAction(input), { ok: true, duplicate: true });
+  assert.ok(db.appels.some(a => a.op === 'eq' && a.args[0] === 'client_id' && a.args[1] === 'tenant-test'));
+  const rpc = db.appels.find(a => a.op === 'rpc');
+  assert.equal(rpc.nom, 'pati_encaisser_credit');
+  assert.deepEqual(rpc.args, { p_credit_id: input.creditId, p_montant_da: 300, p_cle: input.idempotencyKey });
+});
+
+test('règlement assistant : aucun repli en cas de RPC absente ou de réponse incertaine', async () => {
+  process.env.PATISGEST_ASSISTANT_CREDIT_WRITES = '1';
+  const missing = fauxClient({ data: { id: input.creditId }, rpc: () => ({ data: null, error: { code: 'PGRST202' }, status: 404 }) });
+  installer({ session: session(), client: missing });
+  assert.equal((await confirmPatiCreditAction(input)).ok, false);
+  assert.deepEqual(missing.appels.filter(a => a.op === 'rpc').map(a => a.nom), ['pati_encaisser_credit']);
+  const uncertain = fauxClient({ data: { id: input.creditId }, rpc: () => ({ data: null, error: { message: 'network' }, status: 0 }) });
+  installer({ session: session(), client: uncertain });
+  assert.equal((await confirmPatiCreditAction(input)).uncertain, true);
+});
