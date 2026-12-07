@@ -4,6 +4,8 @@ Ce dossier regroupe l’ensemble de la documentation consolidée, des guides de 
 
 ## 1. Guides d'exploitation et qualification (`docs/guides/`)
 
+- [`PATIASSISTANT-REPRISE.md`](guides/PATIASSISTANT-REPRISE.md) : État incomplet, travaux restants et conditions de validation et d'activation de PâtiAssistant v1.
+
 - [`GUIDE-PILOTE.md`](guides/GUIDE-PILOTE.md) : Déploiement et mise en service chez le pilote commerçant (clic par clic).
 - [`PROTOCOLE-QUALIFICATION-MATERIELLE.md`](guides/PROTOCOLE-QUALIFICATION-MATERIELLE.md) : Protocole de recette sur tablette, imprimante thermique ESC/POS 58/80 mm et scanner OCR.
 
