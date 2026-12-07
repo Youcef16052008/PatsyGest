@@ -86,3 +86,29 @@ export async function preparePatiStockAction(text: string): Promise<{ ok: true; 
     return preview ? { ok: true, preview } : { ok: false, error: "Précisez une matière unique, une quantité avec unité, un prix par unité ou colis en DA et un seul laboratoire. Les conversions doivent être exactes." };
   } catch { return { ok: false, error: "Impossible de préparer la réception." }; }
 }
+
+/** Confirmation réservée au propriétaire ; ne jamais utiliser la RPC non idempotente en repli. */
+export async function confirmPatiStockAction(input: { articleId: string; siteId: string; quantity: number; unitPriceDa: number; idempotencyKey: string }): Promise<{ ok: true; duplicate: boolean } | { ok: false; error: string; uncertain: boolean }> {
+  if (process.env.PATISGEST_ASSISTANT_STOCK_WRITES !== "1") return { ok: false, error: "Réception assistant non activée.", uncertain: false };
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, error: "Accès réservé au propriétaire connecté.", uncertain: false };
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!input || !uuid.test(input.articleId) || !uuid.test(input.siteId) || !uuid.test(input.idempotencyKey) || typeof input.quantity !== "number" || !Number.isFinite(input.quantity) || input.quantity <= 0 || input.quantity >= 100_000_000 || Math.abs(Math.round(input.quantity * 10000) - input.quantity * 10000) > 1e-5 || typeof input.unitPriceDa !== "number" || !Number.isFinite(input.unitPriceDa) || input.unitPriceDa <= 0 || input.unitPriceDa > 100_000_000 || Math.abs(Math.round(input.unitPriceDa * 100) - input.unitPriceDa * 100) > 1e-6) return { ok: false, error: "Données de réception invalides.", uncertain: false };
+  try {
+    const db = await createClient();
+    const [article, site] = await Promise.all([
+      db.from("articles").select("id").eq("client_id", ctx.clientId).eq("id", input.articleId).eq("niveau", "matiere").maybeSingle(),
+      db.from("sites").select("id").eq("client_id", ctx.clientId).eq("id", input.siteId).eq("type", "laboratoire").maybeSingle(),
+    ]);
+    if (article.error || site.error) return { ok: false, error: "Impossible de vérifier la matière et le site.", uncertain: true };
+    if (!article.data || !site.data) return { ok: false, error: "Matière ou laboratoire introuvable dans votre établissement.", uncertain: false };
+    const result = await db.rpc("pati_receptionner_lot", { p_article_id: input.articleId, p_site_id: input.siteId, p_qte: input.quantity, p_pu: input.unitPriceDa, p_dlc: null, p_cle: input.idempotencyKey });
+    if (result.error) {
+      const rejected = result.status >= 400 && result.status < 500 && result.status !== 408;
+      return { ok: false, error: rejected ? "Réception refusée ou fonction sécurisée indisponible." : "Résultat inconnu. Réessayez avec la même référence.", uncertain: !rejected };
+    }
+    if (!result.data || typeof result.data !== "object" || typeof result.data.duplicate !== "boolean") return { ok: false, error: "Réponse illisible. Réessayez avec la même référence.", uncertain: true };
+    revalidatePath("/stocks"); revalidatePath("/tableau-de-bord"); revalidatePath("/production");
+    return { ok: true, duplicate: result.data.duplicate };
+  } catch { return { ok: false, error: "Connexion interrompue. Réessayez avec la même référence.", uncertain: true }; }
+}

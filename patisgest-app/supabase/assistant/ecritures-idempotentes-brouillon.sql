@@ -51,7 +51,7 @@ begin
   perform public.patisgest_exiger_modules(array['stocks']);
   if p_cle is null or p_article_id is null or p_site_id is null or p_qte is null or p_qte <= 0 or p_qte >= 100000000 or p_qte <> round(p_qte, 4) or p_pu is null or p_pu < 0 or p_pu > 100000000 or p_pu <> round(p_pu, 2) then raise exception 'Saisie invalide.'; end if;
   if not exists (select 1 from public.articles where id = p_article_id and client_id = v_client and niveau = 'matiere') then raise exception 'Matiere introuvable.'; end if;
-  if not exists (select 1 from public.sites where id = p_site_id and client_id = v_client) or not public.patisgest_site_autorise(p_site_id) then raise exception 'Site non autorise.' using errcode = '42501'; end if;
+  if not exists (select 1 from public.sites where id = p_site_id and client_id = v_client and type = 'laboratoire') or not public.patisgest_site_autorise(p_site_id) then raise exception 'Site non autorise.' using errcode = '42501'; end if;
   v_ref := 'PATI-' || p_cle::text;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_client::text || ':pati:reception:' || p_cle::text, 0));
   select * into v_lot from public.lots where client_id = v_client and ref = v_ref and numero = v_ref and not miroir_transfert limit 1;

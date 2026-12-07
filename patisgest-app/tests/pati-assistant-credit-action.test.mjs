@@ -64,3 +64,37 @@ test('aperçu réception : session propriétaire obligatoire', async () => {
     assert.equal(db.appels.length, 0);
   }
 });
+
+test('réception assistant : drapeau, rôle et précision contrôlés avant accès DB', async () => {
+  const { confirmPatiStockAction } = await import('../src/lib/assistant/actions-assistant.ts');
+  const receipt = { articleId: '33333333-3333-4333-8333-333333333333', siteId: '22222222-2222-4222-8222-222222222222', idempotencyKey: input.idempotencyKey, quantity: 50, unitPriceDa: 88 };
+  delete process.env.PATISGEST_ASSISTANT_STOCK_WRITES;
+  const db = fauxClient({ data: { id: receipt.articleId } }); installer({ session: session(), client: db });
+  assert.equal((await confirmPatiStockAction(receipt)).ok, false); assert.equal(db.appels.length, 0);
+  process.env.PATISGEST_ASSISTANT_STOCK_WRITES = '1';
+  for (const ctx of [null, session({ role: 'labo' }), session({ role: 'vendeur' }), session({ mode: 'pilote-local' })]) {
+    const client = fauxClient(); installer({ session: ctx, client });
+    assert.equal((await confirmPatiStockAction(receipt)).ok, false); assert.equal(client.appels.length, 0);
+  }
+  installer({ session: session(), client: db });
+  assert.equal((await confirmPatiStockAction({ ...receipt, quantity: 0.00001 })).ok, false);
+  assert.equal((await confirmPatiStockAction({ ...receipt, unitPriceDa: 1.001 })).ok, false);
+  assert.equal(db.appels.length, 0);
+});
+
+test('réception assistant : périmètre de session et unique RPC idempotente', async () => {
+  const { confirmPatiStockAction } = await import('../src/lib/assistant/actions-assistant.ts');
+  process.env.PATISGEST_ASSISTANT_STOCK_WRITES = '1';
+  const receipt = { articleId: '33333333-3333-4333-8333-333333333333', siteId: '22222222-2222-4222-8222-222222222222', idempotencyKey: input.idempotencyKey, quantity: 50, unitPriceDa: 88 };
+  const db = fauxClient({ data: { id: receipt.articleId }, rpc: () => ({ data: { duplicate: true }, error: null, status: 200 }) });
+  installer({ session: session({ clientId: 'tenant-test' }), client: db });
+  assert.deepEqual(await confirmPatiStockAction(receipt), { ok: true, duplicate: true });
+  assert.equal(db.appels.filter(a => a.op === 'eq' && a.args[0] === 'client_id' && a.args[1] === 'tenant-test').length, 2);
+  const rpc = db.appels.filter(a => a.op === 'rpc');
+  assert.equal(rpc.length, 1); assert.equal(rpc[0].nom, 'pati_receptionner_lot');
+  assert.deepEqual(rpc[0].args, { p_article_id: receipt.articleId, p_site_id: receipt.siteId, p_qte: 50, p_pu: 88, p_dlc: null, p_cle: receipt.idempotencyKey });
+  const missing = fauxClient({ data: { id: receipt.articleId }, rpc: () => ({ data: null, error: { code: 'PGRST202' }, status: 404 }) });
+  installer({ session: session(), client: missing });
+  assert.equal((await confirmPatiStockAction(receipt)).ok, false);
+  assert.deepEqual(missing.appels.filter(a => a.op === 'rpc').map(a => a.nom), ['pati_receptionner_lot']);
+});
