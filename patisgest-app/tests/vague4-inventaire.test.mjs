@@ -34,10 +34,10 @@ test('H20-07 : surface() reste comparée au JSON, mais le parseur est plus compl
   const attendu = JSON.parse(await lire('./inventaire-surface.json'));
   const reel = await surface();
   assert.deepEqual(reel, attendu);
-  // Suite Pro + charges_factures + auto-stock photo + Calcul & Prix + Terrain DZ cloud sync : 36 fichiers d’actions, 120 actions ; projection publique côté serveur.
+  // La nouvelle action colisage est un point d'entrée serveur à inventorier.
   assert.equal(Object.keys(reel.actions).length, 36);
   const total = Object.values(reel.actions).reduce((n, a) => n + a.length, 0);
-  assert.equal(total, 120, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
+  assert.equal(total, 121, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
 });
 
 test('H20-11 : les commentaires exécutables ne figent plus « 87 actions »', async () => {
