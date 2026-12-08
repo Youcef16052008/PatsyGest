@@ -254,3 +254,34 @@ et toutes les assertions de version/fichiers alignées (`chaine-rejouable`,
 surface `SECURITY DEFINER` de la 69 est vérifiée par `solidification-69-db.test.mjs`
 (aucun `anon`, une seule signature par nom, deux fonctions réservées au
 `service_role`).
+
+---
+
+## 8. Compléments de la seconde passe (100 %)
+
+Trois RPC créées par la 69 n'avaient **aucun appelant** : c'est exactement la
+surface `SECURITY DEFINER` morte que le dépôt s'interdit. Elles sont désormais
+câblées, et les tests qui suivaient l'ancien comportement ont été mis à jour.
+
+| RPC | Appelant | Effet |
+|---|---|---|
+| `maj_prix_achat_matiere` | `updateRawMaterialPurchasePriceAction` | lots actifs + historique dans **une** transaction (l'ancien code faisait deux écritures et pouvait laisser des lots au nouveau coût sans historique) |
+| `equipe_provisionner_membre_admin` | `creerCompteEquipe` | profil + affectations atomiques, sites filtrés par type de rôle ; le rollback applicatif et son cas « profil sans accès » disparaissent |
+| `patisgest_purger_tables_techniques` | `src/lib/purge-technique.ts` → cron connectivité + sonde `/api/health/stack` | élagage des tables techniques à croissance non bornée, sans jamais faire échouer le cron |
+
+Deux points d'honnêteté sur le reste :
+
+- **`--parent` (plan §4 de cette note)** : cet item venait du handoff et suppose
+  une chaîne de filiation absente de cette lignée. `app_schema_version` n'a que
+  `id`, `version`, `applique_le` ; aucun test ni script ne le référence. Rien
+  n'a été inventé.
+- **`tests/inventaire-rpc.json`** reste inchangé : `schema-complet.test.mjs` ne
+  rejoue que `historique + brouillons`, où les RPC de la 69 n'apparaissent pas.
+  Leur surface ACL est vérifiée par `solidification-69-db.test.mjs`.
+
+**Nouvelles preuves** : `npm test` → **1192 tests, 1185 pass, 0 échec** ;
+`typecheck`, `lint` et `build` propres. Nouveaux tests :
+`tests/solidification-69-db.test.mjs` (purge + provisionnement),
+`tests/purge-technique.test.mjs` (contrat défensif et effet de bord du cron),
+`tests/actions-couts-prix-matiere.test.mjs` (RPC unique, aucune écriture directe).
+Note de déploiement : `patisgest-app/migrations/DEPLOIEMENT-69.md`.

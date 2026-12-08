@@ -180,37 +180,53 @@ export async function creerCompteEquipe(
       }
     };
 
-    const { data: utilRow, error: utilErr } = await admin
-      .from("utilisateurs")
-      .insert({
-        auth_user_id: authUserId,
-        client_id: ctx.clientId,
-        email: check.data.email,
-        nom: check.data.nom,
-        role: check.data.role,
-        telephone: check.data.telephone,
-        last_seen_at: new Date().toISOString(),
-      })
-      .select("id")
-      .single();
+    /* RPC 69 (service_role) : `utilisateurs` + `equipe_sites` en UNE transaction.
+       Les deux insertions séparées exigeaient un `rollback()` applicatif qui
+       pouvait lui-même échouer, laissant un profil sans aucune affectation —
+       donc un compte capable de se connecter mais sans accès à rien. La RPC
+       filtre aussi les sites par TYPE attendu du rôle (boutique pour un
+       vendeur, laboratoire pour un labo). */
+    const provision = await admin.rpc("equipe_provisionner_membre_admin", {
+      p_client_id: ctx.clientId,
+      p_auth_user_id: authUserId,
+      p_email: check.data.email,
+      p_nom: check.data.nom,
+      p_role: check.data.role,
+      p_telephone: check.data.telephone ?? null,
+      p_site_ids: check.data.siteIds,
+    });
 
-    if (utilErr || !utilRow) {
+    if (provision.error || !provision.data) {
       await rollback();
+      if (estRelationAbsente(provision.error)) return { erreur: PREREQUIS_EQUIPE_SITES };
+      // Un site d'un type incompatible est VALIDE pour le tenant mais refusé
+      // pour ce rôle : la base le filtre silencieusement, donc on le dit ici
+      // plutôt que d'annoncer une création réussie avec zéro affectation.
+      if (provision.error?.code === "23514" || /role_utilisateur|invalide/i.test(provision.error?.message ?? "")) {
+        return { erreur: "Rôle ou site incompatible : un vendeur est affecté à une boutique, un laboratoire à un laboratoire." };
+      }
       return {
-        erreur: messageUtilisateur(utilErr, "Création du profil employé refusée"),
+        erreur: messageUtilisateur(provision.error, "Création du profil employé refusée"),
       };
     }
-    createdUtilId = String((utilRow as { id: string }).id);
 
-    const { error: equipeErr } = await admin
-      .from("equipe_sites")
-      .insert(check.data.siteIds.map((site_id) => ({ utilisateur_id: createdUtilId!, site_id })));
-
-    if (equipeErr) {
+    const prov = provision.data as { utilisateur_id?: unknown; site_ids?: unknown };
+    if (typeof prov.utilisateur_id !== "string" || !prov.utilisateur_id) {
       await rollback();
-      if (estRelationAbsente(equipeErr)) return { erreur: PREREQUIS_EQUIPE_SITES };
+      return { erreur: "Résultat non confirmé : vérifiez la liste des membres avant de réessayer." };
+    }
+    createdUtilId = prov.utilisateur_id;
+
+    const sitesAffectes = Array.isArray(prov.site_ids) ? (prov.site_ids as unknown[]) : [];
+    if (sitesAffectes.length !== check.data.siteIds.length) {
+      // Le compte est créé et affecté, mais pas à TOUT ce qui a été demandé :
+      // l'annoncer tel quel évite de laisser croire à une affectation complète.
+      revalidatePath("/parametres");
+      revalidatePath("/", "layout");
       return {
-        erreur: messageUtilisateur(equipeErr, "Affectation des boutiques/sites refusée"),
+        erreur:
+          `${check.data.siteIds.length - sitesAffectes.length} site(s) ignoré(s) car d'un type incompatible avec le rôle ` +
+          `${check.data.role === "labo" ? "Laboratoire" : "Vendeur"}. Le compte existe : corrigez les affectations.`,
       };
     }
 

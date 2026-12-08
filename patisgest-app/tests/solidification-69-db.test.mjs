@@ -452,3 +452,184 @@ test('Migration 69 — surface, tiroir, TVA par taux et restauration silencieuse
     await db.close();
   }
 });
+
+/*
+ * Élagage des tables techniques : la migration 69 fournit
+ * `patisgest_purger_tables_techniques`, réservée au service_role et sans
+ * appelant jusqu'ici — deux tables d'infrastructure grossissaient sans borne
+ * (`patisgest_rate_limits`, `assistant_idempotency`).
+ */
+test('Migration 69 — purge technique : service_role seul, élagage réel et idempotent', async (t) => {
+  const { db } = await creerChaineActive();
+
+  try {
+    await t.test('seul service_role peut purger', async () => {
+      const exposes = (await db.query(`
+        select has_function_privilege('authenticated', p.oid, 'execute') as auth,
+               has_function_privilege('anon', p.oid, 'execute') as anon,
+               p.prosecdef
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname = 'patisgest_purger_tables_techniques'`)).rows;
+      assert.equal(exposes.length, 1, 'une seule signature attendue');
+      assert.equal(exposes[0].prosecdef, true);
+      assert.equal(exposes[0].auth, false, 'un utilisateur ne doit pas pouvoir purger à la demande');
+      assert.equal(exposes[0].anon, false);
+
+      await assert.rejects(
+        () => asAuth(db, randomUUID(), () => db.query('select public.patisgest_purger_tables_techniques()')),
+        /permission denied|non autorise/i,
+      );
+    });
+
+    await t.test('purge uniquement l\'expiré, et rejouable sans effet', async () => {
+      const client = randomUUID();
+      const authNew = randomUUID();
+      await db.exec(`
+        insert into auth.users(id, email) values ('${authNew}', 'purge69@example.test');
+        insert into clients(id, nom) values ('${client}', 'Pâtisserie purge 69');`);
+
+      // Trois fenêtres de débit : deux expirées depuis plus d'une heure, une active.
+      const y = "now() - interval '2 hours'";
+      await db.exec(`
+        insert into public.patisgest_rate_limits (bucket, window_reset_at, hits)
+        values ('b-expire-1', ${y}, 10),
+               ('b-expire-2', ${y}, 10),
+               ('b-actif', now() + interval '10 minutes', 1);`);
+
+      const premier = await asRole(db, 'service_role', '', async () =>
+        (await db.query('select public.patisgest_purger_tables_techniques() r')).rows[0].r);
+      assert.ok(Number(premier.rate_limits_deleted) >= 2, `deux fenêtres expirées attendues, vu ${JSON.stringify(premier)}`);
+      assert.equal(
+        (await db.query("select count(*)::int n from public.patisgest_rate_limits where bucket like 'b-expire-%'")).rows[0].n,
+        0,
+        'les fenêtres expirées doivent disparaître',
+      );
+      assert.equal(
+        (await db.query("select count(*)::int n from public.patisgest_rate_limits where bucket = 'b-actif'")).rows[0].n,
+        1,
+        'une fenêtre encore active ne doit pas être purgée',
+      );
+
+      // Rejeu immédiat : plus rien à supprimer, aucune erreur.
+      const second = await asRole(db, 'service_role', '', async () =>
+        (await db.query('select public.patisgest_purger_tables_techniques() r')).rows[0].r);
+      assert.equal(Number(second.rate_limits_deleted), 0, 'la purge doit être idempotente');
+    });
+  } finally {
+    await db.close();
+  }
+});
+
+/*
+ * Provisionnement d'un membre d'équipe (service_role). Avant la 69, l'action
+ * serveur faisait deux insertions séparées (`utilisateurs` puis `equipe_sites`)
+ * et compensait par un rollback applicatif : si celui-ci échouait, le compte
+ * restait créé sans aucune affectation — donc utilisable mais sans accès à rien.
+ */
+test('Migration 69 — provisionnement équipe : atomique, sites filtrés par type, propriétaire seul', async (t) => {
+  const { db } = await creerChaineActive();
+  const C = randomUUID(), BOUTIQUE = randomUUID(), LABO = randomUUID();
+  const AUTH_OWNER = randomUUID(), AUTH_LAB = randomUUID(), AUTH_SELLER = randomUUID();
+  // Comptes Auth distincts par cas : réutiliser le même id ferait échouer le cas
+  // suivant pour une raison qui n'a rien à voir avec ce qu'il vérifie.
+  const AUTH_DOUBLON = randomUUID();
+
+  try {
+    await db.exec(`
+      insert into auth.users(id, email) values
+        ('${AUTH_OWNER}', 'owner-prov69@example.test'),
+        ('${AUTH_LAB}', 'labo-prov69@example.test'),
+        ('${AUTH_SELLER}', 'seller-prov69@example.test');
+      -- AUTH_DOUBLON n'a volontairement AUCUN profil : il sera provisionné deux fois.
+      insert into clients(id, nom) values ('${C}', 'Pâtisserie provision 69');
+      insert into sites(id, client_id, nom, type) values
+        ('${BOUTIQUE}', '${C}', 'Boutique', 'boutique'),
+        ('${LABO}', '${C}', 'Laboratoire', 'laboratoire');
+      insert into utilisateurs(id, client_id, auth_user_id, email, nom, role) values
+        ('${randomUUID()}', '${C}', '${AUTH_OWNER}', 'owner-prov69@example.test', 'Patron', 'proprietaire');`);
+
+    const provisionner = (args) => asRole(db, 'service_role', '', async () =>
+      (await db.query(`
+        select public.equipe_provisionner_membre_admin(
+          $1::uuid, $2::uuid, $3::text, $4::text, $5::text, null, $6::uuid[]
+        ) r`, args)).rows[0].r);
+
+    await t.test('un vendeur n\'est affecté qu\'aux boutiques, même si on demande le laboratoire', async () => {
+      const r = await provisionner([C, AUTH_SELLER, 'seller-prov69@example.test', 'Vendeur', 'vendeur', [BOUTIQUE, LABO]]);
+      assert.deepEqual(r.site_ids, [BOUTIQUE], `seule la boutique doit être retenue, vu ${JSON.stringify(r.site_ids)}`);
+      const liens = (await db.query('select site_id from public.equipe_sites where utilisateur_id = $1', [r.utilisateur_id])).rows;
+      assert.deepEqual(liens.map((l) => l.site_id), [BOUTIQUE]);
+    });
+
+    await t.test('le compte et ses affectations naissent ensemble, ou pas du tout', async () => {
+      const avant = (await db.query('select count(*)::int n from public.utilisateurs')).rows[0].n;
+      // Rôle invalide : RIEN ne doit être écrit (pas de profil orphelin).
+      await assert.rejects(
+        () => provisionner([C, randomUUID(), 'chef@example.test', 'Chef', 'proprietaire', []]),
+        /Role equipe invalide/i,
+      );
+      assert.equal(
+        (await db.query('select count(*)::int n from public.utilisateurs')).rows[0].n,
+        avant,
+        'un rôle refusé ne doit pas créer de profil',
+      );
+
+      // `utilisateurs` n'a PAS de contrainte d'unicité sur `email` (seul
+      // `auth_user_id` est unique) : l'anti-doublon d'adresse est une garde
+      // applicative (recherche `ilike` avant création Auth). On vérifie donc
+      // l'atomicité sur ce que la BASE garantit vraiment : l'unicité du compte
+      // Auth. Un second profil pour le MÊME auth_user_id doit tout annuler.
+      // Premier passage : succès complet (profil + affectation au laboratoire).
+      const premier = await provisionner([C, AUTH_DOUBLON, 'doublon69@example.test', 'Doublon', 'labo', [LABO]]);
+      assert.ok(premier.utilisateur_id);
+      // Second passage sur le MÊME compte Auth : la violation d'unicité survient
+      // AVANT l'affectation, donc aucune ligne `equipe_sites` ne doit s'ajouter.
+      const liensAvant = (await db.query('select count(*)::int n from public.equipe_sites where utilisateur_id = $1', [premier.utilisateur_id])).rows[0].n;
+      await assert.rejects(
+        () => provisionner([C, AUTH_DOUBLON, 'doublon69-bis@example.test', 'Doublon', 'labo', [LABO, BOUTIQUE]]),
+        /duplicate|unique|23505/i,
+      );
+      assert.equal(
+        (await db.query('select count(*)::int n from public.utilisateurs where auth_user_id = $1', [AUTH_DOUBLON])).rows[0].n,
+        1,
+        'un compte Auth ne doit jamais avoir deux profils',
+      );
+      assert.equal(
+        (await db.query('select count(*)::int n from public.equipe_sites where utilisateur_id = $1', [premier.utilisateur_id])).rows[0].n,
+        liensAvant,
+        'un provisionnement refusé ne doit pas ajouter d\'affectation',
+      );
+      assert.equal(
+        (await db.query('select count(*)::int n from public.utilisateurs where email = $1', ['doublon69-bis@example.test'])).rows[0].n,
+        0,
+        'un provisionnement refusé ne doit laisser aucun profil',
+      );
+    });
+
+    await t.test('un labo n\'est affecté qu\'au laboratoire et le rôle est typé', async () => {
+      const r = await provisionner([C, AUTH_LAB, 'labo-prov69@example.test', 'Labo', 'labo', [LABO, BOUTIQUE]]);
+      assert.deepEqual(r.site_ids, [LABO]);
+      const role = (await db.query('select role::text r from public.utilisateurs where id = $1', [r.utilisateur_id])).rows[0].r;
+      assert.equal(role, 'labo', 'le cast role_utilisateur doit produire le rôle métier');
+      // Idempotence de l'affectation : rejouer ne crée pas de doublon de lien.
+      await provisionner([C, AUTH_LAB, 'labo-prov69@example.test', 'Labo', 'labo', [LABO]]).catch(() => {});
+      assert.equal(
+        (await db.query("select count(*)::int n from public.equipe_sites where site_id = $1 and utilisateur_id = $2",
+          [LABO, r.utilisateur_id])).rows[0].n,
+        1,
+      );
+    });
+
+    await t.test('la RPC est réservée au service_role', async () => {
+      await assert.rejects(
+        () => asAuth(db, AUTH_OWNER, () => db.query(`
+          select public.equipe_provisionner_membre_admin($1::uuid, $2::uuid, 'x@example.test', 'X', 'vendeur', null, '{}'::uuid[])`,
+        [C, randomUUID()])),
+        /permission denied|non autorise/i,
+        'un propriétaire ne doit pas pouvoir provisionner via la RPC de service',
+      );
+    });
+  } finally {
+    await db.close();
+  }
+});

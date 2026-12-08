@@ -559,11 +559,15 @@ export async function updateRawMaterialPurchasePriceAction(_prev:PricingUpdateSt
  const articleId=String(fd.get('articleId')??'').trim(),pu=Number(fd.get('pu'));
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(articleId))return {erreur:'Matière invalide.'};
  if(!String(fd.get('pu')??'').trim()||!Number.isFinite(pu)||pu<0||pu>1e8)return {erreur:'Prix d’achat invalide.'};
- try{const db=await createClient();const {data:art,error:readError}=await db.from('articles').select('id,niveau').eq('client_id',ctx.clientId).eq('id',articleId).maybeSingle();
- if(readError)return {erreur:messageUtilisateur(readError,'Lecture impossible')};if(!art||!['matiere','sous_recette'].includes(art.niveau))return {erreur:'Matière introuvable.'};
- const cleanPu=Math.round(pu*100)/100;const {data,error}=await db.from('lots').update({pu:cleanPu}).eq('client_id',ctx.clientId).eq('article_id',articleId).gt('qte_rest',0).select('id');
+ /* RPC 69 : lots actifs + historique de prix dans UNE transaction. Les deux
+    écritures séparées laissaient, si la seconde échouait, des lots au nouveau
+    coût sans ligne d'historique — d'où l'ancien message « vérifiez leurs coûts ».
+    La RPC vérifie aussi l'appartenance de l'article au tenant. */
+ try{const db=await createClient();const cleanPu=Math.round(pu*100)/100;
+ const {data,error}=await db.rpc('maj_prix_achat_matiere',{p_article_id:articleId,p_nouveau_pu:cleanPu});
  if(error)return {erreur:messageUtilisateur(error,'Mise à jour refusée')};
- const {error:histError}=await db.from('historique_prix').insert({client_id:ctx.clientId,article_id:articleId,fournisseur_id:null,date_prix:jourLocal(),pu:cleanPu});
- if(histError)return {erreur:messageUtilisateur(histError,'Historique non enregistré ; les lots actifs peuvent déjà avoir été modifiés. Vérifiez leurs coûts')};
- revalidatePath('/simulation');revalidatePath('/tableau-de-bord');return {succes:`Coût de référence enregistré ; ${data?.length ?? 0} lot(s) actif(s) mis à jour.`,articleId,pu:cleanPu};}catch{return {erreur:'Serveur inaccessible.'};}
+ const maj=(data??{}) as {lots_mis_a_jour?:number;nom?:string};
+ if(typeof maj.lots_mis_a_jour!=='number')return {erreur:'Résultat non confirmé : vérifiez les coûts avant de réessayer.'};
+ revalidatePath('/simulation');revalidatePath('/tableau-de-bord');
+ return {succes:`Coût de référence enregistré ; ${maj.lots_mis_a_jour} lot(s) actif(s) mis à jour.`,articleId,pu:cleanPu};}catch{return {erreur:'Serveur inaccessible.'};}
 }
