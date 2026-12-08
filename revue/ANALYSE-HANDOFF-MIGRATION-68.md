@@ -285,3 +285,34 @@ Deux points d'honnêteté sur le reste :
 `tests/purge-technique.test.mjs` (contrat défensif et effet de bord du cron),
 `tests/actions-couts-prix-matiere.test.mjs` (RPC unique, aucune écriture directe).
 Note de déploiement : `patisgest-app/migrations/DEPLOIEMENT-69.md`.
+
+## 9. Clôture — CI verte et fusion de la PR #52
+
+La première CI de la PR #52 était rouge sur deux jobs pour **une seule et même
+cause** : en réécrivant `vendre_panier_complet` pour le prorata de TVA par taux,
+la 69 avait perdu deux invariants de la 68.
+
+1. **Verrou de ticket** — `pg_advisory_xact_lock(hashtextextended(client||':'||ticket))`
+   était pris *après* la lecture d'idempotence, et n'était donc pas posé du tout
+   quand le ticket était libre. Deux ventes simultanées du même ticket lisaient
+   toutes deux « pas encore enregistré » : la seconde mourait sur l'unicité
+   (`Conflit de ticket…`) au lieu de renvoyer `duplicate: true`. Symptôme exact
+   dans les annotations des deux jobs (`active-68` via la caisse HTTP, et
+   `concurrence-transfert-reel` côté Application).
+2. **Rejeu incomplet** — les comparaisons `emballage_libelle` et `paiements_detail`
+   avaient disparu : un rejeu avec une répartition espèces/carte différente
+   passait pour identique.
+
+Correctif : la 69 reprend l'ordre de la 68 (verrou → lecture → comparaison
+complète des six critères), message de collision réaligné, et un **test statique**
+dans `tests/solidification-69-db.test.mjs` verrouille la position du verrou et la
+liste des critères de rejeu — ces deux régressions ne peuvent plus passer
+inaperçues même si la base réelle n'est pas disponible localement.
+
+**CI finale** (`223f9df`) : tous les jobs requis verts — *Application*, *Suite Pro
+DZ*, *Auth et PostgREST isolés* (historique, vitrine, active-68) ; les deux jobs
+Playwright/B.2 restent ignorés par configuration sur cette branche.
+**Local** : 1193 tests, 1186 pass, 0 échec, 7 ignorés ; `typecheck`, `lint` et
+`build` propres.
+**Fusion** : PR #52 fusionnée dans `main` le 2026-12-08 (`c5e369c`). Aucun
+déploiement n'a été exécuté : voir `patisgest-app/migrations/DEPLOIEMENT-69.md`.
