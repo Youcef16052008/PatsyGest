@@ -1,523 +1,529 @@
 {
-  "version": 1,
-  "statut": "REPETITION UNIQUEMENT — noms des brouillons uniques, pas un ordre de déploiement ni preuve d’équivalence au pilote",
-  "historique": [
-    {
-      "file": "01-socle.sql",
-      "sha256": "c3154ec6e1c61c8a18ecd99ab26b3b7d0328e8d447cc97063eb6c6ee71d8846d"
-    },
-    {
-      "file": "03-sprint2-modules.sql",
-      "sha256": "43e94bb12a7afa7cf9a1fdc19d87bf194a4e6c870cd6a7871f7a567f6f6f581b"
-    },
-    {
-      "file": "04-securite-lecture.sql",
-      "sha256": "f7b6372fb50dad09dd44cebcc539c82f702c9b623335d32fe68301caeb47acc6"
-    },
-    {
-      "file": "05-ecritures-articles-lots.sql",
-      "sha256": "1ec87b5d82b0fcfdf66f80a161571407f4660b0e1cad6e3b05835470b32576c8"
-    },
-    {
-      "file": "06-ventes-caisse-fefo.sql",
-      "sha256": "f6586a0976a5eba6adbc367591aa44476edadc7c0c0cd102611fb1ceb6495985"
-    },
-    {
-      "file": "07-of-production.sql",
-      "sha256": "8cdad7f9b817d891e7c1dfd7ccfb132aeeee028e58e4a1129af010db3c084244"
-    },
-    {
-      "file": "08-transferts.sql",
-      "sha256": "c4d4714bf63fae67198034f2ae32911fff173d0506f25206f5615e6e0bd111fc"
-    },
-    {
-      "file": "09-journaux-ecritures.sql",
-      "sha256": "57e329ce0e2bb08cf3d9d77204901e8ae90ab9712612290887b9fbd9e6109d95"
-    },
-    {
-      "file": "10-achats-commandes.sql",
-      "sha256": "6a5344cc50d01a2b2df719d3c6c54173abcd1e7732f1e6d064425992b9f94ff2"
-    },
-    {
-      "file": "11-import-z.sql",
-      "sha256": "f7c31ab4b18aa2cc839156bd8c87cb87b3b32ce3a4fc98bebf2da924f9f4e71d"
-    },
-    {
-      "file": "12-sous-recettes-conversions.sql",
-      "sha256": "b498fbec3c059c2de4b71bdf64fc47d921ae48f5eed5e75ba61417a047bac805"
-    },
-    {
-      "file": "13-rappel-blocage-lots.sql",
-      "sha256": "dabfdaab4c40dede2ac535ff017d59ffc068c1f73cdf9a8b38eada13c60406e4"
-    },
-    {
-      "file": "14-cake-edition-cgv-ticket.sql",
-      "sha256": "2e6447e3fc3ccdc9c7164315f79a7fd49d84ff12daaff8f9edc441bf183a5416"
-    },
-    {
-      "file": "15-parametres-couts.sql",
-      "sha256": "635a58fadf093a51dce03b4bc028368a2c0b6c389994d5deabc3e179c46a5b15"
-    },
-    {
-      "file": "16-creer-of-idempotent.sql",
-      "sha256": "4e03d99dba3ab402139c15512465665cc0f4c53a037299bc7196972271bf02af"
-    },
-    {
-      "file": "17-confidentialite-couts-rls.sql",
-      "sha256": "0513d316835f610be35b6057cc30d9d91ab2b2fad59570e9f5e6570c81d05e4b"
-    },
-    {
-      "file": "18-restauration-sauvegarde.sql",
-      "sha256": "8ca69d523af8e0be933bcdf8c8c5119f33420b6e8705d4940c23733c717776cd"
-    },
-    {
-      "file": "19-confidentialite-familles-recettes.sql",
-      "sha256": "4b1f84824121c0d81cdd35b501bc1e58406ffe21cbc05422f79e021212699ccf"
-    },
-    {
-      "file": "20-creation-fournisseur.sql",
-      "sha256": "d87e5f92512d97db80d08a3933982d049fe3f2b25e845bd8ef3c4c8ca25a18a2"
-    },
-    {
-      "file": "21-prix-demain-panier.sql",
-      "sha256": "b7f760e25fa56f0785eeb075be7bc9835b75bb569d5cfdb11b1d91a1dc693f03"
-    },
-    {
-      "file": "22-cake-production.sql",
-      "sha256": "ec4b67026186216ecf67ec94139660d081f80f110f35e4901263fbaaea4c724a"
-    },
-    {
-      "file": "23-controle-modules.sql",
-      "sha256": "3bcaf087b8158d4bc0e88510c6f46011e0f73d45f543ff8ffb7510830758c64c"
-    }
-  ],
-  "fixtures_vitrine": [
-    {
-      "file": "25-domaines-boutiques.sql",
-      "sha256": "3ebd348c088fe94d5acf2d548d320389da6b8019b3ee9764f09f4aa22bd24127"
-    },
-    {
-      "file": "26-vitrine-publique.sql",
-      "sha256": "ece644b58a77ce3607b8a93543b76062cbfc6ae741dd39b0848661d4632770cb"
-    },
-    {
-      "file": "27-commandes-vitrine.sql",
-      "sha256": "1f895f099dc9ecb323094aae6ca93971e31c74251133e82bce5e99a43aa09f85"
-    },
-    {
-      "file": "28-fermeture-anon.sql",
-      "sha256": "3c5c9c0eb94952452b0eaa4abb4f630e30d4e3fd21e4deef37d32d58916c802c"
-    },
-    {
-      "file": "29-fermeture-public-fonctions.sql",
-      "sha256": "4de37c3e4d46fa4b8bf7fb818cad9d1dee1cc924fb544f2302a6529acc5d6d06"
-    },
-    {
-      "file": "30-edition-vitrine-rpc.sql",
-      "sha256": "b4902d71e03ac81ec395a7a730201da369258765a723f314ba0547b0efcc7caa"
-    },
-    {
-      "file": "31-publication-vitrine.sql",
-      "sha256": "e154b76fea7c4ec8411ea7ac275b6b6a9de6d778f06a8f96baed7ff23e351041"
-    }
-  ],
-  "brouillons_securite": [
-    {
-      "file": "101-confidentialite-labo.sql",
-      "sha256": "1a94e0a890eef2ed8457e41504c092430009f7499a5e0298ed1623cd1de140a6",
-      "ancien_fichier": "24-confidentialite-labo.sql"
-    },
-    {
-      "file": "102-cout-of-partiel.sql",
-      "sha256": "c06486e152a44ff9ff34acb3646c312c0fa166dcff52ccc8311f9a3919d213a9",
-      "ancien_fichier": "25-cout-of-partiel.sql"
-    },
-    {
-      "file": "103-gestion-sites.sql",
-      "sha256": "3b46b1546fd330729dfab80b61957268f8b159a9dd598c527dc3512510a50f39",
-      "ancien_fichier": "26-gestion-sites.sql"
-    },
-    {
-      "file": "104-equipe-fondations.sql",
-      "sha256": "aca04e13aad24a9c2964db13b051612a98a799b2e9d0e309ffe9f69533c7aa5d",
-      "ancien_fichier": "27-equipe-fondations.sql"
-    },
-    {
-      "file": "105-sites-lecture-brouillon.sql",
-      "sha256": "7244da7a1962b57d02e162c76e71fd5bc6641e23bbd3074dc4c13bb99605c88c",
-      "ancien_fichier": "28-sites-lecture-brouillon.sql"
-    },
-    {
-      "file": "106-sites-rpc-brouillon.sql",
-      "sha256": "0b85fa8cc1a9bd90ccd32d935839f1c1ad4d2baec550386d7ee83d9e60d3d480",
-      "ancien_fichier": "29-sites-rpc-brouillon.sql"
-    },
-    {
-      "file": "107-tracabilite-sites-brouillon.sql",
-      "sha256": "26d4e4ec487a979931873ffa911deb66e96b7c8facd9fd19c38a33829a248584",
-      "ancien_fichier": "30-tracabilite-sites-brouillon.sql"
-    },
-    {
-      "file": "108-reassort-sites-brouillon.sql",
-      "sha256": "52f103e98bcdf8b1ee53920524046e8f5d71d850cd3c4af5c839699818c8bb64",
-      "ancien_fichier": "31-reassort-sites-brouillon.sql"
-    },
-    {
-      "file": "109-cake-sites-brouillon.sql",
-      "sha256": "80e5c9e3753bbfe56eb29c7ad228aa2a89f274506d243b55489b0f85e31c8108",
-      "ancien_fichier": "32-cake-sites-brouillon.sql"
-    },
-    {
-      "file": "110-equipe-approbation-brouillon.sql",
-      "sha256": "09ca921025f8275df0f8356ca72743f139da169907d2f0ebf4fc5e104dc312f0",
-      "ancien_fichier": "33-equipe-approbation-brouillon.sql"
-    },
-    {
-      "file": "111-of-idempotence-sites-brouillon.sql",
-      "sha256": "d4c235ecb8fe8859a977833029df116f5e45ad0a26a1faabe3f43bf563ff40eb",
-      "ancien_fichier": "34-of-idempotence-sites-brouillon.sql"
-    },
-    {
-      "file": "112-donnees-sans-site-brouillon.sql",
-      "sha256": "4e7fcab9b123d86871906bdba0c75db97c1e1102a6f066a15841ba7cb9a03bcd",
-      "ancien_fichier": "35-donnees-sans-site-brouillon.sql"
-    },
-    {
-      "file": "113-equipe-affectations-revocation-brouillon.sql",
-      "sha256": "f42969d7a5c33f3f988fda3c6661f9b725844c5ee9fba7c6176b09806148ac75",
-      "ancien_fichier": "36-equipe-affectations-revocation-brouillon.sql"
-    },
-    {
-      "file": "114-equipe-admission-brouillon.sql",
-      "sha256": "d2ae91b905968761004ec1025f6d4c8f734902fdeda062586fb22041d8127df4",
-      "ancien_fichier": "37-equipe-admission-brouillon.sql"
-    },
-    {
-      "file": "115-confidentialite-vendeur-lots-brouillon.sql",
-      "sha256": "ed634d6f70cb0bce4a1e5ce381ba21281a1f886adc616bd5219dee0e59ee2ea1",
-      "ancien_fichier": "38-confidentialite-vendeur-lots-brouillon.sql"
-    },
-    {
-      "file": "116-confidentialite-vendeur-of-brouillon.sql",
-      "sha256": "c23d556f947e010daefc5dbf495e1da90d9bd1950a6958d927cdb71c97ec2ab5",
-      "ancien_fichier": "39-confidentialite-vendeur-of-brouillon.sql"
-    },
-    {
-      "file": "117-rappel-perimetre-brouillon.sql",
-      "sha256": "91ef61eefad0f48337c696b14afed35c3e8c9e246f1484c9e0070605c1e36885",
-      "ancien_fichier": "40-rappel-perimetre-brouillon.sql"
-    },
-    {
-      "file": "118-equipe-liste-invitations-brouillon.sql",
-      "sha256": "1bc47a6eaf96b0343d37f309b49ea171819933d971569a75eab9907f30888847",
-      "ancien_fichier": "41-equipe-liste-invitations-brouillon.sql"
-    },
-    {
-      "file": "119-equipe-mes-demandes-brouillon.sql",
-      "sha256": "b91fa9acedf71089ad7ffb347a1c6b18b458a8f2cf549a6994e3a5909061eb0e",
-      "ancien_fichier": "42-equipe-mes-demandes-brouillon.sql"
-    },
-    {
-      "file": "120-equipe-membres-revision-brouillon.sql",
-      "sha256": "1286b00095d2f8f3477f429abc4bba5836b6f626dc7dcafae2d448deefa32559",
-      "ancien_fichier": "43-equipe-membres-revision-brouillon.sql"
-    },
-    {
-      "file": "121-vendeur-sites-boutique-brouillon.sql",
-      "sha256": "cecd1d9cbc5f6a6d3b81a80668b652a2b495d55b30817478f7cbd9c1b6d96831",
-      "ancien_fichier": "44-vendeur-sites-boutique-brouillon.sql"
-    },
-    {
-      "file": "122-revocation-adresses-brouillon.sql",
-      "sha256": "50dd8d37d723fa8a6346f86662f254880f2c39e5151819470fa70594c46da53e",
-      "ancien_fichier": "45-revocation-adresses-brouillon.sql"
-    },
-    {
-      "file": "123-revocation-decisions-brouillon.sql",
-      "sha256": "58cab965eccc055d2b153b38f919ef1c8c3a633ac7b7bb1bf05d68b2d57feb23",
-      "ancien_fichier": "46-revocation-decisions-brouillon.sql"
-    },
-    {
-      "file": "124-restauration-gardes-brouillon.sql",
-      "sha256": "feac3bef44c65f363f0afe9b1335f87a16f450c9995acf53ca1e3da97ff7579b",
-      "ancien_fichier": "47-restauration-gardes-brouillon.sql"
-    },
-    {
-      "file": "125-vitrine-perimetre-brouillon.sql",
-      "sha256": "96166ef9406cc9f2defd24908f63ae62b4e99df122ef20dafedf98b762fe8b29",
-      "ancien_fichier": "48-vitrine-perimetre-brouillon.sql"
-    },
-    {
-      "file": "126-vitrine-photos-modules-brouillon.sql",
-      "sha256": "75e36902676eeaee7926bb4c53a54a20800c8933bc144ec86b1838170134a7ba",
-      "ancien_fichier": "49-vitrine-photos-modules-brouillon.sql"
-    },
-    {
-      "file": "127-vitrine-depot-schema-brouillon.sql",
-      "sha256": "fc6f7a08ac73ca8b2fa587630467d561fc1edab34d1e5256920285bc24dfa4eb",
-      "ancien_fichier": "50-vitrine-depot-schema-brouillon.sql"
-    },
-    {
-      "file": "128-caisse-collision-ticket-brouillon.sql",
-      "sha256": "d982462cfde1e713c65d81a4fca3f7da1b8eb2f1196d848f4ff5be2463057b26"
-    }
-  ],
-  "main_hors_serie": [
-    {
-      "file": "24-index-exploitation.sql",
-      "sha256": "ae8e0f4f85e46c9d7bfd3692134832b2f86cd92318713fd94a3c136f1e7ee167"
-    },
-    {
-      "file": "25-domaines-boutiques.sql",
-      "sha256": "3ebd348c088fe94d5acf2d548d320389da6b8019b3ee9764f09f4aa22bd24127"
-    },
-    {
-      "file": "26-vitrine-publique.sql",
-      "sha256": "ece644b58a77ce3607b8a93543b76062cbfc6ae741dd39b0848661d4632770cb"
-    },
-    {
-      "file": "27-commandes-vitrine.sql",
-      "sha256": "1f895f099dc9ecb323094aae6ca93971e31c74251133e82bce5e99a43aa09f85"
-    },
-    {
-      "file": "28-fermeture-anon.sql",
-      "sha256": "3c5c9c0eb94952452b0eaa4abb4f630e30d4e3fd21e4deef37d32d58916c802c"
-    },
-    {
-      "file": "29-fermeture-public-fonctions.sql",
-      "sha256": "4de37c3e4d46fa4b8bf7fb818cad9d1dee1cc924fb544f2302a6529acc5d6d06"
-    },
-    {
-      "file": "30-edition-vitrine-rpc.sql",
-      "sha256": "b4902d71e03ac81ec395a7a730201da369258765a723f314ba0547b0efcc7caa"
-    },
-    {
-      "file": "31-publication-vitrine.sql",
-      "sha256": "e154b76fea7c4ec8411ea7ac275b6b6a9de6d778f06a8f96baed7ff23e351041"
-    },
-    {
-      "file": "32-garde-prix-vitrine-rattrapage.sql",
-      "sha256": "3276d4d50ddbe8a6d375124b4817967d512c1d507b5e77ecf5e693c852e4ab3f",
-      "hors_fixture_pilote": true,
-      "note": "Rattrapage Phase 1 (F-01, F-18) : ajouté après 31, corps installé corrigé avec gardes. Non présent dans tests/fixtures/pilote-vitrine (pilote non encore réconcilié)."
-    },
-    {
-      "file": "33-restauration-sans-perte.sql",
-      "sha256": "419dd37d89fcfccfaf942a263a5d06435e5f91f8f59c389572e6df5f90a4946a",
-      "hors_fixture_pilote": true,
-      "note": "Phase 1 (F-02, F-05) : restauration sans perte silencieuse + contrôle de version. Redéfinit l'interne patisgest_restaurer_sauvegarde_interne ; l'enveloppe (modules) intacte."
-    },
-    {
-      "file": "34-cout-of-partiel.sql",
-      "sha256": "14ca8032ee5258979fe162c6702c4746fdf053716e425e38e575416e164fa708",
-      "hors_fixture_pilote": true,
-      "note": "Phase 1 (F-20) : diviseur du coût d'OF partiel = quantité prévue. Ne modifie pas les coûts historiques."
-    },
-    {
-      "file": "35-version-schema-app.sql",
-      "sha256": "b6b3082c89010e1b400b19f52d8d6aa41d220797ffe37fa9edd1243485d3de53",
-      "hors_fixture_pilote": true,
-      "note": "Revue F-19 : table app_schema_version (version 35) lue par l’application au chargement ; refus si version inférieure."
-    },
-    {
-      "file": "36-dates-algiers.sql",
-      "sha256": "17cd056efccaf72ab87b1a10962f982c8eec17989e04e84a15477e0ad2a508ad",
-      "hors_fixture_pilote": true,
-      "note": "Revue F-04 (SQL) : current_date -> date Africa/Algiers dans les fonctions publiques et défauts de colonnes ; version de schéma 36."
-    },
-    {
-      "file": "37-transfert-client-ref.sql",
-      "sha256": "b48870130aa92100dcaae62fae2ffc6e6131c8bf10a4931f46718d695d79be6d",
-      "hors_fixture_pilote": true,
-      "note": "Revue B-007 : transferts.client_ref + transferer_article_ref (rejeu idempotent). Non appliquée au pilote ; app non branchée (version requise inchangée à 36 jusqu’au branchement)."
-    },
-    {
-      "file": "38-anti-abus-vitrine-source.sql",
-      "sha256": "733d8520a41587074e086a7b7aa3116520a780e2aaea3d53cfabe371dc96b963",
-      "hors_fixture_pilote": true,
-      "note": "Revue B-008 : anti-abus vitrine par source (HMAC serveur, purge 2 h, 10/h par source) ; plafond global 30 -> 300. Non appliquée au pilote."
-    },
-    {
-      "file": "39-limites-tenant-restauration-sites-vitrine.sql",
-      "sha256": "a3529a8dc58c639e7fb2dbf219fe2da5bb30a1e444912f14ae67f71f1f7ff448",
-      "hors_fixture_pilote": true,
-      "note": "D2/D4/D7/D9 : projection publique minimale, droits directs des sites/offre et prévalidation des références inter-tenant à la restauration. APPLIQUÉE au pilote le 23/11/2026 (version 39). Constat d'application : la révocation UPDATE sur clients était trop large — elle bloquait l'enregistrement des mentions légales (NIF/NIS/RC) donc les tickets NF-06. Corrigée en grant par colonne ; `offre` reste non modifiable."
-    },
-    {
-      "file": "40-journal-audit.sql",
-      "sha256": "2617bee74042d134a795369fffa4c12facfd1623ffd5235005d499c237d7196c",
-      "hors_fixture_pilote": true,
-      "note": "NF-10/RI-06 : journal d'audit immuable, isolation par tenant, conservation 10 ans. APPLIQUÉE au pilote le 23/11/2026 (version 40). Immuabilité vérifiée en base : un UPDATE sur journal_audit est refusé (SQLSTATE 42501)."
-    },
-    {
-      "file": "41-avoirs-retours.sql",
-      "sha256": "d8b7e0941bbd3ba5e08c9a2c11f1ecbd706002f191c6123a4d8854642c8a7b77",
-      "hors_fixture_pilote": true,
-      "note": "US-06.4 : retours/avoirs avec motif obligatoire, plafond de quantité rendue, remise en stock tracée ou destruction mesurée. APPLIQUÉE au pilote le 23/11/2026 (version 41). Avoir réel et refus de dépassement vérifiés en base."
-    },
-    {
-      "file": "42-donnees-personnelles.sql",
-      "sha256": "ba84ed07f420ca3ef35853b2051379134451941bc46e1348db5dc1590d69e0ed",
-      "hors_fixture_pilote": true,
-      "note": "Loi 18-07 : export et anonymisation des données personnelles. Anonymise, ne supprime pas les écritures comptables. APPLIQUÉE au pilote le 23/11/2026. Constat d'application : référence d'export basée sur now() (figé par transaction) → collision 23505 au 2e export ; corrigée par suffixe aléatoire + on conflict, et test de non-régression ajouté."
-    },
-    {
-      "file": "43-unicite-lot.sql",
-      "sha256": "9a455807af95cd69762e75ef586439cdbcd21b725bd9ce85f25c03bca0bc6126",
-      "hors_fixture_pilote": true,
-      "note": "RI-04 : identité du lot = (client, article, site, numéro), en clé PARTIELLE. Une contrainte pleine (client, numéro) casserait les miroirs de transfert (migration 08, MOD-11). N'interdit que la double réception directe."
-    },
-    {
-      "file": "44-retrait-mode-carte.sql",
-      "sha256": "a23f01237b1fd93239b812ec44b0e083cc0a36bc69c2e7985f8e8effa378fefb",
-      "hors_fixture_pilote": true,
-      "note": "Retrait du mode carte (décision utilisateur 20/11/2026) : ventes carte en NULL, contrainte resserrée, vendre_panier refuse carte. Non appliquée au pilote; validation humaine requise."
-    },
-    {
-      "file": "45-recettes-libres.sql",
-      "sha256": "6db12c1229918c3fd0a8a3bfaea1721db582a3ae1bf1d68d0cf2af554706f92d",
-      "hors_fixture_pilote": true,
-      "note": "Wave 1 (A.1) : recettes libres multi-appareils en DA avec RLS par client."
-    },
-    {
-      "file": "46-credits-clients.sql",
-      "sha256": "35aba4d47c529af68463dd40acb285d8f6bb05564196a07627f876402f0975b0",
-      "hors_fixture_pilote": true,
-      "note": "Wave 1 (A.3) : carnet de crédits clients/cafés et RPC enregistrer_reglement_credit."
-    },
-    {
-      "file": "47-onboarding-pack-dz.sql",
-      "sha256": "8aebb6b22231d4817cd1a032c306df96c58a30b2ab39fdcb3eaa3962e226eb0a",
-      "hors_fixture_pilote": true,
-      "note": "Wave 1 (A.4/A.6) : RPC valider_tiroir_jour pour validation rapide de caisse depuis le tableau de bord."
-    },
-    {
-      "file": "48-notifications-patron.sql",
-      "sha256": "251d7fac0c7d43ccad5d1fd9298022ccdd0625b429d27630a6aa835c801e3e85",
-      "hors_fixture_pilote": true,
-      "note": "Wave 2 (B.6) : alertes prix employés vers le propriétaire et RPC traiter_alerte_prix_patron."
-    },
-    {
-      "file": "49-wave3-wave4.sql",
-      "sha256": "527417d7a7a7a98bad7cce16e10e081ca491d54381a04121f0a410f1f5177065",
-      "hors_fixture_pilote": true,
-      "note": "Waves 3 & 4 (B.1/B.4) : photos articles (photo_url), justificatifs bons (facture_photo_url) et RPC sauver_photo_article."
-    },
-    {
-      "file": "50-roles-permissions-vues.sql",
-      "sha256": "e5bd5d39779d7dd09d2774b1eb12777ee0f3508fe03865e036d0bed9067171ce",
-      "hors_fixture_pilote": true,
-      "note": "Activation stricte des 3 rôles (propriétaire, labo, vendeur), promotion des 9 vues sans coûts et verrouillages SQL métier."
-    },
-    {
-      "file": "51-essai-abonnement-connectivite.sql",
-      "sha256": "ea68d5167d1d8bae64ae42e1cac65988f682c95ab034a04bf3cc88aecb692e45",
-      "hors_fixture_pilote": true,
-      "note": "Mode d'essai configurable 60-90 jours (défaut 90), verrouillage permanent, espace Master, présence et alertes >1h."
-    },
-    {
-      "file": "52-recettes-photos.sql",
-      "sha256": "6a926010bf0032a749ddfc20bc1cdf3e24d41e30f96dbd1598b579db5856d60e",
-      "hors_fixture_pilote": true
-    },
-    {
-      "file": "53-caisse-ticket-scope.sql",
-      "sha256": "eb53b6915c8743c77f36a3b47813c335a4ff167ba950748bbaf3ffdda4604658",
-      "hors_fixture_pilote": true,
-      "note": "Caisse : portée du ticket (site, source, contenu). Corrige le seul corps de vendre_panier ; vendre_article y délègue. Non présent dans tests/fixtures/pilote-vitrine (pilote non réconcilié)."
-    },
-    {
-      "file": "54-anti-abus-vitrine-verrou.sql",
-      "sha256": "8f46e4d92a282d3372b8a58ff1490d41ac28751dabf03b1df6c54986cfb08929",
-      "hors_fixture_pilote": true,
-      "note": "H04-06 : verrou advisory transactionnel avant insertion/comptage dans patisgest_verifier_source_vitrine. Nouvelle migration, 38 non réécrite."
-    },
-    {
-      "file": "55-dates-algiers-rattrapage.sql",
-      "sha256": "7b65a87d079697f58a8082319e7f1bcc5672a9e6dfd3d103f9618c6bd453e4b3",
-      "hors_fixture_pilote": true,
-      "note": "H08-03 : rattrapage current_date -> date Africa/Algiers dans les fonctions créées après 36 (41, 47/50). Nouvelle migration, aucune réécriture."
-    },
-    {
-      "file": "56-profil-langue.sql",
-      "sha256": "2c68399dab39e49c7b178b16ab61fcbd39199f31a34a8391b708f71e128461b1",
-      "hors_fixture_pilote": true,
-      "note": "VAGUE 4 B.2 : langue FR/AR du profil utilisateur, RPC enregistrer_langue_utilisateur et version 56."
-    },
-    {
-      "file": "57-onboarding-pack-dz-rpc.sql",
-      "sha256": "885745d7e2d10c6636882dbf577700663e05270645ca729af40a0df4f05bb38d",
-      "hors_fixture_pilote": true,
-      "note": "VAGUE 4 D : RPC idempotente importer_pack_patisserie_dz, pack DZ isolé par client_id et version 57."
-    },
-    {
-      "file": "58-durcissement-forensique-prod.sql",
-      "sha256": "47583d1e7001065240ecaf888e93a014ac9a266c9b67bd7ecaa914933308461b",
-      "hors_fixture_pilote": true,
-      "note": "Durcissement forensique prod : verrou FOR UPDATE sur avoirs + multi-articles + TTC aligné, verrou advisory + avoirs espèces sur valider_tiroir_jour, gardes modules caisse/cloture, intégrité/audit/Loi 18-07 credits_clients & transferts, RPCs atomiques provisionnement/master et version 58."
-    },
-    {
-      "file": "59-correctifs-audit-forensique.sql",
-      "sha256": "b75a5db3f1ed6ccba2135efe8454748b05b9dc0fa226ced7f0505cd5674e32f2",
-      "hors_fixture_pilote": true,
-      "note": "Audit forensique P0-A : politique vendeur restrictive sur coûts/recettes/clôtures/ventes, trigger articles qui préserve les prix au UPDATE, garde patisgest_site_autorise() dans vendre_panier/avoir/creer_of, notifications patron non approuvées, RPC vitrine retirées à anon, photo_url sans URL externe, lots_reception_unique normalisé, restauration + 6 tables et client_id obligatoire, export Loi 18-07 étendu, version 59."
-    },
-    {
-      "file": "60-recettes-catalogue-liaison.sql",
-      "sha256": "9934a15f12a8060257da753ce2a6a2ebb8c003f0986457ced04a291e6a251665",
-      "hors_fixture_pilote": true,
-      "note": "Liaison recettes et coûts sans stock ; numérotation réconciliée après audit forensique 59."
-    },
-    {
-      "file": "61-recettes-couts-sans-stock.sql",
-      "sha256": "11bebb9981a5d4dfd2e79f2f6015cdcde2b6073962cb85e9a627e9f0b42cc0a5",
-      "hors_fixture_pilote": true,
-      "note": "Liaison recettes et coûts sans stock ; numérotation réconciliée après audit forensique 59."
-    },
-    {
-      "file": "62-suite-pro-dz.sql",
-      "sha256": "88bfa9f8d6bfd2eabe70ec005deb42d2dd1e3aa24b4b87e85ed63fb7fb50d4ae",
-      "hors_fixture_pilote": true,
-      "note": "Suite Pro DZ : SIG, pointages/avances, CRM atomique, bons signes, operations idempotentes, suivi public minimal et agregation SQL."
-    },
-    {
-      "file": "63-cohesion-sauvegarde-et-liaisons.sql",
-      "sha256": "09d7d99003f0b2a63db279860c810a3278d1e7db34efae7850b8729be0447791",
-      "hors_fixture_pilote": true,
-      "note": "Cohésion DB/UI : articles.alerte_jours + labo_articles + definir_alerte_article, retrait comptoir atomique en perte (retirer_stock_boutique_perte), synchronisation equipe/telephone (acces_equipe + clients.telephone_contact_equipe) et sauvegarde/restauration complète sur les 38 tables métier."
-    },
-    {
-      "file": "64-charges-factures-et-cohesion.sql",
-      "sha256": "4209220c34889056694f542415bcff17af5be6f687c48c15a8f106861f1ccd89",
-      "hors_fixture_pilote": true,
-      "note": "Persistance SQL des factures d'énergie, eau et loyer (table charges_factures + RLS stricte par rôle) et extension de la sauvegarde/restauration complète aux 39 tables métier."
-    },
-    {
-      "file": "65-terrain-dz-cloud-sync.sql",
-      "sha256": "f7257f701b52113f48cb4c0d0c504ef90c6f92250f01053944f8d4133aa62485",
-      "hors_fixture_pilote": true,
-      "note": "Synchro cloud + hors-ligne DZ : sorties_tiroir, cake_dz_metadata, pricing_hub_configs (propriétaire seul), pointages_express (propriétaire + labo sans salaires) et dettes_grossistes (propriétaire seul) avec RLS stricte."
-    },
-    {
-      "file": "66-durcissement-zero-papier-dz.sql",
-      "sha256": "6ea540bc9294b870031618b3225d6c34ba4fb252800eff20999432377edecfe1",
-      "hors_fixture_pilote": true,
-      "note": "Durcissement Zéro Papier DZ : fiscalité clients + profil_metier_json, 4 modes POS + remise/emballage/mixte sur ventes, shifts clôtures, brief_json cake, RLS sorties_tiroir + audit, RPC atomiques dettes grossistes et inventaire physique, restauration complète 44 tables."
-    },
-    {
-      "file": "67-charges-factures-rattrapage.sql",
-      "sha256": "40fa4eaa8fa7db073c8c73da60db921d3ed5244fc076e7eed723997d03aa6fef",
-      "hors_fixture_pilote": true,
-      "note": "Rattrapage de la table `charges_factures` (migration 64) absente de la production, qui empêchait la 66 de s'appliquer. Idempotent, sans changement de contrat."
-    },
-    {
-      "file": "68-solidification-backend-et-bases.sql",
-      "sha256": "eecc3cfa5af3d84e01d07eb952c2562982cededcc184c995b1c9b2b9dba6dbaf",
-      "hors_fixture_pilote": true,
-      "note": "Solidification backend : isolation terrain, caisse atomique, limites de débit et idempotence."
-    }
-  ],
-  "exclus": [
-    "02-seed-pilote.sql"
-  ]
+ "version": 1,
+ "statut": "REPETITION UNIQUEMENT — noms des brouillons uniques, pas un ordre de déploiement ni preuve d’équivalence au pilote",
+ "historique": [
+  {
+   "file": "01-socle.sql",
+   "sha256": "c3154ec6e1c61c8a18ecd99ab26b3b7d0328e8d447cc97063eb6c6ee71d8846d"
+  },
+  {
+   "file": "03-sprint2-modules.sql",
+   "sha256": "43e94bb12a7afa7cf9a1fdc19d87bf194a4e6c870cd6a7871f7a567f6f6f581b"
+  },
+  {
+   "file": "04-securite-lecture.sql",
+   "sha256": "f7b6372fb50dad09dd44cebcc539c82f702c9b623335d32fe68301caeb47acc6"
+  },
+  {
+   "file": "05-ecritures-articles-lots.sql",
+   "sha256": "1ec87b5d82b0fcfdf66f80a161571407f4660b0e1cad6e3b05835470b32576c8"
+  },
+  {
+   "file": "06-ventes-caisse-fefo.sql",
+   "sha256": "f6586a0976a5eba6adbc367591aa44476edadc7c0c0cd102611fb1ceb6495985"
+  },
+  {
+   "file": "07-of-production.sql",
+   "sha256": "8cdad7f9b817d891e7c1dfd7ccfb132aeeee028e58e4a1129af010db3c084244"
+  },
+  {
+   "file": "08-transferts.sql",
+   "sha256": "c4d4714bf63fae67198034f2ae32911fff173d0506f25206f5615e6e0bd111fc"
+  },
+  {
+   "file": "09-journaux-ecritures.sql",
+   "sha256": "57e329ce0e2bb08cf3d9d77204901e8ae90ab9712612290887b9fbd9e6109d95"
+  },
+  {
+   "file": "10-achats-commandes.sql",
+   "sha256": "6a5344cc50d01a2b2df719d3c6c54173abcd1e7732f1e6d064425992b9f94ff2"
+  },
+  {
+   "file": "11-import-z.sql",
+   "sha256": "f7c31ab4b18aa2cc839156bd8c87cb87b3b32ce3a4fc98bebf2da924f9f4e71d"
+  },
+  {
+   "file": "12-sous-recettes-conversions.sql",
+   "sha256": "b498fbec3c059c2de4b71bdf64fc47d921ae48f5eed5e75ba61417a047bac805"
+  },
+  {
+   "file": "13-rappel-blocage-lots.sql",
+   "sha256": "dabfdaab4c40dede2ac535ff017d59ffc068c1f73cdf9a8b38eada13c60406e4"
+  },
+  {
+   "file": "14-cake-edition-cgv-ticket.sql",
+   "sha256": "2e6447e3fc3ccdc9c7164315f79a7fd49d84ff12daaff8f9edc441bf183a5416"
+  },
+  {
+   "file": "15-parametres-couts.sql",
+   "sha256": "635a58fadf093a51dce03b4bc028368a2c0b6c389994d5deabc3e179c46a5b15"
+  },
+  {
+   "file": "16-creer-of-idempotent.sql",
+   "sha256": "4e03d99dba3ab402139c15512465665cc0f4c53a037299bc7196972271bf02af"
+  },
+  {
+   "file": "17-confidentialite-couts-rls.sql",
+   "sha256": "0513d316835f610be35b6057cc30d9d91ab2b2fad59570e9f5e6570c81d05e4b"
+  },
+  {
+   "file": "18-restauration-sauvegarde.sql",
+   "sha256": "8ca69d523af8e0be933bcdf8c8c5119f33420b6e8705d4940c23733c717776cd"
+  },
+  {
+   "file": "19-confidentialite-familles-recettes.sql",
+   "sha256": "4b1f84824121c0d81cdd35b501bc1e58406ffe21cbc05422f79e021212699ccf"
+  },
+  {
+   "file": "20-creation-fournisseur.sql",
+   "sha256": "d87e5f92512d97db80d08a3933982d049fe3f2b25e845bd8ef3c4c8ca25a18a2"
+  },
+  {
+   "file": "21-prix-demain-panier.sql",
+   "sha256": "b7f760e25fa56f0785eeb075be7bc9835b75bb569d5cfdb11b1d91a1dc693f03"
+  },
+  {
+   "file": "22-cake-production.sql",
+   "sha256": "ec4b67026186216ecf67ec94139660d081f80f110f35e4901263fbaaea4c724a"
+  },
+  {
+   "file": "23-controle-modules.sql",
+   "sha256": "3bcaf087b8158d4bc0e88510c6f46011e0f73d45f543ff8ffb7510830758c64c"
+  }
+ ],
+ "fixtures_vitrine": [
+  {
+   "file": "25-domaines-boutiques.sql",
+   "sha256": "3ebd348c088fe94d5acf2d548d320389da6b8019b3ee9764f09f4aa22bd24127"
+  },
+  {
+   "file": "26-vitrine-publique.sql",
+   "sha256": "ece644b58a77ce3607b8a93543b76062cbfc6ae741dd39b0848661d4632770cb"
+  },
+  {
+   "file": "27-commandes-vitrine.sql",
+   "sha256": "1f895f099dc9ecb323094aae6ca93971e31c74251133e82bce5e99a43aa09f85"
+  },
+  {
+   "file": "28-fermeture-anon.sql",
+   "sha256": "3c5c9c0eb94952452b0eaa4abb4f630e30d4e3fd21e4deef37d32d58916c802c"
+  },
+  {
+   "file": "29-fermeture-public-fonctions.sql",
+   "sha256": "4de37c3e4d46fa4b8bf7fb818cad9d1dee1cc924fb544f2302a6529acc5d6d06"
+  },
+  {
+   "file": "30-edition-vitrine-rpc.sql",
+   "sha256": "b4902d71e03ac81ec395a7a730201da369258765a723f314ba0547b0efcc7caa"
+  },
+  {
+   "file": "31-publication-vitrine.sql",
+   "sha256": "e154b76fea7c4ec8411ea7ac275b6b6a9de6d778f06a8f96baed7ff23e351041"
+  }
+ ],
+ "brouillons_securite": [
+  {
+   "file": "101-confidentialite-labo.sql",
+   "sha256": "1a94e0a890eef2ed8457e41504c092430009f7499a5e0298ed1623cd1de140a6",
+   "ancien_fichier": "24-confidentialite-labo.sql"
+  },
+  {
+   "file": "102-cout-of-partiel.sql",
+   "sha256": "c06486e152a44ff9ff34acb3646c312c0fa166dcff52ccc8311f9a3919d213a9",
+   "ancien_fichier": "25-cout-of-partiel.sql"
+  },
+  {
+   "file": "103-gestion-sites.sql",
+   "sha256": "3b46b1546fd330729dfab80b61957268f8b159a9dd598c527dc3512510a50f39",
+   "ancien_fichier": "26-gestion-sites.sql"
+  },
+  {
+   "file": "104-equipe-fondations.sql",
+   "sha256": "aca04e13aad24a9c2964db13b051612a98a799b2e9d0e309ffe9f69533c7aa5d",
+   "ancien_fichier": "27-equipe-fondations.sql"
+  },
+  {
+   "file": "105-sites-lecture-brouillon.sql",
+   "sha256": "7244da7a1962b57d02e162c76e71fd5bc6641e23bbd3074dc4c13bb99605c88c",
+   "ancien_fichier": "28-sites-lecture-brouillon.sql"
+  },
+  {
+   "file": "106-sites-rpc-brouillon.sql",
+   "sha256": "0b85fa8cc1a9bd90ccd32d935839f1c1ad4d2baec550386d7ee83d9e60d3d480",
+   "ancien_fichier": "29-sites-rpc-brouillon.sql"
+  },
+  {
+   "file": "107-tracabilite-sites-brouillon.sql",
+   "sha256": "26d4e4ec487a979931873ffa911deb66e96b7c8facd9fd19c38a33829a248584",
+   "ancien_fichier": "30-tracabilite-sites-brouillon.sql"
+  },
+  {
+   "file": "108-reassort-sites-brouillon.sql",
+   "sha256": "52f103e98bcdf8b1ee53920524046e8f5d71d850cd3c4af5c839699818c8bb64",
+   "ancien_fichier": "31-reassort-sites-brouillon.sql"
+  },
+  {
+   "file": "109-cake-sites-brouillon.sql",
+   "sha256": "80e5c9e3753bbfe56eb29c7ad228aa2a89f274506d243b55489b0f85e31c8108",
+   "ancien_fichier": "32-cake-sites-brouillon.sql"
+  },
+  {
+   "file": "110-equipe-approbation-brouillon.sql",
+   "sha256": "09ca921025f8275df0f8356ca72743f139da169907d2f0ebf4fc5e104dc312f0",
+   "ancien_fichier": "33-equipe-approbation-brouillon.sql"
+  },
+  {
+   "file": "111-of-idempotence-sites-brouillon.sql",
+   "sha256": "d4c235ecb8fe8859a977833029df116f5e45ad0a26a1faabe3f43bf563ff40eb",
+   "ancien_fichier": "34-of-idempotence-sites-brouillon.sql"
+  },
+  {
+   "file": "112-donnees-sans-site-brouillon.sql",
+   "sha256": "4e7fcab9b123d86871906bdba0c75db97c1e1102a6f066a15841ba7cb9a03bcd",
+   "ancien_fichier": "35-donnees-sans-site-brouillon.sql"
+  },
+  {
+   "file": "113-equipe-affectations-revocation-brouillon.sql",
+   "sha256": "f42969d7a5c33f3f988fda3c6661f9b725844c5ee9fba7c6176b09806148ac75",
+   "ancien_fichier": "36-equipe-affectations-revocation-brouillon.sql"
+  },
+  {
+   "file": "114-equipe-admission-brouillon.sql",
+   "sha256": "d2ae91b905968761004ec1025f6d4c8f734902fdeda062586fb22041d8127df4",
+   "ancien_fichier": "37-equipe-admission-brouillon.sql"
+  },
+  {
+   "file": "115-confidentialite-vendeur-lots-brouillon.sql",
+   "sha256": "ed634d6f70cb0bce4a1e5ce381ba21281a1f886adc616bd5219dee0e59ee2ea1",
+   "ancien_fichier": "38-confidentialite-vendeur-lots-brouillon.sql"
+  },
+  {
+   "file": "116-confidentialite-vendeur-of-brouillon.sql",
+   "sha256": "c23d556f947e010daefc5dbf495e1da90d9bd1950a6958d927cdb71c97ec2ab5",
+   "ancien_fichier": "39-confidentialite-vendeur-of-brouillon.sql"
+  },
+  {
+   "file": "117-rappel-perimetre-brouillon.sql",
+   "sha256": "91ef61eefad0f48337c696b14afed35c3e8c9e246f1484c9e0070605c1e36885",
+   "ancien_fichier": "40-rappel-perimetre-brouillon.sql"
+  },
+  {
+   "file": "118-equipe-liste-invitations-brouillon.sql",
+   "sha256": "1bc47a6eaf96b0343d37f309b49ea171819933d971569a75eab9907f30888847",
+   "ancien_fichier": "41-equipe-liste-invitations-brouillon.sql"
+  },
+  {
+   "file": "119-equipe-mes-demandes-brouillon.sql",
+   "sha256": "b91fa9acedf71089ad7ffb347a1c6b18b458a8f2cf549a6994e3a5909061eb0e",
+   "ancien_fichier": "42-equipe-mes-demandes-brouillon.sql"
+  },
+  {
+   "file": "120-equipe-membres-revision-brouillon.sql",
+   "sha256": "1286b00095d2f8f3477f429abc4bba5836b6f626dc7dcafae2d448deefa32559",
+   "ancien_fichier": "43-equipe-membres-revision-brouillon.sql"
+  },
+  {
+   "file": "121-vendeur-sites-boutique-brouillon.sql",
+   "sha256": "cecd1d9cbc5f6a6d3b81a80668b652a2b495d55b30817478f7cbd9c1b6d96831",
+   "ancien_fichier": "44-vendeur-sites-boutique-brouillon.sql"
+  },
+  {
+   "file": "122-revocation-adresses-brouillon.sql",
+   "sha256": "50dd8d37d723fa8a6346f86662f254880f2c39e5151819470fa70594c46da53e",
+   "ancien_fichier": "45-revocation-adresses-brouillon.sql"
+  },
+  {
+   "file": "123-revocation-decisions-brouillon.sql",
+   "sha256": "58cab965eccc055d2b153b38f919ef1c8c3a633ac7b7bb1bf05d68b2d57feb23",
+   "ancien_fichier": "46-revocation-decisions-brouillon.sql"
+  },
+  {
+   "file": "124-restauration-gardes-brouillon.sql",
+   "sha256": "feac3bef44c65f363f0afe9b1335f87a16f450c9995acf53ca1e3da97ff7579b",
+   "ancien_fichier": "47-restauration-gardes-brouillon.sql"
+  },
+  {
+   "file": "125-vitrine-perimetre-brouillon.sql",
+   "sha256": "96166ef9406cc9f2defd24908f63ae62b4e99df122ef20dafedf98b762fe8b29",
+   "ancien_fichier": "48-vitrine-perimetre-brouillon.sql"
+  },
+  {
+   "file": "126-vitrine-photos-modules-brouillon.sql",
+   "sha256": "75e36902676eeaee7926bb4c53a54a20800c8933bc144ec86b1838170134a7ba",
+   "ancien_fichier": "49-vitrine-photos-modules-brouillon.sql"
+  },
+  {
+   "file": "127-vitrine-depot-schema-brouillon.sql",
+   "sha256": "fc6f7a08ac73ca8b2fa587630467d561fc1edab34d1e5256920285bc24dfa4eb",
+   "ancien_fichier": "50-vitrine-depot-schema-brouillon.sql"
+  },
+  {
+   "file": "128-caisse-collision-ticket-brouillon.sql",
+   "sha256": "d982462cfde1e713c65d81a4fca3f7da1b8eb2f1196d848f4ff5be2463057b26"
+  }
+ ],
+ "main_hors_serie": [
+  {
+   "file": "24-index-exploitation.sql",
+   "sha256": "ae8e0f4f85e46c9d7bfd3692134832b2f86cd92318713fd94a3c136f1e7ee167"
+  },
+  {
+   "file": "25-domaines-boutiques.sql",
+   "sha256": "3ebd348c088fe94d5acf2d548d320389da6b8019b3ee9764f09f4aa22bd24127"
+  },
+  {
+   "file": "26-vitrine-publique.sql",
+   "sha256": "ece644b58a77ce3607b8a93543b76062cbfc6ae741dd39b0848661d4632770cb"
+  },
+  {
+   "file": "27-commandes-vitrine.sql",
+   "sha256": "1f895f099dc9ecb323094aae6ca93971e31c74251133e82bce5e99a43aa09f85"
+  },
+  {
+   "file": "28-fermeture-anon.sql",
+   "sha256": "3c5c9c0eb94952452b0eaa4abb4f630e30d4e3fd21e4deef37d32d58916c802c"
+  },
+  {
+   "file": "29-fermeture-public-fonctions.sql",
+   "sha256": "4de37c3e4d46fa4b8bf7fb818cad9d1dee1cc924fb544f2302a6529acc5d6d06"
+  },
+  {
+   "file": "30-edition-vitrine-rpc.sql",
+   "sha256": "b4902d71e03ac81ec395a7a730201da369258765a723f314ba0547b0efcc7caa"
+  },
+  {
+   "file": "31-publication-vitrine.sql",
+   "sha256": "e154b76fea7c4ec8411ea7ac275b6b6a9de6d778f06a8f96baed7ff23e351041"
+  },
+  {
+   "file": "32-garde-prix-vitrine-rattrapage.sql",
+   "sha256": "3276d4d50ddbe8a6d375124b4817967d512c1d507b5e77ecf5e693c852e4ab3f",
+   "hors_fixture_pilote": true,
+   "note": "Rattrapage Phase 1 (F-01, F-18) : ajouté après 31, corps installé corrigé avec gardes. Non présent dans tests/fixtures/pilote-vitrine (pilote non encore réconcilié)."
+  },
+  {
+   "file": "33-restauration-sans-perte.sql",
+   "sha256": "419dd37d89fcfccfaf942a263a5d06435e5f91f8f59c389572e6df5f90a4946a",
+   "hors_fixture_pilote": true,
+   "note": "Phase 1 (F-02, F-05) : restauration sans perte silencieuse + contrôle de version. Redéfinit l'interne patisgest_restaurer_sauvegarde_interne ; l'enveloppe (modules) intacte."
+  },
+  {
+   "file": "34-cout-of-partiel.sql",
+   "sha256": "14ca8032ee5258979fe162c6702c4746fdf053716e425e38e575416e164fa708",
+   "hors_fixture_pilote": true,
+   "note": "Phase 1 (F-20) : diviseur du coût d'OF partiel = quantité prévue. Ne modifie pas les coûts historiques."
+  },
+  {
+   "file": "35-version-schema-app.sql",
+   "sha256": "b6b3082c89010e1b400b19f52d8d6aa41d220797ffe37fa9edd1243485d3de53",
+   "hors_fixture_pilote": true,
+   "note": "Revue F-19 : table app_schema_version (version 35) lue par l’application au chargement ; refus si version inférieure."
+  },
+  {
+   "file": "36-dates-algiers.sql",
+   "sha256": "17cd056efccaf72ab87b1a10962f982c8eec17989e04e84a15477e0ad2a508ad",
+   "hors_fixture_pilote": true,
+   "note": "Revue F-04 (SQL) : current_date -> date Africa/Algiers dans les fonctions publiques et défauts de colonnes ; version de schéma 36."
+  },
+  {
+   "file": "37-transfert-client-ref.sql",
+   "sha256": "b48870130aa92100dcaae62fae2ffc6e6131c8bf10a4931f46718d695d79be6d",
+   "hors_fixture_pilote": true,
+   "note": "Revue B-007 : transferts.client_ref + transferer_article_ref (rejeu idempotent). Non appliquée au pilote ; app non branchée (version requise inchangée à 36 jusqu’au branchement)."
+  },
+  {
+   "file": "38-anti-abus-vitrine-source.sql",
+   "sha256": "733d8520a41587074e086a7b7aa3116520a780e2aaea3d53cfabe371dc96b963",
+   "hors_fixture_pilote": true,
+   "note": "Revue B-008 : anti-abus vitrine par source (HMAC serveur, purge 2 h, 10/h par source) ; plafond global 30 -> 300. Non appliquée au pilote."
+  },
+  {
+   "file": "39-limites-tenant-restauration-sites-vitrine.sql",
+   "sha256": "a3529a8dc58c639e7fb2dbf219fe2da5bb30a1e444912f14ae67f71f1f7ff448",
+   "hors_fixture_pilote": true,
+   "note": "D2/D4/D7/D9 : projection publique minimale, droits directs des sites/offre et prévalidation des références inter-tenant à la restauration. APPLIQUÉE au pilote le 23/11/2026 (version 39). Constat d'application : la révocation UPDATE sur clients était trop large — elle bloquait l'enregistrement des mentions légales (NIF/NIS/RC) donc les tickets NF-06. Corrigée en grant par colonne ; `offre` reste non modifiable."
+  },
+  {
+   "file": "40-journal-audit.sql",
+   "sha256": "2617bee74042d134a795369fffa4c12facfd1623ffd5235005d499c237d7196c",
+   "hors_fixture_pilote": true,
+   "note": "NF-10/RI-06 : journal d'audit immuable, isolation par tenant, conservation 10 ans. APPLIQUÉE au pilote le 23/11/2026 (version 40). Immuabilité vérifiée en base : un UPDATE sur journal_audit est refusé (SQLSTATE 42501)."
+  },
+  {
+   "file": "41-avoirs-retours.sql",
+   "sha256": "d8b7e0941bbd3ba5e08c9a2c11f1ecbd706002f191c6123a4d8854642c8a7b77",
+   "hors_fixture_pilote": true,
+   "note": "US-06.4 : retours/avoirs avec motif obligatoire, plafond de quantité rendue, remise en stock tracée ou destruction mesurée. APPLIQUÉE au pilote le 23/11/2026 (version 41). Avoir réel et refus de dépassement vérifiés en base."
+  },
+  {
+   "file": "42-donnees-personnelles.sql",
+   "sha256": "ba84ed07f420ca3ef35853b2051379134451941bc46e1348db5dc1590d69e0ed",
+   "hors_fixture_pilote": true,
+   "note": "Loi 18-07 : export et anonymisation des données personnelles. Anonymise, ne supprime pas les écritures comptables. APPLIQUÉE au pilote le 23/11/2026. Constat d'application : référence d'export basée sur now() (figé par transaction) → collision 23505 au 2e export ; corrigée par suffixe aléatoire + on conflict, et test de non-régression ajouté."
+  },
+  {
+   "file": "43-unicite-lot.sql",
+   "sha256": "9a455807af95cd69762e75ef586439cdbcd21b725bd9ce85f25c03bca0bc6126",
+   "hors_fixture_pilote": true,
+   "note": "RI-04 : identité du lot = (client, article, site, numéro), en clé PARTIELLE. Une contrainte pleine (client, numéro) casserait les miroirs de transfert (migration 08, MOD-11). N'interdit que la double réception directe."
+  },
+  {
+   "file": "44-retrait-mode-carte.sql",
+   "sha256": "a23f01237b1fd93239b812ec44b0e083cc0a36bc69c2e7985f8e8effa378fefb",
+   "hors_fixture_pilote": true,
+   "note": "Retrait du mode carte (décision utilisateur 20/11/2026) : ventes carte en NULL, contrainte resserrée, vendre_panier refuse carte. Non appliquée au pilote; validation humaine requise."
+  },
+  {
+   "file": "45-recettes-libres.sql",
+   "sha256": "6db12c1229918c3fd0a8a3bfaea1721db582a3ae1bf1d68d0cf2af554706f92d",
+   "hors_fixture_pilote": true,
+   "note": "Wave 1 (A.1) : recettes libres multi-appareils en DA avec RLS par client."
+  },
+  {
+   "file": "46-credits-clients.sql",
+   "sha256": "35aba4d47c529af68463dd40acb285d8f6bb05564196a07627f876402f0975b0",
+   "hors_fixture_pilote": true,
+   "note": "Wave 1 (A.3) : carnet de crédits clients/cafés et RPC enregistrer_reglement_credit."
+  },
+  {
+   "file": "47-onboarding-pack-dz.sql",
+   "sha256": "8aebb6b22231d4817cd1a032c306df96c58a30b2ab39fdcb3eaa3962e226eb0a",
+   "hors_fixture_pilote": true,
+   "note": "Wave 1 (A.4/A.6) : RPC valider_tiroir_jour pour validation rapide de caisse depuis le tableau de bord."
+  },
+  {
+   "file": "48-notifications-patron.sql",
+   "sha256": "251d7fac0c7d43ccad5d1fd9298022ccdd0625b429d27630a6aa835c801e3e85",
+   "hors_fixture_pilote": true,
+   "note": "Wave 2 (B.6) : alertes prix employés vers le propriétaire et RPC traiter_alerte_prix_patron."
+  },
+  {
+   "file": "49-wave3-wave4.sql",
+   "sha256": "527417d7a7a7a98bad7cce16e10e081ca491d54381a04121f0a410f1f5177065",
+   "hors_fixture_pilote": true,
+   "note": "Waves 3 & 4 (B.1/B.4) : photos articles (photo_url), justificatifs bons (facture_photo_url) et RPC sauver_photo_article."
+  },
+  {
+   "file": "50-roles-permissions-vues.sql",
+   "sha256": "e5bd5d39779d7dd09d2774b1eb12777ee0f3508fe03865e036d0bed9067171ce",
+   "hors_fixture_pilote": true,
+   "note": "Activation stricte des 3 rôles (propriétaire, labo, vendeur), promotion des 9 vues sans coûts et verrouillages SQL métier."
+  },
+  {
+   "file": "51-essai-abonnement-connectivite.sql",
+   "sha256": "ea68d5167d1d8bae64ae42e1cac65988f682c95ab034a04bf3cc88aecb692e45",
+   "hors_fixture_pilote": true,
+   "note": "Mode d'essai configurable 60-90 jours (défaut 90), verrouillage permanent, espace Master, présence et alertes >1h."
+  },
+  {
+   "file": "52-recettes-photos.sql",
+   "sha256": "6a926010bf0032a749ddfc20bc1cdf3e24d41e30f96dbd1598b579db5856d60e",
+   "hors_fixture_pilote": true
+  },
+  {
+   "file": "53-caisse-ticket-scope.sql",
+   "sha256": "eb53b6915c8743c77f36a3b47813c335a4ff167ba950748bbaf3ffdda4604658",
+   "hors_fixture_pilote": true,
+   "note": "Caisse : portée du ticket (site, source, contenu). Corrige le seul corps de vendre_panier ; vendre_article y délègue. Non présent dans tests/fixtures/pilote-vitrine (pilote non réconcilié)."
+  },
+  {
+   "file": "54-anti-abus-vitrine-verrou.sql",
+   "sha256": "8f46e4d92a282d3372b8a58ff1490d41ac28751dabf03b1df6c54986cfb08929",
+   "hors_fixture_pilote": true,
+   "note": "H04-06 : verrou advisory transactionnel avant insertion/comptage dans patisgest_verifier_source_vitrine. Nouvelle migration, 38 non réécrite."
+  },
+  {
+   "file": "55-dates-algiers-rattrapage.sql",
+   "sha256": "7b65a87d079697f58a8082319e7f1bcc5672a9e6dfd3d103f9618c6bd453e4b3",
+   "hors_fixture_pilote": true,
+   "note": "H08-03 : rattrapage current_date -> date Africa/Algiers dans les fonctions créées après 36 (41, 47/50). Nouvelle migration, aucune réécriture."
+  },
+  {
+   "file": "56-profil-langue.sql",
+   "sha256": "2c68399dab39e49c7b178b16ab61fcbd39199f31a34a8391b708f71e128461b1",
+   "hors_fixture_pilote": true,
+   "note": "VAGUE 4 B.2 : langue FR/AR du profil utilisateur, RPC enregistrer_langue_utilisateur et version 56."
+  },
+  {
+   "file": "57-onboarding-pack-dz-rpc.sql",
+   "sha256": "885745d7e2d10c6636882dbf577700663e05270645ca729af40a0df4f05bb38d",
+   "hors_fixture_pilote": true,
+   "note": "VAGUE 4 D : RPC idempotente importer_pack_patisserie_dz, pack DZ isolé par client_id et version 57."
+  },
+  {
+   "file": "58-durcissement-forensique-prod.sql",
+   "sha256": "47583d1e7001065240ecaf888e93a014ac9a266c9b67bd7ecaa914933308461b",
+   "hors_fixture_pilote": true,
+   "note": "Durcissement forensique prod : verrou FOR UPDATE sur avoirs + multi-articles + TTC aligné, verrou advisory + avoirs espèces sur valider_tiroir_jour, gardes modules caisse/cloture, intégrité/audit/Loi 18-07 credits_clients & transferts, RPCs atomiques provisionnement/master et version 58."
+  },
+  {
+   "file": "59-correctifs-audit-forensique.sql",
+   "sha256": "b75a5db3f1ed6ccba2135efe8454748b05b9dc0fa226ced7f0505cd5674e32f2",
+   "hors_fixture_pilote": true,
+   "note": "Audit forensique P0-A : politique vendeur restrictive sur coûts/recettes/clôtures/ventes, trigger articles qui préserve les prix au UPDATE, garde patisgest_site_autorise() dans vendre_panier/avoir/creer_of, notifications patron non approuvées, RPC vitrine retirées à anon, photo_url sans URL externe, lots_reception_unique normalisé, restauration + 6 tables et client_id obligatoire, export Loi 18-07 étendu, version 59."
+  },
+  {
+   "file": "60-recettes-catalogue-liaison.sql",
+   "sha256": "9934a15f12a8060257da753ce2a6a2ebb8c003f0986457ced04a291e6a251665",
+   "hors_fixture_pilote": true,
+   "note": "Liaison recettes et coûts sans stock ; numérotation réconciliée après audit forensique 59."
+  },
+  {
+   "file": "61-recettes-couts-sans-stock.sql",
+   "sha256": "11bebb9981a5d4dfd2e79f2f6015cdcde2b6073962cb85e9a627e9f0b42cc0a5",
+   "hors_fixture_pilote": true,
+   "note": "Liaison recettes et coûts sans stock ; numérotation réconciliée après audit forensique 59."
+  },
+  {
+   "file": "62-suite-pro-dz.sql",
+   "sha256": "88bfa9f8d6bfd2eabe70ec005deb42d2dd1e3aa24b4b87e85ed63fb7fb50d4ae",
+   "hors_fixture_pilote": true,
+   "note": "Suite Pro DZ : SIG, pointages/avances, CRM atomique, bons signes, operations idempotentes, suivi public minimal et agregation SQL."
+  },
+  {
+   "file": "63-cohesion-sauvegarde-et-liaisons.sql",
+   "sha256": "09d7d99003f0b2a63db279860c810a3278d1e7db34efae7850b8729be0447791",
+   "hors_fixture_pilote": true,
+   "note": "Cohésion DB/UI : articles.alerte_jours + labo_articles + definir_alerte_article, retrait comptoir atomique en perte (retirer_stock_boutique_perte), synchronisation equipe/telephone (acces_equipe + clients.telephone_contact_equipe) et sauvegarde/restauration complète sur les 38 tables métier."
+  },
+  {
+   "file": "64-charges-factures-et-cohesion.sql",
+   "sha256": "4209220c34889056694f542415bcff17af5be6f687c48c15a8f106861f1ccd89",
+   "hors_fixture_pilote": true,
+   "note": "Persistance SQL des factures d'énergie, eau et loyer (table charges_factures + RLS stricte par rôle) et extension de la sauvegarde/restauration complète aux 39 tables métier."
+  },
+  {
+   "file": "65-terrain-dz-cloud-sync.sql",
+   "sha256": "f7257f701b52113f48cb4c0d0c504ef90c6f92250f01053944f8d4133aa62485",
+   "hors_fixture_pilote": true,
+   "note": "Synchro cloud + hors-ligne DZ : sorties_tiroir, cake_dz_metadata, pricing_hub_configs (propriétaire seul), pointages_express (propriétaire + labo sans salaires) et dettes_grossistes (propriétaire seul) avec RLS stricte."
+  },
+  {
+   "file": "66-durcissement-zero-papier-dz.sql",
+   "sha256": "6ea540bc9294b870031618b3225d6c34ba4fb252800eff20999432377edecfe1",
+   "hors_fixture_pilote": true,
+   "note": "Durcissement Zéro Papier DZ : fiscalité clients + profil_metier_json, 4 modes POS + remise/emballage/mixte sur ventes, shifts clôtures, brief_json cake, RLS sorties_tiroir + audit, RPC atomiques dettes grossistes et inventaire physique, restauration complète 44 tables."
+  },
+  {
+   "file": "67-charges-factures-rattrapage.sql",
+   "sha256": "40fa4eaa8fa7db073c8c73da60db921d3ed5244fc076e7eed723997d03aa6fef",
+   "hors_fixture_pilote": true,
+   "note": "Rattrapage de la table `charges_factures` (migration 64) absente de la production, qui empêchait la 66 de s'appliquer. Idempotent, sans changement de contrat."
+  },
+  {
+   "file": "68-solidification-backend-et-bases.sql",
+   "sha256": "eecc3cfa5af3d84e01d07eb952c2562982cededcc184c995b1c9b2b9dba6dbaf",
+   "hors_fixture_pilote": true,
+   "note": "Solidification backend : isolation terrain, caisse atomique, limites de débit et idempotence."
+  },
+  {
+   "file": "69-solidification-integrite-complete.sql",
+   "sha256": "3fa4123b8089888993339c96e9735af7756f60eec228f8bfc64cdbf50e82cca2",
+   "hors_fixture_pilote": true,
+   "note": "Solidification intégrité complète : Owner-Switch sur les 10 vues de rôles, restauration silencieuse avec une seule trace d'audit, garde sorties_tiroir + verrou jour clos, avoirs espèces plafonnés et règlements de crédits espèces dans le tiroir, prorata TVA exact par taux dans vendre_panier_complet, RPC atomiques labo-safe et administratives, version 69."
+  }
+ ],
+ "exclus": [
+  "02-seed-pilote.sql"
+ ]
 }

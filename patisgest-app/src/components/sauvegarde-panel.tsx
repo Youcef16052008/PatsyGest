@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import Link from "next/link";
 import { analyserSauvegarde, confirmerRestauration, type RestaurationState } from "@/lib/actions-restauration";
-import { MAX_OCTETS_SAUVEGARDE, TABLES_EXCLUES } from "@/lib/sauvegarde";
+import { MAX_OCTETS_RESTAURATION, MAX_OCTETS_SAUVEGARDE, TABLES_EXCLUES } from "@/lib/sauvegarde";
 
 const btn = "rounded-lg bg-violet-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50";
 const btnGhost = "rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50";
@@ -44,7 +44,63 @@ export default function SauvegardePanel() {
     "Résultat non confirmé. Vérifiez l’état des données avant de réessayer : une restauration partielle peut avoir eu lieu.",
   );
   const enCours = enAnalyse || enRestau;
+  /* Deux canaux, un seul plafond visible pour l'utilisateur :
+     - ≤ 4 Mio : Server Actions (analyse puis confirmation), avec le tableau
+       détaillé par table ;
+     - > 4 Mio : `POST /api/sauvegarde/restaurer` (16 Mio), qui ne renvoie que
+       les compteurs. Le dump reste en mémoire du navigateur : il n'est jamais
+       transmis au serveur avant la confirmation explicite. */
   const tropVolumineux = (fichier?.size ?? 0) > MAX_OCTETS_SAUVEGARDE;
+  const parRoute = (fichier?.size ?? 0) > MAX_OCTETS_SAUVEGARDE;
+  const tropGrosPourLaRoute = (fichier?.size ?? 0) > MAX_OCTETS_RESTAURATION;
+  const [routeEnCours, setRouteEnCours] = useState(false);
+  const [routeEtat, setRouteEtat] = useState<RestaurationState | null>(null);
+
+  async function restaurerParRoute() {
+    if (!fichier || tropGrosPourLaRoute) return;
+    setRouteEtat(null);
+    setRouteEnCours(true);
+    try {
+      const reponse = await fetch("/api/sauvegarde/restaurer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: fichier,
+        cache: "no-store",
+      });
+      const corps: unknown = await reponse.json().catch(() => null);
+      const lisible = (corps ?? {}) as {
+        erreur?: unknown;
+        insere?: Record<string, number>;
+        ignore?: Record<string, number>;
+      };
+      if (!reponse.ok) {
+        setRouteEtat({
+          erreur:
+            typeof lisible.erreur === "string" && lisible.erreur
+              ? lisible.erreur
+              : "Restauration interrompue. Vérifiez l'état des données avant de réessayer.",
+        });
+        return;
+      }
+      const insere = Object.entries(lisible.insere ?? {}).map(([table, lignes]) => ({ table, lignes }));
+      const total = insere.reduce((n, i) => n + i.lignes, 0);
+      const ignorees = Object.keys(lisible.ignore ?? {});
+      setRouteEtat({
+        insere,
+        total,
+        succes:
+          `Restauration terminée : ${total} ligne(s) réinsérée(s)` +
+          (ignorees.length > 0
+            ? ` · ${ignorees.length} table(s) déjà présente(s) ignorée(s) (${ignorees.join(", ")}).`
+            : "."),
+      });
+      setFichier(null);
+    } catch {
+      setRouteEtat({ erreur: "Serveur inaccessible : restauration non confirmée. Vérifiez vos données avant de réessayer." });
+    } finally {
+      setRouteEnCours(false);
+    }
+  }
 
   return (
     <section className="mb-6 rounded-2xl border bg-white p-5">
@@ -77,10 +133,52 @@ export default function SauvegardePanel() {
               {fichier.name} · {(fichier.size / 1024).toFixed(1)} Ko
             </p>
           )}
-          {tropVolumineux && <p role="alert" className="text-sm text-red-700">Fichier trop volumineux (4 Mio maximum).</p>}
+          {tropVolumineux && !tropGrosPourLaRoute && (
+            <p className="text-xs text-amber-700">
+              Fichier de plus de 4 Mio : il sera restauré par la route dédiée (16 Mio maximum). L’aperçu table par
+              table n’est pas disponible sur ce canal — les compteurs sont affichés après la restauration.
+            </p>
+          )}
+          {tropGrosPourLaRoute && <p role="alert" className="text-sm text-red-700">Fichier trop volumineux (16 Mio maximum).</p>}
 
+          {parRoute ? (
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+              <p className="font-bold text-slate-700">Restauration directe (fichier volumineux)</p>
+              <p className="mt-1">
+                Le fichier est envoyé au serveur au moment de la confirmation, et à ce moment seulement.
+                Tapez <b>RESTAURER</b> puis lancez la restauration.
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input
+                  name="confirmation-route"
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                  placeholder="RESTAURER"
+                  disabled={routeEnCours}
+                  className={input + " max-w-48"}
+                  aria-label="Confirmation de restauration"
+                />
+                <button
+                  type="button"
+                  disabled={routeEnCours || tropGrosPourLaRoute || confirmation.trim().toUpperCase() !== "RESTAURER"}
+                  onClick={() => void restaurerParRoute()}
+                  className={btn}
+                >
+                  {routeEnCours ? "Restauration…" : "Restaurer ce fichier"}
+                </button>
+              </div>
+              {routeEtat?.erreur && <p role="alert" className="mt-2 text-sm text-red-700">{routeEtat.erreur}</p>}
+              {routeEtat?.succes && <p role="status" className="mt-2 text-sm text-emerald-700">{routeEtat.succes}</p>}
+              {routeEtat?.insere && routeEtat.insere.length > 0 && (
+                <ul className="mt-1 grid gap-x-4 text-slate-500 sm:grid-cols-2">
+                  {routeEtat.insere.map((i) => <li key={i.table}>{i.table} : {i.lignes} ligne(s)</li>)}
+                </ul>
+              )}
+            </div>
+          ) : (
+          <>
           <form action={analyser} onSubmit={() => setConfirmation("")}>
-            <button type="submit" disabled={!fichier || tropVolumineux || enCours} className={btnGhost}>
+            <button type="submit" disabled={!fichier || enCours} className={btnGhost}>
               {enAnalyse ? "Analyse…" : "1. Analyser le fichier"}
             </button>
           </form>
@@ -122,6 +220,8 @@ export default function SauvegardePanel() {
             <ul className="text-xs text-slate-500">
               {restau.insere.map((i) => <li key={i.table}>{i.table} : {i.lignes} ligne(s)</li>)}
             </ul>
+          )}
+          </>
           )}
         </div>
       </details>

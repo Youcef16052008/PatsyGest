@@ -65,7 +65,7 @@ export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; 
       <SaleHistory sales={sales}/>
       {creditsRes.tableAvailable && (
         <Disclosure title="Carnet des crédits" description="Qui doit encore payer, et combien." icon="receipt">
-          <CreditsWorkspace mode="supabase" scopeKey={ctx.clientId} shop={identite.nom} today={today} initialCredits={creditsRes.credits} canManageAdmin={ctx.role === "proprietaire"} />
+          <CreditsWorkspace mode="supabase" scopeKey={ctx.clientId} shop={identite.nom} today={today} initialCredits={creditsRes.credits} canManageAdmin={ctx.role === "proprietaire"} sites={(sites ?? []).map((s) => ({ id: s.id, label: s.label }))} />
         </Disclosure>
       )}
       {canSellAtPos(ctx.role) && (

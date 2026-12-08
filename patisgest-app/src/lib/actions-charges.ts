@@ -5,6 +5,7 @@ import { canWrite, getSessionContext } from "./auth";
 import { estProprietaireSeul } from "./permissions";
 import { messageUtilisateur } from "./erreurs-db";
 import { createClient } from "./supabase/server";
+import { resolveDefaultSiteId } from "./workspace-read";
 
 export type ChargeFactureState = { erreur?: string; succes?: string; id?: string };
 
@@ -88,22 +89,26 @@ export async function createExpenseBillAction(
 
   try {
     const supabase = await createClient();
+    // La RPC exige un site : sans champ (ou valeur mal formée) on retombe sur
+    // la boutique par défaut, comme la réception de lot, plutôt que d'inventer
+    // une facture rattachée à aucune caisse.
+    const siteId = input.siteId ?? (await resolveDefaultSiteId(supabase, ctx.clientId, null));
+    if (!siteId) return { erreur: "Aucun site configuré : créez une boutique avant d'enregistrer une facture." };
+    /* RPC 69 : le site est vérifié dans la base (même établissement ET site
+       autorisé pour ce membre) et la date par défaut est celle d'Alger, pas
+       celle du serveur. Un INSERT direct laissait ces deux règles au client. */
     const { data, error } = await supabase
-      .from("charges_factures")
-      .insert({
-        client_id: ctx.clientId,
-        site_id: input.siteId,
-        date_facture: input.dateFacture,
-        categorie: input.categorie,
-        organisme: input.organisme,
-        reference: input.reference,
-        periode: input.periode,
-        montant_da: input.montantDa,
-        note: input.note,
-        source: input.source,
-        auteur_id: ctx.utilisateurId,
+      .rpc("creer_charge_facture", {
+        p_site_id: siteId,
+        p_date_facture: input.dateFacture,
+        p_categorie: input.categorie,
+        p_organisme: input.organisme,
+        p_reference: input.reference ?? "",
+        p_periode: input.periode ?? "",
+        p_montant_da: input.montantDa,
+        p_note: input.note ?? null,
+        p_source: input.source,
       })
-      .select("id")
       .single();
 
     if (error) return { erreur: erreurCharge(error, "Impossible d'enregistrer la facture de charge") };
