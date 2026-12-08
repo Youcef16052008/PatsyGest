@@ -45,3 +45,40 @@ Sur une base non encore migrée, l'appel est ignoré avec un message explicite :
 - Une CI verte sur une base jetable (PGlite, et pile Supabase locale pour la matrice `active-68`) ne remplace pas cette préparation : aucune migration de production n'a été exécutée depuis cette branche.
 - `/api/sauvegarde/restaurer` n'est pas couverte par un test d'intégration HTTP réel (les tests couvrent la RPC de restauration et le calcul de plafond). La vérifier sur une pile jetable avant de la présenter comme certifiée.
 - Vérifier une sauvegarde restaurable avant la bascule, et garder la sauvegarde 68 à portée de main pour le retour arrière.
+
+## Journal de déploiement — 2026-12-08
+
+**Fait, sur la base de production `evepzygucfxarpdnflzv` (`eu-west-1`, PG 17) :**
+
+1. **Réparation de la 68** — la base était estampillée `68` alors que la 68 n'y
+   était appliquée qu'en partie (9 objets sur 21 ; PK simples au lieu de
+   `(client_id, id)`). Les sections manquantes ont été rejouées : clés composites
+   + rétro-remplissage `sorties_tiroir.site_id`, policies RLS 3b/3c, durcissement
+   d'`enregistrer_ajustement_inventaire`, `equipe_definir_sites_admin`, tables
+   durables `patisgest_rate_limits`/`assistant_idempotency`, `produire_fournee_rapide`,
+   `pati_regler_credit`, `importer_pack_patisserie_dz`, helpers caisse du jour.
+   → **21/21 objets de la 68 présents**, PK composites **3/3**.
+2. **Migration 69 appliquée** en 11 transactions (le SQL a été découpé aux
+   frontières d'instructions, chaque paquet restant atomique). Contrôles après
+   coup, tous verts :
+
+| Contrôle | Attendu | Constaté |
+|---|---|---|
+| `app_schema_version.version` | 69 | **69** |
+| RPC 69 avec signature exacte | 16 | **16/16** |
+| RPC sensibles exposées à `anon`/`PUBLIC` | 0 | **0** |
+| Déclencheur `a_patisgest_guard_sorties_tiroir` | 1 | **1** |
+| Vues de rôles (Owner-Switch) | 10 | **10** |
+| PK composites Terrain DZ | 3 | **3** |
+| Gardes `patisgest_en_restauration` (5 fonctions) | 5 | **5** |
+| Verrou de ticket dans `vendre_panier_complet` | oui | **oui** |
+
+3. **Santé** : `auth`, `db`, `rest`, `storage` = `ACTIVE_HEALTHY` ; le déploiement
+   Vercel de production (`dpl_4pf4…`, `main@c5e369c`) exigeait déjà la 69 — la
+   base est désormais alignée sur lui.
+
+**À faire ensuite (hors base) :**
+- Vérifier une sauvegarde restaurable de bout en bout depuis l'interface
+  (`/api/sauvegarde/restaurer`, plafond 16 Mio) sur une journée de test.
+- La base de test `gmmjrzyhvihxvaqvuoxy` a servi de répétition et se trouve
+  elle aussi en `69` ; elle peut être réinitialisée.
