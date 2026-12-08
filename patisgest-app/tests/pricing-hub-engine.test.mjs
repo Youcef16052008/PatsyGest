@@ -166,7 +166,16 @@ test("Architecture : hub connecté et démo, garde propriétaire et isolation cl
       .split("export async function")[0];
     assert.match(body, /canManagePrices\(ctx.role\)/);
     assert.match(body, /Number.isFinite/);
-    assert.match(body, /\.eq\(['"]client_id['"],\s*ctx.clientId\)/);
+    /* Le filtre `client_id` n'est plus écrit dans l'action pour les matières :
+       la RPC `maj_prix_achat_matiere` (migration 69) résout le tenant depuis
+       `auth.uid()` et refuse un article hors périmètre AVANT toute écriture.
+       La garde reste donc exigée, sous l'une ou l'autre forme — mais jamais
+       absente, sinon l'action deviendrait inter-tenant. */
+    assert.ok(
+      /\.eq\(['"]client_id['"],\s*ctx\.clientId\)/.test(body) ||
+        /rpc\(['"]maj_prix_achat_matiere['"]/.test(body),
+      `${name} : ni filtre client_id ni RPC cloisonnée par tenant`,
+    );
   }
   const stock = await readFile(
     new URL("../src/components/stock-workspace.tsx", import.meta.url),
@@ -204,7 +213,19 @@ test('Action vente : TTC vers HT, filtre client et niveau produit à l’écritu
  const ctx=session(),id='33333333-3333-4333-8333-333333333333',client=fauxClient({data:{id}});installer({session:ctx,client});const fd=new FormData();fd.set('articleId',id);fd.set('prixTtc','119');fd.set('tva','19');const result=await updateArticleSellingPriceAction({},fd);assert.equal(result.pvHt,100);assert.equal(result.erreur,undefined);
  assert.ok(client.appels.some(a=>a.op==='eq'&&a.args[0]==='client_id'&&a.args[1]===ctx.clientId));assert.ok(client.appels.some(a=>a.op==='eq'&&a.args[0]==='niveau'&&a.args[1]==='produit'));
 });
-test('Action matière : coût de référence persistant même sans lot actif',async()=>{
- const {installer,session,fauxClient}=await import('./harness-execution.mjs');const {updateRawMaterialPurchasePriceAction}=await import('../src/lib/actions-couts.ts');const read=fauxClient({data:{id:'33333333-3333-4333-8333-333333333333',niveau:'matiere'}}),write=fauxClient({data:[]});
- installer({session:session(),client:{from:table=>(table==='articles'?read:write).from(table)}});const fd=new FormData();fd.set('articleId','33333333-3333-4333-8333-333333333333');fd.set('pu','950');const result=await updateRawMaterialPurchasePriceAction({},fd);assert.equal(result.erreur,undefined);assert.match(result.succes,/référence enregistré/);assert.ok(write.appels.some(a=>a.op==='from'&&a.table==='historique_prix'));assert.ok(write.appels.some(a=>a.op==='insert')); assert.ok(write.appels.some(a=>a.op==='gt'&&a.args[0]==='qte_rest'&&a.args[1]===0));
+test('Action matière : coût de référence enregistré par la RPC transactionnelle',async()=>{
+ const {installer,session,fauxClient}=await import('./harness-execution.mjs');const {updateRawMaterialPurchasePriceAction}=await import('../src/lib/actions-couts.ts');
+ // Une seule RPC (migration 69) : lots actifs + historique de prix dans la même
+ // transaction. L'ancienne version faisait un UPDATE puis un INSERT séparés,
+ // d'où le message « vérifiez leurs coûts » quand le second échouait.
+ const appels=[];const client=fauxClient({rpc:(nom,args)=>{appels.push({nom,args});return {data:{lots_mis_a_jour:0,article_id:args.p_article_id,pu:args.p_nouveau_pu},error:null};}});
+ installer({session:session(),client});const fd=new FormData();fd.set('articleId','33333333-3333-4333-8333-333333333333');fd.set('pu','950');
+ const result=await updateRawMaterialPurchasePriceAction({},fd);
+ assert.equal(result.erreur,undefined);assert.match(result.succes,/référence enregistré/);
+ assert.equal(appels.length,1,'une seule RPC attendue');assert.equal(appels[0].nom,'maj_prix_achat_matiere');
+ assert.equal(appels[0].args.p_nouveau_pu,950);
+ // Aucune écriture directe : ni `lots`, ni `historique_prix`.
+ assert.deepEqual(client.appels.filter(a=>a.op==='from'||a.op==='update'||a.op==='insert'),[]);
+ // Zéro lot actif doit rester un succès : c'est l'historique qui porte le coût.
+ assert.match(result.succes,/0 lot\(s\)/);
 });

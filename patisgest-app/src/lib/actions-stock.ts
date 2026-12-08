@@ -36,22 +36,23 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
   let insertedId: string | null = null;
   try {
     const supabase = await createClient();
+    /* RPC 69 et non un INSERT : c'est la base qui décide qu'un labo ne fixe
+       aucun prix. Faire confiance à `isOwner` et envoyer `pv_ht: 0` côté
+       client laissait la valeur réelle dépendre du formulaire ; le trigger
+       d'alerte de prix, lui, n'a de sens que si un prix a bien été ignoré. */
     const { data, error } = await supabase
-      .from("articles")
-      .insert({
-        client_id: ctx.clientId,
-        code: input.code,
-        nom: input.nom,
-        niveau: input.niveau,
-        ...(input.niveau === "produit" ? { origine: "revente" } : {}),
-        unite: input.unite,
-        seuil: input.seuil,
-        pv_ht: isOwner ? input.pv_ht : 0,
-        tva: isOwner ? input.tva : 0,
-        allergenes: input.allergenes,
-        traces: input.traces,
+      .rpc("creer_article_catalogue", {
+        p_code: input.code,
+        p_nom: input.nom,
+        p_niveau: input.niveau,
+        p_unite: input.unite,
+        p_seuil: input.seuil,
+        p_pv_ht: isOwner ? input.pv_ht : 0,
+        p_tva: isOwner ? input.tva : 0,
+        p_allergenes: input.allergenes,
+        p_traces: input.traces,
+        p_origine: input.niveau === "produit" ? "revente" : null,
       })
-      .select("id")
       .single();
     if (error) return { erreur: message(error) };
     insertedId = (data as { id?: string } | null)?.id ?? null;

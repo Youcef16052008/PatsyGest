@@ -16,6 +16,7 @@
     "src/app/api/invoice-ocr/route.ts",
     "src/app/api/licence/statut/route.ts",
     "src/app/api/presence/heartbeat/route.ts",
+    "src/app/api/sauvegarde/restaurer/route.ts",
     "src/app/api/sauvegarde/route.ts",
     "src/app/estimation/page.tsx",
     "src/app/hors-ligne/page.tsx",

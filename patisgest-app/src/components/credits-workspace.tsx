@@ -11,7 +11,7 @@ import {
   type CreditAccountType,
   type CreditEntry,
 } from "@/lib/credits";
-import { cancelCreditCloud, createCreditCloud, payCreditCloud, updateCreditTotalCloud } from "@/lib/actions-credits";
+import { cancelCreditCloud, createCreditCloud, payCreditCloud, updateCreditTotalCloud, type ModeReglement } from "@/lib/actions-credits";
 import { whatsappCreditReminderUrl } from "@/lib/whatsapp";
 import { dinars } from "@/lib/workspace-data";
 import ConfirmDialog from "./confirm-dialog";
@@ -24,6 +24,7 @@ export default function CreditsWorkspace({
   initialCredits = [],
   compact = false,
   canManageAdmin = false,
+  sites = [],
 }: {
   mode: "demo" | "supabase";
   scopeKey: string;
@@ -32,8 +33,18 @@ export default function CreditsWorkspace({
   initialCredits?: CreditEntry[];
   compact?: boolean;
   canManageAdmin?: boolean;
+  /** Sites où l'espèce encaissée entre dans le tiroir du jour. */
+  sites?: { id: string; label: string }[];
 }) {
   const storageKey = `${DEMO_CREDITS_KEY_PREFIX}${scopeKey}`;
+  /*
+   * Défaut « sans site » assumé : un règlement compte dans la caisse
+   * UNIQUEMENT si l'utilisateur désigne la caisse où l'espèce a été reçue.
+   * Deviner le site ferait entrer de l'argent dans le tiroir d'une boutique
+   * où il n'a jamais été remis.
+   */
+  const [reglementMode, setReglementMode] = useState<ModeReglement>("especes");
+  const [reglementSite, setReglementSite] = useState("");
   const [cloudCredits, setCloudCredits] = useState<CreditEntry[]>(initialCredits);
   const demoSnapshot = useSyncExternalStore(
     (cb) => {
@@ -157,7 +168,13 @@ export default function CreditsWorkspace({
     }
 
     startTransition(async () => {
-      const res = await payCreditCloud(credit.id, amount);
+      const res = await payCreditCloud(
+        credit.id,
+        amount,
+        reglementMode === "especes" && !reglementSite ? "Espèces hors caisse" : "",
+        reglementMode,
+        reglementMode === "especes" && reglementSite ? reglementSite : null,
+      );
       if (!res.ok) {
         setFeedback({ kind: "error", text: res.erreur ?? "Règlement impossible." });
       } else {
@@ -165,7 +182,13 @@ export default function CreditsWorkspace({
         setCloudCredits(cloudCredits.map((c) => (c.id === credit.id ? updated : c)));
         setPayingId(null);
         setPayAmount("");
-        setFeedback({ kind: "success", text: `Règlement de ${dinars(amount, false)} enregistré.` });
+        setFeedback({
+          kind: "success",
+          text:
+            reglementMode === "especes" && !reglementSite
+              ? `Règlement de ${dinars(amount, false)} enregistré hors caisse : il ne sera pas compté dans l’attendu du tiroir.`
+              : `Règlement de ${dinars(amount, false)} enregistré.`,
+        });
       }
     });
   }
@@ -426,6 +449,28 @@ export default function CreditsWorkspace({
                 )}
                 {payingId === c.id && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <select
+                      value={reglementMode}
+                      onChange={(e) => setReglementMode(e.target.value as ModeReglement)}
+                      className="pg-input w-36"
+                      aria-label="Mode de règlement"
+                    >
+                      <option value="especes">Espèces</option>
+                      <option value="carte">Carte</option>
+                      <option value="mobile">Mobile</option>
+                      <option value="cheque_virement">Chèque / virement</option>
+                    </select>
+                    {reglementMode === "especes" && sites.length > 0 && (
+                      <select
+                        value={reglementSite}
+                        onChange={(e) => setReglementSite(e.target.value)}
+                        className="pg-input w-40"
+                        aria-label="Caisse qui reçoit l’espèce"
+                      >
+                        <option value="">Hors caisse</option>
+                        {sites.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                      </select>
+                    )}
                     <input
                       type="number"
                       min={1}

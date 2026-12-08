@@ -38,7 +38,7 @@ test('Migration 68 — Solidification Backend & Bases PostgreSQL (PGlite réel)'
   const PROD_TVA19 = randomUUID(), PROD_TVA0 = randomUUID(), PROD_C2 = randomUUID();
 
   try {
-    assert.equal(version, 68, 'app_schema_version doit atteindre 67');
+    assert.ok(version >= 68, 'app_schema_version doit atteindre au moins 68 (69 en production)');
 
     // Double rejeu idempotent de la migration 67
     await db.exec(mig67Sql);

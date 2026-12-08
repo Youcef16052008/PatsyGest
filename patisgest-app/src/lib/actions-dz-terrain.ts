@@ -463,26 +463,25 @@ export async function upsertWholesalerDebtCloudAction(entry: WholesalerDebtEntry
     return { ok: false, erreur: "Montant invalide." };
   }
 
+  if (regle !== Number(entry.montantRegleDa)) {
+    return { ok: false, tableAvailable: true, erreur: "Versements déjà enregistrés : utilisez le bouton de règlement, il tient le compte des tranches." };
+  }
   try {
     const db = await createClient();
-    const { error } = await db.from("dettes_grossistes").upsert(
-      {
-        id: entry.id,
-        client_id: ctx.clientId,
-        fournisseur_nom: entry.fournisseurNom.trim().slice(0, 120),
-        telephone: (entry.telephone ?? "").trim().slice(0, 40),
-        categorie: entry.categorie,
-        montant_total_da: total,
-        montant_regle_da: regle,
-        date_echeance: entry.dateEcheance && ISO_DATE_RE.test(entry.dateEcheance) ? entry.dateEcheance : null,
-        note: (entry.note ?? "").trim().slice(0, 300),
-        statut: entry.statut,
-        reglements: entry.reglements,
-        auteur_id: ctx.authUserId,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "client_id,id" },
-    );
+    /* RPC 69 et non un `upsert` complet : l'écriture précédente réécrivait
+       `reglements` avec le tableau du navigateur — une tranche versée sur un
+       autre poste disparaissait à la première modification du libellé. La RPC
+       ne touche ni aux versements ni au déjà-réglé ; elle recalcule le statut
+       et refuse un total inférieur au montant réglé. */
+    const { error } = await db.rpc("enregistrer_dette_grossiste", {
+      p_id: entry.id,
+      p_fournisseur_nom: entry.fournisseurNom.trim(),
+      p_telephone: (entry.telephone ?? "").trim(),
+      p_categorie: entry.categorie,
+      p_montant_total_da: total,
+      p_date_echeance: entry.dateEcheance && ISO_DATE_RE.test(entry.dateEcheance) ? entry.dateEcheance : null,
+      p_note: (entry.note ?? "").trim(),
+    });
     if (error) {
       return {
         ok: false,

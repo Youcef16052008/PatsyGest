@@ -36,7 +36,7 @@ test('chaîne active 68 : vente HTTP, rejeu, collision et concurrence PostgREST'
   app.stderr.on('data', chunk => { logs = (logs + chunk).slice(-4000); });
   try {
     const schema = await sql`select version from public.app_schema_version`;
-    assert.equal(schema[0].version, 68, 'La vraie chaîne principale doit installer la version 68');
+    assert.equal(schema[0].version, 69, 'La vraie chaîne principale doit installer la version 69');
     const rpc = await sql`select to_regprocedure('public.vendre_panier_complet(uuid,jsonb,text,text,numeric,numeric,text,jsonb,jsonb,text)')::text as signature`;
     assert.ok(rpc[0].signature, 'RPC 68 absente');
     await sql`update public.lots set dlc = '2099-01-01' where article_id = ${articleId} and site_id = ${siteId}`;

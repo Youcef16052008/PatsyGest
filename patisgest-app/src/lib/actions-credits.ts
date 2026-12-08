@@ -6,6 +6,11 @@ import type { CreditAccountType, CreditEntry, CreditPaymentEntry } from "./credi
 import { messageUtilisateur } from "./erreurs-db";
 import { createClient } from "./supabase/server";
 
+/** Modes acceptés par `enregistrer_reglement_credit` (migration 69). */
+export type ModeReglement = "especes" | "carte" | "mobile" | "cheque_virement";
+const MODES_REGLEMENT: readonly ModeReglement[] = ["especes", "carte", "mobile", "cheque_virement"];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 type CreditRow = {
   id: string;
   nom_debiteur: string;
@@ -127,16 +132,28 @@ export async function payCreditCloud(
   creditId: string,
   montantDa: number,
   note = "",
+  mode: ModeReglement = "especes",
+  siteId?: string | null,
 ): Promise<{ ok: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
   if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
   if (!canUseCredits(ctx.role)) return { ok: false, erreur: "Carnet réservé au comptoir." };
+  if (!MODES_REGLEMENT.includes(mode)) return { ok: false, erreur: "Mode de règlement inconnu." };
+  // Le site n'est pas décoratif : c'est lui qui rattache (ou non) l'espèce au
+  // tiroir du jour. Un identifiant fourni mais mal formé est refusé plutôt
+  // qu'ignoré, sinon le règlement compterait hors caisse sans le dire.
+  if (siteId != null && siteId !== "" && !UUID_RE.test(siteId)) return { ok: false, erreur: "Site invalide." };
   try {
     const db = await createClient();
+    // Seule une espèce rattachée à un site entre dans l'attendu du tiroir :
+    // envoyer `p_site_id` avec un règlement carte gonflerait le fond de caisse.
+    const siteTiroir = mode === "especes" && siteId ? siteId : null;
     const { error } = await db.rpc("enregistrer_reglement_credit", {
       p_credit_id: creditId,
       p_montant_da: montantDa,
       p_note: note,
+      p_mode: mode,
+      p_site_id: siteTiroir,
     });
     if (error) return { ok: false, erreur: messageUtilisateur(error, "Règlement refusé") };
     revalidatePath("/tableau-de-bord");
@@ -154,17 +171,14 @@ export async function cancelCreditCloud(creditId: string): Promise<{ ok: boolean
   if (!canManageCreditsAdmin(ctx.role)) {
     return { ok: false, erreur: "Seul le propriétaire peut annuler ou modifier une dette." };
   }
-  if (!/^[0-9a-f-]{36}$/i.test(creditId)) return { ok: false, erreur: "Crédit invalide." };
+  if (!UUID_RE.test(creditId)) return { ok: false, erreur: "Crédit invalide." };
   try {
     const db = await createClient();
-    const { data, error } = await db
-      .from("credits_clients")
-      .update({ statut: "annule", updated_at: new Date().toISOString() })
-      .eq("id", creditId)
-      .eq("client_id", ctx.clientId)
-      .select("id");
+    // RPC 69 et non un `update` direct : le statut d'une dette liée à un
+    // ticket ne s'annule pas (il faut un avoir), et l'annulation d'une dette
+    // déjà réglée doit être refusée. La RLS ne dit rien de ces règles.
+    const { error } = await db.rpc("annuler_credit_client", { p_credit_id: creditId });
     if (error) return { ok: false, erreur: messageUtilisateur(error, "Annulation refusée") };
-    if (!data || data.length === 0) return { ok: false, erreur: "Crédit introuvable." };
     revalidatePath("/tableau-de-bord");
     revalidatePath("/caisse");
     return { ok: true };
@@ -184,41 +198,21 @@ export async function updateCreditTotalCloud(
   if (!canManageCreditsAdmin(ctx.role)) {
     return { ok: false, erreur: "Seul le propriétaire peut modifier le montant d’une dette." };
   }
-  if (!/^[0-9a-f-]{36}$/i.test(creditId)) return { ok: false, erreur: "Crédit invalide." };
+  if (!UUID_RE.test(creditId)) return { ok: false, erreur: "Crédit invalide." };
   const total = Math.round(Number(nouveauMontantDa) * 100) / 100;
   if (!Number.isFinite(total) || total <= 0) return { ok: false, erreur: "Montant invalide." };
+  if (note !== undefined && note.trim().length > 400) return { ok: false, erreur: "Note trop longue (400 caractères maximum)." };
   try {
     const db = await createClient();
-    const { data: current, error: readErr } = await db
-      .from("credits_clients")
-      .select("id, montant_regle_da, statut")
-      .eq("id", creditId)
-      .eq("client_id", ctx.clientId)
-      .maybeSingle();
-    if (readErr) return { ok: false, erreur: messageUtilisateur(readErr, "Lecture crédit impossible") };
-    if (!current) return { ok: false, erreur: "Crédit introuvable." };
-    const regle = Number((current as { montant_regle_da?: number }).montant_regle_da ?? 0);
-    if (total < regle) {
-      return { ok: false, erreur: `Le montant total ne peut pas être inférieur au déjà réglé (${regle} DA).` };
-    }
-    const nextStatut = (current as { statut?: string }).statut === "annule"
-      ? "annule"
-      : total <= regle
-        ? "solde"
-        : "ouvert";
-    const { data, error } = await db
-      .from("credits_clients")
-      .update({
-        montant_total_da: total,
-        statut: nextStatut,
-        ...(note !== undefined ? { note: note.trim().slice(0, 400) } : {}),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", creditId)
-      .eq("client_id", ctx.clientId)
-      .select("id");
+    // Une seule RPC verrouille la ligne (`for update`) : lire puis écrire en
+    // deux appels laissait une fenêtre où un règlement concurrent était écrasé
+    // par un total calculé sur une valeur périmée.
+    const { error } = await db.rpc("modifier_total_credit_client", {
+      p_credit_id: creditId,
+      p_nouveau_total_da: total,
+      ...(note !== undefined ? { p_note: note.trim() } : {}),
+    });
     if (error) return { ok: false, erreur: messageUtilisateur(error, "Modification refusée") };
-    if (!data || data.length === 0) return { ok: false, erreur: "Crédit introuvable." };
     revalidatePath("/tableau-de-bord");
     revalidatePath("/caisse");
     return { ok: true };

@@ -1,176 +1,3 @@
-create or replace function public.evoluer_cake(p_id uuid, p_transition text, p_montant numeric)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  c record;
-  v_paid numeric;
-  v_new text;
-  v_type text;
-  v_montant numeric := nullif(p_montant, 0);
-  v_req numeric;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  if p_transition not in ('payer','confirme','produit','livre','annule') then
-    raise exception 'Transition invalide.';
-  end if;
-
-  select k.* into c from public.cakes k where k.id = p_id for update;
-  if not found then raise exception 'Devis introuvable.'; end if;
-  if c.client_id <> v_client then raise exception 'Devis hors perimetre.'; end if;
-
-  v_paid := coalesce(c.acompte, 0);
-
-  if p_transition = 'payer' then
-    if c.statut not in ('devis','acompte','confirme','produit') then
-      raise exception 'Paiement impossible depuis le statut %.', c.statut;
-    end if;
-    if v_montant is null or v_montant <= 0 or v_montant > (c.prix_ht - v_paid) then
-      raise exception 'Montant de paiement invalide.';
-    end if;
-    v_type := case when c.statut in ('devis','acompte') then 'acompte' else 'solde' end;
-    update public.cakes k
-      set acompte = v_paid + v_montant,
-          paiements = coalesce(k.paiements, '[]'::jsonb) || jsonb_build_object(
-            'at', now(), 'type', v_type, 'montant', v_montant, 'by', v_auth),
-          statut = case when k.statut = 'devis' then 'acompte' else k.statut end
-     where k.id = p_id
-     returning k.statut into c;
-    v_new := c.statut;
-
-  elsif p_transition = 'confirme' then
-    if c.statut <> 'acompte' then
-      raise exception 'Confirmation possible uniquement depuis l''acompte (statut actuel : %).', c.statut;
-    end if;
-    v_req := ceil(c.prix_ht * 30)::numeric / 100;
-    if v_paid < v_req then
-      raise exception 'Acompte insuffisant : au moins % HT requis (30 %%).', v_req;
-    end if;
-    update public.cakes k set statut = 'confirme' where k.id = p_id returning k.statut into c;
-    v_new := c.statut;
-
-  elsif p_transition = 'produit' then
-    if c.statut <> 'confirme' then
-      raise exception 'Production possible uniquement depuis confirmé (statut actuel : %).', c.statut;
-    end if;
-    update public.cakes k set statut = 'produit' where k.id = p_id returning k.statut into c;
-    v_new := c.statut;
-
-  elsif p_transition = 'livre' then
-    if c.statut <> 'produit' then
-      raise exception 'Livraison possible uniquement depuis produit (statut actuel : %).', c.statut;
-    end if;
-    if v_paid < c.prix_ht then
-      raise exception 'Le solde doit etre entierement enregistre avant livraison.';
-    end if;
-    update public.cakes k set statut = 'livre' where k.id = p_id returning k.statut into c;
-    v_new := c.statut;
-
-  else -- annule
-    if c.statut not in ('devis','acompte','confirme','produit') then
-      raise exception 'Annulation impossible depuis le statut %.', c.statut;
-    end if;
-    update public.cakes k set statut = 'annule' where k.id = p_id returning k.statut into c;
-    v_new := c.statut;
-  end if;
-
-  return jsonb_build_object(
-    'statut', v_new,
-    'paid', v_paid + coalesce(case when p_transition = 'payer' then v_montant else 0 end, 0),
-    'balance', c.prix_ht - (v_paid + coalesce(case when p_transition = 'payer' then v_montant else 0 end, 0)));
-end;
-$$;
-
-revoke execute on function public.evoluer_cake(uuid, text, numeric) from public, anon;
-grant execute on function public.evoluer_cake(uuid, text, numeric) to authenticated, service_role;
-
--- ===== 10-achats-commandes.sql =====
--- =====================================================================
--- Migration 10 — Achats : bons de commande multi-lignes + réceptions.
--- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
--- (colonnes statut/lignes/notes déjà présentes ; contrôles ici)
--- =====================================================================
-
--- =====================================================================
--- RPC : creer_commande — BC multi-lignes (1..100), sans écriture RLS
--- =====================================================================
-create or replace function public.creer_commande(
-  p_fournisseur_id uuid,
-  p_lignes jsonb,
-  p_notes text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_four_client uuid;
-  v_numero text;
-  v_id uuid;
-  v_lignes jsonb := '[]'::jsonb;
-  v_article uuid;
-  v_qte numeric;
-  v_pu numeric;
-  l jsonb;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  if p_fournisseur_id is null then raise exception 'Fournisseur obligatoire.'; end if;
-  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array' or jsonb_array_length(p_lignes) < 1
-     or jsonb_array_length(p_lignes) > 100 then
-    raise exception 'Ajoutez au moins une ligne (100 maximum).';
-  end if;
-  if p_notes is not null and length(p_notes) > 500 then
-    raise exception 'Notes trop longues (500 caracteres maximum).';
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
-
-  select f.client_id into v_four_client from public.fournisseurs f where f.id = p_fournisseur_id;
-  if v_four_client is null then raise exception 'Fournisseur introuvable.'; end if;
-  if v_four_client <> v_client then raise exception 'Fournisseur hors perimetre.'; end if;
-
-  for l in select value from jsonb_array_elements(p_lignes) loop
-    begin
-      v_article := (l->>'articleId')::uuid;
-    exception when invalid_text_representation then
-      raise exception 'Article de ligne invalide.';
-    end;
-    v_qte := (l->>'qte')::numeric;
-    v_pu := (l->>'pu')::numeric;
-    if v_qte is null or v_qte <= 0 or v_qte > 100000000 then
-      raise exception 'Quantite de ligne invalide.';
-    end if;
-    if v_pu is null or v_pu < 0 or v_pu > 100000000 then
-      raise exception 'Prix unitaire de ligne invalide.';
-    end if;
-    if not exists (select 1 from public.articles a where a.id = v_article and a.client_id = v_client) then
-      raise exception 'Article introuvable ou hors perimetre.';
-    end if;
-    v_lignes := v_lignes || jsonb_build_object('articleId', v_article, 'qte', v_qte, 'pu', v_pu, 'recu', 0);
-  end loop;
-
-  v_numero := 'BC-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
-  insert into public.bons_commande (client_id, fournisseur_id, numero, date_bc, statut, lignes, notes)
-  values (v_client, p_fournisseur_id, v_numero, current_date, 'commande', v_lignes, nullif(trim(coalesce(p_notes,'')),''))
-  returning id into v_id;
-
-  return jsonb_build_object('commande_id', v_id, 'numero', v_numero, 'lignes', jsonb_array_length(v_lignes));
 end;
 $$;
 
@@ -1495,3 +1322,312 @@ begin
     raise exception 'Compte introuvable.';
   end if;
   if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise a creer des OF.';
+  end if;
+
+  -- Idempotence hors-ligne : un meme client_ref ne cre jamais2 OF
+  -- (resynchronisation de la file sans reseau ->0 doublon).
+  if p_client_ref is not null and length(p_client_ref) between 1 and 64 then
+    select o.id, o.numero, o.besoins into v_of_id, v_numero, v_besoins
+      from public.ordres_fabrication o
+     where o.client_id = v_client and o.client_ref = p_client_ref
+     limit 1;
+    if v_of_id is not null then
+      return jsonb_build_object('of_id', v_of_id, 'numero', v_numero,
+        'besoins', coalesce(v_besoins, '[]'::jsonb), 'duplicate', true);
+    end if;
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then
+    raise exception 'Site introuvable.';
+  end if;
+  if v_site_client <> v_client then
+    raise exception 'Site hors perimetre.';
+  end if;
+
+  select rv.client_id, rv.famille_id, rv.version, rv.rendement_qte, rv.ingredients
+    into v_ver_client, v_famille, v_version, v_rendement, v_ingredients
+    from public.recette_versions rv where rv.id = p_version_id;
+  if v_ver_client is null then
+    raise exception 'Version de recette introuvable.';
+  end if;
+  if v_ver_client <> v_client then
+    raise exception 'Version hors perimetre.';
+  end if;
+
+  select rf.client_id, rf.produit_id, rf.nom into v_fam_client_check, v_produit, v_fam_nom
+    from public.recette_familles rf where rf.id = v_famille;
+  if not found then
+    raise exception 'Famille de recette introuvable.';
+  end if;
+  if v_fam_client_check <> v_client then
+    raise exception 'Famille hors perimetre.';
+  end if;
+  if v_ingredients is null or jsonb_typeof(v_ingredients) <> 'array'
+     or jsonb_array_length(v_ingredients) = 0 then
+    raise exception 'Recette sans ingredients.';
+  end if;
+  if v_produit is null then
+    raise exception 'Produit de la famille introuvable.';
+  end if;
+
+  v_scale := case when coalesce(v_rendement, 0) > 0 then p_qte_prevue / v_rendement else 1 end;
+
+  -- Besoins etendus cote serveur : articles (avec parage + conversions
+  -- d'unites) OU sous-recettes en version figee (profondeur max3), doublons
+  -- fusionnes. Le client ne fournit jamais les besoins.
+  v_besoins := public.patisgest_besoins_de_version(v_client, p_version_id, v_scale, 0);
+
+  v_numero := 'OF-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+  v_snapshot := jsonb_build_object(
+    'recette', v_fam_nom,
+    'version', v_version,
+    'produitId', v_produit,
+    'scale', v_scale
+  );
+
+  insert into public.ordres_fabrication
+    (client_id, famille_id, version_id, site_id, numero, qte_prevue,
+     qte_realisee, date_prevue, date_lancement, statut, snapshot, besoins,
+     consommations, manquants, lots_produits, cout_reel, client_ref)
+  values
+    (v_client, v_famille, p_version_id, p_site_id, v_numero, p_qte_prevue,
+     0, p_date_prevue, null, 'planifie', v_snapshot, v_besoins,
+     '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, 0,
+     nullif(trim(coalesce(p_client_ref, '')), ''))
+  returning id into v_of_id;
+
+  return jsonb_build_object('of_id', v_of_id, 'numero', v_numero,
+    'besoins', v_besoins, 'duplicate', false);
+end;
+$$;
+
+-- ===== 17-confidentialite-couts-rls.sql =====
+-- =====================================================================
+-- Migration 17 — Confidentialité des coûts (revue indépendante 2026-11-17).
+--
+-- Problème mesuré avant cette migration, avec le JWT d'un compte VENDEUR :
+--   select count(*) from public.parametres_couts;   -- 1  (taux horaire + charges)
+--   select mo_min from public.recette_versions;     -- 30.00, energie, frais generaux
+-- Les policies SELECT ne filtraient que le TENANT, jamais le ROLE : la
+-- structure de coût (RC-01..RC-10) était lisible via l'API REST.
+-- SPRINT2.md le signalait déjà ; « RLS3 » dans SPRINT3.md désignait
+-- seulement 3 policies, pas une restriction par rôle.
+--
+-- Décision (cahier RG-15.2) : propriétaire + labo lisent les coûts ;
+-- le vendeur encaisse et ne voit que des prix de vente.
+--
+-- Effets de bord traités ici :
+--   * creer_of(uuid,uuid,numeric,date) — 4 args, surcharge historique
+--     encore exécutable par `anon` et contournant l'idempotence client_ref
+--     de la migration 16 : supprimée (l'app n'appelle que la version 5 args).
+--   * rls_auto_enable() — utilitaire de DDL exposé à anon/authenticated :
+--     révoqué.
+-- Principe : `revoke all on function` d'abord, pour ne laisser aucun droit
+-- résiduel hérité de PUBLIC.
+-- Rejouable (drop policy if exists / create or replace).
+-- =====================================================================
+
+-- ---------------------------------------------------------------- RLS coûts
+-- parametres_couts : taux horaire + charges % (RC-04)
+drop policy if exists select_pc on public.parametres_couts;
+create policy select_pc on public.parametres_couts
+  for select to authenticated using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo'));
+
+-- recette_versions : mo_min, energie, emballage, frais_generaux, cuisson_perte_pct
+drop policy if exists recette_versions_tenant_read on public.recette_versions;
+create policy recette_versions_cost_read on public.recette_versions
+  for select to authenticated using (
+    client_id in (select u.client_id from public.utilisateurs u
+                   where u.auth_user_id = auth.uid())
+    and public.patisgest_mon_role() in ('proprietaire', 'labo'));
+
+-- ------------------------------------------------- RPC simuler_recette
+-- SECURITY DEFINER : elle contourne la RLS, donc elle doit vérifier le rôle
+-- elle-même. Corps inchangé (relevé sur la base le 2026-11-17), + garde rôle.
+create or replace function public.simuler_recette(p_produit_id uuid, p_qte numeric)
+returns jsonb
+language plpgsql
+stable security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_fam record;
+  v_ver record;
+  v_scale numeric;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  -- Simuler une recette, c'est lire sa structure de coût.
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise : simulation reservee aux roles proprietaire et labo.';
+  end if;
+  if p_produit_id is null then raise exception 'Produit obligatoire.'; end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantite invalide.';
+  end if;
+
+  select rf.id, rf.code, rf.nom into v_fam
+    from public.recette_familles rf
+   where rf.client_id = v_client and rf.produit_id = p_produit_id
+   limit 1;
+  if not found then raise exception 'Aucune recette pour ce produit.'; end if;
+
+  select rv.id, rv.version, rv.rendement_qte, rv.rendement_unite, rv.ingredients into v_ver
+    from public.recette_versions rv
+   where rv.famille_id = v_fam.id and rv.active = true
+   limit 1;
+  if not found then raise exception 'Aucune version active pour ce produit.'; end if;
+  if v_ver.rendement_qte is null or v_ver.rendement_qte <= 0 then
+    raise exception 'Rendement invalide.';
+  end if;
+
+  v_scale := p_qte / v_ver.rendement_qte;
+  return jsonb_build_object(
+    'famille', jsonb_build_object('code', v_fam.code, 'nom', v_fam.nom),
+    'version', v_ver.version,
+    'rendement_qte', v_ver.rendement_qte,
+    'rendement_unite', v_ver.rendement_unite,
+    'scale', round(v_scale, 6),
+    'besoins', public.patisgest_besoins_de_version(v_client, v_ver.id, v_scale, 0));
+end;
+$fn$;
+revoke all on function public.simuler_recette(uuid, numeric) from public, anon, authenticated;
+grant execute on function public.simuler_recette(uuid, numeric) to authenticated, service_role;
+
+-- ---------------------------------------- Surcharge creer_of obsolète (4 args)
+-- La migration 16 a livré creer_of(...,p_client_ref). L'ancienne signature
+-- restait joignable (y compris par `anon`) et créait un OF sans idempotence.
+-- rejeu: surcharge 4 args absente
+-- rejeu: surcharge 4 args absente
+
+-- creer_of 5 args : n'était accordée qu'à authenticated, mais l'ACL portait
+-- aussi le droit par défaut `=X` (PUBLIC), que `anon` héritait -> révoqué.
+revoke execute on function public.creer_of(uuid, uuid, numeric, date, text) from public;
+
+-- --------------------------------------------------- outil DDL non exposé
+revoke all on function public.rls_auto_enable() from public, anon, authenticated;
+
+-- ===== 18-restauration-sauvegarde.sql =====
+-- =====================================================================
+-- Migration 18 — US-15.2 : restauration d'une sauvegarde complète.
+--
+-- Constat mesuré sur la base (2026-11-17), policies par table :
+--   ventes, clotures, recette_versions, recette_familles,
+--   ordres_fabrication, transferts, bons_commande, cakes,
+--   historique_prix, fournisseurs, z_imports  → SELECT seulement.
+-- Ces tables s'écrivent par des RPC SECURITY DEFINER, jamais en direct.
+-- Conséquence : une restauration faite par un simple INSERT côté client
+-- échouerait au milieu et laisserait une base à moitié restaurée, en
+-- annonçant un succès partiel. C'est exactement le « données identiques »
+-- de CA-15 que l'on veut pouvoir prouver.
+--
+-- Cette migration fournit public.restaurer_sauvegarde(jsonb) :
+--   * SECURITY DEFINER + garde de rôle explicite (proprietaire seulement),
+--     même principe que simuler_recette / creer_of en migration 17 ;
+--   * une seule transaction : tout ou rien ;
+--   * client_id forcé à celui de l'appelant, TOUTE autre valeur est refusée
+--     (empêche un dump forgé d'écrire chez un autre tenant) ;
+--   * ordre topologique imposé, insertion colonne par colonne via jsonb_populate_record ;
+--   * les lignes déjà présentes (même PK) sont comptées, pas fatales.
+--
+-- Rejouable (create or replace + revoke/grant).
+-- =====================================================================
+
+create or replace function public.restaurer_sauvegarde(p_dump jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth   uuid := auth.uid();
+  v_client uuid;
+  v_role   text;
+  v_tbl    text;
+  v_lignes jsonb;
+  v_n      int;
+  v_insere jsonb := '{}'::jsonb;
+  v_ignore jsonb := '{}'::jsonb;
+  -- Ordre topologique : une table n'apparaît qu'après celles qu'elle référence.
+  v_ordre  text[] := array[
+    'sites','fournisseurs','articles','conversions','parametres_couts',
+    'recette_familles','recette_versions','lots','mouvements','historique_prix',
+    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
+    'transferts','cakes','releve_temperatures','nettoyages','non_conformites',
+    'taches_planning'
+  ];
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  -- Restaurer, c'est réécrire toutes les données de l'établissement.
+  if v_role is distinct from 'proprietaire' then
+    raise exception 'Role non autorise : restauration reservee au proprietaire.';
+  end if;
+
+  if p_dump is null or jsonb_typeof(p_dump) <> 'object' then
+    raise exception 'Sauvegarde illisible.';
+  end if;
+  if p_dump->>'client_id' is distinct from v_client::text then
+    raise exception 'Cette sauvegarde appartient a un autre etablissement.';
+  end if;
+  if jsonb_typeof(p_dump->'tables') <> 'array' then
+    raise exception 'Sauvegarde sans tables.';
+  end if;
+
+  -- La racine doit exister : 21 cles etrangeres pointent vers clients.id.
+  -- Une base vierge sans la ligne clients ne peut pas etre restauree ; on le
+  -- dit explicitement au lieu d'echouer sur une violation de FK a mi-parcours.
+  if not exists (select 1 from public.clients where id = v_client) then
+    raise exception 'Etablissement introuvable : creez la fiche client avant de restaurer.';
+  end if;
+
+  foreach v_tbl in array v_ordre loop
+    select t->'lignes' into v_lignes
+      from jsonb_array_elements(p_dump->'tables') t
+     where t->>'table' = v_tbl;
+    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
+      continue;
+    end if;
+
+    -- Garde multi-tenant : toute ligne portant un client_id étranger fait
+    -- échouer la restauration AVANT d'écrire quoi que ce soit.
+    if exists (
+      select 1 from jsonb_array_elements(v_lignes) l
+       where l ? 'client_id' and l->>'client_id' is distinct from v_client::text
+    ) then
+      raise exception 'Ligne etrangere detectee dans la table % : restauration refusee.', v_tbl;
+    end if;
+
+    begin
+      if v_tbl = 'sites' then
+        insert into public.sites select r.* from jsonb_populate_recordset(null::public.sites, v_lignes) r;
+      elsif v_tbl = 'fournisseurs' then
+        insert into public.fournisseurs select r.* from jsonb_populate_recordset(null::public.fournisseurs, v_lignes) r;
+      elsif v_tbl = 'articles' then
+        insert into public.articles select r.* from jsonb_populate_recordset(null::public.articles, v_lignes) r;
+      elsif v_tbl = 'conversions' then
+        insert into public.conversions select r.* from jsonb_populate_recordset(null::public.conversions, v_lignes) r;
+      elsif v_tbl = 'parametres_couts' then
+        insert into public.parametres_couts select r.* from jsonb_populate_recordset(null::public.parametres_couts, v_lignes) r;
+      elsif v_tbl = 'recette_familles' then
+        insert into public.recette_familles select r.* from jsonb_populate_recordset(null::public.recette_familles, v_lignes) r;
+      elsif v_tbl = 'recette_versions' then
+        insert into public.recette_versions select r.* from jsonb_populate_recordset(null::public.recette_versions, v_lignes) r;
+      elsif v_tbl = 'lots' then
+        insert into public.lots select r.* from jsonb_populate_recordset(null::public.lots, v_lignes) r;
+      elsif v_tbl = 'mouvements' then
+        insert into public.mouvements select r.* from jsonb_populate_recordset(null::public.mouvements, v_lignes) r;
+      elsif v_tbl = 'historique_prix' then
+        insert into public.historique_prix select r.* from jsonb_populate_recordset(null::public.historique_prix, v_lignes) r;
+      elsif v_tbl = 'bons_commande' then

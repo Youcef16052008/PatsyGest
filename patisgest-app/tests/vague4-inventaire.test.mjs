@@ -60,8 +60,8 @@ test('H18-01/H20-02 : le manifeste 01→59 a un test actif, sans todo 01→43', 
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  // La chaîne comprend les migrations 01 à 68, sans le seed.
-  assert.equal(chaine.length, 67);
+  // La chaîne comprend les migrations 01 à 69, sans le seed.
+  assert.equal(chaine.length, 68);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '68-solidification-backend-et-bases.sql');
+  assert.equal(chaine.at(-1), '69-solidification-integrite-complete.sql');
 });

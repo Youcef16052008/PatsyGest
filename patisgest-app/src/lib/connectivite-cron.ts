@@ -1,4 +1,5 @@
 import { createAdminClient } from "./supabase/admin";
+import { purgerTablesTechniques, type ResultatPurge } from "./purge-technique";
 import {
   buildOfflineAlertMessage,
   collectDisconnectAlertRecipients,
@@ -52,6 +53,8 @@ export interface ConnectivitySweepResult {
   disconnectedFound: number;
   alertsDispatched: number;
   alertsFailed: number;
+  /** Élagage des tables techniques (migration 69), quand il est demandé. */
+  purge?: { ok: boolean; rateLimits: number; idempotency: number; error?: string };
   error?: string;
 }
 
@@ -82,6 +85,8 @@ export interface ConnectiviteCronDeps {
   masterPhone?: string;
   nowIso?: () => string;
   thresholdMin?: number;
+  /** Élagage des tables techniques ; absent = pas d'élagage (tests unitaires). */
+  purgeTechnicalTables?: () => Promise<ResultatPurge>;
 }
 
 export async function runOfflineDisconnectAlertsWithDeps(
@@ -251,6 +256,10 @@ export async function runOfflineDisconnectAlertsWithDeps(
     alertsDispatched += 1;
   }
 
+  // Élagage technique APRÈS le balayage : il ne doit ni retarder les alertes,
+  // ni changer leur résultat. Absent des dépendances de test = ignoré.
+  const purge = deps.purgeTechnicalTables ? await deps.purgeTechnicalTables() : undefined;
+
   return {
     ok: alertsFailed === 0,
     checkedAt,
@@ -258,6 +267,7 @@ export async function runOfflineDisconnectAlertsWithDeps(
     disconnectedFound,
     alertsDispatched,
     alertsFailed,
+    ...(purge ? { purge } : {}),
     ...(alertsFailed > 0
       ? { error: `${alertsFailed} alerte(s) non livrée(s) : aucune confirmation d'envoi n'a été obtenue.` }
       : {}),
@@ -286,6 +296,7 @@ export async function runOfflineDisconnectAlerts(): Promise<ConnectivitySweepRes
   return runOfflineDisconnectAlertsWithDeps({
     thresholdMin,
     nowIso: () => checkedAt,
+    purgeTechnicalTables: purgerTablesTechniques,
     loadOfflineUsers: async (cutoffIso) => {
       const q = admin
         .from("utilisateurs")

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { VERSION_SCHEMA_MINIMALE, VERSION_SCHEMA_REQUISE } from "@/lib/schema-version";
+import { purgerTablesTechniques } from "@/lib/purge-technique";
 
 /**
  * Sonde de certification de la pile HÉBERGÉE. Protégée par le secret CRON déjà
@@ -147,12 +148,21 @@ async function handle(request: Request) {
   };
 
   const ok = Object.values(checks).every((controle) => controle.ok);
+
+  /* Élagage des tables techniques (migration 69). Placé ici parce que cette
+     sonde est déjà appelée par le cron toutes les 30 minutes ET par la
+     garde-veille : c'est le seul battement d'horloge garanti côté hébergé.
+     Il ne change JAMAIS `ok` : un élagage qui échoue est une information,
+     pas une panne de la pile (et une base pas encore migrée renverrait 503). */
+  const purge = await purgerTablesTechniques();
+
   return NextResponse.json(
     {
       ok,
       service: "patisgest",
       scope: "production-hosted",
       checks,
+      purge,
       ts: new Date().toISOString(),
     },
     { status: ok ? 200 : 503, headers: ENTETE_NO_STORE },

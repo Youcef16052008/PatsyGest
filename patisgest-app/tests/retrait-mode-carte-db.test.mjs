@@ -19,7 +19,9 @@ test('retrait carte : ventes existantes en NULL, contrainte et vendre_panier ref
     // Test HISTORIQUE de la migration 44 : la 66 rouvre volontairement les modes DZ
     // (carte/mobile) et réécrit vendre_panier. On rejoue donc l'époque de la 44
     // — chaîne 01–43 puis 44 — et non la chaîne courante complète.
-    const sansQuarante = chaineDeploiement().filter((f) => !f.startsWith('44-') && !f.startsWith('66-') && !f.startsWith('68-'));
+    // La 69 redéfinit à son tour `vendre_panier_complet` (prorata TVA) : elle
+    // appartient à l'époque actuelle, pas à celle de la 44.
+    const sansQuarante = chaineDeploiement().filter((f) => !f.startsWith('44-') && !f.startsWith('66-') && !f.startsWith('68-') && !f.startsWith('69-'));
     for (const file of sansQuarante) {
       if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
       if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');

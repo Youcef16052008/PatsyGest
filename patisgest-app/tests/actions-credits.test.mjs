@@ -185,9 +185,45 @@ test('credits : règlement — passe par la RPC transactionnelle, pas par un upd
   const appel = client.appels.find((a) => a.op === 'rpc');
   assert.ok(appel, 'aucune RPC appelée');
   assert.equal(appel.nom, 'enregistrer_reglement_credit');
-  assert.deepEqual(appel.args, { p_credit_id: ID, p_montant_da: 250, p_note: 'espèces' });
+  // Le mode et la caisse sont transmis explicitement depuis la migration 69 :
+  // sans `p_mode`, une carte serait comptée comme de l'espèce ; sans
+  // `p_site_id`, l'argent ne rentrerait dans aucun tiroir.
+  assert.deepEqual(appel.args, {
+    p_credit_id: ID,
+    p_montant_da: 250,
+    p_note: 'espèces',
+    p_mode: 'especes',
+    p_site_id: null,
+  });
   // Un update direct contournerait le verrou FOR UPDATE et la garde de statut.
   assert.equal(client.appels.filter((a) => a.op === 'update').length, 0, 'écriture directe au lieu de la RPC');
+});
+
+test('credits : un règlement carte ne touche pas le tiroir, même avec un site fourni', async () => {
+  const client = fauxClient({ rpc: () => ({ data: {}, error: null }) });
+  installer({ session: session({ role: 'vendeur' }), client });
+  const SITE = '123e4567-e89b-42d3-a456-426614174001';
+  assert.equal((await payCreditCloud(ID, 500, '', 'carte', SITE)).ok, true);
+  const appel = client.appels.find((a) => a.op === 'rpc');
+  assert.equal(appel.args.p_mode, 'carte');
+  assert.equal(appel.args.p_site_id, null, 'une carte ne doit pas être rattachée à une caisse espèces');
+});
+
+test('credits : règlement espèces rattaché au site choisi', async () => {
+  const client = fauxClient({ rpc: () => ({ data: {}, error: null }) });
+  installer({ session: session({ role: 'vendeur' }), client });
+  const SITE = '123e4567-e89b-42d3-a456-426614174001';
+  assert.equal((await payCreditCloud(ID, 700, '', 'especes', SITE)).ok, true);
+  const appel = client.appels.find((a) => a.op === 'rpc');
+  assert.equal(appel.args.p_site_id, SITE, 'sans site, l’espèce n’entre dans aucun tiroir');
+});
+
+test('credits : mode inconnu ou site mal formé refusés avant la base', async () => {
+  const client = fauxClient({ rpc: () => ({ data: {}, error: null }) });
+  installer({ session: session({ role: 'vendeur' }), client });
+  assert.equal((await payCreditCloud(ID, 100, '', 'bitcoin')).ok, false);
+  assert.equal((await payCreditCloud(ID, 100, '', 'especes', 'pas-un-uuid')).ok, false);
+  assert.equal(client.appels.filter((a) => a.op === 'rpc').length, 0, 'la base a été appelée malgré une saisie invalide');
 });
 
 for (const role of INTERDITS_COMPTOIR) {
@@ -220,24 +256,32 @@ for (const role of PROPRIETAIRE_SEUL) {
     const b = await updateCreditTotalCloud(ID, 5000);
     assert.equal(a.ok, false);
     assert.equal(b.ok, false);
-    assert.equal(client.appels.filter((x) => x.op === 'update').length, 0, 'écriture effectuée malgré le refus');
+    assert.equal(client.appels.filter((x) => x.op === 'update' || x.op === 'rpc').length, 0, 'écriture effectuée malgré le refus');
   });
 }
 
-test('credits : propriétaire — annulation cloisonnée au tenant', async () => {
-  const client = fauxClient({ data: [{ id: ID }] });
+test('credits : propriétaire — annulation par RPC verrouillée, jamais un update direct', async () => {
+  const client = fauxClient({ rpc: () => ({ data: { id: ID, statut: 'annule' }, error: null }) });
   installer({ session: session({ clientId: 'tenant-A' }), client });
   assert.equal((await cancelCreditCloud(ID)).ok, true);
-  const eqs = client.appels.filter((a) => a.op === 'eq');
-  assert.deepEqual(eqs.map((e) => e.args), [['id', ID], ['client_id', 'tenant-A']]);
+  const appel = client.appels.find((a) => a.op === 'rpc');
+  assert.ok(appel, 'aucune RPC appelée');
+  assert.equal(appel.nom, 'annuler_credit_client');
+  assert.deepEqual(appel.args, { p_credit_id: ID });
+  // Un update direct contournerait les règles « crédit déjà réglé » et
+  // « crédit lié à un ticket » que seule la RPC applique.
+  assert.equal(client.appels.filter((a) => a.op === 'update').length, 0, 'écriture directe au lieu de la RPC');
 });
 
-test('credits : propriétaire — modification du total cloisonnée au tenant', async () => {
-  const client = fauxClient({ data: [{ id: ID }] });
+test('credits : propriétaire — modification du total par RPC verrouillée', async () => {
+  const client = fauxClient({ rpc: () => ({ data: { id: ID }, error: null }) });
   installer({ session: session({ clientId: 'tenant-B' }), client });
   assert.equal((await updateCreditTotalCloud(ID, 2500)).ok, true);
-  const eqs = client.appels.filter((a) => a.op === 'eq');
-  assert.ok(eqs.some((e) => e.args[0] === 'client_id' && e.args[1] === 'tenant-B'), 'pas de filtre tenant');
+  const appel = client.appels.find((a) => a.op === 'rpc');
+  assert.equal(appel.nom, 'modifier_total_credit_client');
+  assert.equal(appel.args.p_credit_id, ID);
+  assert.equal(appel.args.p_nouveau_total_da, 2500);
+  assert.equal(client.appels.filter((a) => a.op === 'update').length, 0, 'écriture directe au lieu de la RPC');
 });
 
 test('credits : identifiant mal formé refusé avant toute écriture', async () => {
@@ -247,7 +291,7 @@ test('credits : identifiant mal formé refusé avant toute écriture', async () 
     assert.equal((await cancelCreditCloud(mauvais)).ok, false, `annulation acceptée pour ${mauvais}`);
     assert.equal((await updateCreditTotalCloud(mauvais, 100)).ok, false, `modification acceptée pour ${mauvais}`);
   }
-  assert.equal(client.appels.filter((a) => a.op === 'update').length, 0);
+  assert.equal(client.appels.filter((a) => a.op === 'update' || a.op === 'rpc').length, 0);
 });
 
 test('credits : modification — montant invalide refusé avant la base', async () => {
@@ -256,7 +300,7 @@ test('credits : modification — montant invalide refusé avant la base', async 
   for (const mauvais of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.equal((await updateCreditTotalCloud(ID, mauvais)).ok, false, `montant accepté : ${mauvais}`);
   }
-  assert.equal(client.appels.filter((a) => a.op === 'update').length, 0);
+  assert.equal(client.appels.filter((a) => a.op === 'update' || a.op === 'rpc').length, 0);
 });
 
 test('credits : les actions restent gardées même sans session (pas de repli ouvert)', async () => {

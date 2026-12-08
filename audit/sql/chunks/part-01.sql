@@ -1675,3 +1675,176 @@ grant execute on function public.creer_cake(text, text, date, integer, numeric, 
 -- =====================================================================
 -- RPC : evoluer_cake — paiements et transitions verrouillées
 -- =====================================================================
+create or replace function public.evoluer_cake(p_id uuid, p_transition text, p_montant numeric)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  c record;
+  v_paid numeric;
+  v_new text;
+  v_type text;
+  v_montant numeric := nullif(p_montant, 0);
+  v_req numeric;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
+  if p_transition not in ('payer','confirme','produit','livre','annule') then
+    raise exception 'Transition invalide.';
+  end if;
+
+  select k.* into c from public.cakes k where k.id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if c.client_id <> v_client then raise exception 'Devis hors perimetre.'; end if;
+
+  v_paid := coalesce(c.acompte, 0);
+
+  if p_transition = 'payer' then
+    if c.statut not in ('devis','acompte','confirme','produit') then
+      raise exception 'Paiement impossible depuis le statut %.', c.statut;
+    end if;
+    if v_montant is null or v_montant <= 0 or v_montant > (c.prix_ht - v_paid) then
+      raise exception 'Montant de paiement invalide.';
+    end if;
+    v_type := case when c.statut in ('devis','acompte') then 'acompte' else 'solde' end;
+    update public.cakes k
+      set acompte = v_paid + v_montant,
+          paiements = coalesce(k.paiements, '[]'::jsonb) || jsonb_build_object(
+            'at', now(), 'type', v_type, 'montant', v_montant, 'by', v_auth),
+          statut = case when k.statut = 'devis' then 'acompte' else k.statut end
+     where k.id = p_id
+     returning k.statut into c;
+    v_new := c.statut;
+
+  elsif p_transition = 'confirme' then
+    if c.statut <> 'acompte' then
+      raise exception 'Confirmation possible uniquement depuis l''acompte (statut actuel : %).', c.statut;
+    end if;
+    v_req := ceil(c.prix_ht * 30)::numeric / 100;
+    if v_paid < v_req then
+      raise exception 'Acompte insuffisant : au moins % HT requis (30 %%).', v_req;
+    end if;
+    update public.cakes k set statut = 'confirme' where k.id = p_id returning k.statut into c;
+    v_new := c.statut;
+
+  elsif p_transition = 'produit' then
+    if c.statut <> 'confirme' then
+      raise exception 'Production possible uniquement depuis confirmé (statut actuel : %).', c.statut;
+    end if;
+    update public.cakes k set statut = 'produit' where k.id = p_id returning k.statut into c;
+    v_new := c.statut;
+
+  elsif p_transition = 'livre' then
+    if c.statut <> 'produit' then
+      raise exception 'Livraison possible uniquement depuis produit (statut actuel : %).', c.statut;
+    end if;
+    if v_paid < c.prix_ht then
+      raise exception 'Le solde doit etre entierement enregistre avant livraison.';
+    end if;
+    update public.cakes k set statut = 'livre' where k.id = p_id returning k.statut into c;
+    v_new := c.statut;
+
+  else -- annule
+    if c.statut not in ('devis','acompte','confirme','produit') then
+      raise exception 'Annulation impossible depuis le statut %.', c.statut;
+    end if;
+    update public.cakes k set statut = 'annule' where k.id = p_id returning k.statut into c;
+    v_new := c.statut;
+  end if;
+
+  return jsonb_build_object(
+    'statut', v_new,
+    'paid', v_paid + coalesce(case when p_transition = 'payer' then v_montant else 0 end, 0),
+    'balance', c.prix_ht - (v_paid + coalesce(case when p_transition = 'payer' then v_montant else 0 end, 0)));
+end;
+$$;
+
+revoke execute on function public.evoluer_cake(uuid, text, numeric) from public, anon;
+grant execute on function public.evoluer_cake(uuid, text, numeric) to authenticated, service_role;
+
+-- ===== 10-achats-commandes.sql =====
+-- =====================================================================
+-- Migration 10 — Achats : bons de commande multi-lignes + réceptions.
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+-- (colonnes statut/lignes/notes déjà présentes ; contrôles ici)
+-- =====================================================================
+
+-- =====================================================================
+-- RPC : creer_commande — BC multi-lignes (1..100), sans écriture RLS
+-- =====================================================================
+create or replace function public.creer_commande(
+  p_fournisseur_id uuid,
+  p_lignes jsonb,
+  p_notes text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_four_client uuid;
+  v_numero text;
+  v_id uuid;
+  v_lignes jsonb := '[]'::jsonb;
+  v_article uuid;
+  v_qte numeric;
+  v_pu numeric;
+  l jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if p_fournisseur_id is null then raise exception 'Fournisseur obligatoire.'; end if;
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array' or jsonb_array_length(p_lignes) < 1
+     or jsonb_array_length(p_lignes) > 100 then
+    raise exception 'Ajoutez au moins une ligne (100 maximum).';
+  end if;
+  if p_notes is not null and length(p_notes) > 500 then
+    raise exception 'Notes trop longues (500 caracteres maximum).';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+
+  select f.client_id into v_four_client from public.fournisseurs f where f.id = p_fournisseur_id;
+  if v_four_client is null then raise exception 'Fournisseur introuvable.'; end if;
+  if v_four_client <> v_client then raise exception 'Fournisseur hors perimetre.'; end if;
+
+  for l in select value from jsonb_array_elements(p_lignes) loop
+    begin
+      v_article := (l->>'articleId')::uuid;
+    exception when invalid_text_representation then
+      raise exception 'Article de ligne invalide.';
+    end;
+    v_qte := (l->>'qte')::numeric;
+    v_pu := (l->>'pu')::numeric;
+    if v_qte is null or v_qte <= 0 or v_qte > 100000000 then
+      raise exception 'Quantite de ligne invalide.';
+    end if;
+    if v_pu is null or v_pu < 0 or v_pu > 100000000 then
+      raise exception 'Prix unitaire de ligne invalide.';
+    end if;
+    if not exists (select 1 from public.articles a where a.id = v_article and a.client_id = v_client) then
+      raise exception 'Article introuvable ou hors perimetre.';
+    end if;
+    v_lignes := v_lignes || jsonb_build_object('articleId', v_article, 'qte', v_qte, 'pu', v_pu, 'recu', 0);
+  end loop;
+
+  v_numero := 'BC-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+  insert into public.bons_commande (client_id, fournisseur_id, numero, date_bc, statut, lignes, notes)
+  values (v_client, p_fournisseur_id, v_numero, current_date, 'commande', v_lignes, nullif(trim(coalesce(p_notes,'')),''))
+  returning id into v_id;
+
+  return jsonb_build_object('commande_id', v_id, 'numero', v_numero, 'lignes', jsonb_array_length(v_lignes));

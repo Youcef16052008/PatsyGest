@@ -20,6 +20,18 @@ export const FORMAT_SAUVEGARDE = "patisgest-sauvegarde";
 export const VERSION_FORMAT = 1;
 // Laisse une marge pour l’enveloppe multipart (Next.js et hébergeur).
 export const MAX_OCTETS_SAUVEGARDE = 4 * 1024 * 1024;
+/**
+ * Plafond de la route `POST /api/sauvegarde/restaurer` (16 Mio).
+ *
+ * Deux plafonds volontairement : l'export et les Server Actions restent à
+ * 4 Mio, seule la route de restauration accepte un dump plus gros. Relever
+ * `bodySizeLimit` global exposerait TOUTES les Server Actions à 16 Mio de corps.
+ *
+ * Déclaré ici (module pur, sans `server-only`) pour que le panneau client
+ * puisse l'afficher sans importer la route : importer un `route.ts` depuis un
+ * composant client embarquait tout le graphe serveur dans le bundle.
+ */
+export const MAX_OCTETS_RESTAURATION = 16 * 1024 * 1024;
 
 /** Ordre de restauration : chaque table ne dépend que de celles avant elle. */
 export const ORDRE_RESTAURATION = [
