@@ -1,17 +1,3 @@
-  if v_site_client is null then
-    raise exception 'Site introuvable.';
-  end if;
-  if v_site_client <> v_client then
-    raise exception 'Site hors perimetre.';
-  end if;
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
-  end if;
-
-  -- Idempotence hors-ligne : un meme client_ref ne cree jamais 2 OF.
-  -- Migration 59 : verrou consultatif + comparaison stricte du contenu.
-  -- Avant, deux appels concurrents renvoyaient un 23505, et rejouer la meme
-  -- reference avec une autre recette renvoyait silencieusement l'ancien OF.
   v_cle := nullif(trim(coalesce(p_client_ref, '')), '');
   if v_cle is not null and length(v_cle) between 1 and 64 then
     perform pg_catalog.pg_advisory_xact_lock(
@@ -1282,3 +1268,10 @@ begin
     values(idv,c,site,d,nom,p_payload->>'role',p_payload->>'statut',public.suite_num(p_payload->'salaireJourDa',0,1000000),public.suite_num(p_payload->'avanceDa',0,1000000),coalesce((p_payload->>'prisAuTiroir')::boolean,true),left(coalesce(p_payload->>'note',''),500))
     on conflict(id) do update set statut=excluded.statut,salaire_jour_da=excluded.salaire_jour_da,avance_da=excluded.avance_da,pris_au_tiroir=excluded.pris_au_tiroir,note=excluded.note,updated_at=now()
     where pointages_avances.client_id=c and pointages_avances.site_id=site and pointages_avances.date_pointage=d and lower(btrim(pointages_avances.employe_nom))=lower(nom);
+   if not found then raise exception 'Identite du pointage invalide'; end if;
+ when 'dette' then
+   nom:=btrim(p_payload->>'fournisseurNom');
+   if nom is null or length(nom) not between 1 and 160 or p_payload->>'statut' not in ('ouvert','solde') then raise exception 'Dette incomplete'; end if;
+   a:=public.suite_num(p_payload->'montantTotalDa'); q:=public.suite_num(p_payload->'montantRegleDa',0,a);
+   if p_payload->>'statut'='solde' and q<a then raise exception 'Dette non entierement reglee'; end if;
+   insert into public.dettes_fournisseurs(id,client_id,data) values(idv,c,p_payload||jsonb_build_object('id',idv)) on conflict(id) do update set data=excluded.data,updated_at=now() where dettes_fournisseurs.client_id=c;

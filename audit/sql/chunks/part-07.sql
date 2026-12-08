@@ -1,14 +1,3 @@
-end $migration$;
-
-insert into public.app_schema_version (id, version) values (1, 55)
-on conflict (id) do update
-  set version = greatest(public.app_schema_version.version, excluded.version);
-
--- ===== 56-profil-langue.sql =====
--- Migration 56 — VAGUE 4 B.2 : langue FR/AR dans le profil utilisateur.
--- Additive only. Idempotente. Prérequis : 01 (utilisateurs) et 35 (app_schema_version).
-
--- Le cookie reste la source immédiate côté navigateur ; cette colonne permet
 -- de retrouver la préférence sur un autre appareil après reconnexion.
 alter table public.utilisateurs
   add column if not exists langue text not null default 'fr';
@@ -1813,3 +1802,17 @@ begin perform public.patisgest_exiger_modules(string_to_array('production', '|')
   -- Migration 59 : le site est verifie AVANT l'idempotence, sinon un rejeu
   -- renverrait l'identifiant d'un OF d'un site non autorise.
   select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then
+    raise exception 'Site introuvable.';
+  end if;
+  if v_site_client <> v_client then
+    raise exception 'Site hors perimetre.';
+  end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
+  end if;
+
+  -- Idempotence hors-ligne : un meme client_ref ne cree jamais 2 OF.
+  -- Migration 59 : verrou consultatif + comparaison stricte du contenu.
+  -- Avant, deux appels concurrents renvoyaient un 23505, et rejouer la meme
+  -- reference avec une autre recette renvoyait silencieusement l'ancien OF.

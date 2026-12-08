@@ -1,17 +1,3 @@
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  perform public.patisgest_exiger_modules(array['cloture']);
-
-  if p_date is null or p_date > v_today then raise exception 'Date invalide.'; end if;
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-  if p_fond_initial is null or p_fond_initial < 0 then raise exception 'Fond initial invalide.'; end if;
-  if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise.' using errcode = '42501';
-  end if;
 
   -- Sérialise les validations simultanées pour (tenant, site, date) -> révision sans collision.
   perform pg_advisory_xact_lock(
@@ -1685,3 +1671,31 @@ grant select on public.labo_articles, public.labo_lots, public.labo_recette_vers
 -- Un avoir ne peut retirer du tiroir plus d'espèces que la vente n'en a
 -- réellement encaissées (ventes crédit exclues, paiements mixtes ventilés).
 create or replace function public.patisgest_avoirs_especes_jour(
+  p_client uuid,
+  p_site_id uuid,
+  p_date date
+)
+returns numeric
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with par_vente as (
+    select
+      a.vente_id,
+      sum(coalesce(a.total_ttc, 0)) as sum_avoirs,
+      case
+        when coalesce(v.vente_a_credit, false) then 0::numeric
+        when jsonb_typeof(v.paiements_detail) = 'array' and jsonb_array_length(v.paiements_detail) > 0 then
+          coalesce((
+            select sum(coalesce((p->>'amountDa')::numeric, 0))
+              from jsonb_array_elements(v.paiements_detail) p
+             where p->>'mode' = 'especes'
+          ), 0::numeric)
+        when coalesce(v.mode_paiement, 'especes') = 'especes' then coalesce(v.total_ttc, 0)
+        else 0::numeric
+      end as cash_paye
+    from public.avoirs a
+    join public.ventes v on v.id = a.vente_id and v.client_id = a.client_id
+   where a.client_id = p_client

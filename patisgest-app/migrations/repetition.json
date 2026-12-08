@@ -518,7 +518,7 @@
   },
   {
    "file": "69-solidification-integrite-complete.sql",
-   "sha256": "3fa4123b8089888993339c96e9735af7756f60eec228f8bfc64cdbf50e82cca2",
+   "sha256": "87fa8cee22e7be57dd0415f7b447e5d3319d85f8eb38f1feb07218be338780b0",
    "hors_fixture_pilote": true,
    "note": "Solidification intégrité complète : Owner-Switch sur les 10 vues de rôles, restauration silencieuse avec une seule trace d'audit, garde sorties_tiroir + verrou jour clos, avoirs espèces plafonnés et règlements de crédits espèces dans le tiroir, prorata TVA exact par taux dans vendre_panier_complet, RPC atomiques labo-safe et administratives, version 69."
   }

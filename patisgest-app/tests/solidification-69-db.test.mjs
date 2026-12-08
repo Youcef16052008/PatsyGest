@@ -633,3 +633,41 @@ test('Migration 69 — provisionnement équipe : atomique, sites filtrés par ty
     await db.close();
   }
 });
+
+/*
+ * Régression trouvée par la CI (matrice « active-68 ») : en réécrivant
+ * `vendre_panier_complet` pour le prorata TVA, la 69 avait perdu le verrou
+ * consultatif du ticket ET déplacé la lecture d'idempotence avant lui. Deux
+ * ventes simultanées du même ticket lisaient alors toutes deux « pas encore
+ * enregistré » et la seconde mourait sur la contrainte d'unicité au lieu de
+ * renvoyer `duplicate`. Ces contrôles sont statiques : ils ne peuvent pas être
+ * satisfaits « par hasard » par un comportement runtime.
+ */
+test('Migration 69 — verrou de ticket et rejeu complet conservés dans vendre_panier_complet', async () => {
+  const sql = await readFile(new URL('../supabase/69-solidification-integrite-complete.sql', import.meta.url), 'utf8');
+  const debut = sql.indexOf('create or replace function public.vendre_panier_complet');
+  assert.ok(debut > 0, 'vendre_panier_complet absente de la 69');
+  const corps = sql.slice(debut, sql.indexOf('\n$fn$;', debut));
+
+  const positionVerrou = corps.indexOf("pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_ticket, 0))");
+  const positionLecture = corps.indexOf('from public.ventes v\n   where v.client_id = v_client and v.ticket = v_ticket');
+  assert.ok(positionVerrou > 0, 'le verrou consultatif du ticket doit exister');
+  assert.ok(positionLecture > 0, 'la lecture d’idempotence doit exister');
+  assert.ok(
+    positionVerrou < positionLecture,
+    'le verrou doit être pris AVANT la lecture du ticket, sinon deux ventes concurrentes se heurtent à l’unicité',
+  );
+
+  // Rejeu strictement comparé : ces six critères viennent de la 68.
+  for (const critere of [
+    'v_existing.mode_paiement is distinct from v_mode',
+    'v_stocke is distinct from v_demande',
+    'coalesce(v_existing.remise_da, 0) is distinct from v_remise_da',
+    'coalesce(v_existing.emballage_da, 0) is distinct from v_emballage_da',
+    "nullif(v_existing.emballage_libelle, '') is distinct from v_emb_label",
+    "coalesce(v_existing.paiements_detail, '[]'::jsonb) is distinct from v_splits",
+    'coalesce(v_existing.vente_a_credit, false) is distinct from v_is_credit',
+  ]) {
+    assert.ok(corps.includes(critere), `critère de rejeu perdu : ${critere}`);
+  }
+});

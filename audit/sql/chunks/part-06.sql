@@ -1,9 +1,3 @@
-  if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
-
-  select coalesce(max(c.revision), 0) into v_existing
     from public.clotures c
    where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
   v_revision := v_existing + 1;
@@ -1752,3 +1746,14 @@ begin
   end if;
 
   raise notice 'Migration 55 : % fonction(s) repassées en date Africa/Algiers.', n;
+end $migration$;
+
+insert into public.app_schema_version (id, version) values (1, 55)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 56-profil-langue.sql =====
+-- Migration 56 — VAGUE 4 B.2 : langue FR/AR dans le profil utilisateur.
+-- Additive only. Idempotente. Prérequis : 01 (utilisateurs) et 35 (app_schema_version).
+
+-- Le cookie reste la source immédiate côté navigateur ; cette colonne permet

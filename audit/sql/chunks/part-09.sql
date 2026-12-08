@@ -1,10 +1,3 @@
-   if not found then raise exception 'Identite du pointage invalide'; end if;
- when 'dette' then
-   nom:=btrim(p_payload->>'fournisseurNom');
-   if nom is null or length(nom) not between 1 and 160 or p_payload->>'statut' not in ('ouvert','solde') then raise exception 'Dette incomplete'; end if;
-   a:=public.suite_num(p_payload->'montantTotalDa'); q:=public.suite_num(p_payload->'montantRegleDa',0,a);
-   if p_payload->>'statut'='solde' and q<a then raise exception 'Dette non entierement reglee'; end if;
-   insert into public.dettes_fournisseurs(id,client_id,data) values(idv,c,p_payload||jsonb_build_object('id',idv)) on conflict(id) do update set data=excluded.data,updated_at=now() where dettes_fournisseurs.client_id=c;
    if not found then raise exception 'Dette hors perimetre'; end if;
  when 'alerte_vitrine' then
    if p_payload->>'action'='statut' then
@@ -1410,3 +1403,16 @@ create policy pointages_express_owner_and_labo on public.pointages_express
     and public.patisgest_mon_role() in ('proprietaire', 'labo')
   )
   with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- ---------------------------------------------------------------------------
+-- 5. Table `dettes_grossistes` (Strictement Propriétaire uniquement)
+-- ---------------------------------------------------------------------------
+create table if not exists public.dettes_grossistes (
+  id text primary key check (length(btrim(id)) between 1 and 64),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  fournisseur_nom text not null check (length(btrim(fournisseur_nom)) between 1 and 120),
+  telephone text not null default '' check (length(telephone) <= 40),
+  categorie text not null default 'matieres' check (categorie in ('matieres', 'emballages', 'energie', 'materiel', 'autre')),

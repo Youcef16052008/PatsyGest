@@ -1,5 +1,3 @@
- return query select u.id,u.nom::text,u.role::text,coalesce(array_agg(a.module order by a.module) filter(where not a.actif),array[]::text[])
-  from public.utilisateurs u left join public.acces_modules a on a.utilisateur_id=u.id where u.client_id=client group by u.id,u.nom,u.role order by u.nom,u.id;
 end $$;
 revoke all on function public.lister_acces_modules() from public,anon;
 grant execute on function public.lister_acces_modules() to authenticated,service_role;
@@ -1650,3 +1648,11 @@ begin
        and pg_get_expr(d.adbin, d.adrelid) ~* '\mcurrent_date\M'
   loop
     if lower(trim(r.expr)) <> 'current_date' then
+      raise exception 'Défaut inattendu sur %.% : % — audit manuel requis.', r.relname, r.attname, r.expr;
+    end if;
+    execute format('alter table public.%I alter column %I set default %s', r.relname, r.attname, remplacement);
+    n_defauts := n_defauts + 1;
+  end loop;
+
+  for r in
+    select pg_get_functiondef(p.oid) as def

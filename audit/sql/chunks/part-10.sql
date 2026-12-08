@@ -1,16 +1,3 @@
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  );
-
--- ---------------------------------------------------------------------------
--- 5. Table `dettes_grossistes` (Strictement Propriétaire uniquement)
--- ---------------------------------------------------------------------------
-create table if not exists public.dettes_grossistes (
-  id text primary key check (length(btrim(id)) between 1 and 64),
-  client_id uuid not null references public.clients(id) on delete cascade,
-  fournisseur_nom text not null check (length(btrim(fournisseur_nom)) between 1 and 120),
-  telephone text not null default '' check (length(telephone) <= 40),
-  categorie text not null default 'matieres' check (categorie in ('matieres', 'emballages', 'energie', 'materiel', 'autre')),
   montant_total_da numeric(14,2) not null check (montant_total_da > 0 and montant_total_da <= 100000000),
   montant_regle_da numeric(14,2) not null default 0 check (montant_regle_da >= 0 and montant_regle_da <= montant_total_da),
   date_echeance date,
@@ -1754,3 +1741,17 @@ begin
     raise exception 'Comptage tiroir reserve au comptoir.' using errcode = '42501';
   end if;
   if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
+    raise exception 'Acces equipe suspendu.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['cloture']);
+
+  if p_date is null or p_date > v_today then raise exception 'Date invalide.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if p_fond_initial is null or p_fond_initial < 0 then raise exception 'Fond initial invalide.'; end if;
+  if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise.' using errcode = '42501';
+  end if;

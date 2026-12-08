@@ -1,11 +1,3 @@
-      raise exception 'Défaut inattendu sur %.% : % — audit manuel requis.', r.relname, r.attname, r.expr;
-    end if;
-    execute format('alter table public.%I alter column %I set default %s', r.relname, r.attname, remplacement);
-    n_defauts := n_defauts + 1;
-  end loop;
-
-  for r in
-    select pg_get_functiondef(p.oid) as def
       from pg_proc p
       join pg_namespace ns on ns.oid = p.pronamespace
      where ns.nspname = 'public'
@@ -1684,3 +1676,9 @@ begin
   if p_date is null or p_date > current_date then raise exception 'Date invalide.'; end if;
   if p_site_id is null then raise exception 'Site obligatoire.'; end if;
   if p_fond_initial is null or p_fond_initial < 0 then raise exception 'Fond initial invalide.'; end if;
+  if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
+
+  select coalesce(max(c.revision), 0) into v_existing

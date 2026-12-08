@@ -1,5 +1,3 @@
-
-  return jsonb_build_object('commande_id', v_id, 'numero', v_numero, 'lignes', jsonb_array_length(v_lignes));
 end;
 $$;
 
@@ -1631,3 +1629,5 @@ begin
       elsif v_tbl = 'mouvements' then
         insert into public.mouvements select r.* from jsonb_populate_recordset(null::public.mouvements, v_lignes) r;
       elsif v_tbl = 'historique_prix' then
+        insert into public.historique_prix select r.* from jsonb_populate_recordset(null::public.historique_prix, v_lignes) r;
+      elsif v_tbl = 'bons_commande' then

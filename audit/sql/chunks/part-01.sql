@@ -1846,3 +1846,5 @@ begin
   insert into public.bons_commande (client_id, fournisseur_id, numero, date_bc, statut, lignes, notes)
   values (v_client, p_fournisseur_id, v_numero, current_date, 'commande', v_lignes, nullif(trim(coalesce(p_notes,'')),''))
   returning id into v_id;
+
+  return jsonb_build_object('commande_id', v_id, 'numero', v_numero, 'lignes', jsonb_array_length(v_lignes));

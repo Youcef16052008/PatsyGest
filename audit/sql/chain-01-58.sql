@@ -18626,6 +18626,12 @@ begin
     end loop;
   end if;
 
+  -- Le verrou du ticket est pris AVANT de lire l'existant : sans lui, deux
+  -- ventes simultanées du même ticket lisaient toutes deux « pas de vente »
+  -- puis se heurtaient à la contrainte d'unicité — l'une des deux mourait en
+  -- erreur au lieu de renvoyer le rejeu `duplicate`. Ordre identique à la 68.
+  perform pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_ticket, 0));
+
   select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
     into v_demande
     from (
@@ -18635,8 +18641,11 @@ begin
        group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
     ) d;
 
+  -- Idempotence stricte : un ticket déjà écrit n'est rejoué que si TOUT
+  -- correspond (site, source, mode, panier, remise, emballage, crédit).
   select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source,
-         v.lignes, v.remise_da, v.emballage_da, v.vente_a_credit, v.paiements_detail
+         v.lignes, v.remise_da, v.emballage_da, v.vente_a_credit, v.paiements_detail,
+         v.emballage_libelle
     into v_existing
     from public.ventes v
    where v.client_id = v_client and v.ticket = v_ticket
@@ -18651,10 +18660,15 @@ begin
       into v_stocke
       from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x
      where x->>'articleId' is not null;
+    /* Comparaison complète du panier rejoué (ordre de la 68 conservé) : sans
+       le libellé d'emballage ni les paiements détaillés, un rejeu avec une
+       remise différemment répartie (espèces/carte) passait pour identique. */
     if v_existing.mode_paiement is distinct from v_mode
        or v_stocke is distinct from v_demande
        or coalesce(v_existing.remise_da, 0) is distinct from v_remise_da
        or coalesce(v_existing.emballage_da, 0) is distinct from v_emballage_da
+       or nullif(v_existing.emballage_libelle, '') is distinct from v_emb_label
+       or coalesce(v_existing.paiements_detail, '[]'::jsonb) is distinct from v_splits
        or coalesce(v_existing.vente_a_credit, false) is distinct from v_is_credit then
       raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
     end if;
@@ -18708,7 +18722,7 @@ begin
     )
     returning id into v_sale_id;
   exception when unique_violation then
-    raise exception 'Conflit de ticket : verifiez l''historique avant de reprendre.' using errcode = '23505';
+    raise exception 'Conflit de ticket : vérifiez l’historique avant de reprendre.' using errcode = '23505';
   end;
 
   for v_item in
