@@ -38,8 +38,10 @@ Sur une base non encore migrée, l'appel est ignoré avec un message explicite :
 - Aucune écriture propre : la route valide le format et le tenant, puis délègue à `restaurer_sauvegarde`.
 - Dans l'interface, les fichiers de plus de 4 Mio basculent automatiquement sur cette route (confirmation `RESTAURER`, compteurs par table en retour).
 
-## Blocages avant fusion et déploiement
+## État de la fusion et prérequis de déploiement
 
-- Ne pas fusionner cette application exigeant la version **69** avant d'avoir vérifié une sauvegarde restaurable et convenu d'un déploiement ordonné **68 puis 69**.
-- Une CI verte sur une base jetable (PGlite) ne remplace pas cette préparation : aucun déploiement ni migration de production n'a été effectué depuis cette branche.
-- `/api/sauvegarde/restaurer` n'est pas couverte par un test d'intégration HTTP réel dans cette branche (les tests couvrent la RPC de restauration et le calcul de plafond). La vérifier en validation avant de la présenter comme certifiée.
+- **Fusion faite** : PR #52 fusionnée dans `main` (commit de fusion `c5e369c`) après une CI entièrement verte sur `223f9df` — dont la matrice `Auth et PostgREST isolés · active-68` et le job `Application`.
+- **Rien n'est déployé pour autant** : le code de `main` exige la version **69**, encore absente des bases. Tant que la 69 n'est pas appliquée, la caisse et les écritures sensibles échouent avec « Migration SQL 69 requise » — c'est voulu, mais l'ordre **68 puis 69** doit être respecté et annoncé aux utilisateurs.
+- Une CI verte sur une base jetable (PGlite, et pile Supabase locale pour la matrice `active-68`) ne remplace pas cette préparation : aucune migration de production n'a été exécutée depuis cette branche.
+- `/api/sauvegarde/restaurer` n'est pas couverte par un test d'intégration HTTP réel (les tests couvrent la RPC de restauration et le calcul de plafond). La vérifier sur une pile jetable avant de la présenter comme certifiée.
+- Vérifier une sauvegarde restaurable avant la bascule, et garder la sauvegarde 68 à portée de main pour le retour arrière.
