@@ -1,208 +1,3 @@
-      from pg_proc p
-      join pg_namespace ns on ns.oid = p.pronamespace
-     where ns.nspname = 'public'
-       and p.prokind in ('f', 'p')  -- pg_get_functiondef refuse les agrégats
-       and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
-  loop
-    execute regexp_replace(r.def, '\mcurrent_date\M', remplacement, 'gi');
-    n_fonctions := n_fonctions + 1;
-  end loop;
-
-  if exists (
-    select 1 from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-     where ns.nspname = 'public' and p.prokind in ('f', 'p') and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
-  ) then
-    raise exception 'current_date subsiste dans une fonction publique après 36.';
-  end if;
-
-  raise notice '36 : % défaut(s) et % fonction(s) réécrites', n_defauts, n_fonctions;
-end
-$migration$;
-
-do $version$
-begin
-  if to_regclass('public.app_schema_version') is null then
-    raise exception 'Table app_schema_version absente : appliquer 35 avant 36.';
-  end if;
-end
-$version$;
-
-insert into public.app_schema_version (id, version)
-values (1, 36)
-on conflict (id) do update
-  set version = excluded.version,
-      applique_le = now()
-  where public.app_schema_version.version < excluded.version;
-
--- ===== 37-transfert-client-ref.sql =====
--- =====================================================================
--- 37 — Transfert idempotent (revue B-007 : client_ref sur les transferts).
---
--- Problème : un double clic, une resoumission ou un rejeu hors ligne
--- relancent transferer_article et déplacent deux fois le même stock.
--- Les ordres de fabrication sont déjà protégés (migration 16, client_ref).
---
--- Correction (sans modifier transferer_article, déjà appliquée) :
---   * transferts.client_ref, unique par client quand il est renseigné ;
---   * transferer_article_ref : même référence = rejeu, renvoie le transfert
---     existant sans rien déplacer ; même référence pour une autre demande =
---     refus explicite ; verrou consultatif pour que deux appels simultanés
---     ne déplacent pas deux fois. Tout se fait dans une seule transaction.
---
--- L'application ne l'appelle pas encore : elle reste sur transferer_article
--- tant que cette migration n'est pas appliquée au pilote. La version de schéma
--- est enregistrée à 37 (jamais abaissée) ; la requise côté app passera à 37
--- lorsque l'appel sera branché.
---
--- Rejouable. Gardes strictes : échoue si les prérequis sont absents.
--- =====================================================================
-
-do $$
-begin
-  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'transferts') then
-    raise exception 'Migration 37 : table transferts absente (migration 08 requise).';
-  end if;
-  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                  where n.nspname = 'public' and p.proname = 'transferer_article') then
-    raise exception 'Migration 37 : transferer_article absente (migrations 08 et 21 requises).';
-  end if;
-  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'app_schema_version') then
-    raise exception 'Migration 37 : table app_schema_version absente (migration 35 requise).';
-  end if;
-end $$;
-
-alter table public.transferts add column if not exists client_ref text;
-
-alter table public.transferts drop constraint if exists transferts_client_ref_longueur;
-alter table public.transferts add constraint transferts_client_ref_longueur
-  check (client_ref is null or length(client_ref) between 1 and 64);
-
-create unique index if not exists transferts_client_ref_uniq
-  on public.transferts (client_id, client_ref) where client_ref is not null;
-
-create or replace function public.transferer_article_ref(
-  p_article_id uuid,
-  p_from_site_id uuid,
-  p_to_site_id uuid,
-  p_qte numeric,
-  p_motif text,
-  p_responsable text default null,
-  p_client_ref text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_cle text := nullif(trim(coalesce(p_client_ref, '')), '');
-  v_existant record;
-  v_qte_existante numeric;
-  v_article_present boolean;
-  v_resultat jsonb;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  if v_cle is not null and length(v_cle) > 64 then
-    raise exception 'Référence de transfert trop longue (64 caractères maximum).';
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Role non autorise a transférer.';
-  end if;
-
-  if v_cle is not null then
-    -- Sérialise les appels de même référence : le second attend la fin du premier
-    -- puis voit son transfert et le rejoue au lieu de déplacer le stock à nouveau.
-    perform pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_cle, 0));
-
-    select t.id, t.ref, t.responsable, t.from_site_id, t.to_site_id, t.lignes
-      into v_existant
-      from public.transferts t
-     where t.client_id = v_client and t.client_ref = v_cle;
-
-    if found then
-      select coalesce(sum((l->>'qty')::numeric), 0),
-             coalesce(bool_or(l->>'articleId' = p_article_id::text), false)
-        into v_qte_existante, v_article_present
-        from jsonb_array_elements(v_existant.lignes) l;
-
-      if v_existant.from_site_id is distinct from p_from_site_id
-         or v_existant.to_site_id is distinct from p_to_site_id
-         or not v_article_present
-         or v_qte_existante is distinct from round(p_qte, 4) then
-        raise exception 'Référence de transfert déjà utilisée pour un autre transfert.';
-      end if;
-
-      return jsonb_build_object(
-        'transfert_id', v_existant.id,
-        'ref', v_existant.ref,
-        'responsable', v_existant.responsable,
-        'lots', jsonb_array_length(v_existant.lignes),
-        'qte', p_qte,
-        'rejoue', true
-      );
-    end if;
-  end if;
-
-  -- Délègue au mouvement existant : même transaction, mêmes contrôles de stock et de DLC.
-  v_resultat := public.transferer_article(
-    p_article_id, p_from_site_id, p_to_site_id, p_qte, p_motif, p_responsable
-  );
-
-  if v_cle is not null then
-    update public.transferts t set client_ref = v_cle
-     where t.id = (v_resultat->>'transfert_id')::uuid;
-  end if;
-
-  return v_resultat || jsonb_build_object('rejoue', false);
-end;
-$$;
-
-revoke all on function public.transferer_article_ref(uuid, uuid, uuid, numeric, text, text, text)
-  from public, anon, authenticated;
-grant execute on function public.transferer_article_ref(uuid, uuid, uuid, numeric, text, text, text)
-  to authenticated, service_role;
-
--- Version de schéma : enregistrée à 37, jamais abaissée (même mécanisme que la 35).
-insert into public.app_schema_version (id, version)
-values (1, 37)
-on conflict (id) do update
-  set version = excluded.version,
-      applique_le = now()
-  where public.app_schema_version.version < excluded.version;
-
--- ===== 38-anti-abus-vitrine-source.sql =====
--- =====================================================================
--- 38 — Anti-abus vitrine par source (revue B-008).
---
--- Problème : 27 limite à 30 demandes par heure pour TOUT l'établissement.
--- Un seul robot bloque donc toutes les demandes légitimes.
---
--- Correction :
---   1. patisgest_verifier_source_vitrine(sous_domaine, source) : appelée par le
---      serveur avant la demande. `source` est un HMAC de l'IP calculé côté
---      serveur avec un secret ; la base ne voit jamais l'IP. Plafond : 10
---      demandes par heure et par source et par établissement. Les lignes sont
---      purgées au bout de 2 heures.
---   2. Le plafond global de 27 passe de 30 à 300 par heure : il ne sert plus
---      qu'à borner un afflux massif. Garde stricte : échec si le corps installé
---      diffère de celui attendu.
---
--- Limite connue : le plafond par source ne protège pas contre un botnet qui
--- change d'adresse. Cela relève de la limitation au bord (hébergeur), hors base.
---
--- Rejouable. Prérequis : 27 et 32 (patisgest_demander_commande installée).
--- =====================================================================
-
-do $$
-begin
-  if to_regprocedure('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)') is null then
     raise exception 'Migration 38 : patisgest_demander_commande absente (migrations 27 et 32 requises).';
   end if;
   if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'app_schema_version') then
@@ -1682,3 +1477,256 @@ begin
   if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
 
   select coalesce(max(c.revision), 0) into v_existing
+    from public.clotures c
+   where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
+  v_revision := v_existing + 1;
+
+  v_bilan := jsonb_build_object(
+    'fond_ouverture', round(p_fond_initial::numeric, 2),
+    'especes_attendues', round(coalesce(p_attendu, 0)::numeric, 2),
+    'especes_comptees', round(p_especes_comptees::numeric, 2),
+    'ecart', round((p_especes_comptees - (p_fond_initial + coalesce(p_attendu, 0)))::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 250),
+    'source', 'dashboard_rapide',
+    'valide_at', now()
+  );
+
+  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
+  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
+  returning id into v_id;
+
+  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
+end;
+$$;
+
+revoke execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon;
+grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
+
+-- ===== 48-notifications-patron.sql =====
+-- Migration 47 — Notifications & Alertes Prix au Propriétaire (B.6)
+-- Quand un employé saisit le prix d'un nouveau gâteau, tarte, cake ou recette,
+-- le patron reçoit immédiatement une alerte (critique si le prix est trop bas).
+
+create table if not exists public.notifications_patron (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  type text not null check (type in ('nouveau_prix_employe', 'prix_trop_bas')),
+  severite text not null default 'warning' check (severite in ('info', 'warning', 'critical')),
+  cible_type text not null check (cible_type in ('recette_libre', 'article', 'cake', 'nouveau_produit')),
+  cible_id text not null default '',
+  nom_produit text not null check (char_length(trim(nom_produit)) between 1 and 160),
+  categorie text not null default 'gateau',
+  prix_saisi_da numeric(12,2) not null check (prix_saisi_da >= 0 and prix_saisi_da <= 100000000),
+  cout_estime_da numeric(12,2) null,
+  prix_conseille_da numeric(12,2) null,
+  auteur_id uuid null references auth.users(id) on delete set null,
+  auteur_nom text not null default 'Employé',
+  message text not null,
+  traite_statut text not null default 'en_attente' check (traite_statut in ('en_attente', 'approuve', 'corrige', 'bloque')),
+  prix_final_da numeric(12,2) null,
+  traite_par uuid null references auth.users(id) on delete set null,
+  traite_at timestamptz null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists notifications_patron_client_statut_idx
+  on public.notifications_patron (client_id, traite_statut, created_at desc);
+
+alter table public.notifications_patron enable row level security;
+
+revoke all on public.notifications_patron from public, anon;
+grant select, insert, update, delete on public.notifications_patron to authenticated, service_role;
+
+drop policy if exists notifications_patron_select on public.notifications_patron;
+create policy notifications_patron_select on public.notifications_patron
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and (
+      public.patisgest_mon_role() = 'proprietaire'
+      or auteur_id = auth.uid()
+    )
+  );
+
+drop policy if exists notifications_patron_insert on public.notifications_patron;
+create policy notifications_patron_insert on public.notifications_patron
+  for insert to authenticated
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo', 'vendeur')
+  );
+
+drop policy if exists notifications_patron_update on public.notifications_patron;
+create policy notifications_patron_update on public.notifications_patron
+  for update to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
+
+create or replace function public.traiter_alerte_prix_patron(
+  p_alerte_id uuid,
+  p_decision text,
+  p_nouveau_prix numeric default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_row public.notifications_patron%rowtype;
+  v_prix_final numeric(12,2);
+  v_uuid uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Reserve au proprietaire.'; end if;
+  if p_decision not in ('approuve', 'corrige', 'bloque') then
+    raise exception 'Decision invalide.';
+  end if;
+
+  select * into v_row
+    from public.notifications_patron
+   where id = p_alerte_id and client_id = v_client
+   for update;
+
+  if not found then raise exception 'Notification introuvable.'; end if;
+
+  if p_decision = 'corrige' then
+    if p_nouveau_prix is null or p_nouveau_prix <= 0 then
+      raise exception 'Nouveau prix positif requis.';
+    end if;
+    v_prix_final := round(p_nouveau_prix::numeric, 2);
+  elsif p_decision = 'approuve' then
+    v_prix_final := v_row.prix_saisi_da;
+  else
+    v_prix_final := null;
+  end if;
+
+  update public.notifications_patron
+     set traite_statut = p_decision,
+         prix_final_da = v_prix_final,
+         traite_par = v_auth,
+         traite_at = now()
+   where id = v_row.id;
+
+  if v_row.cible_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    v_uuid := v_row.cible_id::uuid;
+    if v_row.cible_type = 'recette_libre' and to_regclass('public.recettes_libres') is not null then
+      update public.recettes_libres
+         set prix_vente_da = coalesce(v_prix_final, prix_vente_da),
+             statut_prix = case when p_decision = 'bloque' then 'bloque' else 'valide' end,
+             updated_at = now()
+       where id = v_uuid and client_id = v_client;
+    elsif v_row.cible_type = 'article' then
+      update public.articles
+         set pv_ht = coalesce(v_prix_final, pv_ht)
+       where id = v_uuid and client_id = v_client;
+    end if;
+  end if;
+
+  return jsonb_build_object('id', v_row.id, 'statut', p_decision, 'prix_final_da', v_prix_final);
+end;
+$$;
+
+revoke execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) from public, anon;
+grant execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) to authenticated, service_role;
+
+-- ===== 49-wave3-wave4.sql =====
+-- Migration 48 — Wave 3 & 4 : Photos produits (B.1) & justificatifs factures (B.4)
+-- Additive only. Idempotente.
+
+alter table public.articles
+  add column if not exists photo_url text null;
+
+alter table public.bons_commande
+  add column if not exists facture_photo_url text null;
+
+create or replace function public.sauver_photo_article(
+  p_article_id uuid,
+  p_photo_url text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo') then raise exception 'Role non autorise.'; end if;
+  if p_photo_url is not null and length(p_photo_url) > 350000 then
+    raise exception 'Photo trop volumineuse (compressez avant envoi).';
+  end if;
+
+  update public.articles
+     set photo_url = nullif(trim(coalesce(p_photo_url, '')), '')
+   where id = p_article_id and client_id = v_client;
+
+  if not found then raise exception 'Article introuvable.'; end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke execute on function public.sauver_photo_article(uuid, text) from public, anon;
+grant execute on function public.sauver_photo_article(uuid, text) to authenticated, service_role;
+
+-- ===== 50-roles-permissions-vues.sql =====
+-- Migration 50 — Activation et verrouillage strict des 3 rôles (propriétaire, labo, vendeur)
+-- Promut les 9 vues sans colonnes financières dans le chemin déployable et applique
+-- les 5 règles métier validées :
+--   1. Vendeur sur Commandes & Gâteaux : encaisser/livrer uniquement (pas de création/édition de devis chiffrés).
+--   2. Vendeur sur Carnet de Crédits : ajouter & encaisser ; annulation/modification/suppression réservées au propriétaire.
+--   3. Vendeur sur Clôture : comptage tiroir en mode aveugle (sans écart ni attendu dans la réponse).
+--   4. Labo : proposition de prix vers notifications_patron (articles créés à pv_ht=0 jusqu'à validation patron) ;
+--      aucun accès caisse, clôture, crédits, avoirs, import Z, paramètres de coûts ou suppression de recettes.
+--   5. Révocation systématique PUBLIC/anon sur toutes les fonctions et vues.
+-- Idempotente (compatible base fraîche et base pilote déjà partiellement patchée).
+
+-- ---------------------------------------------------------------------------
+-- 1. Affectations de sites et gardes de périmètre
+-- ---------------------------------------------------------------------------
+create table if not exists public.equipe_sites (
+  utilisateur_id uuid not null references public.utilisateurs(id) on delete cascade,
+  site_id uuid not null references public.sites(id) on delete cascade,
+  primary key (utilisateur_id, site_id)
+);
+alter table public.equipe_sites enable row level security;
+revoke all on public.equipe_sites from public, anon, authenticated;
+
+create or replace function public.patisgest_site_autorise(p_site uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists(
+    select 1
+      from public.utilisateurs u
+      join public.sites s on s.id = p_site and s.client_id = u.client_id
+     where u.auth_user_id = auth.uid()
+       and (
+         u.role = 'proprietaire'
+         or (
+           u.role in ('labo', 'vendeur')
+           and (u.role <> 'vendeur' or s.type = 'boutique')
+           and exists(
+             select 1 from public.equipe_sites a
+              where a.utilisateur_id = u.id and a.site_id = s.id

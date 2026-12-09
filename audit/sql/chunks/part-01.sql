@@ -1848,3 +1848,59 @@ begin
   returning id into v_id;
 
   return jsonb_build_object('commande_id', v_id, 'numero', v_numero, 'lignes', jsonb_array_length(v_lignes));
+end;
+$$;
+
+revoke execute on function public.creer_commande(uuid, jsonb, text) from public, anon;
+grant execute on function public.creer_commande(uuid, jsonb, text) to authenticated, service_role;
+
+-- =====================================================================
+-- RPC : recevoir_commande — réception partielle/totale → lots + mouvements
+-- + historique des prix (alerte >10 %) ; statut partiel/recu
+-- =====================================================================
+create or replace function public.recevoir_commande(
+  p_commande_id uuid,
+  p_site_id uuid,
+  p_receptions jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_bc record;
+  v_site_client uuid;
+  v_lignes jsonb;
+  v_idx integer;
+  v_qte numeric;
+  v_numero text;
+  v_dlc date;
+  v_line jsonb;
+  v_rest numeric;
+  v_lot_id uuid;
+  v_n_lots integer := 0;
+  v_all_done boolean := true;
+  r jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if p_commande_id is null or p_site_id is null then raise exception 'Commande et site obligatoires.'; end if;
+  if p_receptions is null or jsonb_typeof(p_receptions) <> 'array' or jsonb_array_length(p_receptions) < 1
+     or jsonb_array_length(p_receptions) > 100 then
+    raise exception 'Reception invalide (1 a 100 lignes).';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+
+  select b.* into v_bc from public.bons_commande b where b.id = p_commande_id for update;
+  if not found then raise exception 'Commande introuvable.'; end if;

@@ -23,6 +23,7 @@ import { Disclosure, PageIntro } from "@/components/workspace-ui";
 import VitrineForm, { type RecetteVitrine, type SiteVitrine } from "@/components/vitrine-form";
 import JournalAuditPanel from "@/components/journal-audit-panel";
 import DonneesPersonnellesPanel from "@/components/donnees-personnelles-panel";
+import ConformiteFiscalePanel from "@/components/conformite-fiscale-panel";
 import { canReadAudit } from "@/lib/permissions";
 import type { LigneAudit } from "@/lib/journal-audit";
 import type { Etablissement } from "@/lib/etablissement";
@@ -553,6 +554,10 @@ export default async function Parametres() {
                   domaine={process.env.PATISGEST_DOMAINE ?? DOMAINE_SERVICE_PAR_DEFAUT}
                 />
               )}
+              <ConformiteFiscalePanel
+                mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+                today={jourLocal()}
+              />
               <JournalAuditPanel
                 lignes={lignesAudit}
                 erreur={auditError}

@@ -7,7 +7,7 @@ import { createWorker, OEM, PSM } from "tesseract.js";
 
 /**
  * OCR serveur avancé (100 % local, hors-ligne) pour bons fournisseurs, factures
- * et contrats papier. Les modèles LSTM (`fra` + `eng`) et le noyau WASM sont figés
+ * et contrats papier. Les modèles LSTM (`fra` + `ara` + `eng`) et le noyau WASM sont figés
  * dans le dépôt ; aucun appel réseau ni IA externe n'est effectué. La route ne
  * persiste ni l'image ni le texte brut et restitue le texte 100 % fidèle tel qu'écrit.
  */
@@ -42,7 +42,7 @@ export type ResultatOcr = {
   passesUsed: number;
   selectedPass: string;
   engine: "tesseract.js";
-  languages: ["fra", "eng"];
+  languages: ["fra", "ara", "eng"];
   offline: true;
 };
 
@@ -203,6 +203,7 @@ export async function recognizeInvoiceImage(
 
   if (
     !existsSync(path.join(langPath, "fra.traineddata")) ||
+    !existsSync(path.join(langPath, "ara.traineddata")) ||
     !existsSync(path.join(langPath, "eng.traineddata")) ||
     !existsSync(/* turbopackIgnore: true */ corePath) ||
     !existsSync(workerPath)
@@ -210,7 +211,7 @@ export async function recognizeInvoiceImage(
     throw new Error("Ressources OCR absentes du runtime serveur.");
   }
 
-  const worker = await createWorker(["fra", "eng"], OEM.LSTM_ONLY, {
+  const worker = await createWorker(["fra", "ara", "eng"], OEM.LSTM_ONLY, {
     langPath,
     corePath,
     workerPath,
@@ -309,7 +310,7 @@ export async function recognizeInvoiceImage(
       passesUsed,
       selectedPass: best.label,
       engine: "tesseract.js",
-      languages: ["fra", "eng"],
+      languages: ["fra", "ara", "eng"],
       offline: true,
     };
   } finally {

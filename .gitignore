@@ -39,3 +39,4 @@ Thumbs.db
 # Modèles OCR binaires (téléchargés avec empreinte SHA-256 via npm run prepare:tessdata)
 patisgest-app/public/tessdata/*.traineddata
 
+deploy/hostarts/.env

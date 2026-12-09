@@ -1,554 +1,3 @@
-     and a.site_id = p_site_id
-     and (a.cree_le at time zone 'Africa/Algiers')::date = p_date
-   group by a.vente_id, v.vente_a_credit, v.paiements_detail, v.mode_paiement, v.total_ttc
-  )
-  select coalesce(sum(least(sum_avoirs, cash_paye)), 0)
-    from par_vente
-   where cash_paye > 0;
-$$;
-revoke all on function public.patisgest_avoirs_especes_jour(uuid, uuid, date) from public, anon, authenticated;
-
--- Règlements de crédits encaissés en espèces pour ce site et cette journée.
-create or replace function public.patisgest_reglements_credits_especes_jour(
-  p_client uuid,
-  p_site_id uuid,
-  p_date date
-)
-returns numeric
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select coalesce(sum(coalesce((r->>'montant_da')::numeric, 0)), 0)
-    from public.credits_clients cc
-    cross join lateral jsonb_array_elements(
-      case when jsonb_typeof(cc.reglements) = 'array' then cc.reglements else '[]'::jsonb end
-    ) r
-   where cc.client_id = p_client
-     and coalesce(r->>'mode', '') = 'especes'
-     and r->>'site_id' = p_site_id::text
-     and nullif(r->>'at', '') is not null
-     and ((r->>'at')::timestamptz at time zone 'Africa/Algiers')::date = p_date;
-$$;
-revoke all on function public.patisgest_reglements_credits_especes_jour(uuid, uuid, date) from public, anon, authenticated;
-
--- `enregistrer_reglement_credit` : ajout de `p_mode` et `p_site_id`.
--- L'ancienne surcharge (uuid, numeric, text) est SUPPRIMÉE pour que la fonction
--- appelante historique `pati_regler_credit` (créée par la migration 68) soit
--- re-résolue vers la nouvelle signature via ses valeurs par défaut. Sans ce
--- drop, un appel à 3 arguments resterait ambigu (42725).
-drop function if exists public.enregistrer_reglement_credit(uuid, numeric, text);
-
-create or replace function public.enregistrer_reglement_credit(
-  p_credit_id uuid,
-  p_montant_da numeric,
-  p_note text default '',
-  p_mode text default 'especes',
-  p_site_id uuid default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_row public.credits_clients%rowtype;
-  v_new_regle numeric(12,2);
-  v_new_statut text;
-  v_mode text := case when p_mode in ('especes', 'carte', 'mobile', 'cheque_virement') then p_mode else 'especes' end;
-  v_entry jsonb;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'vendeur') then
-    raise exception 'Role non autorise.' using errcode = '42501';
-  end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  perform public.patisgest_exiger_modules(array['caisse']);
-  if p_montant_da is null or p_montant_da <= 0 or p_montant_da > 100000000 then
-    raise exception 'Montant invalide.' using errcode = 'P0001';
-  end if;
-  if p_site_id is not null then
-    if not exists (select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client)
-       or not public.patisgest_site_autorise(p_site_id) then
-      raise exception 'Site non autorise.' using errcode = '42501';
-    end if;
-  end if;
-
-  select * into v_row
-    from public.credits_clients
-   where id = p_credit_id and client_id = v_client
-   for update;
-
-  if not found then raise exception 'Credit introuvable.' using errcode = 'P0001'; end if;
-  if v_row.statut <> 'ouvert' then
-    raise exception 'Ce credit est deja solde ou annule.' using errcode = 'P0001';
-  end if;
-
-  v_new_regle := round((v_row.montant_regle_da + p_montant_da)::numeric, 2);
-  if v_new_regle > v_row.montant_total_da then
-    raise exception 'Le montant depasse le reste a payer.' using errcode = 'P0001';
-  end if;
-
-  v_new_statut := case when v_new_regle >= v_row.montant_total_da then 'solde' else 'ouvert' end;
-  v_entry := jsonb_strip_nulls(jsonb_build_object(
-    'montant_da', round(p_montant_da::numeric, 2),
-    'mode', v_mode,
-    'site_id', case when p_site_id is not null then p_site_id::text else null end,
-    'note', left(trim(coalesce(p_note, '')), 200),
-    'at', now(),
-    'par', v_auth
-  ));
-
-  update public.credits_clients
-     set montant_regle_da = v_new_regle,
-         statut = v_new_statut,
-         reglements = reglements || jsonb_build_array(v_entry),
-         updated_at = now()
-   where id = v_row.id;
-
-  return jsonb_build_object(
-    'id', v_row.id,
-    'montant_regle_da', v_new_regle,
-    'reste_da', round((v_row.montant_total_da - v_new_regle)::numeric, 2),
-    'statut', v_new_statut,
-    'mode', v_mode,
-    'site_id', p_site_id
-  );
-end
-$fn$;
-revoke all on function public.enregistrer_reglement_credit(uuid, numeric, text, text, uuid) from public, anon, authenticated;
-grant execute on function public.enregistrer_reglement_credit(uuid, numeric, text, text, uuid) to authenticated, service_role;
-
--- Clôture du tiroir : avoirs plafonnés + règlements de crédits espèces inclus.
--- Clés de bilan existantes préservées (dont `remboursements_especes_da`).
-create or replace function public.valider_tiroir_jour(
-  p_date date,
-  p_site_id uuid,
-  p_fond_initial numeric,
-  p_especes_comptees numeric,
-  p_attendu numeric default 0,
-  p_note text default ''
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site_client uuid;
-  v_existing int;
-  v_revision int;
-  v_ventes_especes numeric := 0;
-  v_avoirs_especes numeric := 0;
-  v_credits_especes numeric := 0;
-  v_avances numeric := 0;
-  v_sorties_tiroir numeric := 0;
-  v_attendu_effectif numeric := 0;
-  v_bilan jsonb;
-  v_id uuid;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'vendeur') then
-    raise exception 'Comptage tiroir reserve au comptoir.' using errcode = '42501';
-  end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  perform public.patisgest_exiger_modules(array['cloture']);
-
-  if p_date is null or p_date > v_today then raise exception 'Date invalide.'; end if;
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-  if p_fond_initial is null or p_fond_initial < 0 then raise exception 'Fond initial invalide.'; end if;
-  if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise.' using errcode = '42501';
-  end if;
-
-  -- Sérialise les validations simultanées pour (tenant, site, date).
-  perform pg_advisory_xact_lock(
-    hashtextextended(v_client::text || ':tiroir:' || p_site_id::text || ':' || p_date::text, 0)
-  );
-
-  v_ventes_especes := public.patisgest_ventes_especes_jour(v_client, p_site_id, p_date);
-  v_avoirs_especes := public.patisgest_avoirs_especes_jour(v_client, p_site_id, p_date);
-  v_credits_especes := public.patisgest_reglements_credits_especes_jour(v_client, p_site_id, p_date);
-  v_avances := public.avances_tiroir_jour(p_site_id, p_date);
-  v_sorties_tiroir := public.patisgest_sorties_tiroir_jour(v_client, p_site_id, p_date);
-
-  v_attendu_effectif := round((v_ventes_especes - v_avoirs_especes + v_credits_especes - v_avances - v_sorties_tiroir)::numeric, 2);
-
-  select coalesce(max(c.revision), 0) into v_existing
-    from public.clotures c
-   where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
-  v_revision := v_existing + 1;
-
-  v_bilan := jsonb_build_object(
-    'fond_ouverture', round(p_fond_initial::numeric, 2),
-    'ventes_especes_da', round(v_ventes_especes::numeric, 2),
-    'avoirs_especes_da', round(v_avoirs_especes::numeric, 2),
-    'remboursements_especes_da', round(v_avoirs_especes::numeric, 2),
-    'reglements_credits_especes_da', round(v_credits_especes::numeric, 2),
-    'sorties_tiroir_da', round(v_sorties_tiroir::numeric, 2),
-    'especes_attendues', v_attendu_effectif,
-    'especes_comptees', round(p_especes_comptees::numeric, 2),
-    'ecart', round((p_especes_comptees - (p_fond_initial + v_attendu_effectif))::numeric, 2),
-    'note', left(trim(coalesce(p_note, '')), 250),
-    'avances_salariales_da', public.avances_tiroir_jour(p_site_id,p_date), 'source', case when v_role = 'vendeur' then 'vendeur_aveugle' else 'dashboard_rapide' end,
-    'valide_at', now()
-  );
-
-  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
-  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
-  returning id into v_id;
-
-  if v_role = 'vendeur' then
-    return jsonb_build_object('id', v_id, 'revision', v_revision, 'blind', true);
-  end if;
-  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
-end
-$fn$;
-revoke all on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon, authenticated;
-grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
-
--- Alignement du trigger de clôture produits : mêmes montants, mêmes clés.
-create or replace function public.suite_cloture_avances()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  a numeric;
-  sorties numeric;
-  sales numeric;
-  refunds numeric;
-  credits_cash numeric;
-  fond numeric;
-  counted numeric;
-  withdrawals numeric;
-  expected numeric;
-begin
-  if new.caisse_bilan is null then return new; end if;
-  if public.patisgest_en_restauration(new.client_id) then
-    return new;
-  end if;
-  perform pg_advisory_xact_lock(
-    hashtextextended(new.client_id::text || ':tiroir:' || new.site_id::text || ':' || new.date_cloture::text, 0)
-  );
-  select coalesce(sum(avance_da), 0) into a
-    from public.pointages_avances
-   where client_id = new.client_id
-     and site_id = new.site_id
-     and date_pointage = new.date_cloture
-     and pris_au_tiroir;
-  sorties := public.patisgest_sorties_tiroir_jour(new.client_id, new.site_id, new.date_cloture);
-  credits_cash := public.patisgest_reglements_credits_especes_jour(new.client_id, new.site_id, new.date_cloture);
-  new.caisse_bilan := new.caisse_bilan || jsonb_build_object(
-    'avances_salariales_da', round(a, 2),
-    'sorties_tiroir_da', round(sorties, 2),
-    'reglements_credits_especes_da', round(credits_cash, 2)
-  );
-  if new.caisse_bilan ? 'especesComptees' then
-    fond := public.suite_num(coalesce(new.caisse_bilan->'fondInitial', '0'));
-    counted := public.suite_num(new.caisse_bilan->'especesComptees');
-    withdrawals := public.suite_num(coalesce(new.caisse_bilan->'sortiesEspeces', '0'));
-    sales := public.patisgest_ventes_especes_jour(new.client_id, new.site_id, new.date_cloture);
-    refunds := public.patisgest_avoirs_especes_jour(new.client_id, new.site_id, new.date_cloture);
-    expected := round(sales - refunds + credits_cash - withdrawals - a - sorties, 2);
-    new.caisse_bilan := new.caisse_bilan || jsonb_build_object(
-      'fond_ouverture', fond,
-      'ventes_especes_da', round(sales, 2),
-      'avoirs_especes_da', round(refunds, 2),
-      'remboursements_especes_da', round(refunds, 2),
-      'especes_comptees', counted,
-      'especes_attendues', expected,
-      'ecart', round(counted - (fond + expected), 2)
-    );
-  end if;
-  return new;
-end
-$fn$;
-revoke all on function public.suite_cloture_avances() from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 4. Garde anti-fraude `sorties_tiroir` et verrou après clôture
--- ---------------------------------------------------------------------------
-create or replace function public.patisgest_guard_sorties_tiroir()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid := coalesce(new.client_id, old.client_id);
-  v_role text;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-  v_site_txt text;
-  v_site_uuid uuid;
-  v_date date;
-begin
-  if v_client is not null and public.patisgest_en_restauration(v_client) then
-    return coalesce(new, old);
-  end if;
-  if v_auth is null then
-    return coalesce(new, old);
-  end if;
-
-  v_role := public.patisgest_mon_role();
-  if v_role not in ('proprietaire', 'vendeur') then
-    raise exception 'Acces refuse sur sorties_tiroir.' using errcode = '42501';
-  end if;
-
-  v_site_txt := case when tg_op = 'DELETE' then old.site_id else new.site_id end;
-  v_date := case when tg_op = 'DELETE' then old.date_sortie else new.date_sortie end;
-
-  -- Restrictions propres au vendeur : il ne réserve pas la catégorie
-  -- patronale et ne saisit que pour le jour même.
-  if v_role = 'vendeur' then
-    if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-      raise exception 'Acces equipe suspendu.' using errcode = '42501';
-    end if;
-    if tg_op in ('INSERT', 'UPDATE') then
-      if new.categorie = 'retrait_patron' then
-        raise exception 'Categorie retrait_patron reservee au proprietaire.' using errcode = '42501';
-      end if;
-      if new.date_sortie is distinct from v_today then
-        raise exception 'Le vendeur ne peut saisir une sortie que pour la date du jour.' using errcode = '42501';
-      end if;
-    end if;
-  end if;
-
-  if v_site_txt is null or v_site_txt !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-    raise exception 'Site non autorise.' using errcode = '42501';
-  end if;
-  v_site_uuid := v_site_txt::uuid;
-  if not public.patisgest_site_autorise(v_site_uuid) then
-    raise exception 'Site non autorise.' using errcode = '42501';
-  end if;
-
-  if exists (
-    select 1 from public.clotures c
-     where c.client_id = v_client
-       and c.site_id = v_site_uuid
-       and c.date_cloture = v_date
-  ) then
-    raise exception 'Journee deja cloturee : modification des sorties tiroir verrouillee.' using errcode = '42501';
-  end if;
-
-  return coalesce(new, old);
-end
-$fn$;
-revoke all on function public.patisgest_guard_sorties_tiroir() from public, anon, authenticated;
-
-drop trigger if exists a_patisgest_guard_sorties_tiroir on public.sorties_tiroir;
-create trigger a_patisgest_guard_sorties_tiroir
-  before insert or update or delete on public.sorties_tiroir
-  for each row execute function public.patisgest_guard_sorties_tiroir();
-
--- ---------------------------------------------------------------------------
--- 5. Encaissement POS : prorata TVA exact par taux sur les remises
---    Remplace le taux synthétique « blendé » de la migration 68 (qui déclarait
---    une TVA 9,50 % pour une remise sur un article à 19 %). Produits d'abord,
---    puis emballage 0 % si la remise excède le panier produits.
--- ---------------------------------------------------------------------------
-create or replace function public.vendre_panier_complet(
-  p_site_id uuid,
-  p_lignes jsonb,
-  p_ticket text,
-  p_mode_paiement text default 'especes',
-  p_remise_da numeric default 0,
-  p_emballage_da numeric default 0,
-  p_emballage_libelle text default null,
-  p_paiements_detail jsonb default '[]'::jsonb,
-  p_credit jsonb default null,
-  p_telephone text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $function$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site_client uuid;
-  v_ticket text := trim(coalesce(p_ticket, ''));
-  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
-  v_remise_da numeric := round(coalesce(p_remise_da, 0), 2);
-  v_emballage_da numeric := round(coalesce(p_emballage_da, 0), 2);
-  v_emb_label text := nullif(left(btrim(coalesce(p_emballage_libelle, '')), 80), '');
-  v_splits jsonb := '[]'::jsonb;
-  v_split_sum numeric := 0;
-  v_p jsonb;
-  v_p_mode text;
-  v_p_amt numeric;
-  v_existing record;
-  v_sale_id uuid;
-  v_numero text;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-  v_item record;
-  v_art record;
-  v_remaining numeric;
-  v_line_missing numeric;
-  v_missing_total numeric := 0;
-  v_take numeric;
-  v_line_ht numeric;
-  v_line_ttc numeric;
-  v_total_ht numeric := 0;
-  v_total_ttc numeric := 0;
-  v_prod_ttc numeric := 0;
-  v_net_ht numeric := 0;
-  v_net_ttc numeric := 0;
-  v_rem_on_prod numeric := 0;
-  v_rem_on_emb numeric := 0;
-  v_rem_left numeric := 0;
-  v_bucket record;
-  v_b_count int := 0;
-  v_b_idx int := 0;
-  v_b_ttc numeric := 0;
-  v_b_ht numeric := 0;
-  v_consumed jsonb;
-  v_all_lots jsonb := '[]'::jsonb;
-  v_lignes_out jsonb := '[]'::jsonb;
-  v_manquants jsonb := '[]'::jsonb;
-  v_demande jsonb;
-  v_stocke jsonb;
-  v_is_credit boolean := (p_credit is not null and jsonb_typeof(p_credit) = 'object');
-  v_debtor text;
-  v_debt_phone text;
-  v_debt_account text;
-  v_debt public.credits_clients%rowtype;
-  v_phone text;
-  v_customer uuid;
-  v_awarded uuid;
-  r record;
-begin
-  v_client := public.suite_exiger(array['proprietaire', 'vendeur'], array['caisse']);
-  select u.role::text into v_role from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-  if length(v_ticket) < 1 or length(v_ticket) > 80 then
-    raise exception 'Ticket invalide.';
-  end if;
-  if v_is_credit then
-    v_mode := 'cheque_virement';
-  elsif v_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') then
-    raise exception 'Mode de reglement invalide.';
-  end if;
-  if v_remise_da < 0 or v_remise_da > 100000000 then
-    raise exception 'Remise invalide.';
-  end if;
-  if v_emballage_da < 0 or v_emballage_da > 100000000 then
-    raise exception 'Montant emballage invalide.';
-  end if;
-  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
-     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
-    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
-  end if;
-
-  if v_is_credit then
-    v_debtor := btrim(coalesce(p_credit->>'nomDebiteur', ''));
-    v_debt_phone := btrim(coalesce(p_credit->>'telephone', ''));
-    v_debt_account := p_credit->>'typeCompte';
-    if length(v_debtor) not between 1 and 140 or length(v_debt_phone) > 40
-       or v_debt_account is null or v_debt_account not in ('particulier', 'cafe_entreprise') then
-      raise exception 'Fiche carnet invalide.';
-    end if;
-  end if;
-
-  if nullif(btrim(coalesce(p_telephone, '')), '') is not null then
-    v_phone := regexp_replace(coalesce(p_telephone, ''), '[^0-9]', '', 'g');
-    if v_phone ~ '^0[567][0-9]{8}$' then v_phone := '213' || substr(v_phone, 2); end if;
-    if v_phone ~ '^00213' then v_phone := substr(v_phone, 3); end if;
-    if v_phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide.'; end if;
-  end if;
-
-  if not v_is_credit and p_paiements_detail is not null
-     and jsonb_typeof(p_paiements_detail) = 'array'
-     and jsonb_array_length(p_paiements_detail) > 0 then
-    if jsonb_array_length(p_paiements_detail) > 6 then
-      raise exception 'Trop de lignes de paiement mixte.';
-    end if;
-    for v_p in select value from jsonb_array_elements(p_paiements_detail) loop
-      v_p_mode := v_p->>'mode';
-      v_p_amt := round(coalesce((v_p->>'amountDa')::numeric, 0), 2);
-      if v_p_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') or v_p_amt <= 0 then
-        raise exception 'Detail de paiement mixte invalide.';
-      end if;
-      v_split_sum := round(v_split_sum + v_p_amt, 2);
-      v_splits := v_splits || jsonb_build_array(jsonb_build_object('mode', v_p_mode, 'amountDa', v_p_amt));
-    end loop;
-  end if;
-
-  -- Le verrou du ticket est pris AVANT de lire l'existant : sans lui, deux
-  -- ventes simultanées du même ticket lisaient toutes deux « pas de vente »
-  -- puis se heurtaient à la contrainte d'unicité — l'une des deux mourait en
-  -- erreur au lieu de renvoyer le rejeu `duplicate`. Ordre identique à la 68.
-  perform pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_ticket, 0));
-
-  select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
-    into v_demande
-    from (
-      select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
-             round(sum((x->>'qte')::numeric), 4) as qte
-        from jsonb_array_elements(p_lignes) x
-       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
-    ) d;
-
-  -- Idempotence stricte : un ticket déjà écrit n'est rejoué que si TOUT
-  -- correspond (site, source, mode, panier, remise, emballage, crédit).
-  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source,
-         v.lignes, v.remise_da, v.emballage_da, v.vente_a_credit, v.paiements_detail,
-         v.emballage_libelle
-    into v_existing
-    from public.ventes v
-   where v.client_id = v_client and v.ticket = v_ticket
-   limit 1;
-
-  if v_existing.id is not null then
-    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
-                     order by (x->>'articleId')::uuid)
-      into v_stocke
-      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x
-     where x->>'articleId' is not null;
-    /* Comparaison complète du panier rejoué (ordre de la 68 conservé) : sans
-       le libellé d'emballage ni les paiements détaillés, un rejeu avec une
-       remise différemment répartie (espèces/carte) passait pour identique. */
-    if v_existing.mode_paiement is distinct from v_mode
-       or v_stocke is distinct from v_demande
-       or coalesce(v_existing.remise_da, 0) is distinct from v_remise_da
-       or coalesce(v_existing.emballage_da, 0) is distinct from v_emballage_da
-       or nullif(v_existing.emballage_libelle, '') is distinct from v_emb_label
-       or coalesce(v_existing.paiements_detail, '[]'::jsonb) is distinct from v_splits
-       or coalesce(v_existing.vente_a_credit, false) is distinct from v_is_credit then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    if v_phone is not null and exists (
-      select 1 from public.crm_ventes cv join public.crm_clients cl on cl.id = cv.crm_id
        where cv.vente_id = v_existing.id and cl.telephone <> v_phone
     ) then
       raise exception 'Ticket deja attribue a un autre client.' using errcode = '23505';
@@ -1737,3 +1186,311 @@ insert into public.app_schema_version (id, version) values (1, 69)
 on conflict (id) do update
   set version = greatest(public.app_schema_version.version, excluded.version),
       applique_le = now();
+
+-- ===== 70-conformite-fiscale-dz-2027.sql =====
+-- =============================================================================
+-- Migration 70 : Bouclier de conformité fiscale Algérie 2027 (CTCA Art. 51 bis,
+-- LF 2026 / LF 2027, Loi 18-07)
+-- ADAPTATION : le guide visait « Migration 69 », mais ce dépôt a déjà livré
+-- 69-solidification-integrite-complete.sql (version 69). Cette migration est
+-- donc numérotée 70 et porte la version de schéma à 70, sans toucher 01..69.
+-- Strictly additive & 100 % replayable.
+--   - Zéro `current_date` (`Africa/Algiers` uniquement)
+--   - Zéro privilège `PUBLIC` / `anon`
+--   - Zéro extension externe requise (`pg_catalog.sha256` natif PostgreSQL)
+--   - Préserve 100 % la restauration propriétaire (`patisgest_en_restauration`)
+--     et les mises à jour intra-transactionnelles de `vendre_panier*`
+-- =============================================================================
+
+do $garde$
+begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 70 : table app_schema_version absente (migrations 01..69 requises).';
+  end if;
+  if to_regclass('public.patisgest_restauration_lock') is null then
+    raise exception 'Migration 70 : patisgest_restauration_lock absente (migration 69 requise).';
+  end if;
+end
+$garde$;
+
+alter table public.ventes
+  add column if not exists timbre_fiscal_da numeric(12,2) not null default 0,
+  add column if not exists chaine_seq bigint,
+  add column if not exists hash_precedent text,
+  add column if not exists hash_courant text,
+  add column if not exists scelle_le timestamptz,
+  add column if not exists scelle_txid bigint;
+
+alter table public.avoirs
+  add column if not exists chaine_seq bigint,
+  add column if not exists hash_precedent text,
+  add column if not exists hash_courant text,
+  add column if not exists scelle_le timestamptz,
+  add column if not exists scelle_txid bigint;
+
+alter table public.clotures
+  add column if not exists chaine_seq bigint,
+  add column if not exists hash_precedent text,
+  add column if not exists hash_courant text,
+  add column if not exists scelle_le timestamptz,
+  add column if not exists scelle_txid bigint;
+
+create index if not exists ventes_client_chaine_seq_idx on public.ventes (client_id, chaine_seq desc);
+create index if not exists avoirs_client_chaine_seq_idx on public.avoirs (client_id, chaine_seq desc);
+create index if not exists clotures_client_chaine_seq_idx on public.clotures (client_id, chaine_seq desc);
+
+create or replace function public.patisgest_timbre_fiscal_dz(p_montant_especes numeric, p_mode text default 'especes')
+returns numeric language plpgsql immutable set search_path = ''
+as $fn$
+declare
+  v_mode text := lower(btrim(coalesce(p_mode, '')));
+  v_montant numeric := round(coalesce(p_montant_especes, 0), 2);
+  v_taux numeric; v_brut numeric;
+begin
+  if v_mode not in ('especes', 'espèces', 'cash', 'liquide') then return 0; end if;
+  if v_montant < 300 then return 0; end if;
+  if v_montant <= 30000 then v_taux := 1; elsif v_montant <= 100000 then v_taux := 1.5; else v_taux := 2; end if;
+  v_brut := greatest(5::numeric, ceil((v_montant * v_taux) / 100.0));
+  return least(10000::numeric, round(v_brut, 2));
+end
+$fn$;
+revoke all on function public.patisgest_timbre_fiscal_dz(numeric, text) from public, anon, authenticated;
+grant execute on function public.patisgest_timbre_fiscal_dz(numeric, text) to authenticated, service_role;
+
+create or replace function public.patisgest_sha256_hex(p_payload text)
+returns text language sql immutable set search_path = ''
+as $$ select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(coalesce(p_payload, ''), 'UTF8')), 'hex'); $$;
+revoke all on function public.patisgest_sha256_hex(text) from public, anon, authenticated;
+
+create or replace function public.patisgest_part_especes_vente(p_total_ttc numeric, p_mode text, p_vente_a_credit boolean, p_paiements_detail jsonb)
+returns numeric language sql immutable set search_path = ''
+as $$
+  select case
+    when coalesce(p_vente_a_credit, false) then 0::numeric
+    when jsonb_typeof(p_paiements_detail) = 'array' and jsonb_array_length(p_paiements_detail) > 0 then
+      coalesce((select sum(coalesce((p->>'amountDa')::numeric, 0)) from jsonb_array_elements(p_paiements_detail) p
+         where lower(coalesce(p->>'mode', '')) in ('especes', 'espèces', 'cash', 'liquide')), 0::numeric)
+    when lower(coalesce(p_mode, 'especes')) in ('especes', 'espèces', 'cash', 'liquide') then greatest(0::numeric, coalesce(p_total_ttc, 0::numeric))
+    else 0::numeric end;
+$$;
+revoke all on function public.patisgest_part_especes_vente(numeric, text, boolean, jsonb) from public, anon, authenticated;
+
+create or replace function public.patisgest_hash_vente(p_prev text, p_seq bigint, p_client uuid, p_id uuid, p_site uuid, p_numero text, p_date date, p_total_ht numeric, p_total_ttc numeric, p_mode text, p_credit boolean, p_remise numeric, p_emballage numeric, p_timbre numeric)
+returns text language sql immutable set search_path = ''
+as $$
+  select public.patisgest_sha256_hex('v1|vente|' || coalesce(p_prev, repeat('0', 64)) || '|' || coalesce(p_seq::text, '0') || '|' || coalesce(p_client::text, '') || '|' || coalesce(p_id::text, '') || '|' || coalesce(p_site::text, '') || '|' || coalesce(p_numero, '') || '|' || coalesce(p_date::text, '') || '|' || to_char(round(coalesce(p_total_ht, 0), 2), 'FM999999999990.00') || '|' || to_char(round(coalesce(p_total_ttc, 0), 2), 'FM999999999990.00') || '|' || lower(coalesce(p_mode, 'especes')) || '|' || case when coalesce(p_credit, false) then '1' else '0' end || '|' || to_char(round(coalesce(p_remise, 0), 2), 'FM999999999990.00') || '|' || to_char(round(coalesce(p_emballage, 0), 2), 'FM999999999990.00') || '|' || to_char(round(coalesce(p_timbre, 0), 2), 'FM999999999990.00'));
+$$;
+revoke all on function public.patisgest_hash_vente(text, bigint, uuid, uuid, uuid, text, date, numeric, numeric, text, boolean, numeric, numeric, numeric) from public, anon, authenticated;
+
+create or replace function public.patisgest_hash_avoir(p_prev text, p_seq bigint, p_client uuid, p_id uuid, p_vente_id uuid, p_site uuid, p_numero text, p_total_ht numeric, p_total_ttc numeric, p_mode text)
+returns text language sql immutable set search_path = ''
+as $$
+  select public.patisgest_sha256_hex('v1|avoir|' || coalesce(p_prev, repeat('0', 64)) || '|' || coalesce(p_seq::text, '0') || '|' || coalesce(p_client::text, '') || '|' || coalesce(p_id::text, '') || '|' || coalesce(p_vente_id::text, '') || '|' || coalesce(p_site::text, '') || '|' || coalesce(p_numero, '') || '|' || to_char(round(coalesce(p_total_ht, 0), 2), 'FM999999999990.00') || '|' || to_char(round(coalesce(p_total_ttc, 0), 2), 'FM999999999990.00') || '|' || lower(coalesce(p_mode, '')));
+$$;
+revoke all on function public.patisgest_hash_avoir(text, bigint, uuid, uuid, uuid, uuid, text, numeric, numeric, text) from public, anon, authenticated;
+
+create or replace function public.patisgest_hash_cloture(p_prev text, p_seq bigint, p_client uuid, p_id uuid, p_site uuid, p_date date, p_revision int, p_caisse_bilan jsonb)
+returns text language sql immutable set search_path = ''
+as $$
+  select public.patisgest_sha256_hex('v1|cloture|' || coalesce(p_prev, repeat('0', 64)) || '|' || coalesce(p_seq::text, '0') || '|' || coalesce(p_client::text, '') || '|' || coalesce(p_id::text, '') || '|' || coalesce(p_site::text, '') || '|' || coalesce(p_date::text, '') || '|' || coalesce(p_revision::text, '1') || '|' || coalesce(p_caisse_bilan::text, '{}'));
+$$;
+revoke all on function public.patisgest_hash_cloture(text, bigint, uuid, uuid, uuid, date, int, jsonb) from public, anon, authenticated;
+
+create or replace function public.patisgest_sceller_vente()
+returns trigger language plpgsql security definer set search_path = ''
+as $fn$
+declare v_prev_seq bigint := 0; v_prev_hash text := repeat('0', 64); v_part_especes numeric := 0;
+begin
+  if tg_op = 'DELETE' then
+    if public.patisgest_en_restauration(old.client_id) then return old; end if;
+    if auth.uid() is not null then raise exception 'Piece fiscale scellee (CTCA Art. 51 bis) : suppression de vente interdite, creez un avoir.' using errcode = '42501'; end if;
+    return old;
+  end if;
+  if public.patisgest_en_restauration(new.client_id) and new.hash_courant is not null and new.chaine_seq is not null then return new; end if;
+  v_part_especes := public.patisgest_part_especes_vente(new.total_ttc, new.mode_paiement, new.vente_a_credit, new.paiements_detail);
+  if tg_op = 'INSERT' then
+    perform pg_advisory_xact_lock(hashtextextended(new.client_id::text || ':chaine:ventes', 0));
+    select v.chaine_seq, v.hash_courant into v_prev_seq, v_prev_hash from public.ventes v where v.client_id = new.client_id and v.chaine_seq is not null order by v.chaine_seq desc limit 1;
+    new.chaine_seq := coalesce(v_prev_seq, 0) + 1;
+    new.hash_precedent := coalesce(v_prev_hash, repeat('0', 64));
+    new.timbre_fiscal_da := public.patisgest_timbre_fiscal_dz(v_part_especes, case when v_part_especes > 0 then 'especes' else coalesce(new.mode_paiement, 'carte') end);
+    new.scelle_le := coalesce(new.scelle_le, now());
+    new.scelle_txid := txid_current();
+    new.hash_courant := public.patisgest_hash_vente(new.hash_precedent, new.chaine_seq, new.client_id, new.id, new.site_id, new.numero, new.date_vente, new.total_ht, new.total_ttc, new.mode_paiement, new.vente_a_credit, new.remise_da, new.emballage_da, new.timbre_fiscal_da);
+    return new;
+  end if;
+  if old.scelle_txid is not null and old.scelle_txid = txid_current() then
+    new.chaine_seq := old.chaine_seq; new.hash_precedent := old.hash_precedent; new.scelle_le := old.scelle_le; new.scelle_txid := old.scelle_txid;
+    new.timbre_fiscal_da := public.patisgest_timbre_fiscal_dz(v_part_especes, case when v_part_especes > 0 then 'especes' else coalesce(new.mode_paiement, 'carte') end);
+    new.hash_courant := public.patisgest_hash_vente(new.hash_precedent, new.chaine_seq, new.client_id, new.id, new.site_id, new.numero, new.date_vente, new.total_ht, new.total_ttc, new.mode_paiement, new.vente_a_credit, new.remise_da, new.emballage_da, new.timbre_fiscal_da);
+    return new;
+  end if;
+  if (new.client_id, new.site_id, new.numero, new.date_vente, new.total_ht, new.total_ttc, new.mode_paiement, new.vente_a_credit, new.remise_da, new.emballage_da, new.timbre_fiscal_da, new.lignes, new.chaine_seq, new.hash_precedent, new.hash_courant) is distinct from (old.client_id, old.site_id, old.numero, old.date_vente, old.total_ht, old.total_ttc, old.mode_paiement, old.vente_a_credit, old.remise_da, old.emballage_da, old.timbre_fiscal_da, old.lignes, old.chaine_seq, old.hash_precedent, old.hash_courant) then
+    raise exception 'Piece fiscale scellee (CTCA Art. 51 bis) : modification de vente interdite, creez un avoir.' using errcode = '42501';
+  end if;
+  return new;
+end
+$fn$;
+revoke all on function public.patisgest_sceller_vente() from public, anon, authenticated;
+drop trigger if exists z_patisgest_sceller_vente on public.ventes;
+create trigger z_patisgest_sceller_vente before insert or update or delete on public.ventes for each row execute function public.patisgest_sceller_vente();
+
+create or replace function public.patisgest_sceller_avoir()
+returns trigger language plpgsql security definer set search_path = ''
+as $fn$
+declare v_prev_seq bigint := 0; v_prev_hash text := repeat('0', 64);
+begin
+  if tg_op = 'DELETE' then
+    if public.patisgest_en_restauration(old.client_id) then return old; end if;
+    if auth.uid() is not null then raise exception 'Piece fiscale scellee (CTCA Art. 51 bis) : suppression d''avoir interdite.' using errcode = '42501'; end if;
+    return old;
+  end if;
+  if public.patisgest_en_restauration(new.client_id) and new.hash_courant is not null and new.chaine_seq is not null then return new; end if;
+  if tg_op = 'INSERT' then
+    perform pg_advisory_xact_lock(hashtextextended(new.client_id::text || ':chaine:avoirs', 0));
+    select a.chaine_seq, a.hash_courant into v_prev_seq, v_prev_hash from public.avoirs a where a.client_id = new.client_id and a.chaine_seq is not null order by a.chaine_seq desc limit 1;
+    new.chaine_seq := coalesce(v_prev_seq, 0) + 1;
+    new.hash_precedent := coalesce(v_prev_hash, repeat('0', 64));
+    new.scelle_le := coalesce(new.scelle_le, now());
+    new.scelle_txid := txid_current();
+    new.hash_courant := public.patisgest_hash_avoir(new.hash_precedent, new.chaine_seq, new.client_id, new.id, new.vente_id, new.site_id, new.numero, new.total_ht, new.total_ttc, new.mode);
+    return new;
+  end if;
+  if old.scelle_txid is not null and old.scelle_txid = txid_current() then
+    new.chaine_seq := old.chaine_seq; new.hash_precedent := old.hash_precedent; new.scelle_le := old.scelle_le; new.scelle_txid := old.scelle_txid;
+    new.hash_courant := public.patisgest_hash_avoir(new.hash_precedent, new.chaine_seq, new.client_id, new.id, new.vente_id, new.site_id, new.numero, new.total_ht, new.total_ttc, new.mode);
+    return new;
+  end if;
+  raise exception 'Piece fiscale scellee (CTCA Art. 51 bis) : modification d''avoir interdite.' using errcode = '42501';
+end
+$fn$;
+revoke all on function public.patisgest_sceller_avoir() from public, anon, authenticated;
+drop trigger if exists z_patisgest_sceller_avoir on public.avoirs;
+create trigger z_patisgest_sceller_avoir before insert or update or delete on public.avoirs for each row execute function public.patisgest_sceller_avoir();
+
+create or replace function public.patisgest_sceller_cloture()
+returns trigger language plpgsql security definer set search_path = ''
+as $fn$
+declare v_prev_seq bigint := 0; v_prev_hash text := repeat('0', 64);
+begin
+  if tg_op = 'DELETE' then
+    if public.patisgest_en_restauration(old.client_id) then return old; end if;
+    if auth.uid() is not null then raise exception 'Piece fiscale scellee (CTCA Art. 51 bis) : suppression de cloture interdite.' using errcode = '42501'; end if;
+    return old;
+  end if;
+  if public.patisgest_en_restauration(new.client_id) and new.hash_courant is not null and new.chaine_seq is not null then return new; end if;
+  if tg_op = 'INSERT' then
+    perform pg_advisory_xact_lock(hashtextextended(new.client_id::text || ':chaine:clotures', 0));
+    select c.chaine_seq, c.hash_courant into v_prev_seq, v_prev_hash from public.clotures c where c.client_id = new.client_id and c.chaine_seq is not null order by c.chaine_seq desc limit 1;
+    new.chaine_seq := coalesce(v_prev_seq, 0) + 1;
+    new.hash_precedent := coalesce(v_prev_hash, repeat('0', 64));
+    new.scelle_le := coalesce(new.scelle_le, now());
+    new.scelle_txid := txid_current();
+    new.hash_courant := public.patisgest_hash_cloture(new.hash_precedent, new.chaine_seq, new.client_id, new.id, new.site_id, new.date_cloture, new.revision, new.caisse_bilan);
+    return new;
+  end if;
+  if old.scelle_txid is not null and old.scelle_txid = txid_current() then
+    new.chaine_seq := old.chaine_seq; new.hash_precedent := old.hash_precedent; new.scelle_le := old.scelle_le; new.scelle_txid := old.scelle_txid;
+    new.hash_courant := public.patisgest_hash_cloture(new.hash_precedent, new.chaine_seq, new.client_id, new.id, new.site_id, new.date_cloture, new.revision, new.caisse_bilan);
+    return new;
+  end if;
+  raise exception 'Piece fiscale scellee (CTCA Art. 51 bis) : modification de cloture interdite, creez une nouvelle revision.' using errcode = '42501';
+end
+$fn$;
+revoke all on function public.patisgest_sceller_cloture() from public, anon, authenticated;
+drop trigger if exists z_patisgest_sceller_cloture on public.clotures;
+create trigger z_patisgest_sceller_cloture before insert or update or delete on public.clotures for each row execute function public.patisgest_sceller_cloture();
+
+do $backfill$
+declare v_client record; v_row record; v_seq bigint; v_prev text; v_part numeric; v_timbre numeric; v_hash text;
+begin
+  for v_client in select distinct client_id from public.ventes where hash_courant is null loop
+    insert into public.patisgest_restauration_lock (txid, client_id) values (txid_current(), v_client.client_id) on conflict (txid) do update set client_id = excluded.client_id;
+    select coalesce(max(chaine_seq), 0) into v_seq from public.ventes where client_id = v_client.client_id and chaine_seq is not null;
+    select coalesce(hash_courant, repeat('0', 64)) into v_prev from public.ventes where client_id = v_client.client_id and chaine_seq = v_seq limit 1;
+    v_prev := coalesce(v_prev, repeat('0', 64));
+    for v_row in select * from public.ventes where client_id = v_client.client_id and hash_courant is null order by created_at asc, id asc loop
+      v_seq := v_seq + 1;
+      v_part := public.patisgest_part_especes_vente(v_row.total_ttc, v_row.mode_paiement, v_row.vente_a_credit, v_row.paiements_detail);
+      v_timbre := public.patisgest_timbre_fiscal_dz(v_part, case when v_part > 0 then 'especes' else coalesce(v_row.mode_paiement, 'carte') end);
+      v_hash := public.patisgest_hash_vente(v_prev, v_seq, v_row.client_id, v_row.id, v_row.site_id, v_row.numero, v_row.date_vente, v_row.total_ht, v_row.total_ttc, v_row.mode_paiement, v_row.vente_a_credit, v_row.remise_da, v_row.emballage_da, v_timbre);
+      update public.ventes set chaine_seq = v_seq, hash_precedent = v_prev, hash_courant = v_hash, timbre_fiscal_da = v_timbre, scelle_le = coalesce(created_at, now()) where id = v_row.id;
+      v_prev := v_hash;
+    end loop;
+    delete from public.patisgest_restauration_lock where txid = txid_current();
+  end loop;
+  for v_client in select distinct client_id from public.avoirs where hash_courant is null loop
+    insert into public.patisgest_restauration_lock (txid, client_id) values (txid_current(), v_client.client_id) on conflict (txid) do update set client_id = excluded.client_id;
+    select coalesce(max(chaine_seq), 0) into v_seq from public.avoirs where client_id = v_client.client_id and chaine_seq is not null;
+    select coalesce(hash_courant, repeat('0', 64)) into v_prev from public.avoirs where client_id = v_client.client_id and chaine_seq = v_seq limit 1;
+    v_prev := coalesce(v_prev, repeat('0', 64));
+    for v_row in select * from public.avoirs where client_id = v_client.client_id and hash_courant is null order by cree_le asc, id asc loop
+      v_seq := v_seq + 1;
+      v_hash := public.patisgest_hash_avoir(v_prev, v_seq, v_row.client_id, v_row.id, v_row.vente_id, v_row.site_id, v_row.numero, v_row.total_ht, v_row.total_ttc, v_row.mode);
+      update public.avoirs set chaine_seq = v_seq, hash_precedent = v_prev, hash_courant = v_hash, scelle_le = coalesce(cree_le, now()) where id = v_row.id;
+      v_prev := v_hash;
+    end loop;
+    delete from public.patisgest_restauration_lock where txid = txid_current();
+  end loop;
+  for v_client in select distinct client_id from public.clotures where hash_courant is null loop
+    insert into public.patisgest_restauration_lock (txid, client_id) values (txid_current(), v_client.client_id) on conflict (txid) do update set client_id = excluded.client_id;
+    select coalesce(max(chaine_seq), 0) into v_seq from public.clotures where client_id = v_client.client_id and chaine_seq is not null;
+    select coalesce(hash_courant, repeat('0', 64)) into v_prev from public.clotures where client_id = v_client.client_id and chaine_seq = v_seq limit 1;
+    v_prev := coalesce(v_prev, repeat('0', 64));
+    for v_row in select * from public.clotures where client_id = v_client.client_id and hash_courant is null order by created_at asc, id asc loop
+      v_seq := v_seq + 1;
+      v_hash := public.patisgest_hash_cloture(v_prev, v_seq, v_row.client_id, v_row.id, v_row.site_id, v_row.date_cloture, v_row.revision, v_row.caisse_bilan);
+      update public.clotures set chaine_seq = v_seq, hash_precedent = v_prev, hash_courant = v_hash, scelle_le = coalesce(created_at, now()) where id = v_row.id;
+      v_prev := v_hash;
+    end loop;
+    delete from public.patisgest_restauration_lock where txid = txid_current();
+  end loop;
+end
+$backfill$;
+
+create or replace function public.verifier_chaine_fiscale_dz(p_date_du date default null, p_date_au date default null)
+returns jsonb language plpgsql security definer set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid(); v_client uuid; v_role text; v_row record; v_prev text; v_expected_seq bigint; v_calc text;
+  v_ventes_ok int := 0; v_avoirs_ok int := 0; v_clotures_ok int := 0; v_ruptures jsonb := '[]'::jsonb;
+  v_ventes_last text := repeat('0', 64); v_avoirs_last text := repeat('0', 64); v_clotures_last text := repeat('0', 64);
+  v_timbre_total numeric := 0;
+begin
+  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
+  select u.client_id, u.role::text into v_client, v_role from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.' using errcode = '42501'; end if;
+  if v_role is distinct from 'proprietaire' then raise exception 'Verification fiscale reservee au proprietaire.' using errcode = '42501'; end if;
+  v_prev := repeat('0', 64); v_expected_seq := 1;
+  for v_row in select * from public.ventes where client_id = v_client order by chaine_seq asc nulls last, created_at asc, id asc loop
+    v_calc := public.patisgest_hash_vente(v_prev, v_row.chaine_seq, v_row.client_id, v_row.id, v_row.site_id, v_row.numero, v_row.date_vente, v_row.total_ht, v_row.total_ttc, v_row.mode_paiement, v_row.vente_a_credit, v_row.remise_da, v_row.emballage_da, v_row.timbre_fiscal_da);
+    if v_row.chaine_seq is distinct from v_expected_seq or v_row.hash_precedent is distinct from v_prev or v_row.hash_courant is distinct from v_calc then
+      if jsonb_array_length(v_ruptures) < 50 then v_ruptures := v_ruptures || jsonb_build_array(jsonb_build_object('table', 'ventes', 'id', v_row.id, 'numero', v_row.numero, 'seq_attendue', v_expected_seq, 'seq_trouvee', v_row.chaine_seq)); end if;
+    else v_ventes_ok := v_ventes_ok + 1; end if;
+    if (p_date_du is null or v_row.date_vente >= p_date_du) and (p_date_au is null or v_row.date_vente <= p_date_au) then v_timbre_total := v_timbre_total + coalesce(v_row.timbre_fiscal_da, 0); end if;
+    v_prev := coalesce(v_row.hash_courant, v_calc); v_expected_seq := coalesce(v_row.chaine_seq, v_expected_seq) + 1;
+  end loop; v_ventes_last := v_prev;
+  v_prev := repeat('0', 64); v_expected_seq := 1;
+  for v_row in select * from public.avoirs where client_id = v_client order by chaine_seq asc nulls last, cree_le asc, id asc loop
+    v_calc := public.patisgest_hash_avoir(v_prev, v_row.chaine_seq, v_row.client_id, v_row.id, v_row.vente_id, v_row.site_id, v_row.numero, v_row.total_ht, v_row.total_ttc, v_row.mode);
+    if v_row.chaine_seq is distinct from v_expected_seq or v_row.hash_precedent is distinct from v_prev or v_row.hash_courant is distinct from v_calc then
+      if jsonb_array_length(v_ruptures) < 50 then v_ruptures := v_ruptures || jsonb_build_array(jsonb_build_object('table', 'avoirs', 'id', v_row.id, 'numero', v_row.numero, 'seq_attendue', v_expected_seq, 'seq_trouvee', v_row.chaine_seq)); end if;
+    else v_avoirs_ok := v_avoirs_ok + 1; end if;
+    v_prev := coalesce(v_row.hash_courant, v_calc); v_expected_seq := coalesce(v_row.chaine_seq, v_expected_seq) + 1;
+  end loop; v_avoirs_last := v_prev;
+  v_prev := repeat('0', 64); v_expected_seq := 1;
+  for v_row in select * from public.clotures where client_id = v_client order by chaine_seq asc nulls last, created_at asc, id asc loop
+    v_calc := public.patisgest_hash_cloture(v_prev, v_row.chaine_seq, v_row.client_id, v_row.id, v_row.site_id, v_row.date_cloture, v_row.revision, v_row.caisse_bilan);
+    if v_row.chaine_seq is distinct from v_expected_seq or v_row.hash_precedent is distinct from v_prev or v_row.hash_courant is distinct from v_calc then
+      if jsonb_array_length(v_ruptures) < 50 then v_ruptures := v_ruptures || jsonb_build_array(jsonb_build_object('table', 'clotures', 'id', v_row.id, 'date_cloture', v_row.date_cloture, 'seq_attendue', v_expected_seq, 'seq_trouvee', v_row.chaine_seq)); end if;
+    else v_clotures_ok := v_clotures_ok + 1; end if;
+    v_prev := coalesce(v_row.hash_courant, v_calc); v_expected_seq := coalesce(v_row.chaine_seq, v_expected_seq) + 1;
+  end loop; v_clotures_last := v_prev;
+  return jsonb_build_object('ok', jsonb_array_length(v_ruptures) = 0, 'verifie_le', (now() at time zone 'Africa/Algiers'), 'schema_version', 70, 'ventes_verifiees', v_ventes_ok, 'avoirs_verifies', v_avoirs_ok, 'clotures_verifiees', v_clotures_ok, 'timbre_fiscal_periode_da', round(v_timbre_total, 2), 'derniers_hash', jsonb_build_object('ventes', v_ventes_last, 'avoirs', v_avoirs_last, 'clotures', v_clotures_last), 'ruptures_count', jsonb_array_length(v_ruptures), 'ruptures', v_ruptures);
+end
+$fn$;
+revoke all on function public.verifier_chaine_fiscale_dz(date, date) from public, anon, authenticated;
+grant execute on function public.verifier_chaine_fiscale_dz(date, date) to authenticated, service_role;
+
+insert into public.app_schema_version (id, version) values (1, 70)
+on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version), applique_le = now();

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Ensures Tesseract OCR language models (`eng.traineddata`, `fra.traineddata`)
+ * Ensures Tesseract OCR language models (`fra.traineddata`, `ara.traineddata`, `eng.traineddata`)
  * exist locally in `public/tessdata/` with verified SHA-256 checksums.
  *
  * Usage:
@@ -20,6 +20,11 @@ export const TESSDATA_MANIFEST = [
     file: "fra.traineddata",
     sha256: "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca",
     url: "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/fra.traineddata",
+  },
+  {
+    file: "ara.traineddata",
+    sha256: "e3206d3dc87fd50c24a0fb9f01838615911d25168f4e64415244b67d2bb3e729",
+    url: "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/ara.traineddata",
   },
   {
     file: "eng.traineddata",

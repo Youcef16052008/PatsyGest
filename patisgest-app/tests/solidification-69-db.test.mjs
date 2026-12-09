@@ -43,14 +43,14 @@ test('Migration 69 — surface, tiroir, TVA par taux et restauration silencieuse
   const P19 = randomUUID(), P0 = randomUUID(), MAT = randomUUID();
 
   try {
-    assert.equal(version, 69, 'app_schema_version doit atteindre 69');
-    assert.equal(fichiers.length, 68, 'la chaîne active compte 68 fichiers (seed exclu)');
-    assert.equal(fichiers.at(-1), '69-solidification-integrite-complete.sql');
+    assert.ok(version >= 69, 'app_schema_version doit atteindre au moins 69');
+    assert.equal(fichiers.length, 69, 'la chaîne active compte 69 fichiers (seed exclu)');
+    assert.equal(fichiers.at(-1), '70-conformite-fiscale-dz-2027.sql');
 
     // Rejeu : la migration est entièrement additive et rejouable telle quelle.
     await db.exec(mig69Sql);
     await db.exec(mig69Sql);
-    assert.equal((await db.query('select max(version)::int v from public.app_schema_version')).rows[0].v, 69);
+    assert.ok((await db.query('select max(version)::int v from public.app_schema_version')).rows[0].v >= 69);
 
     const JOUR = await today(db);
     const HIER = await yesterday(db);
