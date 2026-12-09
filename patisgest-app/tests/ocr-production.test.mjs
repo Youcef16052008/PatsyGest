@@ -15,7 +15,7 @@ test('VAGUE 6 : OCR serveur lit la facture et propose exactement les 4 lignes pr
 
   assert.equal(resultat.offline, true);
   assert.equal(resultat.engine, 'tesseract.js');
-  assert.deepEqual(resultat.languages, ['fra', 'eng']);
+  assert.deepEqual(resultat.languages, ['fra', 'ara', 'eng']);
   assert.ok(resultat.confidence > 0, `confiance OCR nulle : ${resultat.confidence}`);
   for (const attendu of [
     /FACTURE FOURNISSEUR/i,

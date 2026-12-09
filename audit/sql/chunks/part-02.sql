@@ -1,59 +1,3 @@
-end;
-$$;
-
-revoke execute on function public.creer_commande(uuid, jsonb, text) from public, anon;
-grant execute on function public.creer_commande(uuid, jsonb, text) to authenticated, service_role;
-
--- =====================================================================
--- RPC : recevoir_commande — réception partielle/totale → lots + mouvements
--- + historique des prix (alerte >10 %) ; statut partiel/recu
--- =====================================================================
-create or replace function public.recevoir_commande(
-  p_commande_id uuid,
-  p_site_id uuid,
-  p_receptions jsonb
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_bc record;
-  v_site_client uuid;
-  v_lignes jsonb;
-  v_idx integer;
-  v_qte numeric;
-  v_numero text;
-  v_dlc date;
-  v_line jsonb;
-  v_rest numeric;
-  v_lot_id uuid;
-  v_n_lots integer := 0;
-  v_all_done boolean := true;
-  r jsonb;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  if p_commande_id is null or p_site_id is null then raise exception 'Commande et site obligatoires.'; end if;
-  if p_receptions is null or jsonb_typeof(p_receptions) <> 'array' or jsonb_array_length(p_receptions) < 1
-     or jsonb_array_length(p_receptions) > 100 then
-    raise exception 'Reception invalide (1 a 100 lignes).';
-  end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-
-  select b.* into v_bc from public.bons_commande b where b.id = p_commande_id for update;
-  if not found then raise exception 'Commande introuvable.'; end if;
   if v_bc.client_id <> v_client then raise exception 'Commande hors perimetre.'; end if;
   if v_bc.statut = 'recu' then raise exception 'Commande deja entierement recue.'; end if;
 
@@ -1631,3 +1575,77 @@ begin
       elsif v_tbl = 'historique_prix' then
         insert into public.historique_prix select r.* from jsonb_populate_recordset(null::public.historique_prix, v_lignes) r;
       elsif v_tbl = 'bons_commande' then
+        insert into public.bons_commande select r.* from jsonb_populate_recordset(null::public.bons_commande, v_lignes) r;
+      elsif v_tbl = 'ordres_fabrication' then
+        insert into public.ordres_fabrication select r.* from jsonb_populate_recordset(null::public.ordres_fabrication, v_lignes) r;
+      elsif v_tbl = 'ventes' then
+        insert into public.ventes select r.* from jsonb_populate_recordset(null::public.ventes, v_lignes) r;
+      elsif v_tbl = 'z_imports' then
+        insert into public.z_imports select r.* from jsonb_populate_recordset(null::public.z_imports, v_lignes) r;
+      elsif v_tbl = 'clotures' then
+        insert into public.clotures select r.* from jsonb_populate_recordset(null::public.clotures, v_lignes) r;
+      elsif v_tbl = 'transferts' then
+        insert into public.transferts select r.* from jsonb_populate_recordset(null::public.transferts, v_lignes) r;
+      elsif v_tbl = 'cakes' then
+        insert into public.cakes select r.* from jsonb_populate_recordset(null::public.cakes, v_lignes) r;
+      elsif v_tbl = 'releve_temperatures' then
+        insert into public.releve_temperatures select r.* from jsonb_populate_recordset(null::public.releve_temperatures, v_lignes) r;
+      elsif v_tbl = 'nettoyages' then
+        insert into public.nettoyages select r.* from jsonb_populate_recordset(null::public.nettoyages, v_lignes) r;
+      elsif v_tbl = 'non_conformites' then
+        insert into public.non_conformites select r.* from jsonb_populate_recordset(null::public.non_conformites, v_lignes) r;
+      elsif v_tbl = 'taches_planning' then
+        insert into public.taches_planning select r.* from jsonb_populate_recordset(null::public.taches_planning, v_lignes) r;
+      end if;
+      get diagnostics v_n = row_count;
+      v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
+    exception
+      when unique_violation then
+        -- Lignes déjà présentes : on ne double pas, on le signale.
+        v_ignore := v_ignore || jsonb_build_object(v_tbl, jsonb_array_length(v_lignes));
+    end;
+  end loop;
+
+  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
+end;
+$fn$;
+
+-- Aucun droit hérité de PUBLIC, puis exécution limitée aux comptes connectés.
+revoke all on function public.restaurer_sauvegarde(jsonb) from public, anon, authenticated;
+grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated, service_role;
+
+-- ===== 19-confidentialite-familles-recettes.sql =====
+-- Les familles de recettes exposent la structure de gamme, même en l'absence
+-- de versions. Aligner leur lecture (y compris via PostgREST) sur la migration
+-- 17 : uniquement le propriétaire et le laboratoire du même établissement.
+
+drop policy if exists recette_familles_tenant_read on public.recette_familles;
+drop policy if exists recette_familles_cost_read on public.recette_familles;
+create policy recette_familles_cost_read on public.recette_familles
+  for select to authenticated using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- ===== 20-creation-fournisseur.sql =====
+-- US-15.3 — ajout d'une fiche fournisseur depuis Achats / le guide.
+-- Pas d'UPDATE ni de DELETE : accès en insertion au seul établissement du rôle autorisé.
+
+-- Remplacer les grants INSERT par défaut de Supabase par les deux colonnes utiles.
+revoke insert on public.fournisseurs from public, anon, authenticated;
+grant insert (client_id, nom) on public.fournisseurs to authenticated;
+
+drop policy if exists fournisseurs_tenant_insert on public.fournisseurs;
+create policy fournisseurs_tenant_insert on public.fournisseurs
+  for insert to authenticated with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+    and char_length(btrim(nom)) between 1 and 120
+  );
+
+-- ===== 21-prix-demain-panier.sql =====
+-- =====================================================================
+-- Migration 21 — Volets A & B :
+--   * Confidentialité RLS sur `historique_prix` et `bons_commande`
+--     (prix d'achat fournisseurs réservés à proprietaire et labo).
+--   * `receptionner_lot` alimente `historique_prix` dès que p_pu > 0

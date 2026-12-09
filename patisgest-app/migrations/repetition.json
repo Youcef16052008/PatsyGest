@@ -521,6 +521,12 @@
    "sha256": "87fa8cee22e7be57dd0415f7b447e5d3319d85f8eb38f1feb07218be338780b0",
    "hors_fixture_pilote": true,
    "note": "Solidification intégrité complète : Owner-Switch sur les 10 vues de rôles, restauration silencieuse avec une seule trace d'audit, garde sorties_tiroir + verrou jour clos, avoirs espèces plafonnés et règlements de crédits espèces dans le tiroir, prorata TVA exact par taux dans vendre_panier_complet, RPC atomiques labo-safe et administratives, version 69."
+  },
+  {
+   "file": "70-conformite-fiscale-dz-2027.sql",
+   "sha256": "04cc8c8332be7f165f0e81e7943b217a83f5d30012c982e17d3a9cf71d85547c",
+   "hors_fixture_pilote": true,
+   "note": "Conformité fiscale Algérie 2027 (CTCA Art. 51 bis, LF 2027) : scellement SHA-256 chaîné & inaltérabilité sur ventes/avoirs/clotures, timbre fiscal espèces plafonné 10 000 DA, RPC verifier_chaine_fiscale_dz, version 70 (guide Migration 69 renumérotée, 69 déjà livrée)."
   }
  ],
  "exclus": [

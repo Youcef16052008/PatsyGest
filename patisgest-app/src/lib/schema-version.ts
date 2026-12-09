@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 69;
-/** Les migrations 62–69 sont additives ; ne pas retirer les gardes de sécurité 59–61. */
-export const VERSION_SCHEMA_MINIMALE = 69;
+export const VERSION_SCHEMA_REQUISE = 70;
+/** La migration 70 ajoute le scellement cryptographique SHA-256 (CTCA Art. 51 bis) et le timbre fiscal LF 2027. */
+export const VERSION_SCHEMA_MINIMALE = 70;
 
 export type VerificationSchema =
   | { ok: true; version: number }

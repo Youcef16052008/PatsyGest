@@ -1,84 +1,3 @@
-end $$;
-revoke all on function public.lister_acces_modules() from public,anon;
-grant execute on function public.lister_acces_modules() to authenticated,service_role;
-
-create or replace function public.modifier_acces_module(p_utilisateur_id uuid,p_module text,p_actif boolean)
-returns void language plpgsql security definer set search_path='' as $$
-declare client uuid; r text;
-begin
- select u.client_id,u.role::text into client,r from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
- if client is null or r is distinct from 'proprietaire' then raise exception 'Reserve au proprietaire.' using errcode='42501'; end if;
- if p_module not in ('stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation') or p_module is null or p_actif is null then raise exception 'Parametre invalide.'; end if;
- if not exists(select 1 from public.utilisateurs u where u.id=p_utilisateur_id and u.client_id=client) then raise exception 'Compte introuvable.'; end if;
- if p_actif then delete from public.acces_modules where utilisateur_id=p_utilisateur_id and module=p_module;
- else insert into public.acces_modules(utilisateur_id,module,actif) values(p_utilisateur_id,p_module,false) on conflict(utilisateur_id,module) do update set actif=false; end if;
-end $$;
-revoke all on function public.modifier_acces_module(uuid,text,boolean) from public,anon;
-grant execute on function public.modifier_acces_module(uuid,text,boolean) to authenticated,service_role;
-
--- Les RPC SECURITY DEFINER contournent RLS : ajouter une garde au début de
--- chaque fonction existante, sans modifier son corps métier ni sa signature.
--- Ne jamais ignorer une fonction absente ou déjà instrumentée.
-do $$
-declare x record; f record; def text; injected text; n integer;
-begin
- for x in select * from (values
- ('creer_famille','recettes'),('creer_version','recettes'),('activer_version','recettes'),
- ('creer_of','production'),('demarrer_of','production'),('terminer_of','production'),
- ('creer_cake','cake-design'),('creer_cake_production','cake-design'),('affecter_production_cake','cake-design'),('cake_options_production','cake-design'),('cake_liens_production','cake-design'),('evoluer_cake','cake-design'),('editer_cake','cake-design'),('accepter_cgv','cake-design'),
- ('vendre_article','caisse'),('vendre_panier','caisse'),('importer_z','caisse'),
- ('creer_commande','achats'),('recevoir_commande','achats'),('receptionner_lot','stocks|achats'),
- ('creer_demande_reassort','planning'),('traiter_demandes_reassort','planning|transferts'),('transferer_article','transferts'),
- ('saisir_cloture','cloture'),('maj_non_conformite','qualite'),('rappel_lot','tracabilite'),('bloquer_lot','tracabilite'),('simuler_recette','simulation|recettes')
- ) as t(nom,modules) loop
-   select count(*) into n from pg_proc p join pg_namespace ns on ns.oid=p.pronamespace
-    where ns.nspname='public' and p.proname=x.nom and p.prosecdef;
-   if n <> 1 then raise exception 'Signature RPC ambiguë ou absente : % (%)',x.nom,n; end if;
-   select p.oid, pg_get_functiondef(p.oid) as src into f from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-    where n.nspname='public' and p.proname=x.nom and p.prosecdef limit 1;
-   if not found then raise exception 'RPC absente : %',x.nom; end if;
-   def:=f.src;
-   if position('patisgest_exiger_modules' in def)>0 then continue; end if;
-   injected:=regexp_replace(def, E'\\mbegin\\M', format('begin perform public.patisgest_exiger_modules(string_to_array(%L, %L));', x.modules,'|'), 'i');
-   if injected=def then raise exception 'Garde impossible sur RPC %',x.nom; end if;
-   execute injected;
- end loop;
-end $$;
-
--- La restauration contourne RLS et peut réécrire tous les modules. Elle ne
--- doit pas permettre de contourner un module désactivé pour le propriétaire.
-alter function public.restaurer_sauvegarde(jsonb) rename to patisgest_restaurer_sauvegarde_interne;
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public,anon,authenticated;
-create function public.restaurer_sauvegarde(p_dump jsonb) returns jsonb
-language plpgsql security definer set search_path='' as $$
-declare m text;
-begin
- foreach m in array array['stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation'] loop
-  perform public.patisgest_exiger_modules(array[m]);
- end loop;
- return public.patisgest_restaurer_sauvegarde_interne(p_dump);
-end $$;
-revoke all on function public.restaurer_sauvegarde(jsonb) from public,anon;
-grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated,service_role;
-
--- Tables à usage exclusif et écritures directes : les policies restrictives
--- s'ajoutent aux politiques de tenant/rôle, jamais ne les remplacent.
-do $$ declare x record;
-begin
- for x in select * from (values
- ('releve_temperatures','qualite','all'),('nettoyages','qualite','all'),('non_conformites','qualite','all'),
- ('transferts','transferts','all'),('taches_planning','planning','all'),('demandes_reassort','planning|transferts','all'),
- ('recette_familles','recettes|production|cake-design|planning','select'),('recette_versions','recettes|production|cake-design','select'),
- ('ordres_fabrication','production|planning|cake-design','select'),('cakes','cake-design','select'),
- ('bons_commande','achats','select'),('historique_prix','achats|simulation','select'),
- ('parametres_couts','simulation','insert'),('parametres_couts','simulation','update'),
- ('ventes','caisse|cloture|planning','select'),('z_imports','caisse|cloture','select'),('clotures','cloture|planning','select'),
- ('articles','stocks','insert'),('articles','stocks','update'),('lots','stocks','insert'),('lots','stocks','update'),('mouvements','stocks','insert'),('fournisseurs','achats','insert'),
- ('conversions','recettes','insert'),('conversions','recettes','update'),('conversions','recettes','delete')
- ) as t(table_name,modules,cmd) loop
-  execute format('drop policy if exists %I on public.%I','module_guard_'||x.cmd,x.table_name);
-  if x.cmd='insert' then
-    execute format('create policy %I on public.%I as restrictive for insert to authenticated with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
   elsif x.cmd='update' then
     execute format('create policy %I on public.%I as restrictive for update to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m))) with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|',x.modules,'|');
   elsif x.cmd='delete' then
@@ -1656,3 +1575,208 @@ begin
 
   for r in
     select pg_get_functiondef(p.oid) as def
+      from pg_proc p
+      join pg_namespace ns on ns.oid = p.pronamespace
+     where ns.nspname = 'public'
+       and p.prokind in ('f', 'p')  -- pg_get_functiondef refuse les agrégats
+       and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
+  loop
+    execute regexp_replace(r.def, '\mcurrent_date\M', remplacement, 'gi');
+    n_fonctions := n_fonctions + 1;
+  end loop;
+
+  if exists (
+    select 1 from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+     where ns.nspname = 'public' and p.prokind in ('f', 'p') and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
+  ) then
+    raise exception 'current_date subsiste dans une fonction publique après 36.';
+  end if;
+
+  raise notice '36 : % défaut(s) et % fonction(s) réécrites', n_defauts, n_fonctions;
+end
+$migration$;
+
+do $version$
+begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Table app_schema_version absente : appliquer 35 avant 36.';
+  end if;
+end
+$version$;
+
+insert into public.app_schema_version (id, version)
+values (1, 36)
+on conflict (id) do update
+  set version = excluded.version,
+      applique_le = now()
+  where public.app_schema_version.version < excluded.version;
+
+-- ===== 37-transfert-client-ref.sql =====
+-- =====================================================================
+-- 37 — Transfert idempotent (revue B-007 : client_ref sur les transferts).
+--
+-- Problème : un double clic, une resoumission ou un rejeu hors ligne
+-- relancent transferer_article et déplacent deux fois le même stock.
+-- Les ordres de fabrication sont déjà protégés (migration 16, client_ref).
+--
+-- Correction (sans modifier transferer_article, déjà appliquée) :
+--   * transferts.client_ref, unique par client quand il est renseigné ;
+--   * transferer_article_ref : même référence = rejeu, renvoie le transfert
+--     existant sans rien déplacer ; même référence pour une autre demande =
+--     refus explicite ; verrou consultatif pour que deux appels simultanés
+--     ne déplacent pas deux fois. Tout se fait dans une seule transaction.
+--
+-- L'application ne l'appelle pas encore : elle reste sur transferer_article
+-- tant que cette migration n'est pas appliquée au pilote. La version de schéma
+-- est enregistrée à 37 (jamais abaissée) ; la requise côté app passera à 37
+-- lorsque l'appel sera branché.
+--
+-- Rejouable. Gardes strictes : échoue si les prérequis sont absents.
+-- =====================================================================
+
+do $$
+begin
+  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'transferts') then
+    raise exception 'Migration 37 : table transferts absente (migration 08 requise).';
+  end if;
+  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname = 'public' and p.proname = 'transferer_article') then
+    raise exception 'Migration 37 : transferer_article absente (migrations 08 et 21 requises).';
+  end if;
+  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'app_schema_version') then
+    raise exception 'Migration 37 : table app_schema_version absente (migration 35 requise).';
+  end if;
+end $$;
+
+alter table public.transferts add column if not exists client_ref text;
+
+alter table public.transferts drop constraint if exists transferts_client_ref_longueur;
+alter table public.transferts add constraint transferts_client_ref_longueur
+  check (client_ref is null or length(client_ref) between 1 and 64);
+
+create unique index if not exists transferts_client_ref_uniq
+  on public.transferts (client_id, client_ref) where client_ref is not null;
+
+create or replace function public.transferer_article_ref(
+  p_article_id uuid,
+  p_from_site_id uuid,
+  p_to_site_id uuid,
+  p_qte numeric,
+  p_motif text,
+  p_responsable text default null,
+  p_client_ref text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_cle text := nullif(trim(coalesce(p_client_ref, '')), '');
+  v_existant record;
+  v_qte_existante numeric;
+  v_article_present boolean;
+  v_resultat jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if v_cle is not null and length(v_cle) > 64 then
+    raise exception 'Référence de transfert trop longue (64 caractères maximum).';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise a transférer.';
+  end if;
+
+  if v_cle is not null then
+    -- Sérialise les appels de même référence : le second attend la fin du premier
+    -- puis voit son transfert et le rejoue au lieu de déplacer le stock à nouveau.
+    perform pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_cle, 0));
+
+    select t.id, t.ref, t.responsable, t.from_site_id, t.to_site_id, t.lignes
+      into v_existant
+      from public.transferts t
+     where t.client_id = v_client and t.client_ref = v_cle;
+
+    if found then
+      select coalesce(sum((l->>'qty')::numeric), 0),
+             coalesce(bool_or(l->>'articleId' = p_article_id::text), false)
+        into v_qte_existante, v_article_present
+        from jsonb_array_elements(v_existant.lignes) l;
+
+      if v_existant.from_site_id is distinct from p_from_site_id
+         or v_existant.to_site_id is distinct from p_to_site_id
+         or not v_article_present
+         or v_qte_existante is distinct from round(p_qte, 4) then
+        raise exception 'Référence de transfert déjà utilisée pour un autre transfert.';
+      end if;
+
+      return jsonb_build_object(
+        'transfert_id', v_existant.id,
+        'ref', v_existant.ref,
+        'responsable', v_existant.responsable,
+        'lots', jsonb_array_length(v_existant.lignes),
+        'qte', p_qte,
+        'rejoue', true
+      );
+    end if;
+  end if;
+
+  -- Délègue au mouvement existant : même transaction, mêmes contrôles de stock et de DLC.
+  v_resultat := public.transferer_article(
+    p_article_id, p_from_site_id, p_to_site_id, p_qte, p_motif, p_responsable
+  );
+
+  if v_cle is not null then
+    update public.transferts t set client_ref = v_cle
+     where t.id = (v_resultat->>'transfert_id')::uuid;
+  end if;
+
+  return v_resultat || jsonb_build_object('rejoue', false);
+end;
+$$;
+
+revoke all on function public.transferer_article_ref(uuid, uuid, uuid, numeric, text, text, text)
+  from public, anon, authenticated;
+grant execute on function public.transferer_article_ref(uuid, uuid, uuid, numeric, text, text, text)
+  to authenticated, service_role;
+
+-- Version de schéma : enregistrée à 37, jamais abaissée (même mécanisme que la 35).
+insert into public.app_schema_version (id, version)
+values (1, 37)
+on conflict (id) do update
+  set version = excluded.version,
+      applique_le = now()
+  where public.app_schema_version.version < excluded.version;
+
+-- ===== 38-anti-abus-vitrine-source.sql =====
+-- =====================================================================
+-- 38 — Anti-abus vitrine par source (revue B-008).
+--
+-- Problème : 27 limite à 30 demandes par heure pour TOUT l'établissement.
+-- Un seul robot bloque donc toutes les demandes légitimes.
+--
+-- Correction :
+--   1. patisgest_verifier_source_vitrine(sous_domaine, source) : appelée par le
+--      serveur avant la demande. `source` est un HMAC de l'IP calculé côté
+--      serveur avec un secret ; la base ne voit jamais l'IP. Plafond : 10
+--      demandes par heure et par source et par établissement. Les lignes sont
+--      purgées au bout de 2 heures.
+--   2. Le plafond global de 27 passe de 30 à 300 par heure : il ne sert plus
+--      qu'à borner un afflux massif. Garde stricte : échec si le corps installé
+--      diffère de celui attendu.
+--
+-- Limite connue : le plafond par source ne protège pas contre un botnet qui
+-- change d'adresse. Cela relève de la limitation au bord (hébergeur), hors base.
+--
+-- Rejouable. Prérequis : 27 et 32 (patisgest_demander_commande installée).
+-- =====================================================================
+
+do $$
+begin
+  if to_regprocedure('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)') is null then

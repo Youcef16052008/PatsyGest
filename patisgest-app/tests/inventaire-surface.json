@@ -10,6 +10,7 @@
     "src/app/(vitrine)/vitrine/suivi/[code]/page.tsx",
     "src/app/api/cron/connectivite/route.ts",
     "src/app/api/export/comptable/route.ts",
+    "src/app/api/export/dgi/route.ts",
     "src/app/api/export/route.ts",
     "src/app/api/health/route.ts",
     "src/app/api/health/stack/route.ts",

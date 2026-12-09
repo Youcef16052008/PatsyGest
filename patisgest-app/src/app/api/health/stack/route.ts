@@ -95,12 +95,31 @@ async function handle(request: Request) {
   const premiereLigne = objet(lignesPostgrest[0]);
   const version = Number(premiereLigne.version);
 
-  const storage = await sonder(`${base}/storage/v1/bucket/patsygest-ocr`, {
-    apikey: service,
-    Authorization: `Bearer ${service}`,
-    Accept: "application/json",
-  });
-  const bucket = objet(storage.json);
+  const storageOptional =
+    process.env.PATISGEST_STORAGE_OPTIONAL === "1" ||
+    process.env.PATISGEST_STORAGE_OPTIONAL === "true";
+  const primaryBucket = (process.env.PATISGEST_STORAGE_BUCKET ?? "patisgest-ocr").trim() || "patisgest-ocr";
+  let storage: ReponseSonde = { status: 200, json: null };
+  let bucket: Record<string, unknown> = {};
+  if (!storageOptional) {
+    storage = await sonder(`${base}/storage/v1/bucket/${encodeURIComponent(primaryBucket)}`, {
+      apikey: service,
+      Authorization: `Bearer ${service}`,
+      Accept: "application/json",
+    });
+    bucket = objet(storage.json);
+    if (storage.status !== 200 && primaryBucket !== "patsygest-ocr") {
+      const legacy = await sonder(`${base}/storage/v1/bucket/patsygest-ocr`, {
+        apikey: service,
+        Authorization: `Bearer ${service}`,
+        Accept: "application/json",
+      });
+      if (legacy.status === 200) {
+        storage = legacy;
+        bucket = objet(legacy.json);
+      }
+    }
+  }
 
   const ROLE_VIEWS = [
     "labo_articles",
@@ -137,14 +156,16 @@ async function handle(request: Request) {
       status: vuesOk === ROLE_VIEWS.length ? 200 : 503,
       detail: `${vuesOk}/${ROLE_VIEWS.length}`,
     },
-    storage: {
-      ok:
-        storage.status === 200 &&
-        bucket.id === "patsygest-ocr" &&
-        bucket.public === false,
-      status: storage.status,
-      detail: bucket.public === false ? "prive" : "non-prive",
-    },
+    storage: storageOptional
+      ? { ok: true, status: 200, detail: "optionnel-hostarts-lean" }
+      : {
+          ok:
+            storage.status === 200 &&
+            (bucket.id === primaryBucket || bucket.id === "patsygest-ocr") &&
+            bucket.public === false,
+          status: storage.status,
+          detail: bucket.public === false ? "prive" : "non-prive",
+        },
   };
 
   const ok = Object.values(checks).every((controle) => controle.ok);
