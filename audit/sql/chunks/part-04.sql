@@ -1,7 +1,3 @@
-  elsif x.cmd='update' then
-    execute format('create policy %I on public.%I as restrictive for update to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m))) with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|',x.modules,'|');
-  elsif x.cmd='delete' then
-    execute format('create policy %I on public.%I as restrictive for delete to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
   else
     execute format('create policy %I on public.%I as restrictive for %s to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.cmd,x.modules,'|');
   end if;
@@ -1780,3 +1776,19 @@ on conflict (id) do update
 do $$
 begin
   if to_regprocedure('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)') is null then
+    raise exception 'Migration 38 : patisgest_demander_commande absente (migrations 27 et 32 requises).';
+  end if;
+  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'app_schema_version') then
+    raise exception 'Migration 38 : table app_schema_version absente (migration 35 requise).';
+  end if;
+end $$;
+
+create table if not exists public.vitrine_sources_recentes (
+  client_id    uuid        not null references public.clients(id) on delete cascade,
+  source_hash  text        not null check (source_hash ~ '^[0-9a-f]{32,128}$'),
+  created_at   timestamptz not null default now()
+);
+create index if not exists vitrine_sources_recentes_idx
+  on public.vitrine_sources_recentes (client_id, source_hash, created_at);
+
+-- Données de contrôle : aucun accès direct, seulement via la fonction ci-dessous.

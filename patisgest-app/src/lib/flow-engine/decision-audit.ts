@@ -207,7 +207,9 @@ export function recordFlowDecision(
       window.dispatchEvent(
         new CustomEvent(FLOW_AUDIT_EVENT, { detail: { scopeKey: scope } }),
       );
-    } catch {}
+    } catch {
+      return next;
+    }
   return next;
 }
 export function computeMonthlyRoiSummary(

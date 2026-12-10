@@ -127,7 +127,9 @@ export function buildFlowOptimizationInputFromDemo(p: {
     let cost = 0;
     try {
       cost = recipeCost(s, r.id).perUnit;
-    } catch {}
+    } catch {
+      return [];
+    }
     const yieldN = Math.max(1, v.baseYield),
       price = a.prix * (1 + a.tva / 100),
       margin = yieldN * (price - cost),

@@ -168,6 +168,8 @@ export function saveFlowStrategyConfig(
       window.dispatchEvent(
         new CustomEvent(FLOW_STRATEGY_EVENT, { detail: { scopeKey: scope } }),
       );
-    } catch {}
+    } catch {
+      return clean;
+    }
   return clean;
 }

@@ -143,7 +143,8 @@ export default function FlowPlanningOptimizer(p: FlowPlanningOptimizerProps) {
     let msg = "Plan simulé.";
     if (p.mode === "demo" && p.demoState && p.onDemoSaveState) {
       let next = p.demoState,
-        created = 0;
+        created = 0,
+        failed = 0;
       for (const r of result.rows) {
         if (r.totalUnits <= 0 || !r.recipeId) continue;
         try {
@@ -155,12 +156,12 @@ export default function FlowPlanningOptimizer(p: FlowPlanningOptimizerProps) {
             `flow-opt-${result.targetDate}-${r.productId}`,
           );
           created++;
-        } catch {}
+        } catch {
+          failed++;
+        }
       }
       if (created) p.onDemoSaveState(next);
-      msg = created
-        ? `${created} ordre(s) de fabrication créé(s).`
-        : "Aucun nouvel ordre de fabrication à créer.";
+      msg = `${created} ordre(s) de fabrication créé(s).${failed ? ` ${failed} ligne(s) ignorée(s) car invalide(s).` : ""}`;
     }
     if (p.canViewMoney) {
       const entry = {

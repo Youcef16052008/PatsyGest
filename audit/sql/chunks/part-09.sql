@@ -1,26 +1,3 @@
-     fixed:=sub.frais_fixes_da*ratio;
-     if fixed>0 then result:=result||jsonb_build_array(jsonb_build_object('nom','Frais de base','qty',1,'unite','pcs','prix',fixed,'basePrix','total')); end if;
-   end if;
-   if jsonb_array_length(result)>2000 then raise exception 'Trop de lignes apres resolution des bases'; end if;
- end loop;
- return result;
-end $$;
-revoke all on function public.suite_aplatir_ingredients(uuid,jsonb,uuid[],numeric) from public,anon,authenticated;
-create or replace function public.suite_valider_recette() returns trigger
-language plpgsql security definer set search_path='' as $$
-declare leaf jsonb;
-begin
- perform pg_advisory_xact_lock(hashtextextended(coalesce(new.client_id,old.client_id)::text||':recettes-bases',0));
- if tg_op='DELETE' then
-   if exists(select 1 from public.recettes_libres r cross join lateral jsonb_array_elements(r.ingredients) l where r.client_id=old.client_id and l->>'subRecipeId'=old.id::text) then raise exception 'Base utilisee : retirez-la des recettes parentes avant suppression'; end if;
-   return old;
- end if;
- if auth.uid() is not null then perform public.suite_exiger(array['proprietaire','labo'],array['recettes']); end if;
- if public.patisgest_mon_role()='labo' then
-   -- Modifier un grammage ne remet jamais à zéro les coûts masqués par la vue.
-   new.ingredients:=(select coalesce(jsonb_agg(l||jsonb_build_object('prix',coalesce((select prev->'prix' from jsonb_array_elements(case when tg_op='UPDATE' then old.ingredients else '[]'::jsonb end) prev where prev->>'id'=l->>'id' limit 1),'0'::jsonb))),'[]'::jsonb) from jsonb_array_elements(new.ingredients) l);
-   new.frais_fixes_da:=case when tg_op='UPDATE' then old.frais_fixes_da else 0 end;
-   new.emballage_da:=case when tg_op='UPDATE' then old.emballage_da else 0 end;
    new.cuisson_mo_da:=case when tg_op='UPDATE' then old.cuisson_mo_da else 0 end;
    new.prix_vente_da:=case when tg_op='UPDATE' then old.prix_vente_da else 0 end;
  end if;
@@ -1697,3 +1674,61 @@ begin
   v_applied := round(least(greatest(0, v_row.montant_total_da - v_row.montant_regle_da), v_montant), 2);
   v_new_paid := round(least(v_row.montant_total_da, v_row.montant_regle_da + v_applied), 2);
   v_new_statut := case when v_new_paid >= v_row.montant_total_da then 'solde' else 'ouvert' end;
+  v_reglements := coalesce(v_row.reglements, '[]'::jsonb) || jsonb_build_array(
+    jsonb_build_object(
+      'montantDa', v_applied,
+      'mode', v_mode,
+      'note', left(btrim(coalesce(p_note, '')), 140),
+      'at', now()
+    )
+  );
+
+  update public.dettes_grossistes
+     set montant_regle_da = v_new_paid,
+         statut = v_new_statut,
+         reglements = v_reglements,
+         updated_at = now()
+   where id = v_row.id;
+
+  return jsonb_build_object(
+    'id', v_row.id,
+    'montant_regle_da', v_new_paid,
+    'reste_da', round(greatest(0, v_row.montant_total_da - v_new_paid), 2),
+    'statut', v_new_statut
+  );
+end
+$fn$;
+
+revoke all on function public.enregistrer_paiement_dette_grossiste(text, numeric, text, text) from public, anon, authenticated;
+grant execute on function public.enregistrer_paiement_dette_grossiste(text, numeric, text, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 4. RPC Atomique d'ajustement d'inventaire physique & colisage (Stocks)
+-- ---------------------------------------------------------------------------
+create or replace function public.enregistrer_ajustement_inventaire(
+  p_article_id uuid,
+  p_site_id uuid,
+  p_delta numeric,
+  p_pu numeric default 0,
+  p_motif text default 'Inventaire physique'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_client uuid := public.patisgest_mon_client();
+  v_role text := public.patisgest_mon_role();
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+  v_delta numeric := round(coalesce(p_delta, 0), 4);
+  v_pu numeric := greatest(0, round(coalesce(p_pu, 0), 4));
+  v_motif text := left(coalesce(nullif(btrim(p_motif), ''), 'Inventaire physique'), 160);
+  v_lot record;
+  v_reste numeric;
+  v_take numeric;
+  v_new_lot_id uuid;
+begin
+  perform public.patisgest_exiger_modules(string_to_array('stocks', '|'));
+  if auth.uid() is null or v_client is null then
+    raise exception 'Non authentifie.' using errcode = '42501';

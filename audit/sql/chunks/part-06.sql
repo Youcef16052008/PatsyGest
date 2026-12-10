@@ -1,42 +1,3 @@
-           )
-         )
-       )
-  )
-$$;
-revoke all on function public.patisgest_site_autorise(uuid) from public, anon;
-grant execute on function public.patisgest_site_autorise(uuid) to authenticated, service_role;
-
-create or replace function public.patisgest_tous_sites_autorises()
-returns boolean
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select coalesce((
-    select case
-      when u.role = 'proprietaire' then true
-      else exists(select 1 from public.sites s where s.client_id = u.client_id)
-       and not exists(
-         select 1 from public.sites s
-          where s.client_id = u.client_id and not public.patisgest_site_autorise(s.id)
-       )
-    end
-    from public.utilisateurs u
-    where u.auth_user_id = auth.uid()
-    limit 1
-  ), false)
-$$;
-revoke all on function public.patisgest_tous_sites_autorises() from public, anon;
-grant execute on function public.patisgest_tous_sites_autorises() to authenticated, service_role;
-
-create or replace function public.patisgest_exiger_tous_sites()
-returns void
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $$
 begin
   if not public.patisgest_tous_sites_autorises() then
     raise exception 'Acces indisponible sans attribution de tous les sites.' using errcode = '42501';
@@ -1829,3 +1790,37 @@ begin
 
   if v_deja + v_qte > v_vendu then
     raise exception 'Quantite d''avoir superieure a la quantite vendue (% vendu, % deja rendu).',
+      v_vendu, v_deja;
+  end if;
+
+  if p_mode = 'remise_en_stock' then
+    select (lot->>'lotId')::uuid into v_lot_id
+      from jsonb_array_elements(v_vente.lignes) l,
+           lateral jsonb_array_elements(coalesce(l->'lots', '[]'::jsonb)) lot
+     where (l->>'articleId')::uuid = v_article.id
+     limit 1;
+
+    if v_lot_id is not null then
+      perform 1 from public.lots l
+       where l.id = v_lot_id and l.client_id = v_client and l.site_id = v_vente.site_id
+       for update;
+      if not found then
+        v_lot_id := null;
+      end if;
+    end if;
+
+    if v_lot_id is not null then
+      update public.lots l
+         set qte_rest = l.qte_rest + v_qte
+       where l.id = v_lot_id;
+    else
+      v_numero := 'RET-' || to_char(now() at time zone 'Africa/Algiers', 'YYMMDDHH24MISS') || '-' ||
+                  substr(md5(v_auth::text || clock_timestamp()::text || gen_random_uuid()::text), 1, 6);
+      insert into public.lots (client_id, article_id, site_id, numero, qte_init, qte_rest, pu, date_reception, ref)
+      values (v_client, v_article.id, v_vente.site_id, v_numero, v_qte, v_qte, 0, v_today, 'Retour client')
+      returning id into v_lot_id;
+      v_lot_cree := true;
+    end if;
+
+    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+    values (v_client, v_article.id, v_lot_id, v_vente.site_id, 'avoir_remise', v_qte, 0,

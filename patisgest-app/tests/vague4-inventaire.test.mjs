@@ -34,10 +34,10 @@ test('H20-07 : surface() reste comparée au JSON, mais le parseur est plus compl
   const attendu = JSON.parse(await lire('./inventaire-surface.json'));
   const reel = await surface();
   assert.deepEqual(reel, attendu);
-  // Les actions assistant et colisage sont des points d’entrée serveur à inventorier.
-  assert.equal(Object.keys(reel.actions).length, 36);
+  // Les actions Flow sont des points d’entrée serveur à inventorier.
+  assert.equal(Object.keys(reel.actions).length, 37);
   const total = Object.values(reel.actions).reduce((n, a) => n + a.length, 0);
-  assert.equal(total, 127, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
+  assert.equal(total, 131, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
 });
 
 test('H20-11 : les commentaires exécutables ne figent plus « 87 actions »', async () => {
@@ -60,8 +60,8 @@ test('H18-01/H20-02 : le manifeste 01→59 a un test actif, sans todo 01→43', 
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  // La chaîne comprend les migrations 01 à 69, sans le seed.
-  assert.equal(chaine.length, 69);
+  // La chaîne comprend les migrations 01 à 71, sans le seed.
+  assert.equal(chaine.length, 70);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '70-conformite-fiscale-dz-2027.sql');
+  assert.equal(chaine.at(-1), '71-qodra-flow-roi-audit.sql');
 });

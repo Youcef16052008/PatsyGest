@@ -1,19 +1,3 @@
-    raise exception 'Migration 38 : patisgest_demander_commande absente (migrations 27 et 32 requises).';
-  end if;
-  if not exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'app_schema_version') then
-    raise exception 'Migration 38 : table app_schema_version absente (migration 35 requise).';
-  end if;
-end $$;
-
-create table if not exists public.vitrine_sources_recentes (
-  client_id    uuid        not null references public.clients(id) on delete cascade,
-  source_hash  text        not null check (source_hash ~ '^[0-9a-f]{32,128}$'),
-  created_at   timestamptz not null default now()
-);
-create index if not exists vitrine_sources_recentes_idx
-  on public.vitrine_sources_recentes (client_id, source_hash, created_at);
-
--- Données de contrôle : aucun accès direct, seulement via la fonction ci-dessous.
 alter table public.vitrine_sources_recentes enable row level security;
 revoke all on public.vitrine_sources_recentes from public, anon, authenticated;
 
@@ -1730,3 +1714,42 @@ as $$
            and exists(
              select 1 from public.equipe_sites a
               where a.utilisateur_id = u.id and a.site_id = s.id
+           )
+         )
+       )
+  )
+$$;
+revoke all on function public.patisgest_site_autorise(uuid) from public, anon;
+grant execute on function public.patisgest_site_autorise(uuid) to authenticated, service_role;
+
+create or replace function public.patisgest_tous_sites_autorises()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((
+    select case
+      when u.role = 'proprietaire' then true
+      else exists(select 1 from public.sites s where s.client_id = u.client_id)
+       and not exists(
+         select 1 from public.sites s
+          where s.client_id = u.client_id and not public.patisgest_site_autorise(s.id)
+       )
+    end
+    from public.utilisateurs u
+    where u.auth_user_id = auth.uid()
+    limit 1
+  ), false)
+$$;
+revoke all on function public.patisgest_tous_sites_autorises() from public, anon;
+grant execute on function public.patisgest_tous_sites_autorises() to authenticated, service_role;
+
+create or replace function public.patisgest_exiger_tous_sites()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$

@@ -156,7 +156,9 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
           let local: unknown = [];
           try {
             local = JSON.parse(localRaw);
-          } catch {}
+          } catch {
+            local = [];
+          }
           const localEntries = sanitizeFlowAuditLog(local);
           const cloudById = new Map(
             a.entries.map((entry) => [entry.decisionId, entry]),

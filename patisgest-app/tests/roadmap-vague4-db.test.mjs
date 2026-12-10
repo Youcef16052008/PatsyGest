@@ -66,9 +66,9 @@ after(async () => {
 
 test('profil langue 56 : socle 66, défaut FR et contrainte stricte', async () => {
   const { db, version, fichiers } = etat;
-  assert.equal(version, 70);
-  assert.equal(fichiers.length, 69);
-  assert.equal(fichiers.at(-1), '70-conformite-fiscale-dz-2027.sql');
+  assert.equal(version, 71);
+  assert.equal(fichiers.length, 70);
+  assert.equal(fichiers.at(-1), '71-qodra-flow-roi-audit.sql');
 
   await superutilisateur(db);
   const colonne = await db.query(`select data_type, column_default, is_nullable

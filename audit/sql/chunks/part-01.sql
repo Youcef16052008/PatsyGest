@@ -1904,3 +1904,5 @@ begin
 
   select b.* into v_bc from public.bons_commande b where b.id = p_commande_id for update;
   if not found then raise exception 'Commande introuvable.'; end if;
+  if v_bc.client_id <> v_client then raise exception 'Commande hors perimetre.'; end if;
+  if v_bc.statut = 'recu' then raise exception 'Commande deja entierement recue.'; end if;

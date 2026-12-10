@@ -1,9 +1,3 @@
---     (mercuriale vérifiée sans ressaisie, sans OCR).
---   * Éligibilité FEFO explicite : exclusion des lots bloqués ET des lots
---     périmés (`l.dlc is null or l.dlc >= current_date` / `p_date`) dans
---     `vendre_panier`, `vendre_article`, `demarrer_of`, `transferer_article`
---     et `importer_z` — traçabilité, blocage et rappel intégralement conservés.
---   * Panier de caisse multiproduit atomique & idempotent (`vendre_panier`),
 --     verrouillage ordonné anti-interblocage, arrondi exact au centime par
 --     ligne, mode de règlement enregistré (`ventes.mode_paiement`, nullable
 --     pour compatibilité sauvegarde v1).
@@ -1575,3 +1569,7 @@ begin
   execute format('drop policy if exists %I on public.%I','module_guard_'||x.cmd,x.table_name);
   if x.cmd='insert' then
     execute format('create policy %I on public.%I as restrictive for insert to authenticated with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
+  elsif x.cmd='update' then
+    execute format('create policy %I on public.%I as restrictive for update to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m))) with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|',x.modules,'|');
+  elsif x.cmd='delete' then
+    execute format('create policy %I on public.%I as restrictive for delete to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');

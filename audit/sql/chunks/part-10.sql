@@ -1,61 +1,3 @@
-  v_reglements := coalesce(v_row.reglements, '[]'::jsonb) || jsonb_build_array(
-    jsonb_build_object(
-      'montantDa', v_applied,
-      'mode', v_mode,
-      'note', left(btrim(coalesce(p_note, '')), 140),
-      'at', now()
-    )
-  );
-
-  update public.dettes_grossistes
-     set montant_regle_da = v_new_paid,
-         statut = v_new_statut,
-         reglements = v_reglements,
-         updated_at = now()
-   where id = v_row.id;
-
-  return jsonb_build_object(
-    'id', v_row.id,
-    'montant_regle_da', v_new_paid,
-    'reste_da', round(greatest(0, v_row.montant_total_da - v_new_paid), 2),
-    'statut', v_new_statut
-  );
-end
-$fn$;
-
-revoke all on function public.enregistrer_paiement_dette_grossiste(text, numeric, text, text) from public, anon, authenticated;
-grant execute on function public.enregistrer_paiement_dette_grossiste(text, numeric, text, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 4. RPC Atomique d'ajustement d'inventaire physique & colisage (Stocks)
--- ---------------------------------------------------------------------------
-create or replace function public.enregistrer_ajustement_inventaire(
-  p_article_id uuid,
-  p_site_id uuid,
-  p_delta numeric,
-  p_pu numeric default 0,
-  p_motif text default 'Inventaire physique'
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_client uuid := public.patisgest_mon_client();
-  v_role text := public.patisgest_mon_role();
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-  v_delta numeric := round(coalesce(p_delta, 0), 4);
-  v_pu numeric := greatest(0, round(coalesce(p_pu, 0), 4));
-  v_motif text := left(coalesce(nullif(btrim(p_motif), ''), 'Inventaire physique'), 160);
-  v_lot record;
-  v_reste numeric;
-  v_take numeric;
-  v_new_lot_id uuid;
-begin
-  perform public.patisgest_exiger_modules(string_to_array('stocks', '|'));
-  if auth.uid() is null or v_client is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
   end if;
   if v_role not in ('proprietaire', 'labo') then
     raise exception 'Role non autorise pour ajustement inventaire.' using errcode = '42501';
@@ -1804,3 +1746,44 @@ begin
     into v_demande
     from (
       select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+             round(sum((x->>'qte')::numeric), 4) as qte
+        from jsonb_array_elements(p_lignes) x
+       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    ) d;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
+  end if;
+  -- Sérialise les tentatives concurrentes portant sur le même ticket.
+  perform pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_ticket, 0));
+
+  -- Idempotence stricte avant toute écriture
+  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source,
+         v.lignes, v.remise_da, v.emballage_da, v.emballage_libelle, v.vente_a_credit, v.paiements_detail
+    into v_existing
+    from public.ventes v
+   where v.client_id = v_client and v.ticket = v_ticket
+   limit 1;
+
+  if v_existing.id is not null then
+    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x
+     where x->>'articleId' is not null;
+    if v_existing.mode_paiement is distinct from v_mode
+       or v_stocke is distinct from v_demande
+       or coalesce(v_existing.remise_da, 0) is distinct from v_remise_da
+       or coalesce(v_existing.emballage_da, 0) is distinct from v_emballage_da
+       or nullif(v_existing.emballage_libelle, '') is distinct from v_emb_label
+       or coalesce(v_existing.paiements_detail, '[]'::jsonb) is distinct from v_splits
+       or coalesce(v_existing.vente_a_credit, false) is distinct from v_is_credit then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    if (select cl.telephone from public.crm_ventes cv
