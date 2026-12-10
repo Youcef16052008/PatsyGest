@@ -577,7 +577,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
  onDemoUpdateMaterialPrice={(id,pu)=>{if(!db.lots.some(l=>l.articleId===id&&l.qte>0))return false;return save({...db,lots:db.lots.map(l=>l.articleId===id&&l.qte>0?{...l,pu}:l)});}}
  onDemoAddExpense={entry=>save(addExpenseBill(db,entry))} onDemoDeleteExpense={id=>{save(deleteExpenseBill(db,id));}}
  fefoCostSheetSlot={<SimulationOperations data={db}/>}/> }
-    {module==='planning' && <PlanningOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
+    {module==='planning' && <PlanningOperations data={db} canEdit={canEdit} canViewMoney={isOwner} save={save} notify={setMessage}/>}
     {module==='tracabilite' && <TraceOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
     {module==='cake-design' && <><CakeOperations data={db} save={save} notify={setMessage} canCreateOrEditQuotes={isOwner} role={role}/><CakeZeroPaperTools data={db} save={save} notify={setMessage} canViewMoney={!isLabo} scopeKey="demo" today={today}/></>}
     {module==='qualite' && <><QualityOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/><HaccpOneTapPanel scopeKey="demo" demoState={db} onDemoSave={save} canEdit={canEdit} today={today}/></>}
