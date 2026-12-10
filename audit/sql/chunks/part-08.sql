@@ -1,34 +1,3 @@
-    'commandes_conservees', (select count(*) from public.cakes where client_id = v_client),
-    'ventes_conservees', (select count(*) from public.ventes where client_id = v_client)
-  );
-end;
-$function$;
-revoke all on function public.anonymiser_client(text, text, text) from public, anon;
-grant execute on function public.anonymiser_client(text, text, text) to authenticated;
-
--- ---------------------------------------------------------------------------
--- 11 bis. Accès de l'équipe : la décision quitte le localStorage.
---
--- S02-F001 : `actif`, `premiere_connexion_approuvee` et les horaires vivaient
--- dans le navigateur. Le garde échouait ouvert quand la clé manquait : vider
--- le localStorage suffisait à rouvrir un compte suspendu. La table ci-dessous
--- est la seule source de vérité, lue côté serveur par le layout.
--- ---------------------------------------------------------------------------
-create table if not exists public.acces_equipe (
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients(id) on delete cascade,
-  email text not null,
-  nom text not null default '',
-  role text not null,
-  site_id uuid references public.sites(id) on delete set null,
-  boutique_nom text not null default '',
-  actif boolean not null default false,
-  premiere_connexion_approuvee boolean not null default false,
-  horaire_actif boolean not null default true,
-  horaire_debut text not null default '08:00',
-  horaire_fin text not null default '19:00',
-  acces_temporaire_jusqu timestamptz,
-  cree_le timestamptz not null default now(),
   maj_le timestamptz not null default now(),
   constraint acces_equipe_role_check check (role in ('labo', 'vendeur')),
   constraint acces_equipe_horaire_check check (
@@ -1109,3 +1078,26 @@ begin
      if not found then raise exception 'Sous-recette absente ou hors etablissement'; end if;
      ratio:=p_facteur*public.suite_num(l->'qty')*public.suite_conversion_unite(l->>'unite',sub.unite_portion)/coalesce(sub.rendement_qte,sub.parts);
      result:=result||public.suite_aplatir_ingredients(p_client,sub.ingredients,array_append(p_path,sid),ratio);
+     fixed:=sub.frais_fixes_da*ratio;
+     if fixed>0 then result:=result||jsonb_build_array(jsonb_build_object('nom','Frais de base','qty',1,'unite','pcs','prix',fixed,'basePrix','total')); end if;
+   end if;
+   if jsonb_array_length(result)>2000 then raise exception 'Trop de lignes apres resolution des bases'; end if;
+ end loop;
+ return result;
+end $$;
+revoke all on function public.suite_aplatir_ingredients(uuid,jsonb,uuid[],numeric) from public,anon,authenticated;
+create or replace function public.suite_valider_recette() returns trigger
+language plpgsql security definer set search_path='' as $$
+declare leaf jsonb;
+begin
+ perform pg_advisory_xact_lock(hashtextextended(coalesce(new.client_id,old.client_id)::text||':recettes-bases',0));
+ if tg_op='DELETE' then
+   if exists(select 1 from public.recettes_libres r cross join lateral jsonb_array_elements(r.ingredients) l where r.client_id=old.client_id and l->>'subRecipeId'=old.id::text) then raise exception 'Base utilisee : retirez-la des recettes parentes avant suppression'; end if;
+   return old;
+ end if;
+ if auth.uid() is not null then perform public.suite_exiger(array['proprietaire','labo'],array['recettes']); end if;
+ if public.patisgest_mon_role()='labo' then
+   -- Modifier un grammage ne remet jamais à zéro les coûts masqués par la vue.
+   new.ingredients:=(select coalesce(jsonb_agg(l||jsonb_build_object('prix',coalesce((select prev->'prix' from jsonb_array_elements(case when tg_op='UPDATE' then old.ingredients else '[]'::jsonb end) prev where prev->>'id'=l->>'id' limit 1),'0'::jsonb))),'[]'::jsonb) from jsonb_array_elements(new.ingredients) l);
+   new.frais_fixes_da:=case when tg_op='UPDATE' then old.frais_fixes_da else 0 end;
+   new.emballage_da:=case when tg_op='UPDATE' then old.emballage_da else 0 end;

@@ -1,44 +1,3 @@
-             round(sum((x->>'qte')::numeric), 4) as qte
-        from jsonb_array_elements(p_lignes) x
-       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
-    ) d;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
-  end if;
-  -- Sérialise les tentatives concurrentes portant sur le même ticket.
-  perform pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_ticket, 0));
-
-  -- Idempotence stricte avant toute écriture
-  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source,
-         v.lignes, v.remise_da, v.emballage_da, v.emballage_libelle, v.vente_a_credit, v.paiements_detail
-    into v_existing
-    from public.ventes v
-   where v.client_id = v_client and v.ticket = v_ticket
-   limit 1;
-
-  if v_existing.id is not null then
-    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
-                     order by (x->>'articleId')::uuid)
-      into v_stocke
-      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x
-     where x->>'articleId' is not null;
-    if v_existing.mode_paiement is distinct from v_mode
-       or v_stocke is distinct from v_demande
-       or coalesce(v_existing.remise_da, 0) is distinct from v_remise_da
-       or coalesce(v_existing.emballage_da, 0) is distinct from v_emballage_da
-       or nullif(v_existing.emballage_libelle, '') is distinct from v_emb_label
-       or coalesce(v_existing.paiements_detail, '[]'::jsonb) is distinct from v_splits
-       or coalesce(v_existing.vente_a_credit, false) is distinct from v_is_credit then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    if (select cl.telephone from public.crm_ventes cv
         join public.crm_clients cl on cl.id = cv.crm_id
         where cv.vente_id = v_existing.id limit 1) is distinct from v_phone then
       raise exception 'Ticket deja attribue a un autre client.' using errcode = '23505';
@@ -1732,3 +1691,61 @@ begin
     end if;
     if v_phone is not null and exists (
       select 1 from public.crm_ventes cv join public.crm_clients cl on cl.id = cv.crm_id
+       where cv.vente_id = v_existing.id and cl.telephone <> v_phone
+    ) then
+      raise exception 'Ticket deja attribue a un autre client.' using errcode = '23505';
+    end if;
+    if v_is_credit then
+      select * into v_debt from public.credits_clients
+       where client_id = v_client and vente_id = v_existing.id
+       order by created_at asc limit 1;
+      if found and (v_debt.nom_debiteur <> v_debtor or v_debt.telephone <> v_debt_phone or v_debt.type_compte <> v_debt_account) then
+        raise exception 'Ticket deja attribue a un autre debiteur.' using errcode = '23505';
+      end if;
+    end if;
+    return jsonb_build_object(
+      'sale_id', v_existing.id,
+      'numero', v_existing.numero,
+      'duplicate', true,
+      'missing', 0,
+      'totalHT', v_existing.total_ht,
+      'totalTTC', v_existing.total_ttc,
+      'remiseDa', v_existing.remise_da,
+      'emballageDa', v_existing.emballage_da,
+      'modePaiement', v_existing.mode_paiement,
+      'lots', '[]'::jsonb,
+      'creditId', v_debt.id
+    );
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
+  end if;
+
+  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
+
+  begin
+    insert into public.ventes (
+      client_id, site_id, numero, ticket, date_vente, source, mode_paiement,
+      vente_a_credit, remise_da, emballage_da, emballage_libelle, paiements_detail,
+      lignes, manquants, total_ht, total_ttc
+    ) values (
+      v_client, p_site_id, v_numero, v_ticket, v_today, 'caisse', v_mode,
+      v_is_credit, v_remise_da, v_emballage_da, v_emb_label, v_splits,
+      '[]'::jsonb, '[]'::jsonb, 0, 0
+    )
+    returning id into v_sale_id;
+  exception when unique_violation then
+    raise exception 'Conflit de ticket : vérifiez l’historique avant de reprendre.' using errcode = '23505';
+  end;
+
+  for v_item in
+    select
+      (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+      round(sum((x->>'qte')::numeric), 4) as qte
+    from jsonb_array_elements(p_lignes) x
+    group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    order by (coalesce(x->>'articleId', x->>'article_id'))::uuid asc

@@ -60,6 +60,7 @@ import {
   LabRestockAlerts,
   OfflineOperationsPanel,
 } from "./network-ops-suite-panel";
+import FlowDecisionCenter from "./flow/flow-decision-center";
 
 export type DashboardUpcomingCake = {
   id: string;
@@ -518,7 +519,12 @@ export default function PilotDashboard({
                 section="planning"
               />
 
-              {/* 4. SYNTHÈSE DIAGNOSTIC PRO (lien direct vers l’onglet Rentabilité & Conseils) */}
+              {/* 4. QODRA FLOW — SYNTHÈSE DÉCISIONS & ROI */}
+              <FlowDecisionCenter compact mode={mode} scopeKey={scopeKey} shop={shop} today={today}
+                articles={articles} lots={lots} sales={sales} unitCostsByArticleId={unitCostsByArticleId}
+                dailyProduction={dailyProdSummary} closings={multiShopClosings} sites={sites} multiShopSales={multiShopSales}/>
+
+              {/* 5. SYNTHÈSE DIAGNOSTIC PRO (lien direct vers l’onglet Rentabilité & Conseils) */}
               <AdvisorEnginePanel
                 compact
                 scopeKey={scopeKey}
@@ -774,6 +780,9 @@ export default function PilotDashboard({
           }
           advisorSlot={
             <div className="space-y-5">
+              <FlowDecisionCenter mode={mode} scopeKey={scopeKey} shop={shop} today={today}
+                articles={articles} lots={lots} sales={sales} unitCostsByArticleId={unitCostsByArticleId}
+                dailyProduction={dailyProdSummary} closings={multiShopClosings} sites={sites} multiShopSales={multiShopSales}/>
               <AdvisorEnginePanel
                 scopeKey={scopeKey}
                 today={today}

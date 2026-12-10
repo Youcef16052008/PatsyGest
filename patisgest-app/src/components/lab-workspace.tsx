@@ -11,6 +11,7 @@ import FournisseurForm from './fournisseur-form';
 import {PageIntro, Notice} from './workspace-ui';
 import { lirePlanLaboPrive } from '@/lib/tomorrow-lab-private-server';
 import { TomorrowLabConnected } from './tomorrow-lab-panel';
+import FlowPlanningOptimizer from './flow/flow-planning-optimizer';
 import FreeRecipesWorkspace from './free-recipes-workspace';
 import { loadFreeRecipesCloud } from '@/lib/actions-free-recipes';
 import StockAlertManager from './stock-alert-manager';
@@ -27,7 +28,7 @@ export default async function LabWorkspace({module,ctx,disabled,requestedDate,to
   const sourcesDesactivees=["stocks","recettes","production","caisse","cake-design"].some(m=>disabled.has(m));
   const [tasks,ofs,demain]=await Promise.all([db.from('taches_planning').select('id,date_tache,tache,of_numero,fait').eq('client_id',ctx.clientId).order('date_tache').limit(100),db.from('labo_ordres_fabrication').select('numero').eq('client_id',ctx.clientId).order('numero',{ascending:false}).limit(50),sourcesDesactivees ? Promise.resolve({error:"Plan indisponible : un module source est désactivé."} as const) : lirePlanLaboPrive(db,ctx.clientId,requestedDate)]);
   if(tasks.error||ofs.error) return <Notice kind="warning">Le planning n&apos;est pas disponible. Vérifiez la connexion, puis signalez-le au propriétaire.</Notice>;
-  return <><PageIntro title="Planning de production" description="Tâches et ordres de fabrication."/>{sourcesDesactivees ? <Notice kind="warning">Plan indisponible : un module source est désactivé.</Notice> : "error" in demain ? <Notice kind="warning">{demain.error}</Notice> : <TomorrowLabConnected {...demain} canValidate canCreateOf={!disabled.has("production")} canTransfer={!disabled.has("transferts")}/>}{tousSitesAutorises&&<PlanningForms tasks={(tasks.data??[]).map(t=>({id:t.id,date:t.date_tache,tache:t.tache,ofNumero:t.of_numero,fait:t.fait}))} ofNumeros={(ofs.data??[]).map(o=>o.numero)}/>}</>;
+  return <><PageIntro title="Planning de production" description="Tâches et ordres de fabrication."/>{sourcesDesactivees ? <Notice kind="warning">Plan indisponible : un module source est désactivé.</Notice> : "error" in demain ? <Notice kind="warning">{demain.error}</Notice> : <><TomorrowLabConnected {...demain} canValidate canCreateOf={!disabled.has("production")} canTransfer={!disabled.has("transferts")}/>{demain.plan&&<FlowPlanningOptimizer mode="supabase" scopeKey={ctx.clientId} tomorrowPlan={demain.plan} canViewMoney={false} canEdit={true}/>}</>}{tousSitesAutorises&&<PlanningForms tasks={(tasks.data??[]).map(t=>({id:t.id,date:t.date_tache,tache:t.tache,ofNumero:t.of_numero,fait:t.fait}))} ofNumeros={(ofs.data??[]).map(o=>o.numero)}/>}</>;
  }
  if(module==='transferts'||module==='tracabilite'||module==='achats') {
   const [articles,sites]=await Promise.all([

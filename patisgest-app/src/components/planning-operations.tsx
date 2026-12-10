@@ -5,16 +5,17 @@ import { planningOverview, createPlanningTask, markPlanningTask, removePlanningT
 import { EditPanel } from './demo-crud';
 import { jourLocal } from '@/lib/workspace-data';
 import { TomorrowLabDemo } from './tomorrow-lab-panel';
+import FlowPlanningOptimizer from './flow/flow-planning-optimizer';
 import ConfirmDialog from './confirm-dialog';
 
 const box='pg-card pg-card-pad';
 const field='pg-input';
 const btn='pg-button';
-type Props={data:State; canEdit:boolean; save:(state:State)=>boolean; notify:(message:string)=>void};
+type Props={data:State; canEdit:boolean; canViewMoney?:boolean; save:(state:State)=>boolean; notify:(message:string)=>void};
 function act(fn:()=>State, props:Props, msg:string):boolean {try {if(props.save(fn())) {props.notify(msg); return true;} return false;} catch(err){props.notify(err instanceof Error?err.message:'Opération impossible.'); return false;}}
 const fmt=(value:number)=>new Intl.NumberFormat('fr-DZ',{maximumFractionDigits:4}).format(value);
 export function PlanningOperations(props:Props) {
-  const {data,canEdit}=props;
+  const {data,canEdit,canViewMoney=false}=props;
   const [date,setDate]=useState(()=>jourLocal());
   const [tacheASupprimer,setTacheASupprimer]=useState<string|null>(null);
   const overview=planningOverview(data,date);
@@ -22,6 +23,7 @@ export function PlanningOperations(props:Props) {
   function setCapacity(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);act(()=>setDailyCapacity(data,Number(f.get('capacity'))),props,'Capacité journalière mise à jour.');}
   function reschedule(e:FormEvent<HTMLFormElement>,id:string){e.preventDefault();const f=new FormData(e.currentTarget);act(()=>rescheduleProduction(data,id,String(f.get('date'))),props,'Date de l’ordre mise à jour.');}
   return <><TomorrowLabDemo state={data} canValidate={canEdit} apply={(fn, ok) => { try { if (props.save(fn(data))) { props.notify(ok); return true; } return false; } catch (err) { props.notify(err instanceof Error ? err.message : 'Opération impossible.'); return false; } }}/>
+    <FlowPlanningOptimizer mode="demo" scopeKey="demo" demoState={data} canViewMoney={canViewMoney} canEdit={canEdit} onDemoSaveState={props.save} onNotify={props.notify}/>
     <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Planning détaillé des tâches : aucun stock n’est réservé tant qu’un OF n’est pas démarré.</div>
     <section className={box}><div className="flex flex-wrap items-end gap-4"><label className="text-sm font-semibold">Date du planning<input type="date" value={date} onChange={e=>{if(e.target.value) setDate(e.target.value);}} className={field}/></label><div className="rounded-xl bg-slate-50 p-3 text-sm"><b className={overview.overloaded?'text-red-700':'text-emerald-700'}>{overview.load} / {overview.capacity} min · {overview.overloaded?'Surcharge':'Capacité non dépassée'}</b><p className="text-xs text-slate-500">{overview.outstanding} min à faire · la charge comprend aussi les tâches terminées</p></div></div>
       {canEdit && <form onSubmit={setCapacity} className="mt-4 flex flex-wrap items-end gap-2"><label className="text-xs text-slate-500">Capacité journalière globale (min)<input name="capacity" type="number" min="1" max="100000" step="1" defaultValue={data.dailyCapacity} required className={field}/></label><button className="rounded-lg border px-3 py-2 text-sm font-bold">Modifier</button></form>}

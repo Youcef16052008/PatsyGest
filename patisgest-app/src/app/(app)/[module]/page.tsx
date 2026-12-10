@@ -21,6 +21,7 @@ import CommandeForms from "@/components/commande-forms";
 import TransferForm from "@/components/transfer-form";
 import { IngredientImpactConnected, type QuickPriceAlert } from "@/components/ingredient-impact-panel";
 import { TomorrowLabConnected } from "@/components/tomorrow-lab-panel";
+import FlowPlanningOptimizer from "@/components/flow/flow-planning-optimizer";
 import { computePriceAlerts } from "@/lib/price-alerts";
 import { computeCashReconciliation, computeReconciliation, type CashDrawerDeclaration, type ClosingRecord, type SaleRecord } from "@/lib/reconciliation";
 import { lireLots, lireVentesPeriode } from "@/lib/workspace-read";
@@ -405,13 +406,19 @@ export default async function ModulePage({ params, searchParams }: {
       plan: planningSourcesDesactivees ? null : demainData.plan,
     };
     if (canWrite(ctx.role)) {
-      const [tasksRes,ofsRes]=await Promise.all([
+      const [tasksRes,ofsRes,artPricesRes]=await Promise.all([
         supabase.from('taches_planning').select('id, date_tache, tache, of_numero, fait, duree_min, responsable').eq('client_id',ctx.clientId).order('date_tache').limit(100),
         supabase.from('ordres_fabrication').select('numero').eq('client_id',ctx.clientId).order('numero',{ascending:false}).limit(50),
+        canReadCosts(ctx.role)
+          ? supabase.from('articles').select('id, pv_ht, tva').eq('client_id',ctx.clientId).eq('niveau','produit').limit(300)
+          : Promise.resolve({data: [] as {id:string;pv_ht:number|null;tva:number|null}[]}),
       ]);
+      const pricesByArticleId:Record<string,number>={};
+      if(canReadCosts(ctx.role)) for(const a of (artPricesRes.data??[]) as {id:string;pv_ht:number|null;tva:number|null}[]){const ht=Number(a.pv_ht??0),tva=Number(a.tva??0);if(ht>0)pricesByArticleId[a.id]=Math.round(ht*(1+tva/100)*100)/100;}
       writeForms=<>
         {(demainData.erreur || planningSourcesDesactivees) && <p role="alert">{demainData.erreur ?? "Plan indisponible : un module source est désactivé."}</p>}
         <TomorrowLabConnected {...tomorrowProps} canValidate={canReadCosts(ctx.role)} canCreateOf={!modulesDesactives.has("production")} canTransfer={!modulesDesactives.has("transferts")} />
+        {tomorrowProps.plan && <FlowPlanningOptimizer mode="supabase" scopeKey={ctx.clientId} tomorrowPlan={tomorrowProps.plan} pricesByArticleId={canReadCosts(ctx.role)?pricesByArticleId:undefined} canViewMoney={canReadCosts(ctx.role)} canEdit={canWrite(ctx.role)} />}
         <ChargeCapacitePanel
           jour={jourLocal()}
           taches={((tasksRes.data ?? []) as {id:string;date_tache:string;tache:string;fait:boolean;duree_min:number|null;responsable:string|null}[])

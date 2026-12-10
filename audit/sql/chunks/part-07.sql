@@ -1,37 +1,3 @@
-      v_vendu, v_deja;
-  end if;
-
-  if p_mode = 'remise_en_stock' then
-    select (lot->>'lotId')::uuid into v_lot_id
-      from jsonb_array_elements(v_vente.lignes) l,
-           lateral jsonb_array_elements(coalesce(l->'lots', '[]'::jsonb)) lot
-     where (l->>'articleId')::uuid = v_article.id
-     limit 1;
-
-    if v_lot_id is not null then
-      perform 1 from public.lots l
-       where l.id = v_lot_id and l.client_id = v_client and l.site_id = v_vente.site_id
-       for update;
-      if not found then
-        v_lot_id := null;
-      end if;
-    end if;
-
-    if v_lot_id is not null then
-      update public.lots l
-         set qte_rest = l.qte_rest + v_qte
-       where l.id = v_lot_id;
-    else
-      v_numero := 'RET-' || to_char(now() at time zone 'Africa/Algiers', 'YYMMDDHH24MISS') || '-' ||
-                  substr(md5(v_auth::text || clock_timestamp()::text || gen_random_uuid()::text), 1, 6);
-      insert into public.lots (client_id, article_id, site_id, numero, qte_init, qte_rest, pu, date_reception, ref)
-      values (v_client, v_article.id, v_vente.site_id, v_numero, v_qte, v_qte, 0, v_today, 'Retour client')
-      returning id into v_lot_id;
-      v_lot_cree := true;
-    end if;
-
-    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-    values (v_client, v_article.id, v_lot_id, v_vente.site_id, 'avoir_remise', v_qte, 0,
             p_vente_id::text, 'Retour client : ' || v_motif);
   else
     insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
@@ -1845,3 +1811,34 @@ begin
     'reference', v_ref,
     'lignes_affectees', v_touche,
     'credits_anonymises', v_credits_n,
+    'commandes_conservees', (select count(*) from public.cakes where client_id = v_client),
+    'ventes_conservees', (select count(*) from public.ventes where client_id = v_client)
+  );
+end;
+$function$;
+revoke all on function public.anonymiser_client(text, text, text) from public, anon;
+grant execute on function public.anonymiser_client(text, text, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 11 bis. Accès de l'équipe : la décision quitte le localStorage.
+--
+-- S02-F001 : `actif`, `premiere_connexion_approuvee` et les horaires vivaient
+-- dans le navigateur. Le garde échouait ouvert quand la clé manquait : vider
+-- le localStorage suffisait à rouvrir un compte suspendu. La table ci-dessous
+-- est la seule source de vérité, lue côté serveur par le layout.
+-- ---------------------------------------------------------------------------
+create table if not exists public.acces_equipe (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  email text not null,
+  nom text not null default '',
+  role text not null,
+  site_id uuid references public.sites(id) on delete set null,
+  boutique_nom text not null default '',
+  actif boolean not null default false,
+  premiere_connexion_approuvee boolean not null default false,
+  horaire_actif boolean not null default true,
+  horaire_debut text not null default '08:00',
+  horaire_fin text not null default '19:00',
+  acces_temporaire_jusqu timestamptz,
+  cree_le timestamptz not null default now(),

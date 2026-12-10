@@ -1,61 +1,3 @@
-       where cv.vente_id = v_existing.id and cl.telephone <> v_phone
-    ) then
-      raise exception 'Ticket deja attribue a un autre client.' using errcode = '23505';
-    end if;
-    if v_is_credit then
-      select * into v_debt from public.credits_clients
-       where client_id = v_client and vente_id = v_existing.id
-       order by created_at asc limit 1;
-      if found and (v_debt.nom_debiteur <> v_debtor or v_debt.telephone <> v_debt_phone or v_debt.type_compte <> v_debt_account) then
-        raise exception 'Ticket deja attribue a un autre debiteur.' using errcode = '23505';
-      end if;
-    end if;
-    return jsonb_build_object(
-      'sale_id', v_existing.id,
-      'numero', v_existing.numero,
-      'duplicate', true,
-      'missing', 0,
-      'totalHT', v_existing.total_ht,
-      'totalTTC', v_existing.total_ttc,
-      'remiseDa', v_existing.remise_da,
-      'emballageDa', v_existing.emballage_da,
-      'modePaiement', v_existing.mode_paiement,
-      'lots', '[]'::jsonb,
-      'creditId', v_debt.id
-    );
-  end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
-  end if;
-
-  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
-
-  begin
-    insert into public.ventes (
-      client_id, site_id, numero, ticket, date_vente, source, mode_paiement,
-      vente_a_credit, remise_da, emballage_da, emballage_libelle, paiements_detail,
-      lignes, manquants, total_ht, total_ttc
-    ) values (
-      v_client, p_site_id, v_numero, v_ticket, v_today, 'caisse', v_mode,
-      v_is_credit, v_remise_da, v_emballage_da, v_emb_label, v_splits,
-      '[]'::jsonb, '[]'::jsonb, 0, 0
-    )
-    returning id into v_sale_id;
-  exception when unique_violation then
-    raise exception 'Conflit de ticket : vérifiez l’historique avant de reprendre.' using errcode = '23505';
-  end;
-
-  for v_item in
-    select
-      (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
-      round(sum((x->>'qte')::numeric), 4) as qte
-    from jsonb_array_elements(p_lignes) x
-    group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
-    order by (coalesce(x->>'articleId', x->>'article_id'))::uuid asc
   loop
     if v_item.article_id is null or v_item.qte is null or v_item.qte <= 0 or v_item.qte > 100000000 then
       raise exception 'Ligne de panier invalide (produit ou quantite).';
@@ -1494,3 +1436,31 @@ grant execute on function public.verifier_chaine_fiscale_dz(date, date) to authe
 
 insert into public.app_schema_version (id, version) values (1, 70)
 on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version), applique_le = now();
+
+-- ===== 71-qodra-flow-roi-audit.sql =====
+-- Qodra Flow owner-only cloud persistence (additive migration 71; 70 is reserved).
+
+create table if not exists public.flow_decision_audit(
+ client_id uuid not null references public.clients(id) on delete cascade,
+ decision_id text not null check(length(btrim(decision_id)) between 1 and 120),
+ decision_date date not null default (now() at time zone 'Africa/Algiers')::date,
+ source text not null check(source in ('optimizer','bottleneck','stock_f2','rescue_f3','margin_f1')),
+ title text not null check(length(btrim(title)) between 1 and 180),
+ impact_da numeric(14,2) not null default 0 check(impact_da between 0 and 100000000),
+ realized_da numeric(14,2) check(realized_da is null or realized_da between 0 and 100000000),
+ status text not null check(status in ('valide','ajuste','ignore')),
+ note text check(note is null or length(note)<=240),recorded_at timestamptz not null default now(),updated_at timestamptz not null default now(),
+ primary key(client_id,decision_id));
+create index if not exists idx_flow_decision_audit_client_date on public.flow_decision_audit(client_id,decision_date desc,recorded_at desc);
+alter table public.flow_decision_audit enable row level security;
+revoke all on public.flow_decision_audit from public, anon;
+grant select, insert, update, delete on public.flow_decision_audit to authenticated;
+drop policy if exists flow_decision_audit_owner_all on public.flow_decision_audit;
+create policy flow_decision_audit_owner_all on public.flow_decision_audit for all using(client_id=public.patisgest_mon_client() and public.patisgest_mon_role()='proprietaire') with check(client_id=public.patisgest_mon_client() and public.patisgest_mon_role()='proprietaire');
+create table if not exists public.flow_strategy_configs(client_id uuid primary key references public.clients(id) on delete cascade,config jsonb not null default '{}'::jsonb,updated_at timestamptz not null default now());
+alter table public.flow_strategy_configs enable row level security;
+revoke all on public.flow_strategy_configs from public, anon;
+grant select, insert, update, delete on public.flow_strategy_configs to authenticated;
+drop policy if exists flow_strategy_configs_owner_all on public.flow_strategy_configs;
+create policy flow_strategy_configs_owner_all on public.flow_strategy_configs for all using(client_id=public.patisgest_mon_client() and public.patisgest_mon_role()='proprietaire') with check(client_id=public.patisgest_mon_client() and public.patisgest_mon_role()='proprietaire');
+insert into public.app_schema_version(id,version) values(1,71) on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();

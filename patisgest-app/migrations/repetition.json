@@ -527,6 +527,11 @@
    "sha256": "04cc8c8332be7f165f0e81e7943b217a83f5d30012c982e17d3a9cf71d85547c",
    "hors_fixture_pilote": true,
    "note": "Conformité fiscale Algérie 2027 (CTCA Art. 51 bis, LF 2027) : scellement SHA-256 chaîné & inaltérabilité sur ventes/avoirs/clotures, timbre fiscal espèces plafonné 10 000 DA, RPC verifier_chaine_fiscale_dz, version 70 (guide Migration 69 renumérotée, 69 déjà livrée)."
+  },
+  {
+   "file": "71-qodra-flow-roi-audit.sql",
+   "sha256": "274df8c173cd109fcb8f2daa13bf9cfe561722286e9912ac3a6316e23df16172",
+   "hors_fixture_pilote": true
   }
  ],
  "exclus": [

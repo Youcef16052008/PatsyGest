@@ -1,5 +1,3 @@
-  if v_bc.client_id <> v_client then raise exception 'Commande hors perimetre.'; end if;
-  if v_bc.statut = 'recu' then raise exception 'Commande deja entierement recue.'; end if;
 
   v_lignes := coalesce(v_bc.lignes, '[]'::jsonb);
   if jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
@@ -1649,3 +1647,9 @@ create policy fournisseurs_tenant_insert on public.fournisseurs
 --   * Confidentialité RLS sur `historique_prix` et `bons_commande`
 --     (prix d'achat fournisseurs réservés à proprietaire et labo).
 --   * `receptionner_lot` alimente `historique_prix` dès que p_pu > 0
+--     (mercuriale vérifiée sans ressaisie, sans OCR).
+--   * Éligibilité FEFO explicite : exclusion des lots bloqués ET des lots
+--     périmés (`l.dlc is null or l.dlc >= current_date` / `p_date`) dans
+--     `vendre_panier`, `vendre_article`, `demarrer_of`, `transferer_article`
+--     et `importer_z` — traçabilité, blocage et rappel intégralement conservés.
+--   * Panier de caisse multiproduit atomique & idempotent (`vendre_panier`),

@@ -110,6 +110,12 @@
     "src/lib/actions-etablissement.ts": [
       "sauverEtablissement"
     ],
+    "src/lib/actions-flow-audit.ts": [
+      "loadFlowAuditCloud",
+      "loadFlowStrategyCloud",
+      "saveFlowStrategyCloud",
+      "upsertFlowDecisionCloud"
+    ],
     "src/lib/actions-free-recipes.ts": [
       "deleteFreeRecipeCloud",
       "loadFreeRecipesCloud",

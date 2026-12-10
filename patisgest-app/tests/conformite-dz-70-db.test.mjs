@@ -59,7 +59,7 @@ test("Hostarts CSP & Identité éditeur : origine API souveraine autorisée et m
 test("Migration 70 — Scellement SHA-256 chaîné, inaltérabilité CTCA Art. 51 bis et timbre SQL (PGlite réel)", async () => {
   const { db, version } = await creerChaineActive();
   try {
-    assert.equal(version, 70, "app_schema_version doit atteindre 70");
+    assert.equal(version, 71, "app_schema_version doit atteindre 71");
     const sql70 = await readFile(new URL("../supabase/70-conformite-fiscale-dz-2027.sql", import.meta.url), "utf8");
     await db.exec(sql70);
     for (const [montant, mode, attendu] of [

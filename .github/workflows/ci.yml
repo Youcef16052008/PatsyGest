@@ -269,16 +269,16 @@ jobs:
   parcours-e2e:
     name: Parcours Playwright · ${{ matrix.spec }}
     # Déclenchement manuel (`workflow_dispatch`) sur pile Supabase CLI jetable :
-    # démarre Auth + PostgREST + PostgreSQL locaux, applique la chaîne 01..53,
+    # démarre Auth + PostgREST + PostgreSQL locaux, applique la chaîne complète,
     # crée les comptes Auth de test + seed E2E, construit et démarre `next start`,
-    # puis exécute les 4 parcours Playwright dans Chromium headless.
+    # puis exécute les parcours Playwright dans Chromium headless.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        spec: [caisse, stock, transfert, vitrine, pati-assistant-cloud]
+        spec: [caisse, stock, transfert, vitrine, pati-assistant-cloud, flow-role-privacy]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       PATSYGEST_E2E_BASE: http://127.0.0.1:3416
