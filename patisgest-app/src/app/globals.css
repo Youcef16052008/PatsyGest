@@ -1,5 +1,6 @@
 @import "tailwindcss";
+@import "./styles/00-tokens.css";
 @import "./appearance.css";
 @import "./workspace.css";
-
 @import "./refinement.css";
+@import "./styles/07-responsive-devices.css";
