@@ -31,8 +31,10 @@ curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "https://${APP_DOMAIN}/api/h
 ## 3. Restauration d'une sauvegarde chiffrée (test recommandé chaque mois)
 ```bash
 source /opt/patisgest/deploy/hostarts/.env
-sha256sum -c /var/backups/patisgest/patisgest-pg-YYYYMMDD-HHMMSS.sql.gz.enc.sha256
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PATISGEST_BACKUP_PASSPHRASE -in /var/backups/patisgest/patisgest-pg-YYYYMMDD-HHMMSS.sql.gz.enc | gunzip > /tmp/restore-check.sql
+sha256sum -c /var/backups/patisgest/patisgest-pg-YYYYMMDD-HHMMSS.sql.gz.gcm.sha256
+PATSYGEST_BACKUP_PASSPHRASE="$PATISGEST_BACKUP_PASSPHRASE" node /opt/patisgest/patisgest-app/scripts/coffre-sauvegarde.mjs dechiffrer /var/backups/patisgest/patisgest-pg-YYYYMMDD-HHMMSS.sql.gz.gcm /tmp/restore-check.sql.gz
+gzip -t /tmp/restore-check.sql.gz && gunzip -c /tmp/restore-check.sql.gz > /tmp/restore-check.sql
+# Anciennes copies (.enc, AES-CBC) : openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PATISGEST_BACKUP_PASSPHRASE -in <fichier>.enc | gunzip > /tmp/restore-check.sql
 ```
 
 ## 4. Checklist légale Algérie avant facturation commerciale

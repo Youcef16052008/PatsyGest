@@ -1,41 +1,32 @@
-export type RecipeWorkspaceTab = "catalogue" | "editeur" | "couts" | "courses" | "impact";
+import { defaultRecipePhoto } from "@/lib/pastry-visuals";
+import { type FreeRecipe, type FreeUnit } from "@/lib/free-recipes";
+import { jourLocal } from "@/lib/workspace-data";
 
-export const RECIPE_UNITS = ["g", "kg", "ml", "cl", "l", "piece", "pincée"] as const;
+export const UNITS: FreeUnit[] = ["g", "kg", "ml", "cl", "L", "pcs"];
 
-export function formatRecipeMoney(da: number): string {
-  if (!Number.isFinite(da)) return "0 DA";
-  return `${Math.round(da).toLocaleString("fr-FR")} DA`;
+export const money = (n: number) =>
+  `${new Intl.NumberFormat("fr-DZ", { maximumFractionDigits: 2 }).format(n)} DA`;
+
+export const unitsLabel = (u: string) => (u === "pcs" ? "pièces" : u);
+
+/** Photo affichée : choix explicite, sinon illustration déduite du nom. */
+export function photoDe(recipe: FreeRecipe): string | null {
+  return recipe.photo ?? defaultRecipePhoto(recipe.nom);
 }
 
-export function formatRecipeUnitLabel(unite: string): string {
-  switch (unite) {
-    case "piece":
-      return "pièce(s)";
-    case "pincée":
-      return "pincée(s)";
-    default:
-      return unite;
-  }
-}
-
-export function photoDe(nom: string): string | undefined {
-  const norm = nom.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  if (norm.includes("croissant")) return "/appearance/croissant.webp";
-  if (norm.includes("eclair")) return "/appearance/eclair.webp";
-  if (norm.includes("tarte")) return "/appearance/tarte.webp";
-  if (norm.includes("pain") || norm.includes("baguette")) return "/appearance/pain.webp";
-  if (norm.includes("baklawa")) return "/recettes/baklawa.webp";
-  if (norm.includes("makroud")) return "/recettes/makroud.webp";
-  if (norm.includes("mille")) return "/recettes/mille-feuille.webp";
-  return undefined;
-}
-
-export function makeEmptyRecipe() {
+export function makeEmptyRecipe(): FreeRecipe {
   return {
-    id: "",
+    id: crypto.randomUUID(),
     nom: "",
-    rendement: 1,
-    uniteRendement: "piece",
-    ingredients: [],
+    portions: 12,
+    unitePortion: "parts",
+    emballageDa: 0,
+    cuissonMoDa: 0,
+    prixVenteDa: 0,
+    notes: "",
+    updatedAt: jourLocal(),
+    ingredients: [
+      { id: crypto.randomUUID(), nom: "", qty: 500, unite: "g", prix: 0, basePrix: "par_kg", stockArticleId: null },
+    ],
   };
 }

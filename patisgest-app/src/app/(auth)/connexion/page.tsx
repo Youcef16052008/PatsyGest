@@ -1,4 +1,5 @@
 import "./connexion.css";
+import Link from "next/link";
 import { demoEnabled } from "@/lib/auth";
 import { quickDemoLogin } from "@/lib/actions-auth";
 import LoginForm from "./login-form";
@@ -23,7 +24,7 @@ export default function ConnexionPage() {
         <LoginForm />
         {showDemo && <section className="mp-demo-section" aria-labelledby="mp-demo-title"><div className="mp-divider" id="mp-demo-title">Accès démo instantané</div><div className="mp-demo-grid">{DEMO_ROLES.map((role) => <form key={role.email} action={quickDemoLogin}><input type="hidden" name="email" value={role.email} /><button type="submit" aria-label={`Essayer · ${role.label}`} className="mp-ghost-btn">{role.label}</button></form>)}</div></section>}
       </div>
-      <footer className="mp-auth-footer"><span>DONNÉES PRIVÉES · COMPTOIR HORS-LIGNE</span><span>FR · عربي · EN</span></footer>
+      <footer className="mp-auth-footer"><span>DONNÉES PRIVÉES · COMPTOIR HORS-LIGNE</span><Link href="/estimation" className="mp-footer-direct">Calculateur parts &amp; moules (DA) →</Link><span>FR · عربي · EN</span></footer>
     </section>
   </main>;
 }
