@@ -1,3 +1,5 @@
+import { logIgnoredError } from "./safe-error.ts";
+
 /** File PWA durable et cloisonnée par tenant/compte. Aucun retrait avant accusé serveur. */
 export const OFFLINE_OPS_STORAGE_KEY = "patisgest.offline_ops.v1";
 export const OFFLINE_OPS_EVENT = "patisgest-offline-ops-updated";
@@ -6,7 +8,7 @@ export type OfflineOpKind = typeof OFFLINE_OP_KINDS[number];
 export type OpsIdentity = { clientId: string; authUserId: string };
 export type OfflineQueuedOp = {
   id: string; kind: OfflineOpKind; label: string; payload: Record<string, unknown>;
-  scopeKey: string; authUserId: string; createdAt: string; attempts: number; lastError?: string;
+  scopeKey: string; authUserId: string; createdAt: string; attempts: number; lastError?: string; status?: "pending" | "failed";
 };
 export type OfflineOpsSnapshot = {
   total: number; byKind: Record<OfflineOpKind, number>; items: readonly OfflineQueuedOp[]; error: string | null;
@@ -25,11 +27,11 @@ export function parseOfflineOps(raw: string | null): OfflineOpsSnapshot {
     for (const row of rows) {
       if (!row || typeof row !== "object") return INVALID;
       const r = row as OfflineQueuedOp;
-      if (typeof r.id !== "string" || !r.id || ids.has(r.id) || !OFFLINE_OP_KINDS.includes(r.kind) || typeof r.scopeKey !== "string" || !r.scopeKey || typeof r.authUserId !== "string" || !r.authUserId || typeof r.label !== "string" || !r.payload || Array.isArray(r.payload) || typeof r.payload !== "object" || typeof r.createdAt !== "string" || !Number.isFinite(Date.parse(r.createdAt)) || !Number.isInteger(r.attempts) || r.attempts < 0) return INVALID;
+      if (typeof r.id !== "string" || !r.id || ids.has(r.id) || !OFFLINE_OP_KINDS.includes(r.kind) || typeof r.scopeKey !== "string" || !r.scopeKey || typeof r.authUserId !== "string" || !r.authUserId || typeof r.label !== "string" || !r.payload || Array.isArray(r.payload) || typeof r.payload !== "object" || typeof r.createdAt !== "string" || !Number.isFinite(Date.parse(r.createdAt)) || !Number.isInteger(r.attempts) || r.attempts < 0 || (r.status !== undefined && r.status !== "pending" && r.status !== "failed")) return INVALID;
       ids.add(r.id); byKind[r.kind]++;
     }
     return rows.length ? { total: rows.length, byKind, items: rows as OfflineQueuedOp[], error: null } : EMPTY_OFFLINE_OPS_SNAPSHOT;
-  } catch { return INVALID; }
+  } catch (error) { logIgnoredError("offline-ops:parse", error); return INVALID; }
 }
 let cachedRaw: string | null | undefined;
 let cachedSnapshot = EMPTY_OFFLINE_OPS_SNAPSHOT;
@@ -39,7 +41,7 @@ export function snapshotOfflineOpsNavigateur(): OfflineOpsSnapshot {
     const raw = window.localStorage.getItem(OFFLINE_OPS_STORAGE_KEY);
     if (raw !== cachedRaw) { cachedRaw = raw; cachedSnapshot = parseOfflineOps(raw); }
     return cachedSnapshot;
-  } catch { return INVALID; }
+  } catch (error) { logIgnoredError("offline-ops:snapshot", error); return INVALID; }
 }
 export function subscribeOfflineOps(cb: () => void) {
   window.addEventListener("storage", cb); window.addEventListener(OFFLINE_OPS_EVENT, cb);
@@ -47,6 +49,27 @@ export function subscribeOfflineOps(cb: () => void) {
 }
 export function scopedOfflineOps(snapshot: OfflineOpsSnapshot, identity: OpsIdentity) {
   return snapshot.items.filter(op => op.scopeKey === identity.clientId && op.authUserId === identity.authUserId);
+}
+
+/** Ne projette pas un refus ni une intention dépendant d'un refus dans le cache cloud. */
+export function projectableOfflineOps(snapshot: OfflineOpsSnapshot, identity: OpsIdentity) {
+  const failedTransfers = new Set(snapshot.items.filter(op => op.scopeKey === identity.clientId && op.kind === "transfert" && op.status === "failed" && typeof op.payload.id === "string").map(op => op.payload.id));
+  const failedEntities = new Set<string>();
+  const result: OfflineQueuedOp[] = [];
+  for (const op of snapshot.items) {
+    if (op.scopeKey !== identity.clientId) continue;
+    const entity = typeof op.payload.id === "string" ? JSON.stringify([op.kind, op.payload.id]) : null;
+    const naturalKey = offlineOpEntityKey(op.kind, op.payload);
+    if (op.status === "failed") {
+      if (entity) failedEntities.add(entity);
+      if (naturalKey) failedEntities.add(naturalKey);
+      continue;
+    }
+    if (op.authUserId !== identity.authUserId || (entity && failedEntities.has(entity)) || (naturalKey && failedEntities.has(naturalKey))) continue;
+    if (op.kind === "reception" && op.payload.type === "bon" && failedTransfers.has(op.payload.id)) continue;
+    result.push(op);
+  }
+  return result;
 }
 function readStrict(storage: Store) {
   const snap = parseOfflineOps(storage.getItem(OFFLINE_OPS_STORAGE_KEY));
@@ -69,8 +92,12 @@ export function offlineOpEntityKey(kind: OfflineOpKind, payload: Record<string, 
   return null;
 }
 function contentSignature(payload: Record<string, unknown>) {
-  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([k]) => k !== "id").sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)])) : value;
-  return JSON.stringify(canonical(payload));
+  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)])) : value;
+  // Seul l'identifiant de l'opération racine peut changer lors d'une reprise.
+  // Les identifiants imbriqués (articles, lots…) font partie de l'intention.
+  const { id: _rootId, ...content } = payload;
+  void _rootId;
+  return JSON.stringify(canonical(content));
 }
 export async function enqueueOfflineOp(op: Omit<OfflineQueuedOp, "id" | "createdAt" | "attempts"> & { id?: string }, storage?: Store): Promise<OfflineQueuedOp> {
   const entry: OfflineQueuedOp = { ...op, id: op.id ?? crypto.randomUUID(), createdAt: new Date().toISOString(), attempts: 0 };
@@ -90,23 +117,66 @@ export async function enqueueOfflineOp(op: Omit<OfflineQueuedOp, "id" | "created
     write(s, [...rows, entry]); return entry;
   });
 }
-export type OfflineOpAck = { ok: boolean; operationId?: string; erreur?: string };
-/** Exécuté sous verrou inter-onglets. Un timeout ou un refus conserve l’entrée et son UUID. */
+export type OfflineOpAck = { ok: boolean; operationId?: string; erreur?: string; transient?: boolean; permanent?: boolean };
+
+/** Les opérations rejetées restent durables et peuvent être retentées par leur auteur. */
+export async function retryOfflineOp(identity: OpsIdentity, opId: string, storage?: Store): Promise<boolean> {
+  return locked(storage, async s => {
+    const rows = readStrict(s);
+    const op = rows.find(r => r.id === opId && r.scopeKey === identity.clientId && r.authUserId === identity.authUserId);
+    if (!op || op.status !== "failed") return false;
+    write(s, rows.map(r => r.id === opId ? { ...r, status: "pending", lastError: undefined } : r));
+    return true;
+  });
+}
+
+/** Une suppression est volontaire, limitée aux refus confirmés ; jamais sur un résultat inconnu. */
+export async function dismissOfflineOp(identity: OpsIdentity, opId: string, storage?: Store): Promise<boolean> {
+  return locked(storage, async s => {
+    const rows = readStrict(s);
+    const op = rows.find(r => r.id === opId && r.scopeKey === identity.clientId && r.authUserId === identity.authUserId);
+    if (!op || op.status !== "failed") return false;
+    if (op.kind === "transfert" && typeof op.payload.id === "string" && rows.some(r =>
+      r.scopeKey === op.scopeKey && r.kind === "reception" && r.payload.type === "bon" && r.payload.id === op.payload.id
+    )) throw new Error("Cette réception dépend du transfert : traitez-la avant de retirer le départ.");
+    write(s, rows.filter(r => r.id !== opId));
+    return true;
+  });
+}
+
+/** Exécuté sous verrou inter-onglets ; un résultat inconnu conserve l'ordre et l'UUID. */
 export async function syncOfflineOps(identity: OpsIdentity, send: (op: OfflineQueuedOp) => Promise<OfflineOpAck>, storage?: Store) {
   return locked(storage, async s => {
     let synced = 0;
-    for (const op of readStrict(s)) {
-      if (op.scopeKey !== identity.clientId || op.authUserId !== identity.authUserId) continue;
+    let failed = 0;
+    const snapshot = readStrict(s);
+    for (const [index, op] of snapshot.entries()) {
+      if (op.scopeKey !== identity.clientId || op.authUserId !== identity.authUserId || op.status === "failed") continue;
+      const current = readStrict(s);
+      // Un bon ne peut précéder son départ encore en file, même si un autre compte l'a créé.
+      if (op.kind === "reception" && op.payload.type === "bon" && typeof op.payload.id === "string" && current.some(r =>
+        r.scopeKey === op.scopeKey && r.kind === "transfert" && r.payload.id === op.payload.id
+      )) continue;
+      // Des modifications de la même entité restent ordonnées derrière une opération isolée.
+      const previousIds = new Set(snapshot.slice(0, index).map(row => row.id));
+      const entity = typeof op.payload.id === "string" ? op.payload.id : null;
+      if (entity && current.some(r => r.scopeKey === op.scopeKey && r.kind === op.kind && r.payload.id === entity && previousIds.has(r.id))) continue;
       let ack: OfflineOpAck;
-      try { ack = await send(op); } catch { ack = { ok: false, erreur: "Réseau indisponible ou résultat inconnu." }; }
+      try { ack = await send(op); }
+      catch (error) {
+        logIgnoredError("offline-ops:sync", error);
+        ack = { ok: false, transient: true, erreur: "Réseau indisponible ou résultat inconnu." };
+      }
       const rows = readStrict(s);
       if (ack.ok && ack.operationId === op.id) { write(s, rows.filter(r => r.id !== op.id)); synced++; }
       else {
-        write(s, rows.map(r => r.id === op.id ? { ...r, attempts: r.attempts + 1, lastError: ack.erreur ?? "Accusé serveur non confirmé." } : r));
-        // Respecter les dépendances (départ avant réception, création avant mise à jour).
-        break;
+        // Seul un refus explicitement confirmé est isolé ; ne jamais inférer depuis le texte.
+        const permanent = !ack.ok && ack.permanent === true && ack.transient !== true;
+        write(s, rows.map(r => r.id === op.id ? { ...r, status: permanent ? "failed" : "pending", attempts: r.attempts + 1, lastError: ack.erreur ?? "Accusé serveur non confirmé." } : r));
+        if (permanent) failed++;
+        else break;
       }
     }
-    return { synced, remaining: readStrict(s).filter(op => op.scopeKey === identity.clientId && op.authUserId === identity.authUserId).length };
+    return { synced, failed, remaining: readStrict(s).filter(op => op.scopeKey === identity.clientId && op.authUserId === identity.authUserId).length };
   });
 }

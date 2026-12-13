@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { applySuiteProOperation, loadSuiteProCloud, type SuiteProCloudData } from "@/lib/actions-suite-pro";
-import { EMPTY_OFFLINE_OPS_SNAPSHOT, enqueueOfflineOp, scopedOfflineOps, snapshotOfflineOpsNavigateur, subscribeOfflineOps, syncOfflineOps, type OfflineOpKind, type OfflineQueuedOp, type OpsIdentity } from "@/lib/offline-ops-queue";
+import { EMPTY_OFFLINE_OPS_SNAPSHOT, enqueueOfflineOp, projectableOfflineOps, scopedOfflineOps, snapshotOfflineOpsNavigateur, subscribeOfflineOps, syncOfflineOps, type OfflineOpKind, type OfflineQueuedOp, type OpsIdentity } from "@/lib/offline-ops-queue";
 import { projectSuiteProOperation, validSuiteLocalValue } from "@/lib/suite-pro-cache";
 import {
   ATTENDANCE_EVENT, ATTENDANCE_KEY_PREFIX, BANK_BALANCE_EVENT, BANK_BALANCE_KEY_PREFIX, CRM_EVENT, CRM_KEY_PREFIX,
@@ -107,10 +107,13 @@ function SuiteProProviderInner({ children, identity: identityProp, mode, role, u
     if (mode !== "supabase" || !navigator.onLine) return;
     const res = await loadSuiteProCloud(clientId, authUserId);
     if (!res.ok || !res.data) { setStatus(res.erreur ?? "Cloud indisponible — cache local conservé"); return; }
-    const q = scopedOfflineOps(snapshotOfflineOpsNavigateur(), identity);
+    const snapshot = snapshotOfflineOpsNavigateur();
+    if (snapshot.error) { setStorageError(snapshot.error); setStatus("File locale illisible — cache conservé"); return; }
+    const q = scopedOfflineOps(snapshot, identity);
+    const projectable = projectableOfflineOps(snapshot, identity);
     // Rejouer les intentions sur le dernier état serveur évite de perdre une modification
     // locale si le cache a échoué (quota) ou si une autre caisse a écrit entre-temps.
-    const projected = q.reduce((data, op) => projectSuiteProOperation(data, op.kind, op.payload, op.createdAt, userName), res.data);
+    const projected = projectable.reduce((data, op) => projectSuiteProOperation(data, op.kind, op.payload, op.createdAt, userName), res.data);
     try { cache(projected, true); setStorageError(null); }
     catch { setStorageError("Cache local non actualisé : stockage plein ou indisponible. La file durable est conservée."); }
     setStatus(q.length ? q[0].lastError ?? `${q.length} opération(s) à synchroniser` : "Cloud à jour ✓");
@@ -133,7 +136,7 @@ function SuiteProProviderInner({ children, identity: identityProp, mode, role, u
   }, [identity, mode, refresh, router]);
   useEffect(() => {
     const initial = window.setTimeout(() => {
-      const q = scopedOfflineOps(snapshotOfflineOpsNavigateur(), identity);
+      const q = projectableOfflineOps(snapshotOfflineOpsNavigateur(), identity);
       if (q.length) {
         try { cache(q.reduce((data, op) => projectSuiteProOperation(data, op.kind, op.payload, op.createdAt, userName), current.current), true); }
         catch { setStorageError("Cache incomplet : opérations toujours conservées dans la file durable."); }
@@ -154,6 +157,10 @@ function SuiteProProviderInner({ children, identity: identityProp, mode, role, u
       if (mode === "supabase") {
         entry = await enqueueOfflineOp({ kind, label, payload: data, scopeKey: clientId, authUserId });
         data = entry.payload; at = entry.createdAt;
+        if (entry.status === "failed") {
+          const erreur = entry.lastError ?? "Cette opération a été refusée. Réessayez ou retirez-la dans la file.";
+          setStatus(erreur); return { ok: false, erreur };
+        }
       }
     } catch (e) {
       const erreur = e instanceof Error ? e.message : "Écriture locale impossible : opération non enregistrée.";

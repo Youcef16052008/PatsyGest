@@ -1,17 +1,77 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import { printEscPosBluetooth, supportsBlePrinting } from "@/lib/escpos-bluetooth";
+import { buildRawBtPrintHref, printEscPosBluetooth, supportsBlePrinting } from "@/lib/escpos-bluetooth";
 import type { ThermalWidthMm } from "@/lib/suite-pro-dz";
+import { useLocale } from "./locale-provider";
+
 const subscribe = () => () => {};
-export default function ThermalPrintControls({ buildBytes, label = "Ticket BLE ESC/POS" }: { buildBytes: (width: ThermalWidthMm) => Uint8Array; label?: string }) {
-  const [width, setWidth] = useState<ThermalWidthMm>(80), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
+
+export default function ThermalPrintControls({
+  buildBytes,
+  label = "Ticket BLE ESC/POS",
+  defaultWidthMm = 80,
+}: {
+  buildBytes: (width: ThermalWidthMm) => Uint8Array;
+  label?: string;
+  defaultWidthMm?: ThermalWidthMm;
+}) {
+  const { locale } = useLocale();
+  const isAr = locale === "ar";
+  const [width, setWidth] = useState<ThermalWidthMm>(defaultWidthMm);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const supported = useSyncExternalStore(subscribe, supportsBlePrinting, () => false);
+
   async function print() {
-    setBusy(true); setMessage("");
-    try { setMessage(await printEscPosBluetooth(buildBytes(width))); }
-    catch (e) { setMessage(e instanceof Error ? e.message : "Impression indisponible."); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setMessage("");
+    try {
+      setMessage(await printEscPosBluetooth(buildBytes(width)));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : isAr ? "تعذّرت الطباعة." : "Impression indisponible.");
+    } finally {
+      setBusy(false);
+    }
   }
-  return <div className="no-print flex w-full flex-wrap items-center gap-2"><label className="text-xs font-semibold">Papier <select style={{ width: "auto", minWidth: "5rem" }} className="pg-input text-xs" value={width} onChange={e => setWidth(Number(e.target.value) as ThermalWidthMm)}><option value={58}>58 mm</option><option value={80}>80 mm</option></select></label><button type="button" className="pg-button pg-button-secondary text-xs" disabled={busy || !supported} onClick={() => void print()}>{busy ? "Transmission…" : label}</button><small className="pg-muted">{supported ? "Imprimante BLE compatible · pas Bluetooth Classic/SPP" : "BLE non disponible ici : utilisez l’impression navigateur 80 mm."}</small>{message && <p role="status" className="w-full text-xs">{message}</p>}</div>;
+
+  function printRawBt() {
+    try {
+      const link = document.createElement("a");
+      link.href = buildRawBtPrintHref(buildBytes(width));
+      link.click();
+      // L'ouverture d'une application externe ne confirme pas l'impression.
+      setMessage(isAr
+        ? "تم طلب فتح RawBT. تحقّق من التطبيق ومن التذكرة المطبوعة."
+        : "Ouverture de RawBT demandée. Vérifiez l'application et la sortie papier.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : isAr ? "تعذّر فتح RawBT." : "Impossible d’ouvrir RawBT.");
+    }
+  }
+
+  return (
+    <div className="no-print flex w-full flex-wrap items-center gap-2">
+      <label className="text-xs font-semibold">
+        {isAr ? "الورق" : "Papier"}{" "}
+        <select style={{ width: "auto", minWidth: "5rem" }} className="pg-input text-xs" value={width} onChange={(event) => setWidth(Number(event.target.value) as ThermalWidthMm)}>
+          <option value={58}>58 mm</option>
+          <option value={80}>80 mm</option>
+        </select>
+      </label>
+      <button type="button" className="pg-button pg-button-secondary text-xs" disabled={busy || !supported} onClick={() => void print()}>
+        {busy ? (isAr ? "جارٍ الإرسال…" : "Transmission…") : label}
+      </button>
+      <button type="button" className="pg-button pg-button-secondary text-xs" data-testid="rawbt-print-button" onClick={printRawBt}>
+        {isAr ? "الطباعة عبر RawBT (أندرويد USB / بلوتوث)" : "Imprimer via RawBT (Android USB / Bluetooth Classic)"}
+      </button>
+      <small className="pg-muted">
+        {isAr
+          ? "استخدم RawBT لطابعات USB أو Bluetooth Classic؛ وBLE للطابعات المتوافقة فقط."
+          : supported
+            ? "Imprimante BLE compatible · pas Bluetooth Classic/SPP"
+            : "BLE non disponible ici : utilisez RawBT sur Android ou l’impression navigateur."}
+      </small>
+      {message && <p role="status" className="w-full text-xs">{message}</p>}
+    </div>
+  );
 }

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getSessionContext } from "./auth";
 import { createClient } from "./supabase/server";
 import { messageUtilisateur } from "./erreurs-db";
+import { logIgnoredError } from "./safe-error";
 import { lireModulesDesactives } from "./modules-access";
 import { verifierAccesEquipe } from "./staff-access-server";
 import { OFFLINE_OP_KINDS, type OfflineQueuedOp, type OfflineOpAck } from "./offline-ops-queue";
@@ -39,12 +40,12 @@ export async function applySuiteProOperation(op: OfflineQueuedOp): Promise<Offli
   try {
     const db = await createClient();
     const { data, error } = await db.rpc("suite_pro_appliquer_operation", { p_operation_id: op.id, p_kind: op.kind, p_payload: op.payload, p_expected_client: ctx.clientId, p_expected_user: ctx.authUserId });
-    if (error) return { ok: false, tableAvailable: !missing(error), erreur: missing(error) ? "Migration 62 requise : opération conservée sur cet appareil, non synchronisée." : messageUtilisateur(error, "Opération refusée") };
+    if (error) return { ok: false, permanent: error.code === "P0001", tableAvailable: !missing(error), erreur: missing(error) ? "Migration 62 requise : opération conservée sur cet appareil, non synchronisée." : messageUtilisateur(error, "Opération refusée") };
     const ack = data as OfflineOpAck | null;
     if (!ack?.ok || ack.operationId !== op.id) return { ok: false, erreur: "Accusé serveur non confirmé. L’opération reste en attente." };
     for (const path of ["/tableau-de-bord", "/cloture", "/stocks", "/production", "/transferts", "/achats", "/caisse"]) revalidatePath(path);
     return { ok: true, operationId: op.id, tableAvailable: true };
-  } catch { return { ok: false, erreur: "Réseau indisponible : opération conservée pour une nouvelle tentative." }; }
+  } catch (error) { logIgnoredError("actions-suite-pro:sync", error); return { ok: false, transient: true, erreur: "Réseau indisponible : opération conservée pour une nouvelle tentative." }; }
 }
 
 export async function loadSuiteProCloud(expectedClientId: string, expectedAuthUserId: string): Promise<SuiteProLoadResult> {

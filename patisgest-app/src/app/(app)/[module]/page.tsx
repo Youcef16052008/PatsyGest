@@ -127,7 +127,7 @@ export default async function ModulePage({ params, searchParams }: {
   const supabase=await createClient();
   if (cleGuide) return <ModuleGuide key={cleGuide} cle={cleGuide} ctx={ctx} db={supabase} module={key} titre={info.title} />;
   if (key === 'stocks') return <StockWorkspace ctx={ctx} db={supabase} filtre={filtre}/>;
-  if (key === 'caisse') return <CashWorkspace ctx={ctx} db={supabase}/>;
+  if (key === 'caisse') return <CashWorkspace ctx={ctx} db={supabase} transfertsEnabled={!modulesDesactives.has("transferts")}/>;
   if (key === 'production') return <ProductionWorkspace ctx={ctx} db={supabase}/>;
   if (key === 'cloture' && ctx.role === 'vendeur') {
     const { data: sitesData } = await supabase.from('sites').select('id, nom, type').eq('client_id', ctx.clientId).order('nom');
