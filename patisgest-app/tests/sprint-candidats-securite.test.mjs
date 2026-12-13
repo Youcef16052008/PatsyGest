@@ -51,6 +51,17 @@ test('Candidats SQL : prix figés et rejeu des signatures', async t => {
    }
    for (const file of files) await db.exec(await readFile(new URL(`../../audit/candidats-en-cours/${file}`,import.meta.url),'utf8'));
    await check();
+   // Après réapplication complète des candidats, les protections sont restaurées :
+   // remise vendeur sans PIN rejetée, vue plafonnée à 3 tickets.
+   await assert.rejects(
+    act(seller,()=>db.query(`select public.vendre_panier_complet($1::uuid,$2::jsonb,$3::text,'especes',199,0,null,null,null,null) as sale`,[site,JSON.stringify([{articleId:article,qte:1}]),randomUUID()])),
+    e=>e.code==='42501' && /remise/i.test(e.message),
+   );
+   const n=Number((await act(seller,()=>db.query('select count(*)::int n from public.vendeur_ventes'))).rows[0].n);
+   assert.ok(n<=3, `vue vendeur plafonnée à 3 tickets, ${n} visibles`);
+   // La façade 2 arguments fonctionne réellement (pas seulement EXPLAIN).
+   const imp=await act(owner,()=>db.query(`select public.importer_pack_patisserie_dz('mixte','ifu_0') as r`));
+   assert.equal(imp.rows[0].r.ok,true);
   });
  } finally {await db.close()}
 });
