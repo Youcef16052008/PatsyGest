@@ -196,3 +196,12 @@ relance : **1 248 réussites, 0 échec, 7 ignorés / 1 255 tests**. Tests ciblé
 **34/34**, ESLint ciblé, build Next de production et contrôle de chaîne réussis.
 L'empreinte SHA-256 de la chaîne reste
 `5d54fe2e138548dbfca8cb38aac423ef8009e560b2e5c004fffd4a64ad0fd5b3`.
+
+## Périmètre de fusion — PR #59
+
+La fusion demandée porte sur le code local validé et sa documentation, pas sur
+l'achèvement des quatre autres modules Part 2 ni sur l'activation des candidats
+SQL. Les candidats restent hors manifeste. Les contrôles GitHub de la PR doivent
+être terminés et satisfaits avant fusion ; aucun contournement administrateur
+n'est prévu. Le succès des contrôles ne certifie pas les essais physiques ni
+les validations de production décrites ci-dessus.
