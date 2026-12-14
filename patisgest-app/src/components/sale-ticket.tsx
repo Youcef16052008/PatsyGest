@@ -224,6 +224,7 @@ export default function SaleTicket({
       </div>
 
       <ThermalPrintControls
+        defaultWidthMm={widthMm}
         buildBytes={(width) =>
           buildEscPosSaleReceipt({
             widthMm: width,

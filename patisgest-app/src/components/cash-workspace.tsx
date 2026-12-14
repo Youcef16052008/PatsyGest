@@ -46,7 +46,7 @@ export function CashPanel({ articles, sites, lots, identite, queueIdentity, clie
     catalogueHorsLigne={{ clientId, produits, sites, identite: identite as unknown as CatalogueHorsLigne["identite"] }}/>;
 }
 
-export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; db: SessionContext extends never ? never : WorkspaceDB }) {
+export default async function CashWorkspace({ ctx, db, transfertsEnabled }: { ctx: SessionContext; db: WorkspaceDB; transfertsEnabled: boolean }) {
   const { clientId } = ctx;
   const today = jourLocal();
   const [articles, sites, lots, identite, creditsRes] = await Promise.all([
@@ -59,8 +59,10 @@ export default async function CashWorkspace({ ctx, db }: { ctx: SessionContext; 
     <div className="pg-stack">
       <CashPanel queueIdentity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} articles={articles} sites={sites} lots={lots} identite={identite} clientId={ctx.clientId} canProduce={ctx.role === "proprietaire"} role={ctx.role}/>
       <DrawerCashOutsBar scopeKey={ctx.clientId} date={today} mode="supabase" />
-      <B2bQuickDeliveryComposer mode="supabase" scopeKey={ctx.clientId} shop={identite.nom} today={today} compact />
-      <SignedTransferSlipsPanel receptionOnly />
+      {transfertsEnabled && <>
+        <B2bQuickDeliveryComposer mode="supabase" scopeKey={ctx.clientId} shop={identite.nom} today={today} compact />
+        <SignedTransferSlipsPanel receptionOnly />
+      </>}
       <OfflineOperationsPanel />
       <SaleHistory sales={sales}/>
       {creditsRes.tableAvailable && (

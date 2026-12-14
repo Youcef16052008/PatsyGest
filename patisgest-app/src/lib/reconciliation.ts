@@ -1,3 +1,5 @@
+import { computeDrawerTotals, extractSalePaymentBreakdown } from "./daily-cash-truth.ts";
+
 /**
  * Rapprochement caisse / clôture en DEUX BILANS SÉPARÉS :
  *  1. `computeReconciliation`     : bilan PRODUITS (quantités par article, site et jour —
@@ -55,6 +57,8 @@ export type SaleRecord = {
   totalTTC?: number;
   source?: string | null;
   modePaiement?: string | null;
+  paiementsDetail?: unknown;
+  venteACredit?: boolean | null;
 };
 
 export type ReconLine = {
@@ -224,9 +228,13 @@ export function computeCashReconciliation(
       b.importZ += cents;
     } else {
       b.tickets += 1;
-      if (s.modePaiement === "especes") b.especes += cents;
-      else if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte" || s.modePaiement === "credit") b.autre += cents;
-      else b.inconnu += cents;
+      const parts = extractSalePaymentBreakdown({
+        totalTtc: ttc, modePaiement: s.modePaiement,
+        paiementsDetail: s.paiementsDetail, venteACredit: s.venteACredit,
+      });
+      b.especes += toCents(parts.especes);
+      b.autre += toCents(parts.carte + parts.mobile + parts.chequeVirement + parts.credit);
+      b.inconnu += toCents(parts.inconnu);
     }
     byKey.set(key, b);
   }
@@ -250,7 +258,15 @@ export function computeCashReconciliation(
     const compteesCents = toCents(d.especesComptees ?? d.especes_comptees ?? 0);
     // Le bilan normalisé a déjà déduit avances, avoirs et sorties. Ne pas les
     // soustraire une seconde fois ; les anciennes clôtures restent recalculables.
-    const attenduCents = fondCents + (Number.isFinite(d.especes_attendues) ? toCents(d.especes_attendues!) : b.especes - sortiesCents - avancesCents - remboursementsCents);
+    const attenduCents = Number.isFinite(d.especes_attendues)
+      ? fondCents + toCents(d.especes_attendues!)
+      : toCents(computeDrawerTotals({
+          fondInitialDa: fondCents / 100, ventesEspecesDa: b.especes / 100,
+          sortiesTiroirDa: sortiesCents / 100, avancesSalarialesDa: avancesCents / 100,
+          avoirsEspecesDa: remboursementsCents / 100,
+          reglementsCreditsEspecesDa: 0, cakesEncaissementsEspecesDa: 0,
+          cakesRemboursementsEspecesDa: 0, timbreFiscalDa: 0,
+        }).attenduTiroirDa);
     const ecartCents = compteesCents - attenduCents;
 
     out.push({

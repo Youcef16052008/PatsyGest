@@ -43,6 +43,7 @@ import {
 } from "./dashboard-charts";
 import { AdvisorEnginePanel } from "./advisor-engine-panel";
 import B2bWholesalerLedger from "./b2b-wholesaler-ledger";
+import CreditsWorkspace from "./credits-workspace";
 import CashClosingQuickWidget from "./cash-closing-quick";
 import DashboardShellTabs from "./dashboard-shell-tabs";
 import EveningZTicketPanel from "./evening-zticket-panel";
@@ -115,6 +116,8 @@ export default function PilotDashboard({
   actualPurchasesBySite = null,
   onDemoImportPack,
   accountCreatedAtIso: _accountCreatedAtIso = null,
+  transfertsEnabled = false,
+  caisseEnabled = false,
 }: {
   nom: string;
   shop: string;
@@ -145,6 +148,8 @@ export default function PilotDashboard({
   /** Sites du réseau (boutiques + laboratoire) pour le pilotage multi-boutiques. */
   sites?: WorkspaceSite[] | null;
   accountCreatedAtIso?: string | null;
+  transfertsEnabled?: boolean;
+  caisseEnabled?: boolean;
   multiShopSales?: MultiShopSale[] | null;
   multiShopClosings?: MultiShopClosing[];
   multiShopTransfers?: MultiShopTransfer[];
@@ -261,7 +266,7 @@ export default function PilotDashboard({
 
   const boutiqueSites = (sites ?? []).filter((s) => s.type === "boutique");
   const digestSites = boutiqueSites.length > 0 ? boutiqueSites : (sites ?? []);
-  const hasNetwork = Boolean(sites && sites.length > 0 && articles && lots);
+  const hasNetwork = transfertsEnabled && Boolean(sites && sites.length > 0 && articles && lots);
 
   const tabBadges = computeDashboardBadgeCounts({
     todayCakesCount,
@@ -708,7 +713,7 @@ export default function PilotDashboard({
                     {mode === "demo" || creditsTableAvailable ? dinars(openCreditsTotal, false) : "—"}
                   </p>
                   <p className="mt-1 text-[11px] text-[var(--pg-muted)]">
-                    Carnet particuliers, cafés &amp; entreprises
+                    {transfertsEnabled ? "Carnet particuliers, cafés & entreprises" : "Carnet clients comptoir"}
                   </p>
                 </a>
               </div>
@@ -717,16 +722,24 @@ export default function PilotDashboard({
                 <DailyProductionFlowChart summary={dailyProdSummary} />
               )}
 
-              {(mode === "demo" || creditsTableAvailable) && (
+              {caisseEnabled && (mode === "demo" || creditsTableAvailable) && (
                 <div id="carnet-credits">
-                  <B2bWholesalerLedger
+                  {transfertsEnabled ? <B2bWholesalerLedger
                     mode={mode}
                     scopeKey={scopeKey}
                     shop={shop}
                     today={today}
                     initialCredits={initialCredits}
                     canSeeWholesalers={owner}
-                  />
+                  /> : <CreditsWorkspace
+                    mode={mode}
+                    scopeKey={scopeKey}
+                    shop={shop}
+                    today={today}
+                    initialCredits={initialCredits}
+                    canManageAdmin={owner}
+                    sites={digestSites.map((site) => ({ id: site.id, label: site.label }))}
+                  />}
                 </div>
               )}
 
@@ -737,12 +750,12 @@ export default function PilotDashboard({
                 role="proprietaire"
               />
 
-              <LabRestockAlerts />
+              {transfertsEnabled && <LabRestockAlerts />}
             </div>
           }
           networkSlot={
             <div className="space-y-5">
-              {sites && sites.length > 0 && articles && lots && (
+              {transfertsEnabled && sites && sites.length > 0 && articles && lots && (
                 <MultiBoutiqueHub
                   sites={sites}
                   sales={multiShopSales ?? []}

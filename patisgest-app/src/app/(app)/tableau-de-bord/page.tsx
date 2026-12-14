@@ -84,14 +84,14 @@ export default async function Dashboard() {
           ? db.from("labo_cakes").select("id, numero, client_nom, date_event, nb_parts, statut").eq("client_id",clientId).gte("date_event",today).order("date_event").limit(20)
           : null,
       owner && stocksOn ? lireArticles(db, clientId) : null,
-      owner ? loadCreditsCloud() : Promise.resolve({ ok: false, tableAvailable: false, credits: [] }),
+      salesOn ? loadCreditsCloud() : Promise.resolve({ ok: false, tableAvailable: false, credits: [] }),
       owner ? db.from("clients").select("telephone").eq("id", clientId).maybeSingle() : Promise.resolve({ data: null }),
       owner ? loadOwnerPriceAlertsCloud() : Promise.resolve({ ok: false, tableAvailable: false, alerts: [] }),
       owner && coutsAutorises && canWrite(ctx.role) ? compterGuide(ctx, db) : Promise.resolve(null),
       owner ? db.from("recette_familles").select("id, produit_id").eq("client_id", clientId).not("produit_id","is",null).limit(500) : Promise.resolve({ data: null, error: null }),
       owner ? loadFreeRecipesCloud() : Promise.resolve({ recipes: [] }),
       owner ? db.from("lots").select("article_id,pu,date_reception").eq("client_id",clientId).gt("pu",0).order("date_reception", {ascending:false}).limit(1000) : Promise.resolve({data:[]}),
-      owner
+      owner && !disabled.has("transferts")
         ? db
             .from("transferts")
             .select("id, date_transfert, from_site_id, to_site_id, lignes")
@@ -244,7 +244,7 @@ export default async function Dashboard() {
     const actualPurchases = owner && !disabled.has("achats") ? await loadActualPurchases30Days(today) : null;
     const ownerPhoneDefault = String((clientRes.data as { telephone?: string | null } | null)?.telephone ?? "");
     const recipeCount = recipesRes && !recipesRes.error && Array.isArray(recipesRes.data) ? recipesRes.data.filter(r => articles?.some(a => a.id === r.produit_id && a.niveau === "produit")).length : undefined;
-    return <PilotDashboard nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,ticketCount:r.ticketCount,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} materialUnitCostsByArticleId={materialUnitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression} actualPurchasesBySite={actualPurchases?.ok ? actualPurchases.bySite : null} salesTruncated={ventes?.truncated ?? false} accountCreatedAtIso={accountCreatedAtIso}/>;
+    return <PilotDashboard transfertsEnabled={!disabled.has("transferts")} caisseEnabled={!disabled.has("caisse")} nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,ticketCount:r.ticketCount,totalTTC:r.totalTTC,modePaiement:r.modePaiement,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} materialUnitCostsByArticleId={materialUnitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression} actualPurchasesBySite={actualPurchases?.ok ? actualPurchases.bySite : null} salesTruncated={ventes?.truncated ?? false} accountCreatedAtIso={accountCreatedAtIso}/>;
   }
   const afficheOnboarding = ctx.mode === 'supabase' && coutsAutorises && canWrite(ctx.role);
   const guide = afficheOnboarding ? compterGuide(ctx, db) : null;

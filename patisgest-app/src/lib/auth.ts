@@ -140,8 +140,9 @@ export async function getSessionContextDetaille(
    */
   if (!essaiActif()) return { ctx, raison: null };
 
-  // Échec ouvert assumé : RPC en erreur ou réponse vide ⇒ PAS verrouillé.
-  // Une panne de base ne doit jamais mettre un atelier en production dehors.
+  // Une panne RPC conserve désormais un verrou connu dans le cache de session.
+  // Sans cache identifié, null reste indisponible et garde le contrat historique
+  // d'échec ouvert ; ce repli ne constitue pas une validation de licence.
   const essai = await lireStatutEssaiPartage().catch(() => null);
   if (essai?.verrouille === true) return { ctx: null, raison: "essai-verrouille" };
   return { ctx, raison: null };

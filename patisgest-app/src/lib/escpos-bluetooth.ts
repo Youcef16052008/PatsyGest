@@ -10,6 +10,15 @@ type BluetoothNavigator = Navigator & { bluetooth?: { requestDevice: (options: {
 const SERVICES = [0xffe0, 0xff00, 0x18f0, "0000ae30-0000-1000-8000-00805f9b34fb"];
 let selected: BleDevice | null = null;
 let printing = false;
+/** Lien Android RawBT pour les imprimantes USB et Bluetooth Classic/SPP. */
+export function buildRawBtPrintHref(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  const base64 = typeof btoa === "function" ? btoa(binary) : Buffer.from(bytes).toString("base64");
+  return `rawbt:base64,${base64}`;
+}
 export function supportsBlePrinting(): boolean {
   return typeof navigator !== "undefined" && Boolean((navigator as BluetoothNavigator).bluetooth) && window.isSecureContext;
 }
