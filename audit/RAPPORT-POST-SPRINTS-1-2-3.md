@@ -16,7 +16,7 @@ La comparaison caractère par caractère montre que les quatre brouillons corres
 - Dans la caisse et le tableau de bord connectés, les panneaux B2B et les bons de transfert sont masqués lorsque `transferts` est désactivé. Le carnet de crédits classique reste disponible si la caisse est active. La lecture des autorisations échoue en mode fermé. Il s'agit d'un masquage d'interface : cela ne prouve pas à lui seul que tous les accès directs aux actions et RPC B2B sont bloqués.
 - La démo conserve explicitement ses panneaux existants ; aucune configuration distante de modules n'a été modifiée.
 - La file Suite Pro isole les refus métier confirmés, conserve les résultats incertains, bloque la réception derrière un transfert en attente, et permet de retenter ou retirer explicitement un refus. Une signature métier conserve désormais les identifiants imbriqués. Après lecture cloud réussie, les refus et leurs dépendances ne sont pas projetés dans le cache ; une file illisible ne provoque pas d’écrasement du cache. Les protections de file durable et d’identité sont conservées. Les dépendances métier restent à valider sur des scénarios complets.
-- Module `src/lib/client-storage-isolation.ts` (RT-06) ajouté depuis la partie 2 : clés de stockage scopées par client/utilisateur/rôle, détection des préfixes sensibles et purge des données financières patron sur poste partagé. Ajout additif, non encore câblé à la déconnexion ; couvert par `tests/client-storage-isolation.test.mjs` (5/5). Les six autres modules Part 2 (`daily-cash-truth`, `mixed-box-cart`, `sauvegarde-hmac`, `trial-timeout-policy`, `module-filter`, `cash-security-settings`) restent à intégrer.
+- Module `src/lib/client-storage-isolation.ts` (RT-06) ajouté depuis la partie 2 : clés de stockage scopées par client/utilisateur/rôle, détection des préfixes sensibles et purge des données financières patron sur poste partagé. Ajout additif, non encore câblé à la déconnexion ; couvert par `tests/client-storage-isolation.test.mjs` (5/5). Les cinq autres modules Part 2 (`daily-cash-truth`, `mixed-box-cart`, `sauvegarde-hmac`, `module-filter`, `cash-security-settings`) restent à intégrer. `trial-timeout-policy` est désormais adapté et branché au serveur (voir la passe suivante).
 
 ## Candidats expérimentaux
 
@@ -68,7 +68,7 @@ Ne pas confondre le succès de la chaîne active avec la validation des candidat
 
 ### Restes obligatoires avant une déclaration « 100 % »
 
-- Adapter et intégrer les six modules Part 2 encore absents, avec leurs vrais
+- Adapter et intégrer les cinq modules Part 2 encore absents, avec leurs vrais
   consommateurs et des tests de contrat. En particulier `module-filter` attend
   `AssistantActionKind` et `AssistantSnapshot`, absents de cette révision ; ne
   pas remplacer le cockpit existant et ses contrôles serveur par ces imports.
@@ -82,3 +82,34 @@ Ne pas confondre le succès de la chaîne active avec la validation des candidat
 - Tester physiquement l'impression Android/RawBT et les autorisations Bluetooth.
 - Ne pas activer 72–75, merger ou modifier Supabase/Vercel en présentant cette
   passe comme une certification globale. Aucune mutation distante effectuée.
+
+
+## Passe suivante — politique de timeout essai (RT-09 partiel)
+
+- `trial-timeout-policy.ts` adapté aux types actuels et branché à
+  `lireStatutEssaiPartage`. Le type public `ClientTrialStatus` reste réexporté
+  depuis `trial-server.ts` pour préserver ses consommateurs.
+- Un verrou ou une suspension déjà connus restent bloquants sur panne ou
+  timeout. Un essai arrivant à échéance pendant la panne devient verrouillé ;
+  une date d'échéance illisible n'autorise pas une prolongation.
+- Une réponse fraîche est toujours prioritaire. Un statut encore actif est
+  réutilisable pendant 15 minutes maximum, sans rafraîchir la date de
+  vérification sur échec. Horloge reculée/valeur non finie : cache actif refusé.
+- Cache serveur isolé par empreinte du cookie, limité à 500 sessions ; ordre
+  des morceaux de cookies normalisé, cookie PKCE exclu. Aucun statut conservé
+  sous la clé anonyme commune ; sans cookie, aucune promesse RPC n’est partagée.
+- Tests purs et intégration réelle au lecteur serveur : cache A inaccessible
+  à B, verrou conservé sur timeout et erreur RPC, paiement frais prioritaire,
+  cookies fractionnés réordonnés et changement de jeton.
+- **Limites** : cache mémoire best-effort, perdu au redémarrage, à l'éviction ou
+  au renouvellement du cookie. Sans cache identifié le retour reste `null` et
+  la garde d'authentification conserve son contrat historique d'échec ouvert.
+  Le jeton signé n'est ni renouvelé ni inventé par le repli. Ce n'est donc pas
+  un verrou fail-closed global ni une certification du mécanisme de licence.
+  Le mode gratuit et les accès de secours `allowLocked` restent inchangés.
+
+- Contrôles ciblés finaux : 29/29 (essais, mode démo, timeout réseau et
+  nouveaux tests), TypeScript et ESLint ciblé réussis. Build production réussi.
+- Suite globale après intégration : **1 223 réussites, 0 échec, 7 ignorés /
+  1 230 tests**. Les réserves de déploiement et les cinq modules restants
+  restent ouvertes ; aucun changement Supabase/Vercel.
