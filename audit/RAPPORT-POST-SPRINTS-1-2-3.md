@@ -16,7 +16,7 @@ La comparaison caractère par caractère montre que les quatre brouillons corres
 - Dans la caisse et le tableau de bord connectés, les panneaux B2B et les bons de transfert sont masqués lorsque `transferts` est désactivé. Le carnet de crédits classique reste disponible si la caisse est active. La lecture des autorisations échoue en mode fermé. Il s'agit d'un masquage d'interface : cela ne prouve pas à lui seul que tous les accès directs aux actions et RPC B2B sont bloqués.
 - La démo conserve explicitement ses panneaux existants ; aucune configuration distante de modules n'a été modifiée.
 - La file Suite Pro isole les refus métier confirmés, conserve les résultats incertains, bloque la réception derrière un transfert en attente, et permet de retenter ou retirer explicitement un refus. Une signature métier conserve désormais les identifiants imbriqués. Après lecture cloud réussie, les refus et leurs dépendances ne sont pas projetés dans le cache ; une file illisible ne provoque pas d’écrasement du cache. Les protections de file durable et d’identité sont conservées. Les dépendances métier restent à valider sur des scénarios complets.
-- Module `src/lib/client-storage-isolation.ts` (RT-06) ajouté depuis la partie 2 : clés de stockage scopées par client/utilisateur/rôle, détection des préfixes sensibles et purge des données financières patron sur poste partagé. Ajout additif, non encore câblé à la déconnexion ; couvert par `tests/client-storage-isolation.test.mjs` (5/5). Les cinq autres modules Part 2 (`daily-cash-truth`, `mixed-box-cart`, `sauvegarde-hmac`, `module-filter`, `cash-security-settings`) restent à intégrer. `trial-timeout-policy` est désormais adapté et branché au serveur (voir la passe suivante).
+- Module `src/lib/client-storage-isolation.ts` (RT-06) ajouté depuis la partie 2 : clés de stockage scopées par client/utilisateur/rôle, détection des préfixes sensibles et purge des données financières patron sur poste partagé. Ajout additif, non encore câblé à la déconnexion ; couvert par `tests/client-storage-isolation.test.mjs` (5/5). Quatre autres modules Part 2 (`mixed-box-cart`, `sauvegarde-hmac`, `module-filter`, `cash-security-settings`) restent absents. `daily-cash-truth` est partiellement branché (ventilation des paiements seulement) ; sa synthèse complète reste à valider. `trial-timeout-policy` est désormais adapté et branché au serveur (voir la passe suivante).
 
 ## Candidats expérimentaux
 
@@ -68,7 +68,7 @@ Ne pas confondre le succès de la chaîne active avec la validation des candidat
 
 ### Restes obligatoires avant une déclaration « 100 % »
 
-- Adapter et intégrer les cinq modules Part 2 encore absents, avec leurs vrais
+- Adapter et intégrer les quatre modules Part 2 encore absents, et terminer la validation de `daily-cash-truth`, avec leurs vrais
   consommateurs et des tests de contrat. En particulier `module-filter` attend
   `AssistantActionKind` et `AssistantSnapshot`, absents de cette révision ; ne
   pas remplacer le cockpit existant et ses contrôles serveur par ces imports.
@@ -113,3 +113,37 @@ Ne pas confondre le succès de la chaîne active avec la validation des candidat
 - Suite globale après intégration : **1 223 réussites, 0 échec, 7 ignorés /
   1 230 tests**. Les réserves de déploiement et les cinq modules restants
   restent ouvertes ; aucun changement Supabase/Vercel.
+
+
+## Passe suivante — ventilation journalière des paiements
+
+- Ajout de `daily-cash-truth.ts`, adapté du playbook et non présenté comme un
+  miroir SQL certifié. Sa ventilation est effectivement consommée par
+  `computeCashReconciliation`, donc par la clôture et le cockpit existants.
+- `lireVentesPeriode` lit et propage `paiements_detail` et `vente_a_credit` ;
+  la page de clôture conserve ces champs jusqu'au rapprochement. La colonne
+  facultative absente déclenche un repli compatible avec les anciens schémas ;
+  une erreur d'autorisation retourne toujours une lecture indisponible.
+- Espèces, carte, mobile, chèque/virement et crédit sont séparés. Un mode absent
+  reste inconnu (pas espèces par défaut). Les détails vides suivent le mode
+  historique ; un détail mal formé, incomplet ou supérieur au total classe
+  l'intégralité du ticket en inconnu. Les imports Z restent hors tiroir POS.
+- La synthèse locale complète et son parseur sont présents mais ne remplacent
+  aucun RPC ni indicateur serveur. Dates gâteaux filtrées sur la journée
+  algérienne UTC+1 ; un paiement non daté est exclu lorsqu'un jour est demandé.
+  Une réponse de synthèse vide ou non numérique est refusée.
+- Tests : lecture cloud vers rapprochement, compatibilité de colonne absente,
+  refus de droits sans repli, mélanges conservant les centimes, remboursements,
+  crédits, sorties, changement du fond, dates gâteaux et parseur incomplet.
+- Restent à comparer aux RPC : synthèse complète, timbre, ventes/avoirs crédit,
+  remboursement des gâteaux et éventuel chevauchement sorties/avances. Aucun
+  appel au RPC candidat n'est ajouté ; aucune migration n'est activée.
+- Première campagne globale : deux régressions de nombre de reprises dans les
+  tests existants des lecteurs. Corrigées dans le code (assertions existantes
+  inchangées) : si le nom manque, retirer les métadonnées facultatives ensemble ;
+  si la colonne est nommée, ne retirer que celle-ci. Le nouveau test de colonne
+  crédit absente vérifie que le détail mixte disponible est conservé.
+- Contrôles ciblés après correction : **21/21**, TypeScript, ESLint et build
+  de production réussis. Relance globale consignée ci-dessous à son terme.
+- Relance globale finale : **1 235 réussites, 0 échec, 7 ignorés / 1 242 tests**.
+  La chaîne active et les migrations candidates n'ont pas été modifiées.

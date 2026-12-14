@@ -321,6 +321,8 @@ export default async function ModulePage({ params, searchParams }: {
       lignes:v.lignes,
       totalTTC:v.totalTTC,
       modePaiement:v.modePaiement,
+      paiementsDetail:v.paiementsDetail,
+      venteACredit:v.venteACredit,
       source:v.source,
     }));
     const recon=computeReconciliation(clotures,sales);

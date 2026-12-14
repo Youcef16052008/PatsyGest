@@ -1,3 +1,5 @@
+import { extractSalePaymentBreakdown } from "./daily-cash-truth.ts";
+
 /**
  * Rapprochement caisse / clôture en DEUX BILANS SÉPARÉS :
  *  1. `computeReconciliation`     : bilan PRODUITS (quantités par article, site et jour —
@@ -55,6 +57,8 @@ export type SaleRecord = {
   totalTTC?: number;
   source?: string | null;
   modePaiement?: string | null;
+  paiementsDetail?: unknown;
+  venteACredit?: boolean | null;
 };
 
 export type ReconLine = {
@@ -224,9 +228,13 @@ export function computeCashReconciliation(
       b.importZ += cents;
     } else {
       b.tickets += 1;
-      if (s.modePaiement === "especes") b.especes += cents;
-      else if (s.modePaiement === "cheque_virement" || s.modePaiement === "carte" || s.modePaiement === "credit") b.autre += cents;
-      else b.inconnu += cents;
+      const parts = extractSalePaymentBreakdown({
+        totalTtc: ttc, modePaiement: s.modePaiement,
+        paiementsDetail: s.paiementsDetail, venteACredit: s.venteACredit,
+      });
+      b.especes += toCents(parts.especes);
+      b.autre += toCents(parts.carte + parts.mobile + parts.chequeVirement + parts.credit);
+      b.inconnu += toCents(parts.inconnu);
     }
     byKey.set(key, b);
   }

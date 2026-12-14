@@ -253,6 +253,8 @@ export type VenteRapprochementRow = {
   totalTTC: number;
   source: string | null;
   modePaiement: string | null;
+  paiementsDetail?: unknown;
+  venteACredit?: boolean;
   /**
    * `totalTTC` est le montant réellement encaissé pour la ligne au moment de la
    * vente : sans lui, le CA par produit était recalculé avec le prix catalogue
@@ -279,25 +281,36 @@ export async function lireVentesPeriode(
     source?: string | null;
     mode_paiement?: string | null;
     vente_a_credit?: boolean;
+    paiements_detail?: unknown;
     lignes: unknown;
   };
-  let withMode = true, withCredit = true;
+  let withMode = true, withCredit = true, withDetail = true;
   const out: VenteRapprochementRow[] = [];
   for (let offset = 0; offset < 20_000; offset += PAGE_SIZE) {
     const cols = withMode
-      ? `site_id, date_vente, total_ttc, source, mode_paiement, ${withCredit ? "vente_a_credit, " : ""}lignes`
+      ? `site_id, date_vente, total_ttc, source, mode_paiement, ${withDetail ? "paiements_detail, " : ""}${withCredit ? "vente_a_credit, " : ""}lignes`
       : "site_id, date_vente, total_ttc, source, lignes";
     let q = db.from("ventes").select(cols).eq("client_id", clientId).gte("date_vente", depuis);
     if (jusqua) q = q.lte("date_vente", jusqua);
     const res = await q.order("date_vente", { ascending: false }).order("id").range(offset, offset + PAGE_SIZE - 1).overrideTypes<Raw[], { merge: false }>();
     if (res.error) {
-      if (withCredit && offset === 0 && ["42703","PGRST204"].includes(res.error.code)) {
-        withCredit = false; offset -= PAGE_SIZE; continue;
-      }
-      if (withMode && offset === 0 && ["42703","PGRST204"].includes(res.error.code)) {
-        withMode = false;
-        offset -= PAGE_SIZE;
-        continue;
+      if (offset === 0 && ["42703", "PGRST204"].includes(res.error.code)) {
+        const detail = `${res.error.message ?? ""} ${res.error.details ?? ""}`;
+        // Quand PostgREST nomme la colonne, conserver les autres métadonnées.
+        if (withDetail && detail.includes("paiements_detail")) {
+          withDetail = false; offset -= PAGE_SIZE; continue;
+        }
+        if (withCredit && detail.includes("vente_a_credit")) {
+          withCredit = false; offset -= PAGE_SIZE; continue;
+        }
+        // Réponse ancienne/sans nom de colonne : une seule reprise pour les
+        // métadonnées facultatives, puis le repli historique sans mode.
+        if (withCredit || withDetail) {
+          withCredit = false; withDetail = false; offset -= PAGE_SIZE; continue;
+        }
+        if (withMode) {
+          withMode = false; offset -= PAGE_SIZE; continue;
+        }
       }
       return null;
     }
@@ -309,6 +322,8 @@ export async function lireVentesPeriode(
         totalTTC: Number(v.total_ttc ?? 0),
         source: v.source ?? null,
         modePaiement: v.vente_a_credit ? "credit" : v.mode_paiement ?? null,
+        paiementsDetail: v.paiements_detail,
+        venteACredit: v.vente_a_credit,
         lignes: Array.isArray(v.lignes)
           ? (v.lignes as { articleId?: string; qty?: number; totalTTC?: number; total_ttc?: number }[]).flatMap((l) => {
               const qty = Number(l?.qty);
