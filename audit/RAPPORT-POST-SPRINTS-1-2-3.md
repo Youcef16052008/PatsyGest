@@ -16,7 +16,7 @@ La comparaison caractère par caractère montre que les quatre brouillons corres
 - Dans la caisse et le tableau de bord connectés, les panneaux B2B et les bons de transfert sont masqués lorsque `transferts` est désactivé. Le carnet de crédits classique reste disponible si la caisse est active. La lecture des autorisations échoue en mode fermé. Il s'agit d'un masquage d'interface : cela ne prouve pas à lui seul que tous les accès directs aux actions et RPC B2B sont bloqués.
 - La démo conserve explicitement ses panneaux existants ; aucune configuration distante de modules n'a été modifiée.
 - La file Suite Pro isole les refus métier confirmés, conserve les résultats incertains, bloque la réception derrière un transfert en attente, et permet de retenter ou retirer explicitement un refus. Une signature métier conserve désormais les identifiants imbriqués. Après lecture cloud réussie, les refus et leurs dépendances ne sont pas projetés dans le cache ; une file illisible ne provoque pas d’écrasement du cache. Les protections de file durable et d’identité sont conservées. Les dépendances métier restent à valider sur des scénarios complets.
-- Module `src/lib/client-storage-isolation.ts` (RT-06) ajouté depuis la partie 2 : clés de stockage scopées par client/utilisateur/rôle, détection des préfixes sensibles et purge des données financières patron sur poste partagé. Ajout additif, non encore câblé à la déconnexion ; couvert par `tests/client-storage-isolation.test.mjs` (5/5). Quatre autres modules Part 2 (`mixed-box-cart`, `sauvegarde-hmac`, `module-filter`, `cash-security-settings`) restent absents. `daily-cash-truth` est partiellement branché (ventilation des paiements seulement) ; sa synthèse complète reste à valider. `trial-timeout-policy` est désormais adapté et branché au serveur (voir la passe suivante).
+- Module `src/lib/client-storage-isolation.ts` (RT-06) ajouté depuis la partie 2 : clés de stockage scopées par client/utilisateur/rôle, détection des préfixes sensibles et purge des données financières patron sur poste partagé. Ajout additif, non encore câblé à la déconnexion ; couvert par `tests/client-storage-isolation.test.mjs` (5/5). Quatre autres modules Part 2 (`mixed-box-cart`, `sauvegarde-hmac`, `module-filter`, `cash-security-settings`) restent absents. `daily-cash-truth` est livré comme moteur local normalisé : ventilation, synthèse, parseur strict et calcul tiroir partagé, avec tests de parité sur les candidats isolés (voir la passe de finition). `trial-timeout-policy` est désormais adapté et branché au serveur (voir la passe suivante).
 
 ## Candidats expérimentaux
 
@@ -68,7 +68,7 @@ Ne pas confondre le succès de la chaîne active avec la validation des candidat
 
 ### Restes obligatoires avant une déclaration « 100 % »
 
-- Adapter et intégrer les quatre modules Part 2 encore absents, et terminer la validation de `daily-cash-truth`, avec leurs vrais
+- Adapter et intégrer les quatre modules Part 2 encore absents, avec leurs vrais
   consommateurs et des tests de contrat. En particulier `module-filter` attend
   `AssistantActionKind` et `AssistantSnapshot`, absents de cette révision ; ne
   pas remplacer le cockpit existant et ses contrôles serveur par ces imports.
@@ -147,3 +147,52 @@ Ne pas confondre le succès de la chaîne active avec la validation des candidat
   de production réussis. Relance globale consignée ci-dessous à son terme.
 - Relance globale finale : **1 235 réussites, 0 échec, 7 ignorés / 1 242 tests**.
   La chaîne active et les migrations candidates n'ont pas été modifiées.
+
+
+## Finition du module `daily-cash-truth`
+
+**Périmètre local livré** : moteur de synthèse sur flux normalisés, parseur de
+réponse complète et équation espèces partagée avec le rapprochement. Contrat
+et limites : `patisgest-app/docs/DAILY-CASH-TRUTH.md`.
+
+- Correction de la priorité crédit : une vente crédit n'encaisse rien même si
+  un ancien détail contient du cash.
+- Avoirs du jour regroupés par vente d'origine et plafonnés au cash réellement
+  reçu ; vente d'origine manquante avec référence explicite = erreur. Les
+  échanges n'affectent ni CA net ni remboursement cash.
+- Option `inclureTimbre` : le timbre figé reste informatif et hors CA, son
+  ajout au tiroir est contrôlable. Aucun calcul local du barème fiscal.
+- Validation des montants finis, non négatifs hors remboursements signés,
+  bornés à la précision entière sûre des centimes. Un remboursement gâteau
+  positif, une journée impossible ou un fond initial invalide sont refusés.
+- Parseur : tous les champs financiers requis, bloc gâteau complet, contrôle
+  des alias, du compteur entier et des équations CA/tiroir. Le profil ancien
+  sans bloc gâteau nécessite l'option explicite `allowLegacyWithoutCakes` ;
+  le parseur ne déduit plus la version d'une réponse potentiellement tronquée.
+- `computeDrawerTotals` est appelé par la synthèse complète ET par le calcul
+  historique de clôture. Le bilan serveur déjà net reste prioritaire, sans
+  redéduction. Aucun attendu ajouté à l'écran avant comptage (clôture aveugle).
+- Parité PGlite réelle : comparaison de **tous les champs** TS/SQL sur cinq
+  scénarios après application locale de 72–75 : tous flux, timbre exclu,
+  autre site, jour suivant UTC+1, jour vide. Fixtures avec timbre réellement
+  calculé par le trigger fiscal et avoirs cumulés plafonnés.
+- Contrôles ciblés : **34/34**, dont six résultats du test de parité SQL.
+
+La parité est limitée aux données valides des scénarios cités, pas à toute
+entrée possible. Le TS reste volontairement plus prudent sur un détail
+incohérent ou un mode absent. Les sources doivent être complètes et filtrées
+par le lecteur : le moteur pur ne peut pas attester une lecture DB. Les avances
+et sorties représentent des opérations distinctes ; une duplication réelle
+d'un mouvement entre deux sources ne se résout pas par égalité des montants.
+
+La chaîne active n'expose pas la RPC candidate de synthèse complète : aucun
+appel à une RPC absente n'a été ajouté à l'application. Les protections SQL,
+PostgREST, Auth et le déploiement des candidats restent des validations
+séparées. Aucune migration historique/candidate, aucun manifeste et aucune
+base distante modifiés pour cette finition.
+
+Validation finale de cette finition, sans modification de code pendant la
+relance : **1 248 réussites, 0 échec, 7 ignorés / 1 255 tests**. Tests ciblés
+**34/34**, ESLint ciblé, build Next de production et contrôle de chaîne réussis.
+L'empreinte SHA-256 de la chaîne reste
+`5d54fe2e138548dbfca8cb38aac423ef8009e560b2e5c004fffd4a64ad0fd5b3`.

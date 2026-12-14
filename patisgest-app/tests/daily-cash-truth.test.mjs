@@ -63,7 +63,7 @@ test('ventilation : chaque mélange conserve exactement les centimes du ticket',
 
 test('synthèse SQL : réponse absente, vide ou non numérique refusée',()=>{
   for(const raw of [null,[],{}, {ca_net_ttc_da:"invalide",ventes_brut_ttc_da:100}, {ca_net_ttc_da:0,ventes_brut_ttc_da:Infinity}]) assert.equal(parseSyntheseJourCaisse(raw),null);
-  assert.equal(parseSyntheseJourCaisse({ca_net_ttc_da:"100.25",ventes_brut_ttc_da:"100.25"}).caNetTtcDa,100.25);
+  assert.equal(parseSyntheseJourCaisse({ca_net_ttc_da:"100.25",ventes_brut_ttc_da:"100.25"}),null,"réponse tronquée refusée");
 });
 
 

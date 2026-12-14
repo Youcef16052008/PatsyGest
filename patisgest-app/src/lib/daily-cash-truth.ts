@@ -1,7 +1,7 @@
 /**
  * Calculs de caisse adaptés du playbook Part 2.
- * Le rapprochement utilise la ventilation des paiements ; la synthèse complète
- * reste expérimentale, non certifiée équivalente aux RPC de la chaîne active.
+ * Moteur local sur flux normalisés du même périmètre client/site/jour.
+ * Les contrôles SQL de rôle et la clôture serveur restent autoritaires.
  */
 
 export interface PaymentDetailItem {
@@ -20,6 +20,9 @@ export interface CanonicalSaleInput {
 
 export interface CanonicalAvoirInput {
   totalTtc: number;
+  /** Vente d'origine (éventuellement antérieure au jour) pour plafonner le cash remboursable. */
+  venteInitiale?: CanonicalSaleInput;
+  venteId?: string;
   modeRetour?: string | null;
   montantRembourse?: number | null;
   /** Optionnel : mode de paiement initial (si non fourni et modeRetour !== "echange", impacte espèces par défaut). */
@@ -87,7 +90,7 @@ export interface DailyCashSynthese {
 }
 
 function round2(n: number): number {
-  if (!Number.isFinite(n)) return 0;
+  if (!Number.isFinite(n) || !Number.isSafeInteger(Math.round(n * 100))) throw new Error("Montant financier hors précision sûre.");
   return Math.round(n * 100) / 100;
 }
 
@@ -97,7 +100,7 @@ export function normalizePaymentMode(raw: string | null | undefined): string {
     .replace(/[\u0300-\u036f]/g, "")
     .trim()
     .toLowerCase();
-  if (s === "especes" || s === "espece" || s === "cash") return "especes";
+  if (s === "especes" || s === "espece" || s === "cash" || s === "liquide") return "especes";
   if (s === "carte" || s === "cb" || s === "cib" || s === "edahabia" || s === "tpe") return "carte";
   if (s === "mobile" || s === "baridimob" || s === "baridi_mob" || s === "ccp") return "mobile";
   if (s === "cheque" || s === "virement" || s === "cheque_virement") return "cheque_virement";
@@ -128,8 +131,8 @@ function parsePaiementsDetailArray(raw: unknown): PaymentDetailItem[] | null {
 }
 
 /**
- * Ventilation stricte d'une vente à partir de `paiements_detail` JSONB en priorité,
- * avec repli sur `vente_a_credit` puis `mode_paiement`.
+ * Une vente crédit ne produit jamais de cash même si son ancien détail en contient.
+ * Sinon ventilation stricte du détail JSONB, puis repli sur le mode historique.
  * Aligne strictement ML-13 : sépare espèces, carte, mobile (BaridiMob), chèque/virement et crédit.
  */
 export function extractSalePaymentBreakdown(sale: CanonicalSaleInput): PaymentBreakdownDa {
@@ -143,6 +146,11 @@ export function extractSalePaymentBreakdown(sale: CanonicalSaleInput): PaymentBr
   };
 
   const totalTtc = round2(Math.max(0, Number(sale.totalTtc ?? 0)));
+  if (sale.venteACredit) {
+    breakdown.credit = totalTtc;
+    return breakdown;
+  }
+
   const detail = parsePaiementsDetailArray(sale.paiementsDetail);
 
   const hasDetail = sale.paiementsDetail != null && sale.paiementsDetail !== "" &&
@@ -166,10 +174,6 @@ export function extractSalePaymentBreakdown(sale: CanonicalSaleInput): PaymentBr
     return breakdown;
   }
 
-  if (sale.venteACredit) {
-    breakdown.credit = totalTtc;
-    return breakdown;
-  }
 
   const mode = normalizePaymentMode(sale.modePaiement);
   if (mode === "especes") breakdown.especes = totalTtc;
@@ -196,7 +200,10 @@ export interface ComputeDailyCashTruthInput {
   /** Si fourni (YYYY-MM-DD), filtre `cakesPayments` sur ce jour exact (évite tout double-compte J1/J5). */
   targetDateDz?: string;
   sortiesTiroir?: CanonicalDrawerOutInput[];
+  /** Avances distinctes des sortiesTiroir : ne pas fournir deux fois le même mouvement. */
   avancesSalarialesDa?: number;
+  /** Ajoute le timbre au tiroir seulement, jamais au CA (défaut : true). */
+  inclureTimbre?: boolean;
 }
 
 /**
@@ -213,6 +220,27 @@ export interface ComputeDailyCashTruthInput {
  * - Attendu tiroir (avec timbre LF 2026) = attenduTiroirHorsTimbre + timbreFiscal
  */
 export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyCashSynthese {
+  // Les listes sont déjà filtrées sur le même client/site/jour par le lecteur.
+  // Ne pas transformer une source financière corrompue en un zéro rassurant.
+  const money = (n: number | null | undefined, signed = false) => {
+    if (n == null) return;
+    if (typeof n !== "number" || !Number.isFinite(n) || !Number.isSafeInteger(Math.round(n * 100)) || (!signed && n < 0)) {
+      throw new Error("Montant financier invalide.");
+    }
+  };
+  money(input.fondInitialDa); money(input.avancesSalarialesDa);
+  for (const v of input.ventes) { money(v.totalTtc ?? NaN); money(v.timbreFiscalDa); }
+  for (const a of input.avoirs ?? []) { money(a.totalTtc ?? NaN); money(a.montantRembourse); }
+  for (const r of input.reglementsCredits ?? []) money(r.montantDa ?? NaN);
+  for (const o of input.sortiesTiroir ?? []) money(o.amountDa ?? NaN);
+  for (const c of input.cakesPayments ?? []) {
+    money(c.montantDa ?? NaN, true);
+    if (c.type === "remboursement_acompte" && c.montantDa > 0) throw new Error("Un remboursement gâteau doit être négatif.");
+  }
+  if (input.targetDateDz && (!/^\d{4}-\d{2}-\d{2}$/.test(input.targetDateDz) || !Number.isFinite(Date.parse(input.targetDateDz)) || new Date(input.targetDateDz).toISOString().slice(0, 10) !== input.targetDateDz)) {
+    throw new Error("Journée de caisse invalide.");
+  }
+
   const fondInitialDa = round2(Math.max(0, Number(input.fondInitialDa ?? 0)));
   let ventesBrutTtcDa = 0;
   let ventesEspecesDa = 0;
@@ -236,6 +264,7 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
 
   let avoirsTtcDa = 0;
   let avoirsEspecesDa = 0;
+  const cashRefunds = new Map<string, { total: number; cap: number }>();
   for (const a of input.avoirs ?? []) {
     const modeRetour = (a.modeRetour ?? "").trim().toLowerCase();
     if (modeRetour === "echange") continue;
@@ -245,11 +274,26 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
         ? round2(Math.max(0, Number(a.montantRembourse)))
         : ttc;
     avoirsTtcDa = round2(avoirsTtcDa + ttc);
+    const original = a.venteInitiale ?? input.ventes.find(v => v.id && v.id === a.venteId);
+    if (original) {
+      money(original.totalTtc ?? NaN);
+      const cap = extractSalePaymentBreakdown(original).especes;
+      const key = a.venteId ?? original.id;
+      if (!key) throw new Error("Identifiant de vente requis pour plafonner les avoirs.");
+      const group = cashRefunds.get(key) ?? { total: 0, cap };
+      if (group.cap !== cap) throw new Error("Vente d'origine incohérente entre avoirs.");
+      group.total = round2(group.total + remb);
+      cashRefunds.set(key, group);
+      continue;
+    }
+    if (a.venteId) throw new Error("Vente d'origine manquante pour l'avoir.");
     const modeRemb = normalizePaymentMode(a.modeRemboursement ?? "especes");
     if (modeRemb === "especes") {
       avoirsEspecesDa = round2(avoirsEspecesDa + remb);
     }
   }
+
+  for (const group of cashRefunds.values()) avoirsEspecesDa = round2(avoirsEspecesDa + Math.min(group.total, group.cap));
 
   let reglementsCreditsEspecesDa = 0;
   for (const r of input.reglementsCredits ?? []) {
@@ -296,8 +340,8 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
       cakesEncaissementsTtcDa = round2(cakesEncaissementsTtcDa + amt);
       if (modePay === "especes") {
         cakesEncaissementsEspecesDa = round2(cakesEncaissementsEspecesDa + amt);
-        if (typePay === "solde") cakesSoldesEspecesDa = round2(cakesSoldesEspecesDa + amt);
-        else cakesAcomptesEspecesDa = round2(cakesAcomptesEspecesDa + amt);
+        if (typePay === "acompte") cakesAcomptesEspecesDa = round2(cakesAcomptesEspecesDa + amt);
+        else cakesSoldesEspecesDa = round2(cakesSoldesEspecesDa + amt);
       } else if (modePay === "carte") {
         cakesEncaissementsCarteDa = round2(cakesEncaissementsCarteDa + amt);
       } else if (modePay === "mobile") {
@@ -324,18 +368,12 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
 
   const avancesSalarialesDa = round2(Math.max(0, Number(input.avancesSalarialesDa ?? 0)));
   const caNetTtcDa = round2(ventesBrutTtcDa - avoirsTtcDa + cakesEncaissementsTtcDa);
-  const especesAttenduesHorsTimbreDa = round2(
-    ventesEspecesDa +
-      reglementsCreditsEspecesDa +
-      cakesEncaissementsEspecesDa -
-      avoirsEspecesDa -
-      cakesRemboursementsEspecesDa -
-      sortiesTiroirDa -
-      avancesSalarialesDa
-  );
-  const especesAttenduesDa = round2(especesAttenduesHorsTimbreDa + timbreFiscalDa);
-  const attenduTiroirHorsTimbreDa = round2(fondInitialDa + especesAttenduesHorsTimbreDa);
-  const attenduTiroirDa = round2(fondInitialDa + especesAttenduesDa);
+  const { especesAttenduesHorsTimbreDa, especesAttenduesDa, attenduTiroirHorsTimbreDa, attenduTiroirDa } = computeDrawerTotals({
+    fondInitialDa, ventesEspecesDa, reglementsCreditsEspecesDa,
+    cakesEncaissementsEspecesDa, avoirsEspecesDa, cakesRemboursementsEspecesDa,
+    sortiesTiroirDa, avancesSalarialesDa, timbreFiscalDa,
+  }, input.inclureTimbre);
+
 
   return {
     fondInitialDa,
@@ -375,49 +413,97 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
  * Parse le JSON retourné par le RPC SQL `public.synthese_jour_caisse`
  * (ou `public.patisgest_synthese_jour_caisse`) en objet typé `DailyCashSynthese`.
  */
-export function parseSyntheseJourCaisse(raw: unknown): DailyCashSynthese | null {
+/** Calcul partagé avec le rapprochement historique (flux espèces agrégés connus).
+ * Les montants de sorties/avances sont disjoints ; aucun flux n'est déduit ici
+ * à partir d'un montant déjà net renvoyé par le serveur.
+ */
+export function computeDrawerTotals(flows: Pick<DailyCashSynthese,
+  "fondInitialDa" | "ventesEspecesDa" | "reglementsCreditsEspecesDa" |
+  "cakesEncaissementsEspecesDa" | "avoirsEspecesDa" | "cakesRemboursementsEspecesDa" |
+  "sortiesTiroirDa" | "avancesSalarialesDa" | "timbreFiscalDa">, inclureTimbre = true) {
+  const required = ["fondInitialDa", "ventesEspecesDa", "reglementsCreditsEspecesDa", "cakesEncaissementsEspecesDa", "avoirsEspecesDa", "cakesRemboursementsEspecesDa", "sortiesTiroirDa", "avancesSalarialesDa", "timbreFiscalDa"] as const;
+  for (const key of required) {
+    const value = flows[key];
+    if (!Number.isFinite(value) || value < 0 || !Number.isSafeInteger(Math.round(value * 100))) throw new Error("Flux espèces invalide.");
+  }
+  const especesAttenduesHorsTimbreDa = round2(flows.ventesEspecesDa + flows.reglementsCreditsEspecesDa + flows.cakesEncaissementsEspecesDa - flows.avoirsEspecesDa - flows.cakesRemboursementsEspecesDa - flows.sortiesTiroirDa - flows.avancesSalarialesDa);
+  const especesAttenduesDa = round2(especesAttenduesHorsTimbreDa + (inclureTimbre ? flows.timbreFiscalDa : 0));
+  return {
+    especesAttenduesHorsTimbreDa, especesAttenduesDa,
+    attenduTiroirHorsTimbreDa: round2(flows.fondInitialDa + especesAttenduesHorsTimbreDa),
+    attenduTiroirDa: round2(flows.fondInitialDa + especesAttenduesDa),
+  };
+}
+
+const SYNTHESIS_FIELDS = {
+  fondInitialDa: "fond_ouverture",
+  ventesBrutTtcDa: "ventes_brut_ttc_da",
+  avoirsTtcDa: "avoirs_ttc_da",
+  caNetTtcDa: "ca_net_ttc_da",
+  ventesEspecesDa: "ventes_especes_da",
+  ventesCarteDa: "ventes_carte_da",
+  ventesMobileDa: "ventes_mobile_da",
+  ventesChequeVirementDa: "ventes_cheque_virement_da",
+  ventesCreditDa: "ventes_credit_da",
+  timbreFiscalDa: "timbre_fiscal_da",
+  reglementsCreditsEspecesDa: "reglements_credits_especes_da",
+  avoirsEspecesDa: "avoirs_especes_da",
+  cakesAcomptesEspecesDa: "cakes_acomptes_especes_da",
+  cakesSoldesEspecesDa: "cakes_soldes_especes_da",
+  cakesEncaissementsEspecesDa: "cakes_encaissements_especes_da",
+  cakesEncaissementsCarteDa: "cakes_encaissements_carte_da",
+  cakesEncaissementsMobileDa: "cakes_encaissements_mobile_da",
+  cakesEncaissementsChequeDa: "cakes_encaissements_cheque_da",
+  cakesRemboursementsEspecesDa: "cakes_remboursements_especes_da",
+  cakesEncaissementsTtcDa: "cakes_encaissements_ttc_da",
+  sortiesMarcheDa: "sorties_marche_da",
+  sortiesAvancesDa: "sorties_avances_da",
+  sortiesPatronDa: "sorties_patron_da",
+  sortiesTiroirDa: "sorties_tiroir_da",
+  avancesSalarialesDa: "avances_salariales_da",
+  especesAttenduesHorsTimbreDa: "especes_attendues_hors_timbre_da",
+  especesAttenduesDa: "especes_attendues",
+  attenduTiroirHorsTimbreDa: "attendu_tiroir_hors_timbre_da",
+  attenduTiroirDa: "attendu_tiroir_da",
+  ticketsCount: "tickets_count",
+} as const satisfies Record<keyof DailyCashSynthese, string>;
+
+/** Réponses 72 (sans bloc gâteaux) et 73+ complètes seulement.
+ * Un champ financier manquant n'est pas une preuve de montant nul.
+ */
+export function parseSyntheseJourCaisse(raw: unknown, options: { allowLegacyWithoutCakes?: boolean } = {}): DailyCashSynthese | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  // Refuser une réponse sans champs financiers reconnus ou non numérique.
-  if (!("ca_net_ttc_da" in r) || !("ventes_brut_ttc_da" in r)) return null;
-  for (const value of Object.values(r)) {
-    if (typeof value === "number" && !Number.isFinite(value)) return null;
-  }
-  const numericKeys = Object.keys(r).filter(key => key.endsWith("_da") || ["fond_ouverture", "especes_attendues", "tickets_count"].includes(key));
-  if (numericKeys.some(key => r[key] != null && (typeof r[key] !== "number" && typeof r[key] !== "string" || !Number.isFinite(Number(r[key]))))) return null;
-  const num = (key: string) => round2(Number(r[key] ?? 0));
-  return {
-    fondInitialDa: round2(Number(r["fond_ouverture"] ?? r["fond_initial_da"] ?? 0)),
-    ventesBrutTtcDa: num("ventes_brut_ttc_da"),
-    avoirsTtcDa: num("avoirs_ttc_da"),
-    caNetTtcDa: num("ca_net_ttc_da"),
-    ventesEspecesDa: num("ventes_especes_da"),
-    ventesCarteDa: num("ventes_carte_da"),
-    ventesMobileDa: num("ventes_mobile_da"),
-    ventesChequeVirementDa: num("ventes_cheque_virement_da"),
-    ventesCreditDa: num("ventes_credit_da"),
-    timbreFiscalDa: num("timbre_fiscal_da"),
-    reglementsCreditsEspecesDa: num("reglements_credits_especes_da"),
-    avoirsEspecesDa: num("avoirs_especes_da"),
-    cakesAcomptesEspecesDa: num("cakes_acomptes_especes_da"),
-    cakesSoldesEspecesDa: num("cakes_soldes_especes_da"),
-    cakesEncaissementsEspecesDa: num("cakes_encaissements_especes_da"),
-    cakesEncaissementsCarteDa: num("cakes_encaissements_carte_da"),
-    cakesEncaissementsMobileDa: num("cakes_encaissements_mobile_da"),
-    cakesEncaissementsChequeDa: num("cakes_encaissements_cheque_da"),
-    cakesRemboursementsEspecesDa: num("cakes_remboursements_especes_da"),
-    cakesEncaissementsTtcDa: num("cakes_encaissements_ttc_da"),
-    sortiesMarcheDa: num("sorties_marche_da"),
-    sortiesAvancesDa: num("sorties_avances_da"),
-    sortiesPatronDa: num("sorties_patron_da"),
-    sortiesTiroirDa: num("sorties_tiroir_da"),
-    avancesSalarialesDa: num("avances_salariales_da"),
-    especesAttenduesHorsTimbreDa: num("especes_attendues_hors_timbre_da"),
-    especesAttenduesDa: round2(Number(r["especes_attendues"] ?? r["especes_attendues_da"] ?? 0)),
-    attenduTiroirHorsTimbreDa: num("attendu_tiroir_hors_timbre_da"),
-    attenduTiroirDa: num("attendu_tiroir_da"),
-    ticketsCount: Math.max(0, Math.round(Number(r["tickets_count"] ?? 0))),
+  const result = {} as DailyCashSynthese;
+  const cakeKeys = Object.values(SYNTHESIS_FIELDS).filter(key => key.startsWith("cakes_"));
+  const hasCakes = cakeKeys.some(key => key in r);
+  if (!hasCakes && !options.allowLegacyWithoutCakes) return null;
+  const signed = new Set<string>(["caNetTtcDa", "cakesEncaissementsTtcDa", "especesAttenduesHorsTimbreDa", "especesAttenduesDa", "attenduTiroirHorsTimbreDa", "attenduTiroirDa"]);
+  const number = (value: unknown): number | null => {
+    if (typeof value !== "number" && typeof value !== "string") return null;
+    if (typeof value === "string" && !value.trim()) return null;
+    const n = Number(value);
+    return Number.isFinite(n) && Number.isSafeInteger(Math.round(n * 100)) ? n : null;
   };
+  for (const [field, key] of Object.entries(SYNTHESIS_FIELDS) as [keyof DailyCashSynthese, string][]) {
+    let value = r[key];
+    const alias = field === "fondInitialDa" ? "fond_initial_da" : field === "especesAttenduesDa" ? "especes_attendues_da" : null;
+    if (alias && key in r && alias in r && number(r[key]) !== number(r[alias])) return null;
+    if (!(key in r) && alias) value = r[alias];
+    if (key.startsWith("cakes_") && !hasCakes) value = 0; // version antérieure documentée
+    const n = number(value);
+    if (n === null || (!signed.has(field) && n < 0)) return null;
+    if (field === "ticketsCount" && !Number.isSafeInteger(n)) return null;
+    result[field] = field === "ticketsCount" ? n : round2(n);
+  }
+  const eq = (a: number, b: number) => Math.round(a * 100) === Math.round(b * 100);
+  if (!eq(result.caNetTtcDa, result.ventesBrutTtcDa - result.avoirsTtcDa + result.cakesEncaissementsTtcDa)) return null;
+  if (!eq(result.especesAttenduesHorsTimbreDa, result.ventesEspecesDa + result.reglementsCreditsEspecesDa + result.cakesEncaissementsEspecesDa - result.avoirsEspecesDa - result.cakesRemboursementsEspecesDa - result.sortiesTiroirDa - result.avancesSalarialesDa)) return null;
+  if (!eq(result.attenduTiroirDa, result.fondInitialDa + result.especesAttenduesDa) || !eq(result.attenduTiroirHorsTimbreDa, result.fondInitialDa + result.especesAttenduesHorsTimbreDa)) return null;
+  if ("inclure_timbre" in r && typeof r.inclure_timbre !== "boolean") return null;
+  const extra = result.especesAttenduesDa - result.especesAttenduesHorsTimbreDa;
+  if (r.inclure_timbre === true ? !eq(extra, result.timbreFiscalDa) : r.inclure_timbre === false ? !eq(extra, 0) : !eq(extra, 0) && !eq(extra, result.timbreFiscalDa)) return null;
+  return result;
 }
 
 /**
@@ -427,7 +513,8 @@ export function withFondInitial(
   base: DailyCashSynthese,
   fondInitialDa: number
 ): DailyCashSynthese {
-  const f = round2(Math.max(0, Number(fondInitialDa) || 0));
+  if (!Number.isFinite(fondInitialDa) || fondInitialDa < 0 || !Number.isSafeInteger(Math.round(fondInitialDa * 100))) throw new Error("Fond initial invalide.");
+  const f = round2(fondInitialDa);
   const delta = round2(f - base.fondInitialDa);
   return {
     ...base,

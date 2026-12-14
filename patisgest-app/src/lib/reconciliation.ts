@@ -1,4 +1,4 @@
-import { extractSalePaymentBreakdown } from "./daily-cash-truth.ts";
+import { computeDrawerTotals, extractSalePaymentBreakdown } from "./daily-cash-truth.ts";
 
 /**
  * Rapprochement caisse / clôture en DEUX BILANS SÉPARÉS :
@@ -258,7 +258,15 @@ export function computeCashReconciliation(
     const compteesCents = toCents(d.especesComptees ?? d.especes_comptees ?? 0);
     // Le bilan normalisé a déjà déduit avances, avoirs et sorties. Ne pas les
     // soustraire une seconde fois ; les anciennes clôtures restent recalculables.
-    const attenduCents = fondCents + (Number.isFinite(d.especes_attendues) ? toCents(d.especes_attendues!) : b.especes - sortiesCents - avancesCents - remboursementsCents);
+    const attenduCents = Number.isFinite(d.especes_attendues)
+      ? fondCents + toCents(d.especes_attendues!)
+      : toCents(computeDrawerTotals({
+          fondInitialDa: fondCents / 100, ventesEspecesDa: b.especes / 100,
+          sortiesTiroirDa: sortiesCents / 100, avancesSalarialesDa: avancesCents / 100,
+          avoirsEspecesDa: remboursementsCents / 100,
+          reglementsCreditsEspecesDa: 0, cakesEncaissementsEspecesDa: 0,
+          cakesRemboursementsEspecesDa: 0, timbreFiscalDa: 0,
+        }).attenduTiroirDa);
     const ecartCents = compteesCents - attenduCents;
 
     out.push({
