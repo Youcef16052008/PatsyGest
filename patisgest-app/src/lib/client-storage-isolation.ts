@@ -1,10 +1,6 @@
 /**
- * Isolation stricte du stockage navigateur sur poste partagé (RT-06).
- *
- * - Toutes les clés locales sont scopées par `${clientId}:${authUserId}:${role}`.
- * - Aucune donnée financière patron (salaires, SIG, solde bancaire, historique chat patron)
- *   ne doit persister en clair dans `localStorage` entre deux sessions.
- * - La déconnexion et le changement d'utilisateur purgent toutes les clés sensibles.
+ * Helpers de stockage pour poste partagé. Ne constitue pas un chiffrement.
+ * Les files métier durables ne doivent jamais être purgées à la déconnexion.
  */
 
 import { logIgnoredError } from "./safe-error.ts";
@@ -32,9 +28,6 @@ export const SENSITIVE_STORAGE_PREFIXES = [
   "patisgest-crm",
   "patisgest-shop-targets",
   "patisgest_suite_pro",
-  "patisgest_pos_queue",
-  "patisgest_closing_queue",
-  "patisgest_avoir_queue",
   "patisgest_cash_drawer_outs",
   "patisgest_dz_terrain",
   "patisgest_owner_",
@@ -43,8 +36,9 @@ export const SENSITIVE_STORAGE_PREFIXES = [
 ] as const;
 
 function sanitizeSegment(raw: string | null | undefined, fallback: string): string {
-  const clean = (raw ?? "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
-  return clean || fallback;
+  // Encodage réversible : supprimer les séparateurs provoquerait des collisions.
+  // Le marqueur ~ distingue aussi un identifiant réel d'un repli anonyme.
+  return raw == null || raw === "" ? fallback : `~${encodeURIComponent(raw)}`;
 }
 
 export function scopedStorageKey(prefix: string, scope: StorageScope): string {
@@ -81,18 +75,20 @@ export function purgeSensitiveStorage(storage: StorageLike | null | undefined): 
       toDelete.push(key);
     }
   }
+  const removed: string[] = [];
   for (const key of toDelete) {
     try {
       storage.removeItem(key);
+      removed.push(key);
     } catch (err) {
       logIgnoredError("client-storage-isolation:removeItem", err);
     }
   }
-  return toDelete;
+  return removed;
 }
 
 /**
- * Retire les champs financiers confidentiels patron (salaires, solde bancaire, SIG)
+ * Retire les champs financiers confidentiels patron (salaires et solde bancaire connus)
  * avant toute sérialisation locale sur un poste partagé.
  */
 export function stripOwnerSecretsForLocalCache<T extends Record<string, unknown>>(

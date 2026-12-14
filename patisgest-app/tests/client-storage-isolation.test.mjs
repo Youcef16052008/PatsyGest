@@ -22,17 +22,17 @@ function fauxStorage(cles) {
 test('scopedStorageKey : scope client/utilisateur/rôle et assainissement', () => {
   assert.equal(
     scopedStorageKey('patisgest.cache', { clientId: 'c1', authUserId: 'u1', role: 'vendeur' }),
-    'patisgest.cache:c1:u1:vendeur',
+    'patisgest.cache:~c1:~u1:~vendeur',
   );
   // Segments vides ou invalides -> replis anonymes.
   assert.equal(
     scopedStorageKey('p', { clientId: null, authUserId: '', role: undefined }),
     'p:anon-client:anon-user:unknown',
   );
-  // Caractères hors [a-zA-Z0-9_-] retirés (anti-injection de séparateurs).
+  // Les séparateurs sont encodés, jamais supprimés.
   assert.equal(
     scopedStorageKey('p', { clientId: 'a:b/c', authUserId: 'u 1', role: 'proprio!' }),
-    'p:abc:u1:proprio',
+    'p:~a%3Ab%2Fc:~u%201:~proprio!',
   );
 });
 
@@ -59,11 +59,11 @@ test('purgeSensitiveStorage : supprime uniquement les clés sensibles', () => {
   assert.deepEqual(supprimees.sort(), [
     'patisgest_salaires_2026',
     'patisgest-sig-history',
-    'patisgest_pos_queue',
   ].sort());
   assert.ok(st._map.has('patisgest.lang'));
   assert.ok(st._map.has('patisgest.theme'));
-  assert.equal(st._map.size, 2);
+  assert.equal(st._map.size, 3);
+  assert.ok(st._map.has('patisgest_pos_queue'));
 });
 
 test('purgeSensitiveStorage : stockage nul ou clé récalcitrante', () => {
@@ -72,7 +72,7 @@ test('purgeSensitiveStorage : stockage nul ou clé récalcitrante', () => {
   const st = fauxStorage(['patisgest_salaires_x']);
   st.removeItem = () => { throw new Error('verrouillé'); };
   // Une clé récalcitrante ne fait pas échouer la purge.
-  assert.deepEqual(purgeSensitiveStorage(st), ['patisgest_salaires_x']);
+  assert.deepEqual(purgeSensitiveStorage(st), []);
 });
 
 test('stripOwnerSecretsForLocalCache : zéro les secrets sans muter l’original', () => {
@@ -97,4 +97,18 @@ test('stripOwnerSecretsForLocalCache : zéro les secrets sans muter l’original
   // L'original est intact.
   assert.equal(original.bankBalanceDa, 500000);
   assert.equal(original.employees[0].baseSalaryDa, 40000);
+});
+
+
+test('clés distinctes même avec séparateurs ou noms de replis', () => {
+  const scope = clientId => scopedStorageKey('p', {clientId});
+  assert.notEqual(scope('a:b'), scope('ab'));
+  assert.notEqual(scope('anon-client'), scope(null));
+  assert.notEqual(scope('a%3Ab'), scope('a:b'));
+});
+
+test('les files de ventes, clôtures et avoirs ne sont jamais des caches purgeables', () => {
+  for (const key of ['patisgest_pos_queue', 'patisgest_closing_queue', 'patisgest_avoir_queue']) {
+    assert.equal(isSensitiveStorageKey(key), false);
+  }
 });

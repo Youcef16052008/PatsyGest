@@ -39,3 +39,46 @@ Les tests de régression dans la copie temporaire montrent aussi que les ancienn
 ## Suite nécessaire
 
 Corriger les migrations et leurs scénarios de rejeu, adapter et exécuter les quatre suites de référence de la partie 1, puis poursuivre l'adaptation du code applicatif et des tests de sprint. Vérifier les contrôles d'accès côté serveur, la vérité de caisse, le hors-ligne, la sauvegarde et la licence avant de régénérer le manifeste et la chaîne. Exécuter ensuite la suite complète demandée et les tests de sécurité, puis seulement envisager une application sur une base de test appropriée. Aucun déploiement de ces sprints n'est certifié à ce stade.
+
+## Vérification de clôture — 13 décembre 2026
+
+**Statut : corrections locales validées, intégration des sprints non terminée.**
+Ne pas confondre le succès de la chaîne active avec la validation des candidats isolés.
+
+### Corrections et preuves de cette passe
+
+- Stockage RT-06 : encodage réversible des identifiants pour éviter les collisions
+  (`a:b` et `ab`, identifiant réel et repli anonyme). Les files POS/clôture/avoir
+  ne sont plus déclarées purgeables. La purge ne rapporte que les suppressions
+  effectivement réussies. Tests du module : 7/7.
+- La déconnexion existante est conservée : elle nettoie les caches privés et
+  préserve les opérations durables. Aucun appel à la purge générique n'a été ajouté.
+- OCR : les trois modèles sont référencés par blobs GitHub immuables, contrôlés
+  par SHA-256 avant écriture. Préparation automatique avant `npm test` et
+  `npm run build`, afin qu'une installation vierge ne réussisse pas silencieusement
+  avec un runtime incomplet. Tests du téléchargeur : source figée, cache sans
+  réseau, corruption locale, téléchargement altéré et erreur HTTP.
+- `npm test` : **1 214 réussites, 0 échec, 7 ignorés / 1 221 tests**.
+- `npm run test:suite-pro` : **24/24**.
+- Diagnostic `tests/audit-sprints-sql.mjs --candidate` : **code 0**, uniquement
+  sur les scénarios couverts et après réapplication des candidats.
+- ESLint `src/` et script OCR : **OK** ; build Next de production : **OK**.
+- Chaîne SQL active inchangée : SHA-256
+  `5d54fe2e138548dbfca8cb38aac423ef8009e560b2e5c004fffd4a64ad0fd5b3`.
+
+### Restes obligatoires avant une déclaration « 100 % »
+
+- Adapter et intégrer les six modules Part 2 encore absents, avec leurs vrais
+  consommateurs et des tests de contrat. En particulier `module-filter` attend
+  `AssistantActionKind` et `AssistantSnapshot`, absents de cette révision ; ne
+  pas remplacer le cockpit existant et ses contrôles serveur par ces imports.
+- Arbitrer le contrat vendeur des avoirs : la campagne antérieure sur chaîne
+  candidate avait dix échecs. La suite active verte ne les résout pas.
+- Raccorder les vues labo `_suivi`, valider les prix/dates hors ligne, les droits
+  SQL et l'exposition PostgREST avec les candidats réellement activés dans un
+  environnement isolé. Le diagnostic ciblé ne constitue pas cette validation.
+- Définir la compatibilité des sauvegardes antérieures avant d'imposer HMAC,
+  puis provisionner le secret serveur par un canal sécurisé, jamais dans Git.
+- Tester physiquement l'impression Android/RawBT et les autorisations Bluetooth.
+- Ne pas activer 72–75, merger ou modifier Supabase/Vercel en présentant cette
+  passe comme une certification globale. Aucune mutation distante effectuée.
