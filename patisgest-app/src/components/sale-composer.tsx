@@ -1257,7 +1257,7 @@ export default function SaleComposer({
                   className="pg-pay-chip"
                   data-active={splitMode || undefined}
                   aria-pressed={splitMode}
-                  data-testid="pos-split-toggle"
+                  data-testid="pos-split-payment-toggle"
                   onClick={() => {
                     setIsCredit(false);
                     setSplitMode((v) => {
@@ -1289,7 +1289,7 @@ export default function SaleComposer({
                 </button>
               </div>
               {splitMode && (
-                <div className="mt-2 rounded-lg border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-2.5 space-y-2" data-testid="pos-split-panel">
+                <div className="mt-2 rounded-lg border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-2.5 space-y-2" data-testid="pos-split-payment-panel">
                   {splitParts.map((part, idx) => (
                     <div key={idx} className="flex items-center gap-2">
                       <select
