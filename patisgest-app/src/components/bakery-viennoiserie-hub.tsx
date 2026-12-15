@@ -360,7 +360,7 @@ export default function BakeryViennoiserieHub({
                       <li key={s.id} className="flex items-center justify-between gap-1 text-xs">
                         <button
                           type="button"
-                          className={`flex items-center gap-1 text-left ${s.done ? "line-through pg-muted" : ""}`}
+                          className={`flex items-center gap-1 text-start ${s.done ? "line-through pg-muted" : ""}`}
                           onClick={() => toggleStage(s.id)}
                         >
                           <Icon name={s.done ? "check" : "clock"} size={13} />
@@ -441,7 +441,7 @@ export default function BakeryViennoiserieHub({
                     <li key={s.id} className="flex items-center justify-between gap-2 text-xs">
                       <button
                         type="button"
-                        className={`flex items-center gap-1 text-left ${s.done ? "line-through pg-muted" : ""}`}
+                        className={`flex items-center gap-1 text-start ${s.done ? "line-through pg-muted" : ""}`}
                         onClick={() => toggleStage(s.id)}
                       >
                         <Icon name={s.done ? "check" : "clock"} size={13} />
@@ -476,7 +476,7 @@ export default function BakeryViennoiserieHub({
                   <li key={s.id} className="flex items-center justify-between gap-2 text-xs">
                     <button
                       type="button"
-                      className={`flex items-center gap-1 text-left ${s.done ? "line-through pg-muted" : ""}`}
+                      className={`flex items-center gap-1 text-start ${s.done ? "line-through pg-muted" : ""}`}
                       onClick={() => toggleStage(s.id)}
                     >
                       <Icon name={s.done ? "check" : "clock"} size={13} />
@@ -702,13 +702,13 @@ export default function BakeryViennoiserieHub({
                 </h3>
                 <table className="mt-2 text-xs">
                   <thead>
-                    <tr className="border-b text-left">
+                    <tr className="border-b text-start">
                       <th className="py-1">Client</th>
                       <th>Heure</th>
                       <th>Jours</th>
-                      <th className="text-right">Articles</th>
-                      <th className="text-right">Net dû</th>
-                      <th className="text-right">Chapelure</th>
+                      <th className="text-end">Articles</th>
+                      <th className="text-end">Net dû</th>
+                      <th className="text-end">Chapelure</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -719,11 +719,11 @@ export default function BakeryViennoiserieHub({
                           <td className="py-1">{r.clientName}</td>
                           <td>{r.deliveryTime}</td>
                           <td>{r.activeDays.join("/")}</td>
-                          <td className="text-right tabular-nums">
+                          <td className="text-end tabular-nums">
                             {r.items.map((it) => `${it.qty}× ${it.productName}`).join(", ")}
                           </td>
-                          <td className="text-right font-semibold tabular-nums">{dinars(fin.netDueDa, false)}</td>
-                          <td className="text-right tabular-nums">
+                          <td className="text-end font-semibold tabular-nums">{dinars(fin.netDueDa, false)}</td>
+                          <td className="text-end tabular-nums">
                             {fin.chapelureYieldKg > 0 ? `${fin.chapelureYieldKg} kg` : "—"}
                           </td>
                         </tr>
@@ -821,7 +821,7 @@ function BakersFormulaPanel(): ReactNode {
           {rows.map(([k, v]) => (
             <tr key={k} className="border-b">
               <td className="py-1 pg-muted">{k}</td>
-              <td className="py-1 text-right font-semibold tabular-nums">{v}</td>
+              <td className="py-1 text-end font-semibold tabular-nums">{v}</td>
             </tr>
           ))}
         </tbody>

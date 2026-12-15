@@ -52,6 +52,7 @@ export default function EveningZTicketPanel({
   cautionsNetEspecesDa = 0,
   available = true,
   compact = false,
+  synthese,
 }: {
   scopeKey: string;
   cashOutScopeId?: string;
@@ -71,6 +72,9 @@ export default function EveningZTicketPanel({
   cautionsNetEspecesDa?: number;
   available?: boolean;
   compact?: boolean;
+  /** Synthèse journalière renvoyée par le serveur ; conservée pour
+   *  l'export de clôture (le panneau reste autonome hors ligne). */
+  synthese?: unknown;
 }) {
   const [lang, setLang] = useState<"fr" | "ar">("fr");
   const [phone, setPhone] = useState(ownerPhoneDefault);

@@ -365,15 +365,15 @@ export default function FlowPlanningOptimizer(p: FlowPlanningOptimizerProps) {
             </label>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] text-left text-sm">
+            <table className="w-full min-w-[620px] text-start text-sm">
               <thead>
                 <tr className="border-b text-xs text-[var(--pg-muted)]">
                   <th className="p-2">Produit</th>
-                  <th className="p-2 text-right">Fermes</th>
-                  <th className="p-2 text-right">Vitrine Flow</th>
-                  <th className="p-2 text-right">Total à lancer</th>
+                  <th className="p-2 text-end">Fermes</th>
+                  <th className="p-2 text-end">Vitrine Flow</th>
+                  <th className="p-2 text-end">Total à lancer</th>
                   {p.canViewMoney && (
-                    <th className="p-2 text-right">Marge nette</th>
+                    <th className="p-2 text-end">Marge nette</th>
                   )}
                 </tr>
               </thead>
@@ -392,22 +392,22 @@ export default function FlowPlanningOptimizer(p: FlowPlanningOptimizerProps) {
                         </div>
                       )}
                     </td>
-                    <td className="p-2 text-right">
+                    <td className="p-2 text-end">
                       {r.firmOrderBatches
                         ? `${r.firmOrderBatches - r.firmOrderUnmetBatches}/${r.firmOrderBatches}`
                         : "—"}
                     </td>
-                    <td className="p-2 text-right font-bold">
+                    <td className="p-2 text-end font-bold">
                       {r.optimalShowcaseBatches}/{r.showcaseCapBatches}
                     </td>
-                    <td className="p-2 text-right">
+                    <td className="p-2 text-end">
                       {fmt(r.totalUnits)} {r.unit}
                       <div className="text-xs text-[var(--pg-muted)]">
                         {r.totalBatches} fournées
                       </div>
                     </td>
                     {p.canViewMoney && (
-                      <td dir="ltr" className="p-2 text-right font-bold">
+                      <td dir="ltr" className="p-2 text-end font-bold">
                         {dinars(r.totalMarginDa, false)}
                       </td>
                     )}

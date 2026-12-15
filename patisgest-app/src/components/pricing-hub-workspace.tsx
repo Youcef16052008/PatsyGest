@@ -344,7 +344,7 @@ export function PricingHubWorkspace({
                   monthlyRevenueTargetDa: Math.max(0, Number(e.target.value) || 0),
                 }))
               }
-              className="min-h-[40px] w-56 rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)] focus:border-[var(--pg-accent)] focus:outline-none"
+              className="min-h-[40px] w-56 rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)] focus:border-[var(--pg-accent)] focus:outline-none"
             />
           </label>
 
@@ -352,7 +352,7 @@ export function PricingHubWorkspace({
             <button
               type="button"
               onClick={loadAlgerianPreset}
-              className="ml-auto min-h-[40px] rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-xs font-medium text-[var(--pg-text-muted)] hover:border-[var(--pg-accent)] hover:text-[var(--pg-text)]"
+              className="ms-auto min-h-[40px] rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-xs font-medium text-[var(--pg-text-muted)] hover:border-[var(--pg-accent)] hover:text-[var(--pg-text)]"
             >
               Réinitialiser avec exemple DZ
             </button>
@@ -374,7 +374,7 @@ export function PricingHubWorkspace({
               onClick={() => { setActiveTab(tab.id); window.history.replaceState(null, "", `#${tab.id}`); }}
               aria-label={tab.label}
               aria-current={active ? "page" : undefined}
-              className={`min-h-[48px] rounded-lg px-3 py-2 text-left transition-colors ${
+              className={`min-h-[48px] rounded-lg px-3 py-2 text-start transition-colors ${
                 active
                   ? "bg-[var(--pg-bg-card)] text-[var(--pg-text)] shadow-xs"
                   : "text-[var(--pg-text-muted)] hover:text-[var(--pg-text)]"

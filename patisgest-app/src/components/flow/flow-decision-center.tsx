@@ -373,7 +373,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
             <p className="mt-1 break-words text-sm">
               {top?.title ?? "Atelier équilibré : aucun arbitrage urgent."}
               {top && (
-                <span className="ml-2 font-bold text-emerald-700">
+                <span className="ms-2 font-bold text-emerald-700">
                   +{dinars(top.impactDa, false)}
                 </span>
               )}
@@ -576,13 +576,13 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
               </p>
             </div>
             <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[540px] text-left text-xs">
+              <table className="w-full min-w-[540px] text-start text-xs">
                 <thead>
                   <tr className="border-b text-[var(--pg-muted)]">
                     <th className="p-2">Date</th>
                     <th className="p-2">Décision</th>
-                    <th className="p-2 text-right">Estimé</th>
-                    <th className="p-2 text-right">Réalisé</th>
+                    <th className="p-2 text-end">Estimé</th>
+                    <th className="p-2 text-end">Réalisé</th>
                     <th className="p-2">Vérification</th>
                   </tr>
                 </thead>
@@ -591,10 +591,10 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                     <tr key={x.entry.decisionId} className="border-b">
                       <td className="p-2">{x.entry.date}</td>
                       <td className="p-2">{x.entry.title}</td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {dinars(x.plannedImpactDa, false)}
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {x.verificationStatus === "en_cours"
                           ? "En attente"
                           : dinars(x.realizedImpactDa, false)}
@@ -661,7 +661,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                       : null,
                   })
                 }
-                className="ml-1 w-32 rounded border px-2 py-1"
+                className="ms-1 w-32 rounded border px-2 py-1"
               />
             </label>
           </div>
@@ -676,14 +676,14 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
           )}
           {runway?.items.length ? (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[700px] text-left text-sm">
+              <table className="w-full min-w-[700px] text-start text-sm">
                 <thead>
                   <tr className="border-b text-xs">
                     <th className="p-2">Matière</th>
-                    <th className="p-2 text-right">Stock</th>
-                    <th className="p-2 text-right">Projection</th>
+                    <th className="p-2 text-end">Stock</th>
+                    <th className="p-2 text-end">Projection</th>
                     <th className="p-2">Colisage</th>
-                    <th className="p-2 text-right">Budget</th>
+                    <th className="p-2 text-end">Budget</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -695,10 +695,10 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                           {i.severity} · {i.code}
                         </div>
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {i.usableStock} {i.unit}
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {i.projectedStockAtHorizon} {i.unit}
                       </td>
                       <td className="p-2">
@@ -706,7 +706,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                           ? `${i.wholesalePack.packCount} × ${i.wholesalePack.packLabel}`
                           : "Stock suffisant"}
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {dinars(i.wholesalePack.estimatedCostDa, false)}
                       </td>
                     </tr>
@@ -757,14 +757,14 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
           </div>
           {rescue?.items.length ? (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[650px] text-left text-sm">
+              <table className="w-full min-w-[650px] text-start text-sm">
                 <thead>
                   <tr className="border-b text-xs">
                     <th className="p-2">Produit</th>
-                    <th className="p-2 text-right">Risque</th>
-                    <th className="p-2 text-right">Plancher</th>
-                    <th className="p-2 text-right">Promo</th>
-                    <th className="p-2 text-right">Cash sauvable</th>
+                    <th className="p-2 text-end">Risque</th>
+                    <th className="p-2 text-end">Plancher</th>
+                    <th className="p-2 text-end">Promo</th>
+                    <th className="p-2 text-end">Cash sauvable</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -776,18 +776,18 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                           {i.reason}
                         </div>
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {i.probableUnsoldQty} {i.unit}
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {dinars(i.costFloorPriceDa, false)}
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {i.recommendedDiscountPct
                           ? `${dinars(i.recommendedPromoPriceDa, false)} · -${i.recommendedDiscountPct}%`
                           : "Plancher atteint"}
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {dinars(i.estimatedRescueCashDa, false)}
                       </td>
                     </tr>
@@ -816,7 +816,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                   onClick={() =>
                     updateStrategy(applyStrategyPreset(config, id))
                   }
-                  className={`rounded-xl border p-3 text-left ${config.preset === id ? "border-violet-500 bg-violet-50" : ""}`}
+                  className={`rounded-xl border p-3 text-start ${config.preset === id ? "border-violet-500 bg-violet-50" : ""}`}
                 >
                   <strong className="text-sm">
                     {FLOW_STRATEGY_PRESETS[id].label}
@@ -934,7 +934,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
             <h4 className="font-bold">Répartition labo central → boutiques</h4>
             {multi?.rows.length ? (
               <div className="mt-2 overflow-x-auto">
-                <table className="w-full min-w-[500px] text-left text-xs">
+                <table className="w-full min-w-[500px] text-start text-xs">
                   <thead>
                     <tr>
                       <th className="p-2">Produit</th>

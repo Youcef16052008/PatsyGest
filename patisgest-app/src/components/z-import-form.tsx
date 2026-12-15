@@ -75,7 +75,7 @@ export default function ZImportForm({ sites }: { sites: Option[] }) {
             </span>
           )}
           {previewError && <span role="alert" className="text-sm text-red-700">{previewError}</span>}
-          <label className={`${label} ml-auto flex items-center gap-2 py-2`}>
+          <label className={`${label} ms-auto flex items-center gap-2 py-2`}>
             <input name="confirm" type="checkbox" className="h-4 w-4" />
             Import distinct (même total le même jour)
           </label>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { Icon } from "./workspace-icons";
 import type {
   PaymentMixBreakdown,
   ProductCostItem,
@@ -181,7 +182,7 @@ export function RevenueDonutChart({
                     {slice.pct.toFixed(1)} %
                   </span>
                 </div>
-                <div className="mt-1 flex items-center justify-between gap-2 pl-4 text-xs tabular-nums text-[var(--pg-muted)]">
+                <div className="mt-1 flex items-center justify-between gap-2 ps-4 text-xs tabular-nums text-[var(--pg-muted)]">
                   <span>{slice.qty > 0 ? `${quantite(slice.qty, slice.unite)} vendues` : "Autres"}</span>
                   <span className="font-medium text-[var(--pg-ink)]">{da(slice.revenueDa)}</span>
                 </div>
@@ -222,10 +223,10 @@ export function ProfitabilityChart({
               style={{
                 color:
                   weightedMarginPct >= 55
-                    ? "#16a34a"
+                    ? "var(--pg-ok-ink)"
                     : weightedMarginPct >= 40
-                      ? "#d97706"
-                      : "#dc2626",
+                      ? "var(--pg-warn-ink)"
+                      : "var(--pg-bad-ink)",
               }}
             >
               Marge moy. {weightedMarginPct.toFixed(1)} %
@@ -259,11 +260,11 @@ export function ProfitabilityChart({
               item.margePct != null ? Math.min(100, Math.max(0, item.margePct)) : 0;
             const toneColor =
               item.status === "sain"
-                ? "#16a34a"
+                ? "var(--pg-ok-ink)"
                 : item.status === "vigilance"
-                  ? "#d97706"
+                  ? "var(--pg-warn-ink)"
                   : item.status === "critique"
-                    ? "#dc2626"
+                    ? "var(--pg-bad-ink)"
                     : "var(--pg-muted)";
 
             return (
@@ -290,7 +291,7 @@ export function ProfitabilityChart({
                         Prix {da(item.prixVenteTtcDa)} · Coût non saisi
                       </span>
                     )}
-                    <span className="min-w-[54px] text-right font-bold" style={{ color: toneColor }}>
+                    <span className="min-w-[54px] text-end font-bold" style={{ color: toneColor }}>
                       {item.margePct !== null ? `${pct.toFixed(1)} %` : "—"}
                     </span>
                   </div>
@@ -336,9 +337,10 @@ export function ProfitabilityChart({
                       </span>
                       <Link
                         href="/recettes"
-                        className="font-semibold text-[var(--pg-accent)] hover:underline"
+                        className="inline-flex items-center gap-1 font-semibold text-[var(--pg-accent)] hover:underline"
                       >
-                        Ajuster →
+                        <span>Ajuster</span>
+                        <Icon name="arrow" size={13} />
                       </Link>
                     </div>
                   )}
@@ -351,13 +353,13 @@ export function ProfitabilityChart({
               <span className="h-2 w-3 rounded-sm bg-slate-500/60" /> Coût de revient
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-3 rounded-sm bg-[#16a34a]" /> Marge saine (≥ 55 %)
+              <span className="h-2 w-3 rounded-sm bg-[var(--pg-ok-ink)]" /> Marge saine (≥ 55 %)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-3 rounded-sm bg-[#d97706]" /> Vigilance (40–54 %)
+              <span className="h-2 w-3 rounded-sm bg-[var(--pg-warn-ink)]" /> Vigilance (40–54 %)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-3 rounded-sm bg-[#dc2626]" /> Critique (&lt; 40 %)
+              <span className="h-2 w-3 rounded-sm bg-[var(--pg-bad-ink)]" /> Critique (&lt; 40 %)
             </span>
           </div>
         </div>
@@ -369,10 +371,10 @@ export function ProfitabilityChart({
 /* ── 3. Mix Trésorerie & Modes d'encaissement (30 jours) ── */
 export function TreasuryMixCard({ mix }: { mix: PaymentMixBreakdown }) {
   const segments = [
-    { label: "Espèces", amount: mix.cashDa, pct: mix.cashPct, color: "#16a34a" },
-    { label: "Virement / Chèque", amount: mix.transferDa, pct: mix.transferPct, color: "#2563eb" },
-    { label: "Carte", amount: mix.cardDa, pct: mix.cardPct, color: "#7c3aed" },
-    { label: "Crédits clients ouverts", amount: mix.creditsDa, pct: mix.creditsPct, color: "#d97706" },
+    { label: "Espèces", amount: mix.cashDa, pct: mix.cashPct, color: "var(--pg-ok-ink)" },
+    { label: "Virement / Chèque", amount: mix.transferDa, pct: mix.transferPct, color: "var(--ds-chart-secondary)" },
+    { label: "Carte", amount: mix.cardDa, pct: mix.cardPct, color: "var(--ds-chart-accent)" },
+    { label: "Crédits clients ouverts", amount: mix.creditsDa, pct: mix.creditsPct, color: "var(--pg-warn-ink)" },
   ].filter((s) => s.amount > 0 || s.label === "Espèces");
 
   return (
@@ -450,7 +452,7 @@ export function TreasuryMixCard({ mix }: { mix: PaymentMixBreakdown }) {
             </strong>{" "}
             d’acomptes encaissés
           </span>
-          <span className="font-semibold tabular-nums text-[#2563eb]">
+          <span className="font-semibold tabular-nums text-[var(--ds-info-ink)]">
             Reste à encaisser : {da(mix.cakeBalanceDa)}
           </span>
         </div>
@@ -469,10 +471,10 @@ export function DailyProductionFlowChart({
 
   const overallPct = summary.sellThroughPct ?? 0;
   const overallColor =
-    overallPct >= 75 ? "#16a34a" : overallPct >= 45 ? "#d97706" : "#dc2626";
+    overallPct >= 75 ? "var(--pg-ok-ink)" : overallPct >= 45 ? "var(--pg-warn-ink)" : "var(--pg-bad-ink)";
 
   return (
-    <section className="rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-5">
+    <section className="rounded-xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-5">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-[var(--pg-ink)]">
@@ -487,8 +489,9 @@ export function DailyProductionFlowChart({
           <span className="text-sm font-bold tabular-nums" style={{ color: overallColor }}>
             {overallPct} % écoulé
           </span>
-          <Link href="/production" className="text-xs font-medium text-[var(--pg-accent)] hover:underline">
-            Production →
+          <Link href="/production" className="inline-flex items-center gap-1 text-xs font-medium text-[var(--pg-accent)] hover:underline">
+            <span>Production</span>
+            <Icon name="arrow" size={13} />
           </Link>
         </div>
       </div>
@@ -498,12 +501,12 @@ export function DailyProductionFlowChart({
           const pct = row.sellThroughPct ?? 0;
           const color =
             row.currentBoutiqueStock <= 0
-              ? "#dc2626"
+              ? "var(--pg-bad-ink)"
               : pct >= 70
-                ? "#16a34a"
+                ? "var(--pg-ok-ink)"
                 : pct >= 40
-                  ? "#d97706"
-                  : "#2563eb";
+                  ? "var(--pg-warn-ink)"
+                  : "var(--ds-chart-secondary)";
           return (
             <div
               key={row.articleId}
@@ -533,7 +536,7 @@ export function DailyProductionFlowChart({
                   <strong
                     className={
                       row.currentBoutiqueStock <= 0
-                        ? "text-[#dc2626]"
+                        ? "text-[var(--pg-bad-ink)]"
                         : "text-[var(--pg-ink)]"
                     }
                   >

@@ -678,7 +678,7 @@ export default function InvoicePhotoIntake({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Qualité et restauration de la photo">
-          <span className="text-xs font-medium pg-muted mr-1">Restauration photo :</span>
+          <span className="text-xs font-medium pg-muted me-1">Restauration photo :</span>
           {(["auto", "damaged", "original"] as const).map((p) => (
             <button
               key={p}
@@ -872,7 +872,7 @@ export default function InvoicePhotoIntake({
                 <div>
                   <strong className="text-sm">Texte extrait (100 % fidèle au document)</strong>
                   {ocrText && (
-                    <span className="ml-2 text-xs pg-muted tabular-nums">
+                    <span className="ms-2 text-xs pg-muted tabular-nums">
                       {lineCount} ligne(s) · {wordCount} mot(s)
                     </span>
                   )}

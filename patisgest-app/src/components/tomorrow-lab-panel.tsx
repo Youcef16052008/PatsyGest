@@ -15,6 +15,7 @@ import {
 } from "@/lib/patisgest-store";
 import type { RestockRequestItem, TomorrowLabPlan, TomorrowLine } from "@/lib/tomorrow-lab";
 import { dateLisible, jourLocal, plusJours, quantite, type WorkspaceSite } from "@/lib/workspace-data";
+import { EmptyState } from "./ui";
 
 function ValidateLineRowConnected({
   line,
@@ -45,23 +46,23 @@ function ValidateLineRowConnected({
           ))}
         </ul>
         {line.rupturesMatieres.length > 0 && (
-          <p className="pg-help" style={{ color: "var(--pg-danger)" }}>
+          <p className="pg-help text-[var(--pg-bad-ink)] font-medium">
             Manque matière :{" "}
             {line.rupturesMatieres.map((m) => `${m.nom} (${quantite(m.manque, m.unite)})`).join(", ")}
           </p>
         )}
       </td>
-      <td className="pg-num">
+      <td className="pg-num tabular-nums">
         <strong>{quantite(line.besoinBrut, line.unite)}</strong>
         <div className="pg-help">
           {quantite(line.besoinVitrine)} vitrine
           {line.commandesConfirmees > 0 && ` + ${quantite(line.commandesConfirmees)} cmd`}
         </div>
       </td>
-      <td className="pg-num">
+      <td className="pg-num tabular-nums">
         {quantite(line.stockBoutiqueUtilisable, line.unite)}
         {line.stockPerimeExclu > 0 && (
-          <div className="pg-help" style={{ color: "var(--pg-danger)" }}>
+          <div className="pg-help text-[var(--pg-bad-ink)]">
             {quantite(line.stockPerimeExclu)} périmé(s) exclu(s)
           </div>
         )}
@@ -218,9 +219,11 @@ export function TomorrowLabConnected({
           {!canTransfer && <p role="status" className="pg-help">Module Transferts désactivé : transfert direct indisponible.</p>}
           {boutiqueSites.length > 1 && <p role="alert" className="pg-help">Transfert direct indisponible : plusieurs boutiques nécessitent une répartition par site.</p>}
           {plan.lignes.length === 0 ? (
-            <p className="pg-help">
-              Aucun besoin net détecté pour le {dateLisible(plan.targetDate)}. Saisissez une demande de réassort boutique ci-dessous ou enregistrez vos ventes comptoir.
-            </p>
+            <EmptyState
+              compact
+              title={`Aucun besoin net pour le ${dateLisible(plan.targetDate)}`}
+              description="Saisissez une demande de réassort boutique ci-dessous ou enregistrez vos ventes comptoir."
+            />
           ) : (
             <div className="pg-table-wrap">
               <table className="pg-table">
@@ -254,9 +257,20 @@ export function TomorrowLabConnected({
               <h3>Commandes Cake Design confirmées à fabriquer le {dateLisible(plan.targetDate, "short")}</h3>
               <ul className="pg-simple-list">
                 {plan.commandesSurMesure.map((c) => (
-                  <li key={c.id}>
-                    <strong>{c.numero}</strong> · {c.clientNom} — <strong>{c.nbParts} parts</strong> (retrait{" "}
-                    {dateLisible(c.eventDate, "short")}){c.ofNumero ? ` · OF lié ${c.ofNumero}` : ""}{c.notes ? ` · ${c.notes}` : ""}
+                  <li key={c.id} className="space-y-1">
+                    <div>
+                      <strong>{c.numero}</strong> · {c.clientNom} — <strong>{c.nbParts} parts</strong> (retrait{" "}
+                      {dateLisible(c.eventDate, "short")}){c.ofNumero ? ` · OF lié ${c.ofNumero}` : ""}{c.notes ? ` · ${c.notes}` : ""}
+                    </div>
+                    {c.allergies && c.allergies.length > 0 && (
+                      <div
+                        role="alert"
+                        data-testid={`tomorrow-allergy-badge-${c.id}`}
+                        className="inline-flex items-center gap-1.5 rounded-md border-2 border-red-600 bg-red-600 px-2.5 py-0.5 text-xs font-bold text-white"
+                      >
+                        ⚠ ALLERGIES : {c.allergies.join(" · ")}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -473,7 +487,7 @@ export function TomorrowLabDemo({
 
       {plan && (
         <>
-          <div className="pg-actions-row" style={{ marginBottom: 12 }}>
+          <div className="pg-actions-row mb-3">
             <span className="pg-badge" data-tone={plan.totalAPreparerLignes > 0 ? "warning" : "success"}>
               {plan.totalAPreparerLignes} produit(s) à fabriquer
             </span>
@@ -483,11 +497,10 @@ export function TomorrowLabDemo({
             <span className="pg-badge" data-tone="planned">
               Charge estimée : {plan.chargeEstimeeMin} min
             </span>
-            <label className="pg-inline-action" style={{ marginLeft: "auto" }}>
+            <label className="pg-inline-action ms-auto">
               <span className="pg-label">Responsable transfert :</span>
               <input
-                className="pg-input pg-input-sm"
-                style={{ width: 140 }}
+                className="pg-input pg-input-sm w-36"
                 maxLength={80}
                 value={responsable}
                 onChange={(e) => setResponsable(e.target.value)}

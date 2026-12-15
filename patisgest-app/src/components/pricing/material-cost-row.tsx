@@ -82,7 +82,7 @@ export function MaterialCostRow({
               setDraftPu(e.target.value);
               setDemoNotice("");
             }}
-            className="min-h-[44px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] pl-3 pr-14 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)] focus:border-[var(--pg-accent)] focus:outline-none"
+            className="min-h-[44px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] ps-3 pe-14 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)] focus:border-[var(--pg-accent)] focus:outline-none"
           />
           <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[var(--pg-text-muted)]">
             DA/{material.unite}

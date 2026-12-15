@@ -103,7 +103,7 @@ export default function DemoCaisse({
     const splitRaw = String(fields.get("paiementsDetailJson") ?? fields.get("splitPaymentJson") ?? "").trim();
     const splitParts = splitRaw ? JSON.parse(splitRaw) as { mode: string; amountDa: number }[] : undefined;
     if (splitParts && (!Array.isArray(splitParts) || splitParts.some(p => !p || typeof p.mode !== "string" || typeof p.amountDa !== "number"))) throw new Error("Paiement mixte illisible.");
-    const discountRaw = Number(String(fields.get("remiseAntiGaspiDa") ?? "0"));
+    const discountRaw = Number(String(fields.get("remiseAntiGaspiDa") ?? fields.get("discountDa") ?? "0"));
     const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? Math.round(discountRaw * 100) / 100 : 0;
     const packagingRaw = Number(String(fields.get("packagingDa") ?? fields.get("emballageDa") ?? "0"));
     const packagingDa = Number.isFinite(packagingRaw) && packagingRaw > 0 ? Math.round(packagingRaw * 100) / 100 : 0;

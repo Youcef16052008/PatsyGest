@@ -203,7 +203,7 @@ export default function StorageModeSettings({
         <button
           type="button"
           onClick={() => selectMode("local")}
-          className={`rounded-xl border p-4 text-left transition ${
+          className={`rounded-xl border p-4 text-start transition ${
             config.mode === "local" ? "border-[var(--pg-accent)] bg-[var(--pg-tint)]" : "hover:bg-slate-50"
           }`}
         >
@@ -221,7 +221,7 @@ export default function StorageModeSettings({
         <button
           type="button"
           onClick={() => selectMode("cloud")}
-          className={`rounded-xl border p-4 text-left transition ${
+          className={`rounded-xl border p-4 text-start transition ${
             config.mode === "cloud" ? "border-[var(--pg-accent)] bg-[var(--pg-tint)]" : "hover:bg-slate-50"
           }`}
         >
@@ -239,7 +239,7 @@ export default function StorageModeSettings({
         <button
           type="button"
           onClick={() => selectMode("hybrid")}
-          className={`rounded-xl border p-4 text-left transition ${
+          className={`rounded-xl border p-4 text-start transition ${
             config.mode === "hybrid" ? "border-[var(--pg-accent)] bg-[var(--pg-tint)]" : "hover:bg-slate-50"
           }`}
         >

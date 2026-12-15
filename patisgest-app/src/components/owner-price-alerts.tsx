@@ -210,7 +210,7 @@ export default function OwnerPriceAlerts({
                 </div>
                 <p className="mt-1 text-sm font-semibold">{a.message}</p>
               </div>
-              <div className="text-right">
+              <div className="text-end">
                 <strong className="text-lg block">{dinars(a.prixSaisiDa, false)}</strong>
                 {a.coutEstimeDa != null && (
                   <span className="text-xs pg-muted block">

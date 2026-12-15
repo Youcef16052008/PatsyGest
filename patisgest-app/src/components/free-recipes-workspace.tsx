@@ -720,7 +720,7 @@ export default function FreeRecipesWorkspace({
                     : "Aucune recette enregistrée — la production et la caisse maison sont en pause"}
                   {canReadCosts && recipeHealthStats.avgMarginPct !== null && (
                     <span
-                      className="ml-2 font-bold tabular-nums"
+                      className="ms-2 font-bold tabular-nums"
                       style={{
                         color:
                           recipeHealthStats.avgMarginPct >= 55

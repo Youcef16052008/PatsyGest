@@ -372,6 +372,8 @@ export default function B2bWholesalerLedger({
   today,
   initialCredits = [],
   canSeeWholesalers = true,
+  sites = [],
+  defaultSiteId,
 }: {
   mode: "demo" | "supabase";
   scopeKey: string;
@@ -379,6 +381,8 @@ export default function B2bWholesalerLedger({
   today: string;
   initialCredits?: CreditEntry[];
   canSeeWholesalers?: boolean;
+  sites?: { id: string; label: string }[];
+  defaultSiteId?: string;
 }) {
   const [segment, setSegment] = useState<"b2b" | "grossistes">("b2b");
   const [showAddDebt, setShowAddDebt] = useState(false);
@@ -582,6 +586,8 @@ export default function B2bWholesalerLedger({
             today={today}
             initialCredits={initialCredits}
             canManageAdmin={canSeeWholesalers}
+            sites={sites}
+            defaultSiteId={defaultSiteId}
           />
         </div>
       )}
@@ -677,7 +683,7 @@ export default function B2bWholesalerLedger({
                           {debt.note ? ` · ${debt.note}` : ""}
                         </p>
                       </div>
-                      <div className="text-right tabular-nums">
+                      <div className="text-end tabular-nums">
                         <strong
                           className="text-sm block"
                           style={{ color: rest > 0 ? (overdue ? "#dc2626" : "#d97706") : "#16a34a" }}

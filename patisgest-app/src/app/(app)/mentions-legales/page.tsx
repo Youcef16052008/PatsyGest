@@ -179,7 +179,7 @@ export default function MentionsLegales() {
           <p className="mt-2 font-bold">
             Version de schéma certifiée : v{VERSION_SCHEMA_REQUISE} · Chaînage SHA-256 actif
           </p>
-          <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed">
+          <ul className="mt-3 list-disc space-y-1.5 ps-5 text-xs leading-relaxed">
             <li>
               <b>Inaltérabilité :</b> les tables <code>ventes</code>, <code>avoirs</code>,{" "}
               <code>clotures</code> et <code>journal_audit</code> sont protégées par déclencheurs

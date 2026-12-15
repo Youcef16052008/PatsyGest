@@ -192,7 +192,7 @@ export function PricingChargesTab({
               value={newChargeAmount}
               onChange={(e) => setNewChargeAmount(e.target.value)}
               placeholder="Ex: 42000"
-              className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)] focus:border-[var(--pg-accent)] focus:outline-none"
+              className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)] focus:border-[var(--pg-accent)] focus:outline-none"
             />
           </label>
 
@@ -235,13 +235,13 @@ export function PricingChargesTab({
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[var(--pg-border)] text-left text-[11px] uppercase tracking-wide text-[var(--pg-text-muted)]">
-                  <th className="py-2 pr-3 font-medium">Poste &amp; site</th>
+                <tr className="border-b border-[var(--pg-border)] text-start text-[11px] uppercase tracking-wide text-[var(--pg-text-muted)]">
+                  <th className="py-2 pe-3 font-medium">Poste &amp; site</th>
                   <th className="px-2 py-2 font-medium">Fréquence</th>
-                  <th className="px-2 py-2 text-right font-medium">Montant saisi</th>
-                  <th className="px-2 py-2 text-right font-medium">Éq. / mois</th>
-                  <th className="px-2 py-2 text-right font-medium">Coût ({horizonLabel})</th>
-                  <th className="py-2 pl-2 text-right font-medium">Action</th>
+                  <th className="px-2 py-2 text-end font-medium">Montant saisi</th>
+                  <th className="px-2 py-2 text-end font-medium">Éq. / mois</th>
+                  <th className="px-2 py-2 text-end font-medium">Coût ({horizonLabel})</th>
+                  <th className="py-2 ps-2 text-end font-medium">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--pg-border)]">
@@ -250,7 +250,7 @@ export function PricingChargesTab({
                   const horizonCost = computeChargeCostForHorizon(line, config.horizon);
                   return (
                     <tr key={line.id} className={line.active ? "" : "opacity-50"}>
-                      <td className="py-2.5 pr-3">
+                      <td className="py-2.5 pe-3">
                         <p className="font-medium text-[var(--pg-text)]">{line.label}</p>
                         <p className="text-[11px] text-[var(--pg-text-muted)]">
                           {CHARGE_CATEGORY_LABELS[line.category]} · {siteLabel(line.siteId)}
@@ -274,7 +274,7 @@ export function PricingChargesTab({
                           ))}
                         </select>
                       </td>
-                      <td className="px-2 py-2.5 text-right">
+                      <td className="px-2 py-2.5 text-end">
                         <input
                           type="number"
                           min="0"
@@ -286,16 +286,16 @@ export function PricingChargesTab({
                               amountDa: Math.max(0, Number(e.target.value) || 0),
                             })
                           }
-                          className="min-h-[36px] w-28 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-right text-xs font-semibold tabular-nums text-[var(--pg-text)]"
+                          className="min-h-[36px] w-28 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-end text-xs font-semibold tabular-nums text-[var(--pg-text)]"
                         />
                       </td>
-                      <td className="px-2 py-2.5 text-right text-xs tabular-nums text-[var(--pg-text-muted)]">
+                      <td className="px-2 py-2.5 text-end text-xs tabular-nums text-[var(--pg-text-muted)]">
                         {formatDa(eqMonth)}
                       </td>
-                      <td className="px-2 py-2.5 text-right text-xs font-semibold tabular-nums text-[var(--pg-text)]">
+                      <td className="px-2 py-2.5 text-end text-xs font-semibold tabular-nums text-[var(--pg-text)]">
                         {formatDa(horizonCost)}
                       </td>
-                      <td className="py-2.5 pl-2 text-right">
+                      <td className="py-2.5 ps-2 text-end">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -385,7 +385,7 @@ export function PricingChargesTab({
                 value={demoBillAmount}
                 onChange={(e) => setDemoBillAmount(e.target.value)}
                 placeholder="Montant DA"
-                className="min-h-[42px] rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)]"
+                className="min-h-[42px] rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)]"
               />
               <button
                 type="submit"

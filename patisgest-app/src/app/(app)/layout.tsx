@@ -1,4 +1,3 @@
-import { logIgnoredError } from "@/lib/safe-error";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -15,8 +14,8 @@ import TrialGuardClient from "@/components/trial-guard-client";
 import StaffAccessGuard from "@/components/staff-access-guard";
 import { lireTelephoneContactEquipeServeur, verifierAccesEquipe } from "@/lib/staff-access-server";
 import ClientLogout from "@/components/client-logout";
-import { LanguageToggle } from "@/components/locale-provider";
 import { Icon } from "@/components/workspace-icons";
+import { LanguageToggle, Tr } from "@/components/locale-provider";
 import { createClient } from "@/lib/supabase/server";
 import { verifierVersionSchema, VERSION_SCHEMA_MINIMALE } from "@/lib/schema-version";
 import { SuiteProProvider } from "@/components/suite-pro-provider";
@@ -37,18 +36,16 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // connexion ; seule la session « verrouillée » est admise à s'afficher.
   const { ctx } = await getSessionContextDetaille({ allowLocked: true });
   if (!ctx) redirect("/connexion");
-  // F-19 : refus explicite si la base n'est pas à la version attendue (mode Supabase seulement).
   if (ctx.mode === "supabase") {
     const db = await createClient();
     const { data, error } = await db.from("app_schema_version").select("version").maybeSingle();
-    // La 62 est additive : le socle sécurisé 61 reste utilisable en repli local.
     const verif = verifierVersionSchema(data as { version: unknown } | null, error, VERSION_SCHEMA_MINIMALE);
     if (!verif.ok) {
-      return <div className="pg-shell"><main id="contenu" className="pg-content"><p role="alert">{verif.message}</p><ClientLogout ariaLabel="Déconnexion" className="pg-button">Déconnexion</ClientLogout></main></div>;
+      return <div className="pg-shell"><main id="contenu" className="pg-content"><p role="alert">{verif.message}</p><ClientLogout ariaLabel="Déconnexion" className="pg-button"><Tr fr="Déconnexion" ar="تسجيل الخروج" en="Sign out" /></ClientLogout></main></div>;
     }
   }
   // F-19 : un compte labo/vendeur ne voit pas d’écrans qui s’appuient sur des vues absentes.
-  if (!roleDisponible(ctx.role)) return <div className="pg-shell"><main id="contenu" className="pg-content"><p role="alert">Le rôle {ROLE_LABELS[ctx.role]} n’est pas disponible sur cette version. Contactez le propriétaire de l’espace.</p><ClientLogout ariaLabel="Déconnexion" className="pg-button">Déconnexion</ClientLogout></main></div>;
+  if (!roleDisponible(ctx.role)) return <div className="pg-shell"><main id="contenu" className="pg-content"><p role="alert">Le rôle {ROLE_LABELS[ctx.role]} n’est pas disponible sur cette version. Contactez le propriétaire de l’espace.</p><ClientLogout ariaLabel="Déconnexion" className="pg-button"><Tr fr="Déconnexion" ar="تسجيل الخروج" en="Sign out" /></ClientLogout></main></div>;
   // Mode « tout gratuit » (licence-mode.ts) : tant qu'il est actif, inutile
   // d'interroger la licence — rien ne se verrouille. C'est le SEUL interrupteur.
   const suiviLicence = essaiActif();
@@ -57,7 +54,14 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const trialStatus = suiviLicence && ctx.mode === "supabase" ? await lireStatutEssaiPartage() : null;
   const disabled = await lireModulesDesactives(ctx);
   const advancedMode = readAdvancedMode((await cookies()).get(ADVANCED_MODE_COOKIE)?.value);
-  const nav = WORKSPACE_LINKS.filter(({ href, advanced }) => isModuleHrefEnabled(href, disabled) && (advancedMode || !advanced) && (!navCouts.has(href) || canReadCosts(ctx.role) || (ctx.role === "labo" && href === "/recettes")) && (href === '/parametres' || href === '/tableau-de-bord' || canAccessModule(ctx.role, href.slice(1))));
+  // Sprint 3 (Lot B.3) : `acces_modules` (via `isModuleHrefEnabled`) prime strictement sur `advancedMode` et `StarterFocusMode`.
+  const nav = WORKSPACE_LINKS.filter(
+    ({ href, advanced }) =>
+      isModuleHrefEnabled(href, disabled) &&
+      (advancedMode || !advanced) &&
+      (!navCouts.has(href) || canReadCosts(ctx.role) || (ctx.role === "labo" && href === "/recettes")) &&
+      (href === "/parametres" || href === "/tableau-de-bord" || canAccessModule(ctx.role, href.slice(1))),
+  );
   const demo = ctx.mode === "pilote-local";
   const serverLocked = suiviLicence && Boolean(trialStatus?.verrouille);
   // S02-F001 : l'accès de l'équipe est décidé ici, côté serveur, et non plus
@@ -70,19 +74,20 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     !serverLocked && !accesEquipe.autorise
       ? await lireTelephoneContactEquipeServeur({ demo })
       : null;
+  const guideScopeKey = demo ? "demo" : ctx.clientId;
   return <div className="pg-shell">
-    <a href="#contenu" className="pg-skip">Aller au contenu</a>
+    <a href="#contenu" className="pg-skip"><Tr fr="Aller au contenu" ar="الانتقال إلى المحتوى" en="Skip to content" /></a>
     <header className="pg-topbar">
       <Link href="/tableau-de-bord" className="pg-brand"><span className="pg-brand-mark"><Icon name="logo" size={23}/></span>
         <span className="pg-brand-copy"><strong>PâtisGest</strong><small title={ctx.clientNom}>{ctx.clientNom}</small></span></Link>
       <div className="pg-top-actions">
-        {demo && <span className="pg-demo-pill" title="Données fictives enregistrées dans ce navigateur">Démo locale</span>}
-        <span className="pg-user" title={`${ctx.nom} · ${ROLE_LABELS[ctx.role]}`}><span className="pg-avatar" aria-hidden="true">{ctx.nom.trim().slice(0, 1).toLocaleUpperCase("fr")}</span><span><b>{ctx.nom.split(" (")[0]}</b><small>{ROLE_LABELS[ctx.role]}</small></span></span>
+        {demo && <span className="pg-demo-pill" title="Données fictives enregistrées dans ce navigateur"><Tr fr="Démo locale" ar="عرض محلي" en="Local demo" /></span>}
         <LanguageToggle />
+        <span className="pg-user" title={`${ctx.nom} · ${ROLE_LABELS[ctx.role]}`}><span className="pg-avatar" aria-hidden="true">{ctx.nom.trim().slice(0, 1).toLocaleUpperCase("fr")}</span><span><b>{ctx.nom.split(" (")[0]}</b><small><Tr fr={ROLE_LABELS[ctx.role]} /></small></span></span>
         <ClientLogout ariaLabel="Déconnexion" title="Déconnexion" className="pg-icon-button"><Icon name="logout" size={18}/></ClientLogout>
       </div>
     </header>
-    <WorkspaceNav links={nav} advancedMode={advancedMode} scopeKey={demo ? "demo" : ctx.clientId}/>
+    <WorkspaceNav links={nav} advancedMode={advancedMode} scopeKey={guideScopeKey}/>
     <main id="contenu" className="pg-content" tabIndex={-1}>
       {suiviLicence && (
         <TrialGuardClient
@@ -99,7 +104,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       {serverLocked ? null : (
         <StaffAccessGuard
           verdict={accesEquipe}
-          scopeKey={demo ? "demo" : ctx.clientId}
+          scopeKey={guideScopeKey}
           staffNom={ctx.nom}
           role={ctx.role}
           boutiqueNom={ctx.clientNom ?? "Boutique"}
@@ -108,9 +113,17 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </StaffAccessGuard>
       )}
-      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && disabled !== null && <PatiAssistantDrawer key={`${ctx.clientId}:${ctx.authUserId}`} mode={demo ? "demo" : "supabase"} scopeKey={`${ctx.clientId}:${ctx.authUserId}`} clientId={ctx.clientId} authUserId={ctx.authUserId} shopName={ctx.clientNom ?? "Boutique"} creditWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_CREDIT_WRITES === "1"} v68WritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES === "1"} stockWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_STOCK_WRITES === "1"} lossWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_LOSS_WRITES === "1"} />}
+      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && (
+        <PatiAssistantDrawer
+          mode={demo ? "demo" : "supabase"}
+          scopeKey={guideScopeKey}
+          authUserId={ctx.authUserId}
+          role={ctx.role}
+          shopName={ctx.clientNom ?? "Boutique"}
+        />
+      )}
       </SuiteProProvider>
     </main>
-    <footer className="pg-footer"><Link href="/mentions-legales">Mentions légales &amp; CGU</Link><span>PâtisGest · Espace de gestion</span></footer>
+    <footer className="pg-footer"><Link href="/mentions-legales"><Tr fr="Mentions légales & CGU" ar="الشروط القانونية وشروط الاستخدام" en="Legal notice & Terms" /></Link><span><Tr fr="PâtisGest · Espace de gestion" ar="PâtisGest · مساحة الإدارة" en="PâtisGest · Management workspace" /></span></footer>
   </div>;
 }

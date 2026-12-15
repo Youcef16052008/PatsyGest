@@ -10,6 +10,8 @@ export type CommandeState = {
   erreur?: string;
   succes?: string;
   numero?: string;
+  /** Code de suivi exposé à la vitrine (le numéro de demande). */
+  codeSuivi?: string;
   /** Vrai quand la demande existait déjà (double clic, reprise réseau). */
   dejaEnregistree?: boolean;
 };

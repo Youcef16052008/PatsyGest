@@ -89,7 +89,7 @@ function WeighingDialog({ recipe, onClose }: { recipe: FreeRecipe; onClose: () =
                 {line.nom}
                 {line.subRecipeId && <small className="block text-xs pg-muted">Base préparée / sous-recette</small>}
               </span>
-              <strong className="text-3xl tabular-nums">{Number((line.qty * multiplier).toFixed(3))}<small className="ml-1 text-base">{line.unite}</small></strong>
+              <strong className="text-3xl tabular-nums">{Number((line.qty * multiplier).toFixed(3))}<small className="ms-1 text-base">{line.unite}</small></strong>
             </label>
           </li>
         ))}

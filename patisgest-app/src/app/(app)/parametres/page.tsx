@@ -469,7 +469,7 @@ export default async function Parametres() {
             shopName={etablissement.nom}
             today={jourLocal()}
             appMode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
-            paiementOuvert={paiementOuvert}
+            paiementOuvert={paiementOuvert && ctx.mode !== "pilote-local"}
           />
         </div>
       ),

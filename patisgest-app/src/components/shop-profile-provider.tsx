@@ -191,7 +191,7 @@ export function ShopTradeProfileCard({ scopeKey = "demo", canEditTrades = true }
               aria-checked={active}
               data-testid={`trade-toggle-${trade}`}
               onClick={() => toggleTrade(trade)}
-              className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+              className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-start transition-colors cursor-pointer ${
                 active
                   ? "border-[var(--pg-accent)] bg-[var(--pg-tint)] text-[var(--pg-ink)]"
                   : "border-[var(--pg-line)] bg-[var(--pg-surface)] text-[var(--pg-muted)] hover:text-[var(--pg-ink)]"

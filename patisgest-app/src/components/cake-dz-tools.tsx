@@ -276,30 +276,30 @@ export function CakeDzMorningAndSeasonPanel({
 
           {season.days.length > 0 ? (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="w-full text-start text-sm">
                 <thead>
                   <tr className="border-b text-xs pg-muted">
                     <th className="p-2">Date retrait</th>
-                    <th className="p-2 text-right">Commandes</th>
-                    <th className="p-2 text-right">Parts</th>
-                    {!hideMoney && <th className="p-2 text-right">Acomptes</th>}
-                    {!hideMoney && <th className="p-2 text-right">Reliquats</th>}
-                    <th className="p-2 text-right">Charge labo</th>
+                    <th className="p-2 text-end">Commandes</th>
+                    <th className="p-2 text-end">Parts</th>
+                    {!hideMoney && <th className="p-2 text-end">Acomptes</th>}
+                    {!hideMoney && <th className="p-2 text-end">Reliquats</th>}
+                    <th className="p-2 text-end">Charge labo</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y tabular-nums">
                   {season.days.slice(0, 14).map((d) => (
                     <tr key={d.date}>
                       <td className="p-2 font-semibold">{dateShortFr(d.date)}</td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {d.ordersCount} / {capOrders}
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {d.totalPortions} / {capPortions}
                       </td>
-                      {!hideMoney && <td className="p-2 text-right">{dinars(d.totalPaidDa, false)}</td>}
-                      {!hideMoney && <td className="p-2 text-right">{dinars(d.totalBalanceDa, false)}</td>}
-                      <td className="p-2 text-right font-semibold">
+                      {!hideMoney && <td className="p-2 text-end">{dinars(d.totalPaidDa, false)}</td>}
+                      {!hideMoney && <td className="p-2 text-end">{dinars(d.totalBalanceDa, false)}</td>}
+                      <td className="p-2 text-end font-semibold">
                         <span
                           style={{
                             color: d.isFull

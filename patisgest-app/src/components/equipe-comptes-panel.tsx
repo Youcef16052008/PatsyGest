@@ -292,7 +292,7 @@ export default function EquipeComptesPanel({
             peut se connecter immédiatement sur la page de connexion.
           </p>
         </div>
-        <div className="text-right text-xs tabular-nums pg-muted">
+        <div className="text-end text-xs tabular-nums pg-muted">
           <strong className="text-sm" style={{ color: "var(--pg-ink)" }}>
             {accounts.length}
           </strong>{" "}

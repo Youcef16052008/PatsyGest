@@ -99,22 +99,22 @@ export default function CostSheetForm({ produits }: { produits: Option[] }) {
           </div>
 
           <div className="overflow-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-start text-sm">
               <thead>
                 <tr className="text-xs uppercase text-slate-500">
                   <th className="border-b p-2">Ligne</th>
-                  <th className="border-b p-2 text-right">Besoin</th>
-                  <th className="border-b p-2 text-right">Couvert FEFO</th>
-                  <th className="border-b p-2 text-right">Coût matière</th>
+                  <th className="border-b p-2 text-end">Besoin</th>
+                  <th className="border-b p-2 text-end">Couvert FEFO</th>
+                  <th className="border-b p-2 text-end">Coût matière</th>
                 </tr>
               </thead>
               <tbody>
                 {(state.lignes ?? []).map((l) => (
                   <tr key={l.code}>
                     <td className="border-b p-2">{l.code} · {l.nom}</td>
-                    <td className="border-b p-2 text-right">{l.qty} {l.unit}</td>
-                    <td className="border-b p-2 text-right">{l.couvert} {l.unit}{l.insuffisant ? " ⚠" : ""}</td>
-                    <td className="border-b p-2 text-right">{l.cout.toFixed(2)}</td>
+                    <td className="border-b p-2 text-end">{l.qty} {l.unit}</td>
+                    <td className="border-b p-2 text-end">{l.couvert} {l.unit}{l.insuffisant ? " ⚠" : ""}</td>
+                    <td className="border-b p-2 text-end">{l.cout.toFixed(2)}</td>
                   </tr>
                 ))}
               </tbody>

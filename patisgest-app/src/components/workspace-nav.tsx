@@ -41,6 +41,18 @@ export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "
     : split.extra;
   const secondaryActive = extra.find((link) => link.href === path);
 
+  const extraSet = new Set(extra.map((l) => l.href));
+  function domainLabel(href: string): string | null {
+    const ar = locale === "ar";
+    const en = locale === "en";
+    if (["/caisse", "/cloture", "/vitrine"].includes(href)) return ar ? "البيع" : en ? "Sales" : "Vente";
+    if (["/production", "/cake-design", "/recettes"].includes(href)) return ar ? "الإنتاج" : en ? "Lab" : "Production";
+    if (["/stocks", "/achats", "/transferts"].includes(href)) return ar ? "المخزون" : en ? "Stock" : "Stock";
+    if (["/simulation", "/finances", "/fetes"].includes(href)) return ar ? "المالية" : en ? "Finance" : "Finance";
+    if (["/parametres", "/equipe"].includes(href)) return ar ? "الإعدادات" : en ? "Settings" : "Réglages";
+    return null;
+  }
+
   function item(link: WorkspaceLink) {
     const localized =
       locale === "ar"
@@ -48,6 +60,7 @@ export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "
         : locale === "en"
           ? NAV_LABELS_EN[link.href]
           : undefined;
+    const tag = extraSet.has(link.href) ? domainLabel(link.href) : null;
     return (
       <Link
         key={link.href}
@@ -63,6 +76,11 @@ export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "
         <Icon name={link.icon} size={18} />
         <span className="pg-nav-full">{localized ?? link.title}</span>
         <span className="pg-nav-short">{localized ?? link.short}</span>
+        {tag && (
+          <span className="ms-auto text-[11px] font-medium text-[var(--pg-muted)]">
+            {tag}
+          </span>
+        )}
       </Link>
     );
   }
@@ -74,9 +92,10 @@ export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "
         ? applyEssential ? "Essential mode" : "Main menu"
         : applyEssential ? "Mode Essentiel" : "Menu principal";
   const moreLabel = locale === "ar" ? "المزيد" : locale === "en" ? "More" : "Plus";
+  const navAriaLabel = locale === "ar" ? "التنقل الرئيسي" : locale === "en" ? "Main navigation" : "Navigation principale";
 
   return (
-    <nav className="pg-nav" aria-label="Navigation principale" data-tour="workspace-nav">
+    <nav className="pg-nav" aria-label={navAriaLabel} data-tour="workspace-nav">
       <p className="pg-nav-caption">{caption}</p>
       <div className="pg-nav-primary">{core.map(item)}</div>
       {extra.length > 0 && (
@@ -105,13 +124,13 @@ export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "
                   writeStarterFocusMode(next);
                   if (more.current) more.current.open = false;
                 }}
-                className="pg-nav-link w-full text-left border-t pt-2 mt-1 text-xs opacity-85"
+                className="pg-nav-link w-full text-start border-t pt-2 mt-1 text-xs opacity-85"
               >
                 <Icon name="layers" size={16} />
                 <span>
                   {starterFocus
-                    ? locale === "ar" ? "عرض كل الورشة" : "Afficher tout l’atelier"
-                    : locale === "ar" ? "الوضع الأساسي (4 أدوات)" : "Revenir au Mode Essentiel"}
+                    ? locale === "ar" ? "عرض كل الورشة" : locale === "en" ? "Show full workshop" : "Afficher tout l’atelier"
+                    : locale === "ar" ? "الوضع الأساسي (4 أدوات)" : locale === "en" ? "Back to Essential Mode" : "Revenir au Mode Essentiel"}
                 </span>
               </button>
             )}
