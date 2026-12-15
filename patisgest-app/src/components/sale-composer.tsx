@@ -1391,8 +1391,9 @@ export default function SaleComposer({
                         : "border-[var(--pg-ok-line)] bg-[var(--pg-ok-bg)] text-[var(--pg-ok-ink)]"
                     }`}
                   >
-                    <span>{change < 0 ? "Manque" : "À rendre :"}</span>
-                    <span className="text-lg">{dinars(Math.abs(change))}</span>
+                    <span>
+                      {change < 0 ? "Manque" : "À rendre :"} {dinars(Math.abs(change))}
+                    </span>
                   </div>
                 )}
               </div>
