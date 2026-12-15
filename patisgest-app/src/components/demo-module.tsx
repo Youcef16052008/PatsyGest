@@ -49,7 +49,6 @@ const SellerBlindClosing = dynamic(() => import('./seller-blind-closing'), { ssr
 const RestockRequestQuickForm = dynamic(() => import('./restock-request-quick-form'), { ssr: false, loading: ModuleLoadingFallback });
 const StockColisageInventoryPanel = dynamic(() => import('./stock-colisage-inventory-panel'), { ssr: false, loading: ModuleLoadingFallback });
 const OvenTimerPanel = dynamic(() => import('./recipe-weighing-modal').then((m) => m.OvenTimerPanel), { ssr: false, loading: ModuleLoadingFallback });
-const DemoModuleGuide = dynamic(() => import('./demo-module-guide'), { ssr: false, loading: ModuleLoadingFallback });
 const HaccpOneTapPanel = dynamic(() => import('./haccp-one-tap-panel'), { ssr: false, loading: ModuleLoadingFallback });
 const CakeZeroPaperTools = dynamic(() => import('./cake-zero-paper-tools'), { ssr: false, loading: ModuleLoadingFallback });
 
@@ -57,7 +56,7 @@ type Module = 'stocks'|'achats'|'recettes'|'caisse'|'production'|'transferts'|'c
 const field='pg-input';
 const btn='pg-button';
 const box='pg-card pg-card-pad';
-export default function DemoModule({ module, role, filtre, shop, guideStep }: { module: Module; role: Role; filtre?: string; shop?: string; guideStep?: CleOnboarding }) {
+export default function DemoModule({ module, role, filtre, shop, guideStep: _guideStep }: { module: Module; role: Role; filtre?: string; shop?: string; guideStep?: CleOnboarding }) {
   const { data, save: persist } = useDemoWorkspace();
   const tx = useTranslator();
   const [message, setMessage] = useState('');
@@ -76,9 +75,6 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         </Link>
       </Notice>
     );
-  }
-  if (guideStep && role === 'proprietaire') {
-    return <DemoModuleGuide cle={guideStep} modulePath={module} />;
   }
   const db=data;
   const isOwner = role === 'proprietaire';

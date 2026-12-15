@@ -1,6 +1,7 @@
 "use client";
 
 import { Tr, useLocale } from "./locale-provider";
+import SaleOwnerPin from "./sale-owner-pin";
 
 export type RegularCreditCustomer = {
   nom: string;
@@ -16,6 +17,7 @@ export default function SaleCreditFields({
   onChangeTelephone,
   onChangeType,
   regularCustomers = [],
+  role,
 }: {
   creditNom: string;
   creditTelephone: string;
@@ -24,6 +26,7 @@ export default function SaleCreditFields({
   onChangeTelephone: (v: string) => void;
   onChangeType: (v: "particulier" | "cafe_entreprise") => void;
   regularCustomers?: readonly RegularCreditCustomer[];
+  role?: "proprietaire" | "labo" | "vendeur";
 }) {
   const { locale } = useLocale();
   const isAr = locale === "ar";
@@ -70,6 +73,7 @@ export default function SaleCreditFields({
           <input
             type="tel"
             name="creditTelephone"
+            required={role === "vendeur"}
             placeholder="0550 00 00 00"
             value={creditTelephone}
             onChange={(e) => onChangeTelephone(e.target.value)}
@@ -89,6 +93,7 @@ export default function SaleCreditFields({
           </select>
         </label>
       </div>
+      {role === "vendeur" && <SaleOwnerPin />}
     </div>
   );
 }

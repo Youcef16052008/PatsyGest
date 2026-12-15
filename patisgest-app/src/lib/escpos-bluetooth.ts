@@ -1,7 +1,7 @@
 /** Adaptateur BLE commun aux tickets caisse et cuisine. Chrome/Android, contexte HTTPS.
  * Les imprimantes Bluetooth Classic/SPP ne sont PAS des périphériques Web Bluetooth.
  */
-import { logIgnoredError } from "./safe-error.ts";
+import { logIgnoredError } from "./safe-error";
 type BleCharacteristic = { properties: { write?: boolean; writeWithoutResponse?: boolean }; writeValueWithResponse?: (data: BufferSource) => Promise<void>; writeValueWithoutResponse?: (data: BufferSource) => Promise<void>; writeValue?: (data: BufferSource) => Promise<void> };
 type BleService = { getCharacteristics: () => Promise<BleCharacteristic[]> };
 type BleServer = { connected: boolean; connect: () => Promise<BleServer>; getPrimaryService: (service: string | number) => Promise<BleService>; disconnect: () => void };
@@ -10,15 +10,20 @@ type BluetoothNavigator = Navigator & { bluetooth?: { requestDevice: (options: {
 const SERVICES = [0xffe0, 0xff00, 0x18f0, "0000ae30-0000-1000-8000-00805f9b34fb"];
 let selected: BleDevice | null = null;
 let printing = false;
-/** Lien Android RawBT pour les imprimantes USB et Bluetooth Classic/SPP. */
+/** Encode un tampon ESC/POS binaire en base64 compatible schéma RawBT (`rawbt:base64,...`) pour Xprinter Bluetooth Classic SPP/USB sur Android. */
 export function buildRawBtPrintHref(bytes: Uint8Array): string {
   let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
   }
-  const base64 = typeof btoa === "function" ? btoa(binary) : Buffer.from(bytes).toString("base64");
-  return `rawbt:base64,${base64}`;
+  const b64 = typeof btoa === "function"
+    ? btoa(binary)
+    : Buffer.from(bytes).toString("base64");
+  return `rawbt:base64,${b64}`;
 }
+
 export function supportsBlePrinting(): boolean {
   return typeof navigator !== "undefined" && Boolean((navigator as BluetoothNavigator).bluetooth) && window.isSecureContext;
 }

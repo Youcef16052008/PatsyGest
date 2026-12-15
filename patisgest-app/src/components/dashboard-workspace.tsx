@@ -8,13 +8,12 @@ import { Icon, type IconName } from "./workspace-icons";
 import { EmptyState, Notice, PageIntro } from "./workspace-ui";
 import SalesChart from "./sales-chart";
 import ProductionBoard from "./production-board";
-import GuidedOnboardingCard from "./guided-onboarding-card";
 
 function Metric({ label, value, hint, href, icon, extra = "" }: { label: string; value: ReactNode; hint: string; href: string; icon: IconName; extra?: string }) {
   return <Link href={href} className={`pg-card pg-metric ${extra}`}><div><span>{label}</span><span className="pg-emblem"><Icon name={icon} size={18}/></span></div><strong>{value ?? "—"}</strong><small>{hint}</small></Link>;
 }
 
-export default function DashboardWorkspace({ nom, shop, today, series, articles, lots, orders, guide, caisse, canReadRecipes, seller = false, mode = "demo", accountCreatedAtIso = null }: {
+export default function DashboardWorkspace({ nom, shop, today, series, articles, lots, orders, guide, caisse, canReadRecipes, seller = false, mode = "demo", accountCreatedAtIso: _accountCreatedAtIso = null }: {
   nom: string; shop: string; today: string; series: VentesJour[] | null; articles: StockArticle[] | null; lots: StockLot[] | null; orders: ProductionItem[] | null;
   guide?: ReactNode; caisse: ReactNode; canReadRecipes: boolean; seller?: boolean; mode?: "demo" | "supabase";
   accountCreatedAtIso?: string | null;
@@ -103,6 +102,5 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
         </Link></li>)}</ul>
       </section>
     )}
-    {seller && <GuidedOnboardingCard role="vendeur" mode={mode} accountCreatedAtIso={accountCreatedAtIso} />}
   </div>;
 }

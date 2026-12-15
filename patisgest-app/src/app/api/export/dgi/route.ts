@@ -7,6 +7,7 @@ import { lirePages } from "@/lib/pagination";
 import { messageUtilisateur } from "@/lib/erreurs-db";
 import { estProprietaireSeul } from "@/lib/permissions";
 import { lireIdentiteEditeur, PLAFOND_TIMBRE_FISCAL_LF2027_DA } from "@/lib/fiscalite-dz";
+import { extraireEcrituresPaiementsCakes } from "@/lib/export-comptable";
 import { VERSION_SCHEMA_REQUISE } from "@/lib/schema-version";
 
 export const runtime = "nodejs";
@@ -158,6 +159,43 @@ export async function GET(request: Request) {
       );
     }
 
+    const cakesRes = await lirePages<{ id: string; numero?: string | null; tva_pct?: number | null; paiements?: unknown }>(
+      async (offset, limite) => {
+        const { data, error } = await supabase
+          .from("cakes")
+          .select("id, numero, tva_pct, paiements")
+          .eq("client_id", ctx.clientId)
+          .order("id", { ascending: true })
+          .range(offset, offset + limite - 1);
+        return {
+          data: (data ?? null) as Array<{ id: string; numero?: string | null; tva_pct?: number | null; paiements?: unknown }> | null,
+          error,
+        };
+      },
+      20000,
+    );
+    if (!cakesRes.ok) {
+      return NextResponse.json(
+        {
+          erreur:
+            cakesRes.raison === "limite"
+              ? "Archive gâteaux trop volumineuse (> 20 000 dossiers). Découpez l'export par période."
+              : "Lecture des encaissements gâteaux impossible.",
+        },
+        { status: cakesRes.raison === "limite" ? 413 : 500, headers: ENTETE_NO_STORE },
+      );
+    }
+    const cakesEcritures = extraireEcrituresPaiementsCakes(
+      cakesRes.lignes.map((c) => ({
+        id: c.id,
+        numero: c.numero,
+        site: ctx.clientNom,
+        tvaPct: c.tva_pct,
+        paiements: c.paiements,
+      })),
+      { du: periode.du, au: periode.au },
+    );
+
     const editeur = lireIdentiteEditeur();
     const corpsArchive = {
       format: "patisgest-archive-dgi-dz",
@@ -184,10 +222,12 @@ export async function GET(request: Request) {
         ventes: ventesRes.lignes.length,
         avoirs: avoirsRes.lignes.length,
         clotures: cloturesRes.lignes.length,
+        cakes_encaissements: cakesEcritures.paiementsDgi.length,
       },
       ventes: ventesRes.lignes,
       avoirs: avoirsRes.lignes,
       clotures: cloturesRes.lignes,
+      cakes_encaissements: cakesEcritures.paiementsDgi,
     };
 
     const payloadJson = JSON.stringify(corpsArchive);

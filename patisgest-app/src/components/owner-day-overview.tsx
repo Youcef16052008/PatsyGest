@@ -32,9 +32,9 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
           <Link href="/cake-design" className="pg-button pg-button-secondary !min-h-[40px] !py-1.5">
             <Icon name="cake" size={15}/> <Tr fr="Nouvelle commande" ar="طلبية جديدة" />
           </Link>
-          <a href="#cloture-du-soir" className="pg-button pg-button-secondary !min-h-[40px] !py-1.5">
+          <Link href="/cloture" className="pg-button pg-button-secondary !min-h-[40px] !py-1.5">
             <Icon name="check" size={15}/> <Tr fr="Fermer la caisse" ar="إغلاق الصندوق" />
-          </a>
+          </Link>
         </div>
       </div>
     </header>

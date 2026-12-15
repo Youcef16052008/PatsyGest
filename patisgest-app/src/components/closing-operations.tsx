@@ -117,6 +117,9 @@ export function ClosingOperations(props: Props) {
   const products = data.articles.filter((a) => a.niveau === "produit");
   const [rows, setRows] = useState([0]);
   const [nextKey, setNextKey] = useState(1);
+  const [closingDate, setClosingDate] = useState(jourLocal);
+  const [closingSite, setClosingSite] = useState("Boutique");
+  const advances = computeAdvancesDeductionForSiteDay(suite.attendance, closingSite, closingDate);
 
   const { productRecon, cashRecon } = useMemo(() => {
     const byId = new Map(data.articles.map((a) => [a.id, a]));
@@ -182,7 +185,12 @@ export function ClosingOperations(props: Props) {
         especesComptees: f.get("especesComptees"),
         motifSortie: f.get("motifSortie"),
       });
-      const caisseBilan = declaration ? {...declaration,avances_salariales_da:computeAdvancesDeductionForSiteDay(suite.attendance,String(f.get("site")),String(f.get("date")))} : null;
+      let caisseBilan = declaration ? { ...declaration, avances_salariales_da: computeAdvancesDeductionForSiteDay(suite.attendance, String(f.get("site")), String(f.get("date"))) } : null;
+      if (caisseBilan) {
+        const sales: SaleRecord[] = data.sales.filter(s => (s.site ?? "Boutique") === String(f.get("site")) && s.date.slice(0, 10) === String(f.get("date"))).map(s => ({ date: s.date.slice(0, 10), siteId: s.site ?? "Boutique", lignes: [], totalTTC: s.totalTTC, modePaiement: s.modePaiement, venteACredit: s.venteACredit, source: s.source }));
+        const recon = computeCashReconciliation([{ id: "new", date: String(f.get("date")), siteId: String(f.get("site")), revision: 1, lignes: [], caisseBilan }], sales)[0];
+        if (recon) caisseBilan = { ...caisseBilan, especes_attendues: Math.round((recon.attenduTiroir - recon.fondInitial) * 100) / 100, attendu_tiroir_da: recon.attenduTiroir, ecart: recon.ecartEspeces };
+      }
       const next = addDailyClosing(
         data,
         String(f.get("date")),
@@ -228,7 +236,7 @@ export function ClosingOperations(props: Props) {
           tiroir-caisse en DA. Saisie déclarative : ne modifie ni les stocks ni les ventes.
         </p>
         <div className="mt-3">
-          <DrawerCashOutsBar scopeKey="demo" date={todayDate} mode="demo" compact reconcileMode />
+          <DrawerCashOutsBar scopeKey="demo" date={closingDate} siteId={closingSite} mode="demo" compact reconcileMode />
         </div>
         <form onSubmit={submit} className="mt-4 space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -238,13 +246,14 @@ export function ClosingOperations(props: Props) {
                 name="date"
                 type="date"
                 required
-                defaultValue={jourLocal()}
+                value={closingDate}
+                onChange={e => setClosingDate(e.target.value)}
                 className={field}
               />
             </label>
             <label className="text-xs font-semibold text-slate-600">
               Site
-              <select name="site" className={field}>
+              <select name="site" value={closingSite} onChange={e => setClosingSite(e.target.value)} className={field}>
                 <option>Boutique</option>
                 <option>Labo</option>
               </select>
@@ -307,6 +316,7 @@ export function ClosingOperations(props: Props) {
             <legend className="px-1 text-xs font-bold uppercase tracking-wide text-slate-600">
               Comptage tiroir-caisse (en DA · facultatif, séparé des produits)
             </legend>
+            <p className="mt-2 text-xs text-slate-600">dont avances de salaire : {money(advances)} (déduites du tiroir si prises en espèces).</p>
             <div className="mt-2 grid gap-3 sm:grid-cols-4">
               <label className="text-xs font-semibold text-slate-600">
                 Fond de caisse initial (DA)

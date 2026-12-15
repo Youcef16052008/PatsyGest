@@ -67,3 +67,11 @@ html, body { max-width:100%; overflow-x:clip; }
   .pg-product-grid,.pg-home-kpis,.pg-pilot-home .pg-home-kpis { grid-template-columns:minmax(0,1fr); }
 }
 @media(min-width:1040px) { .pg-tour-fab { inset-inline-end:24px; bottom:20px; } }
+
+/* Encaissement rapide mobile, sans recouvrir le ticket ni l'impression. */
+.pg-pos-sticky-bar { display:none; }
+@media(max-width:860px) {
+  .pg-pos { padding-bottom:84px; }
+  .pg-pos-sticky-bar { position:fixed; inset-inline:10px; bottom:max(10px,env(safe-area-inset-bottom)); z-index:35; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border-radius:16px; border:1px solid var(--pg-line); background:var(--pg-surface); box-shadow:0 10px 28px rgba(15,23,42,.18); }
+}
+@media print { .pg-pos-sticky-bar { display:none !important; } }

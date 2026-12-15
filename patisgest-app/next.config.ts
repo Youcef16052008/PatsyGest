@@ -25,9 +25,10 @@ const nextConfig: NextConfig = {
       process.env.PATISGEST_ISOLATED_TEST_PREVIEW === "1" &&
       process.env.VERCEL_GIT_COMMIT_REF === "arena/265d0f29-patsygest" &&
       process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
-    // Mode « tout gratuit » : pas d'essai, pas de verrouillage, pas de paiement
-    // tant que l'abonnement n'est pas ouvert. Piloté par `lib/licence-mode.ts`.
-    NEXT_PUBLIC_PATISGEST_MODE_GRATUIT: process.env.PATISGEST_MODE_GRATUIT ?? "1",
+    // RT-07 : le mode gratuit est un opt-in explicite. La variable publique
+    // est aussi disponible côté navigateur ; conserver le nom serveur historique.
+    NEXT_PUBLIC_PATISGEST_MODE_GRATUIT:
+      process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT ?? process.env.PATISGEST_MODE_GRATUIT ?? "0",
   },
   devIndicators: false,
   // Tesseract.js doit rester un paquet Node externe : le worker WASM et les

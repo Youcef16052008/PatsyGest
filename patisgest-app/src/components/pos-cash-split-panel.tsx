@@ -20,6 +20,7 @@ export type PosCashSplitPanelProps = {
   cashBills: number[];
   change: number | null;
   netTotalTTC: number | null;
+  totalWithTimbreDa?: number | null;
   splitCashDa: string;
   setSplitCashDa: (value: string) => void;
   splitMobileDa: string;
@@ -38,6 +39,7 @@ export function PosCashSplitPanel(props: PosCashSplitPanelProps) {
     cashBills,
     change,
     netTotalTTC,
+    totalWithTimbreDa,
     splitCashDa,
     setSplitCashDa,
     splitMobileDa,
@@ -76,7 +78,7 @@ export function PosCashSplitPanel(props: PosCashSplitPanelProps) {
             <button
               type="button"
               className="pg-text-link text-xs"
-              onClick={() => setCashTendered(String(netTotalTTC ?? 0))}
+              onClick={() => setCashTendered(String(totalWithTimbreDa ?? netTotalTTC ?? 0))}
             >
               Appoint
             </button>
@@ -130,7 +132,7 @@ export function PosCashSplitPanel(props: PosCashSplitPanelProps) {
               {splitValidation.remainingDa > 0
                 ? `Reste ${dinars(splitValidation.remainingDa, false)} à répartir.`
                 : `Dépassement de ${dinars(-splitValidation.remainingDa, false)}.`}{" "}
-              La somme des parties doit couvrir exactement le net à payer.
+              La somme des parties doit couvrir exactement le total TTC hors timbre.
             </p>
           )}
         </div>

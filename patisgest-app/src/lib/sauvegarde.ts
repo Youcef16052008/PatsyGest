@@ -19,7 +19,9 @@
 export const FORMAT_SAUVEGARDE = "patisgest-sauvegarde";
 export const VERSION_FORMAT = 1;
 // Laisse une marge pour l’enveloppe multipart (Next.js et hébergeur).
-export const MAX_OCTETS_SAUVEGARDE = 4 * 1024 * 1024;
+export const MAX_OCTETS_SAUVEGARDE = 16 * 1024 * 1024;
+/** Au-delà de 4 Mio, le panneau utilise la route dédiée (Next limite les Server Actions à 4.25 MB). */
+export const MAX_OCTETS_ACTION_SAUVEGARDE = 4 * 1024 * 1024;
 /**
  * Plafond de la route `POST /api/sauvegarde/restaurer` (16 Mio).
  *
@@ -31,7 +33,9 @@ export const MAX_OCTETS_SAUVEGARDE = 4 * 1024 * 1024;
  * puisse l'afficher sans importer la route : importer un `route.ts` depuis un
  * composant client embarquait tout le graphe serveur dans le bundle.
  */
-export const MAX_OCTETS_RESTAURATION = 16 * 1024 * 1024;
+export const MAX_OCTETS_RESTAURATION = MAX_OCTETS_SAUVEGARDE;
+
+export type RestaurationState = { erreur?: string; succes?: string; analyse?: { table: string; lignes: number }[]; total?: number; insere?: { table: string; lignes: number }[] };
 
 /** Ordre de restauration : chaque table ne dépend que de celles avant elle. */
 export const ORDRE_RESTAURATION = [
@@ -163,6 +167,8 @@ export type TableSauvegardee = { table: string; lignes: Record<string, unknown>[
 export type Sauvegarde = {
   format: typeof FORMAT_SAUVEGARDE;
   version: number;
+  /** Version du schéma SQL liée à la signature HMAC. */
+  schema_version?: number;
   genere_le: string;
   client_id: string;
   client_nom: string;
@@ -170,6 +176,8 @@ export type Sauvegarde = {
   tables: TableSauvegardee[];
   /** Empreinte du contenu (détecte un fichier tronqué ou modifié). */
   empreinte: string;
+  /** Signature cryptographique côté serveur (RT-08). */
+  signature_hmac?: string;
   /** Tables non incluses, pour que l'utilisateur sache ce qu'il n'a pas. */
   exclues: { table: string; raison: string }[];
 };
@@ -279,7 +287,7 @@ export async function lireFichierSauvegarde(
   clientId: string,
 ): Promise<{ dump: Sauvegarde } | { erreur: string }> {
   if (!(fichier instanceof File) || fichier.size === 0) return { erreur: "Choisissez un fichier de sauvegarde." };
-  if (fichier.size > MAX_OCTETS_SAUVEGARDE) return { erreur: "Fichier trop volumineux (4 Mio maximum)." };
+  if (fichier.size > MAX_OCTETS_SAUVEGARDE) return { erreur: "Fichier trop volumineux (16 Mio maximum)." };
 
   try {
     const brut: unknown = JSON.parse(await fichier.text());

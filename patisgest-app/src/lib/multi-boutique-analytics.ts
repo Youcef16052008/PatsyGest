@@ -5,6 +5,7 @@ import {
   type StockLot,
   type WorkspaceSite,
 } from "./workspace-data.ts";
+import { extractSalePaymentBreakdown } from "./daily-cash-truth.ts";
 
 export type MultiShopSale = {
   /** Nombre réel de tickets pour une ligne agrégée SQL ; 0 pour les lignes produits. */
@@ -14,7 +15,30 @@ export type MultiShopSale = {
   date: string;
   totalTTC: number;
   modePaiement?: string | null;
+  paiementsDetail?: unknown;
+  venteACredit?: boolean;
   lignes: { articleId: string; qty: number; totalTTC?: number }[];
+};
+
+export type MultiShopAvoir = {
+  siteId: string;
+  date: string;
+  totalTTC: number;
+  modeRetour?: string | null;
+};
+
+export type MultiShopDrawerOut = {
+  siteId?: string | null;
+  date: string;
+  amountDa: number;
+  kind?: string | null;
+  category?: string | null;
+};
+
+export type MultiShopLoss = {
+  siteId?: string | null;
+  date: string;
+  amountDa: number;
 };
 
 export type MultiShopClosingLine = {
@@ -87,7 +111,12 @@ export interface BoutiqueSnapshot {
   avgBasketDa: number;
   cashDa: number;
   cardDa: number;
+  mobileDa: number;
   transferDa: number;
+  creditDa: number;
+  avoirsPeriodDa: number;
+  drawerExpensesDa: number;
+  lossesDa: number;
   cashSharePct: number;
   closedToday: boolean;
   cashVarianceTodayDa: number | null;
@@ -184,7 +213,12 @@ export interface MultiBoutiqueAnalyticsResult {
     avgBasketDa: number;
     cashDa: number;
     cardDa: number;
+    mobileDa: number;
     transferDa: number;
+    creditDa: number;
+    avoirsPeriodDa: number;
+    drawerExpensesDa: number;
+    lossesDa: number;
     cashVariancePeriodDa: number;
     avgWasteRatePct: number | null;
     avgSellThroughPct: number | null;
@@ -217,6 +251,9 @@ export function buildMultiBoutiqueAnalytics(params: {
   closings: readonly MultiShopClosing[];
   transfers: readonly MultiShopTransfer[];
   cakes: readonly MultiShopCake[];
+  avoirs?: readonly MultiShopAvoir[];
+  drawerCashOuts?: readonly MultiShopDrawerOut[];
+  losses?: readonly MultiShopLoss[];
   today: string;
   periodDays: PeriodDays;
   mode: ScopeMode;
@@ -264,7 +301,12 @@ export function buildMultiBoutiqueAnalytics(params: {
     revPrevCents: number;
     cashCents: number;
     cardCents: number;
+    mobileCents: number;
     transferCents: number;
+    creditCents: number;
+    avoirsPeriodCents: number;
+    drawerExpensesCents: number;
+    lossesCents: number;
     dayMap: Map<string, { day: string; ttcCents: number; tickets: number }>;
     prodAgg: Map<string, { qty: number; revCents: number }>;
   };
@@ -279,7 +321,12 @@ export function buildMultiBoutiqueAnalytics(params: {
       revPrevCents: 0,
       cashCents: 0,
       cardCents: 0,
+      mobileCents: 0,
       transferCents: 0,
+      creditCents: 0,
+      avoirsPeriodCents: 0,
+      drawerExpensesCents: 0,
+      lossesCents: 0,
       dayMap: new Map(days.map((day) => [day, { day, ttcCents: 0, tickets: 0 }])),
       prodAgg: new Map(),
     });
@@ -304,13 +351,17 @@ export function buildMultiBoutiqueAnalytics(params: {
       if (inPeriod) {
         acc.revPeriodCents += amountCents;
         acc.ticketsPeriod += sale.ticketCount ?? 1;
-        if (sale.modePaiement === "carte") {
-          acc.cardCents += amountCents;
-        } else if (sale.modePaiement === "cheque_virement") {
-          acc.transferCents += amountCents;
-        } else if (sale.modePaiement === "especes" || sale.modePaiement == null) {
-          acc.cashCents += amountCents;
-        }
+        const breakdown = extractSalePaymentBreakdown({
+          totalTtc: sale.totalTTC || 0,
+          modePaiement: sale.modePaiement,
+          paiementsDetail: sale.paiementsDetail,
+          venteACredit: sale.venteACredit,
+        });
+        acc.cashCents += cents(breakdown.especes);
+        acc.cardCents += cents(breakdown.carte);
+        acc.mobileCents += cents(breakdown.mobile);
+        acc.transferCents += cents(breakdown.chequeVirement);
+        acc.creditCents += cents(breakdown.credit);
         const slot = acc.dayMap.get(d);
         if (slot) {
           slot.ttcCents += amountCents;
@@ -351,6 +402,61 @@ export function buildMultiBoutiqueAnalytics(params: {
           m.set(targetId, (m.get(targetId) ?? 0) + line.qty);
         }
       }
+    }
+  }
+
+  // ML-14 : déduire les avoirs (hors échanges neutres) du CA net & série journalière
+  for (const avoir of params.avoirs ?? []) {
+    if ((avoir.modeRetour ?? "").trim().toLowerCase() === "echange") continue;
+    const targetId = boutiqueIds.has(avoir.siteId) ? avoir.siteId : fallbackBoutiqueId;
+    if (!targetId) continue;
+    const acc = accByShop.get(targetId);
+    if (!acc) continue;
+    const d = avoir.date.slice(0, 10);
+    const amountCents = cents(Math.max(0, Number(avoir.totalTTC) || 0));
+    if (!Number.isFinite(amountCents) || amountCents <= 0) continue;
+    if (d === params.today) {
+      acc.revTodayCents = Math.max(0, acc.revTodayCents - amountCents);
+    }
+    if (d >= startDay && d <= params.today) {
+      acc.revPeriodCents = Math.max(0, acc.revPeriodCents - amountCents);
+      acc.avoirsPeriodCents += amountCents;
+      const slot = acc.dayMap.get(d);
+      if (slot) {
+        slot.ttcCents = Math.max(0, slot.ttcCents - amountCents);
+      }
+    } else if (d >= prevStartDay && d <= prevEndDay) {
+      acc.revPrevCents = Math.max(0, acc.revPrevCents - amountCents);
+    }
+  }
+
+  // ML-14 : intégrer les sorties tiroir hors retraits patron (dépenses réelles)
+  for (const out of params.drawerCashOuts ?? []) {
+    const kind = (out.kind ?? out.category ?? "").trim().toLowerCase();
+    if (kind === "retrait_patron") continue;
+    const targetId = out.siteId && boutiqueIds.has(out.siteId) ? out.siteId : fallbackBoutiqueId;
+    if (!targetId) continue;
+    const acc = accByShop.get(targetId);
+    if (!acc) continue;
+    const d = out.date.slice(0, 10);
+    if (d < startDay || d > params.today) continue;
+    const amountCents = cents(Math.max(0, Number(out.amountDa) || 0));
+    if (Number.isFinite(amountCents) && amountCents > 0) {
+      acc.drawerExpensesCents += amountCents;
+    }
+  }
+
+  // ML-14 : intégrer les pertes valorisées
+  for (const loss of params.losses ?? []) {
+    const targetId = loss.siteId && boutiqueIds.has(loss.siteId) ? loss.siteId : fallbackBoutiqueId;
+    if (!targetId) continue;
+    const acc = accByShop.get(targetId);
+    if (!acc) continue;
+    const d = loss.date.slice(0, 10);
+    if (d < startDay || d > params.today) continue;
+    const amountCents = cents(Math.max(0, Number(loss.amountDa) || 0));
+    if (Number.isFinite(amountCents) && amountCents > 0) {
+      acc.lossesCents += amountCents;
     }
   }
 
@@ -528,7 +634,12 @@ export function buildMultiBoutiqueAnalytics(params: {
       avgBasketDa,
       cashDa: acc.cashCents / 100,
       cardDa: acc.cardCents / 100,
+      mobileDa: acc.mobileCents / 100,
       transferDa: acc.transferCents / 100,
+      creditDa: acc.creditCents / 100,
+      avoirsPeriodDa: acc.avoirsPeriodCents / 100,
+      drawerExpensesDa: acc.drawerExpensesCents / 100,
+      lossesDa: round2((acc.lossesCents + wasteValueCents) / 100),
       cashSharePct,
       closedToday,
       cashVarianceTodayDa,
@@ -592,7 +703,12 @@ export function buildMultiBoutiqueAnalytics(params: {
   const avgBasketDa = ticketsPeriod > 0 ? round2(revenuePeriodDa / ticketsPeriod) : 0;
   const cashDa = sumCents((b) => b.cashDa);
   const cardDa = sumCents((b) => b.cardDa);
+  const mobileDa = sumCents((b) => b.mobileDa);
   const transferDa = sumCents((b) => b.transferDa);
+  const creditDa = sumCents((b) => b.creditDa);
+  const avoirsPeriodDa = sumCents((b) => b.avoirsPeriodDa);
+  const drawerExpensesDa = sumCents((b) => b.drawerExpensesDa);
+  const lossesDa = sumCents((b) => b.lossesDa);
   const cashVariancePeriodDa = sumCents((b) => b.cashVariancePeriodDa);
 
   // Taux de pertes & d'écoulement pondérés par les volumes réels (anti paradoxe de Simpson)
@@ -889,7 +1005,12 @@ export function buildMultiBoutiqueAnalytics(params: {
       avgBasketDa,
       cashDa,
       cardDa,
+      mobileDa,
       transferDa,
+      creditDa,
+      avoirsPeriodDa,
+      drawerExpensesDa,
+      lossesDa,
       cashVariancePeriodDa,
       avgWasteRatePct,
       avgSellThroughPct,

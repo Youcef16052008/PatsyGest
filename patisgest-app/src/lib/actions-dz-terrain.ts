@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { getSessionContext } from "./auth";
 import { createClient } from "./supabase/server";
 import { messageUtilisateur } from "./erreurs-db";
+import { lireModulesDesactives } from "./modules-access";
 import { resolveDefaultSiteId } from "./workspace-read";
+import { canDeleteDrawerCashOut } from "./permissions";
 import {
   isSafeCompressedImageDataUrl,
   normalizeWorkerKey,
@@ -18,7 +20,6 @@ import {
   type WholesalerPaymentMode,
 } from "./dz-terrain-engine";
 import type { PricingHubConfig } from "./pricing-hub-engine";
-import { canDeleteDrawerCashOut } from "./permissions";
 
 const MISSING_TABLE_CODES = new Set(["42P01", "42703", "PGRST204", "PGRST205"]);
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -64,12 +65,16 @@ export async function loadDzTerrainCloudAction(): Promise<DzTerrainCloudSnapshot
 
   try {
     const db = await createClient();
+    const disabled = await lireModulesDesactives(ctx);
     const isOwner = ctx.role === "proprietaire";
-    const isSeller = ctx.role === "vendeur";
     const isLabo = ctx.role === "labo";
+    const caisseOn = disabled !== null && !disabled.has("caisse");
+    const cakesOn = disabled !== null && !disabled.has("cake-design");
+    const simulationOn = disabled !== null && !disabled.has("simulation");
+    const achatsOn = disabled !== null && !disabled.has("achats");
 
     const [cashOutRes, cakeMetaRes, pricingRes, attendanceRes, debtsRes] = await Promise.all([
-      isOwner || isSeller
+      (isOwner || ctx.role === "vendeur") && caisseOn
         ? db
             .from("sorties_tiroir")
             .select("id, site_id, date_sortie, categorie, montant_da, libelle, worker_id, worker_name, created_at")
@@ -77,23 +82,30 @@ export async function loadDzTerrainCloudAction(): Promise<DzTerrainCloudSnapshot
             .order("created_at", { ascending: false })
             .limit(400)
         : Promise.resolve({ data: null, error: null }),
-      db
-        .from("cake_dz_metadata")
-        .select(
-          isLabo
-            ? "cake_id, channel, pickup_time, model_photo_data_url"
-            : "cake_id, channel, deposit_method, pickup_time, model_photo_data_url",
-        )
-        .eq("client_id", ctx.clientId)
-        .limit(400),
-      isOwner
+      cakesOn
+        ? (async () => {
+            const colsWithBrief = isLabo
+              ? "cake_id, channel, pickup_time, model_photo_data_url, brief_json"
+              : "cake_id, channel, deposit_method, pickup_time, model_photo_data_url, brief_json";
+            const colsLegacy = isLabo
+              ? "cake_id, channel, pickup_time, model_photo_data_url"
+              : "cake_id, channel, deposit_method, pickup_time, model_photo_data_url";
+            const r = await db.from("cake_dz_metadata").select(colsWithBrief).eq("client_id", ctx.clientId).limit(400);
+            if (r.error && (r.error.code === "42703" || r.error.code === "PGRST204")) {
+              return db.from("cake_dz_metadata").select(colsLegacy).eq("client_id", ctx.clientId).limit(400);
+            }
+            return r;
+          })()
+        : Promise.resolve({ data: null, error: null }),
+      isOwner && simulationOn
         ? db
             .from("pricing_hub_configs")
             .select("payload, starter_focus")
             .eq("client_id", ctx.clientId)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
-      isOwner || isLabo
+      // RT-06 : pointages_express est strictement réservé au propriétaire (jamais accessible au rôle labo).
+      isOwner
         ? db
             .from("pointages_express")
             .select("id, date_pointage, worker_key, worker_name, statut, note, updated_at")
@@ -101,7 +113,7 @@ export async function loadDzTerrainCloudAction(): Promise<DzTerrainCloudSnapshot
             .order("date_pointage", { ascending: false })
             .limit(1200)
         : Promise.resolve({ data: null, error: null }),
-      isOwner
+      isOwner && achatsOn
         ? db
             .from("dettes_grossistes")
             .select(
@@ -141,6 +153,7 @@ export async function loadDzTerrainCloudAction(): Promise<DzTerrainCloudSnapshot
         depositMethod: isLabo ? "especes" : ((r.deposit_method as CakeDzMeta["depositMethod"]) ?? "especes"),
         pickupTime: String(r.pickup_time ?? "16:00"),
         modelPhotoDataUrl: isSafeCompressedImageDataUrl(r.model_photo_data_url) ? r.model_photo_data_url : undefined,
+        ...(r.brief_json && typeof r.brief_json === "object" ? { briefJson: r.brief_json } : {}),
       };
     }
 
@@ -185,8 +198,11 @@ export async function loadDzTerrainCloudAction(): Promise<DzTerrainCloudSnapshot
   }
 }
 
-/** Enregistre ou met à jour une sortie tiroir (Propriétaire ou Vendeuse uniquement). */
-export async function upsertDrawerCashOutCloudAction(entry: DrawerCashOutEntry): Promise<{
+/** Enregistre ou met à jour une sortie tiroir (Propriétaire ou Vendeuse avec contrôle plafond/PIN SQL). */
+export async function upsertDrawerCashOutCloudAction(
+  entry: DrawerCashOutEntry,
+  ownerPin?: string,
+): Promise<{
   ok: boolean;
   tableAvailable?: boolean;
   erreur?: string;
@@ -196,6 +212,10 @@ export async function upsertDrawerCashOutCloudAction(entry: DrawerCashOutEntry):
   if (ctx.role !== "proprietaire" && ctx.role !== "vendeur") {
     return { ok: false, erreur: "Sorties tiroir réservées à la boutique." };
   }
+  const disabled = await lireModulesDesactives(ctx);
+  if (disabled === null || disabled.has("caisse")) {
+    return { ok: false, erreur: "Module Caisse indisponible ou désactivé." };
+  }
   if (!SAFE_ID_RE.test(entry.id) || !ISO_DATE_RE.test(entry.date)) {
     return { ok: false, erreur: "Identifiant ou date invalide." };
   }
@@ -204,31 +224,84 @@ export async function upsertDrawerCashOutCloudAction(entry: DrawerCashOutEntry):
   if (!validKinds.has(entry.kind) || amount <= 0 || amount > 50_000_000) {
     return { ok: false, erreur: "Montant ou catégorie invalide." };
   }
+  if (ctx.role === "vendeur" && entry.kind === "retrait_patron") {
+    return { ok: false, erreur: "Les retraits patron sont réservés au propriétaire." };
+  }
+  const cleanLabel = (entry.label ?? "").trim().slice(0, 120);
+  if (ctx.role === "vendeur" && cleanLabel.length < 3) {
+    return { ok: false, erreur: "Motif obligatoire (3 caractères minimum) pour toute sortie tiroir." };
+  }
 
   try {
     const db = await createClient();
     const resolvedSiteId = await resolveDefaultSiteId(db, ctx.clientId, entry.siteId);
-    if (!resolvedSiteId) return { ok: false, erreur: "Aucune boutique configurée pour cette sortie." };
-    const { error } = await db.from("sorties_tiroir").upsert(
-      {
-        id: entry.id,
-        client_id: ctx.clientId,
-        site_id: resolvedSiteId,
-        date_sortie: entry.date,
-        categorie: entry.kind,
-        montant_da: amount,
-        libelle: (entry.label || entry.kind).trim().slice(0, 120),
-        worker_id: entry.workerId ? entry.workerId.slice(0, 64) : null,
-        worker_name: entry.workerName ? entry.workerName.slice(0, 80) : null,
-        auteur_id: ctx.authUserId,
-      },
-      { onConflict: "client_id,id" },
-    );
+    if (!resolvedSiteId) {
+      return { ok: false, erreur: "Aucune boutique configurée pour enregistrer cette sortie tiroir." };
+    }
+    const cleanPin = (ownerPin ?? "").trim();
+    let error = null;
+    if (ctx.role === "vendeur" || cleanPin) {
+      const rpcRes = await db.rpc("enregistrer_sortie_tiroir_securisee", {
+        p_id: entry.id,
+        p_site_id: resolvedSiteId,
+        p_date_sortie: entry.date,
+        p_categorie: entry.kind,
+        p_montant_da: amount,
+        p_libelle: cleanLabel || entry.kind,
+        p_worker_id: entry.workerId ? entry.workerId.slice(0, 64) : null,
+        p_worker_name: entry.workerName ? entry.workerName.slice(0, 80) : null,
+        p_pin_patron: cleanPin || null,
+      });
+      if (rpcRes.error && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
+        if (ctx.role === "vendeur") return { ok: false, erreur: "Migration sécurité caisse requise : aucune sortie vendeur enregistrée.", tableAvailable: false };
+        const fallbackRes = await db.from("sorties_tiroir").upsert(
+          {
+            id: entry.id,
+            client_id: ctx.clientId,
+            site_id: resolvedSiteId,
+            date_sortie: entry.date,
+            categorie: entry.kind,
+            montant_da: amount,
+            libelle: cleanLabel || entry.kind,
+            worker_id: entry.workerId ? entry.workerId.slice(0, 64) : null,
+            worker_name: entry.workerName ? entry.workerName.slice(0, 80) : null,
+            auteur_id: ctx.authUserId,
+          },
+          { onConflict: "client_id,id" },
+        );
+        error = fallbackRes.error;
+      } else {
+        error = rpcRes.error;
+      }
+    } else {
+      const directRes = await db.from("sorties_tiroir").upsert(
+        {
+          id: entry.id,
+          client_id: ctx.clientId,
+          site_id: resolvedSiteId,
+          date_sortie: entry.date,
+          categorie: entry.kind,
+          montant_da: amount,
+          libelle: cleanLabel || entry.kind,
+          worker_id: entry.workerId ? entry.workerId.slice(0, 64) : null,
+          worker_name: entry.workerName ? entry.workerName.slice(0, 80) : null,
+          auteur_id: ctx.authUserId,
+        },
+        { onConflict: "client_id,id" },
+      );
+      error = directRes.error;
+    }
     if (error) {
+      const errMsg =
+        error.code === "P0001" || error.code === "42501"
+          ? error.message
+          : isMissingTableError(error)
+            ? "Migration 65 requise pour la synchro cloud."
+            : messageUtilisateur(error, "Enregistrement refusé");
       return {
         ok: false,
         tableAvailable: !isMissingTableError(error),
-        erreur: isMissingTableError(error) ? "Migration 65 requise pour la synchro cloud." : messageUtilisateur(error, "Enregistrement refusé"),
+        erreur: errMsg,
       };
     }
     revalidatePath("/caisse");
@@ -248,27 +321,33 @@ export async function deleteDrawerCashOutCloudAction(entryId: string): Promise<{
 }> {
   const ctx = await getSessionContext();
   if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
-  // RLS `sorties_tiroir_delete_owner_only` (migration 66) refuse déjà le
-  // vendeur ; on le refuse aussi ici, explicitement, avec un message clair :
-  // une sortie de tiroir masque un manquant, elle ne se supprime pas au comptoir.
   if (!canDeleteDrawerCashOut(ctx.role)) {
-    return { ok: false, erreur: "Seul le propriétaire peut retirer une sortie de tiroir." };
+    return { ok: false, erreur: "Seul le propriétaire peut supprimer une sortie tiroir." };
+  }
+  const disabled = await lireModulesDesactives(ctx);
+  if (disabled === null || disabled.has("caisse")) {
+    return { ok: false, erreur: "Module Caisse indisponible ou désactivé." };
   }
   if (!SAFE_ID_RE.test(entryId)) return { ok: false, erreur: "Identifiant invalide." };
 
   try {
     const db = await createClient();
-    const { error } = await db
+    const { data, error } = await db
       .from("sorties_tiroir")
       .delete()
       .eq("id", entryId)
-      .eq("client_id", ctx.clientId);
+      .eq("client_id", ctx.clientId)
+      .select("id")
+      .maybeSingle();
     if (error) {
       return {
         ok: false,
         tableAvailable: !isMissingTableError(error),
         erreur: messageUtilisateur(error, "Suppression refusée"),
       };
+    }
+    if (!data) {
+      return { ok: false, tableAvailable: true, erreur: "Sortie introuvable." };
     }
     revalidatePath("/caisse");
     revalidatePath("/cloture");
@@ -289,6 +368,10 @@ export async function upsertCakeDzMetaCloudAction(
   if (ctx.role !== "proprietaire" && ctx.role !== "vendeur") {
     return { ok: false, erreur: "Modification réservée au comptoir ou au propriétaire." };
   }
+  const disabled = await lireModulesDesactives(ctx);
+  if (disabled === null || disabled.has("cake-design")) {
+    return { ok: false, erreur: "Module Commandes gâteaux indisponible ou désactivé." };
+  }
   if (!SAFE_ID_RE.test(cakeId)) return { ok: false, erreur: "Commande invalide." };
   const validChannels = new Set(["whatsapp", "instagram", "comptoir", "vitrine"]);
   const validMethods = new Set(["especes", "baridimob", "cib"]);
@@ -306,19 +389,24 @@ export async function upsertCakeDzMetaCloudAction(
 
   try {
     const db = await createClient();
-    const { error } = await db.from("cake_dz_metadata").upsert(
-      {
-        client_id: ctx.clientId,
-        cake_id: cakeId,
-        channel: meta.channel,
-        deposit_method: meta.depositMethod,
-        pickup_time: (meta.pickupTime || "16:00").slice(0, 16),
-        model_photo_data_url: photo,
-        updated_by: ctx.authUserId,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "client_id,cake_id" },
-    );
+    const baseRecord = {
+      client_id: ctx.clientId,
+      cake_id: cakeId,
+      channel: meta.channel,
+      deposit_method: meta.depositMethod,
+      pickup_time: (meta.pickupTime || "16:00").slice(0, 16),
+      model_photo_data_url: photo,
+      updated_by: ctx.authUserId,
+      updated_at: new Date().toISOString(),
+    };
+    const withBrief =
+      meta.briefJson && typeof meta.briefJson === "object"
+        ? { ...baseRecord, brief_json: meta.briefJson }
+        : baseRecord;
+    let { error } = await db.from("cake_dz_metadata").upsert(withBrief, { onConflict: "client_id,cake_id" });
+    if (error && (error.code === "42703" || error.code === "PGRST204") && "brief_json" in withBrief) {
+      ({ error } = await db.from("cake_dz_metadata").upsert(baseRecord, { onConflict: "client_id,cake_id" }));
+    }
     if (error) {
       return {
         ok: false,
@@ -326,7 +414,36 @@ export async function upsertCakeDzMetaCloudAction(
         erreur: messageUtilisateur(error, "Synchronisation gâteau refusée"),
       };
     }
+    // ML-17 : persiste aussi frais_livraison_da et caution_presentoir_da sur `cakes` en base (plus uniquement localStorage).
+    if (meta.briefJson && typeof meta.briefJson === "object" && /^[0-9a-f-]{36}$/i.test(cakeId)) {
+      const brief = meta.briefJson as Record<string, unknown>;
+      const deliveryFee =
+        brief.deliveryMode === "delivery" ? Math.max(0, Number(brief.deliveryFeeDa ?? 0) || 0) : 0;
+      const standDeposit = Math.max(0, Number(brief.standDepositDa ?? 0) || 0);
+      const standStatus =
+        typeof brief.standStatus === "string" &&
+        ["none", "en_cours", "rendu_rembourse", "non_rendu_retenu"].includes(brief.standStatus)
+          ? brief.standStatus
+          : standDeposit > 0
+            ? "en_cours"
+            : "none";
+      const { error: feeErr } = await db.rpc("maj_cake_frais_caution", {
+        p_id: cakeId,
+        p_frais_livraison_da: deliveryFee,
+        p_caution_presentoir_da: standDeposit,
+        p_caution_statut: standStatus,
+      });
+      if (feeErr && feeErr.code !== "PGRST202" && feeErr.code !== "42883") {
+        return {
+          ok: false,
+          tableAvailable: true,
+          erreur: messageUtilisateur(feeErr, "Mise à jour frais/caution refusée"),
+        };
+      }
+    }
     revalidatePath("/cake-design");
+    revalidatePath("/production");
+    revalidatePath("/planning");
     return { ok: true, tableAvailable: true };
   } catch {
     return { ok: false, erreur: "Réseau indisponible." };
@@ -342,6 +459,10 @@ export async function savePricingHubConfigCloudAction(input: {
   if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
   if (ctx.role !== "proprietaire") {
     return { ok: false, erreur: "Calcul & Prix est strictement réservé au propriétaire." };
+  }
+  const disabled = await lireModulesDesactives(ctx);
+  if (disabled === null || disabled.has("simulation")) {
+    return { ok: false, erreur: "Module Simulation indisponible ou désactivé." };
   }
   if (input.payload && JSON.stringify(input.payload).length > 250_000) {
     return { ok: false, erreur: "Configuration trop volumineuse." };
@@ -376,7 +497,7 @@ export async function savePricingHubConfigCloudAction(input: {
 }
 
 /**
- * Pointage Express quotidien : Propriétaire ET Chef Labo autorisés.
+ * Pointage Express quotidien : strictement réservé au Propriétaire (RT-06).
  * Aucun montant de salaire ou d'avance n'est jamais accepté ou renvoyé ici.
  */
 export async function upsertExpressAttendanceCloudAction(input: {
@@ -388,8 +509,8 @@ export async function upsertExpressAttendanceCloudAction(input: {
 }): Promise<{ ok: boolean; entry?: ExpressAttendanceEntry; tableAvailable?: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
   if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
-  if (ctx.role !== "proprietaire" && ctx.role !== "labo") {
-    return { ok: false, erreur: "Pointage réservé au propriétaire et au chef labo." };
+  if (ctx.role !== "proprietaire") {
+    return { ok: false, erreur: "Pointage strictement réservé au propriétaire." };
   }
   if (!ISO_DATE_RE.test(input.date)) return { ok: false, erreur: "Date invalide." };
   const valid = new Set<ExpressAttendanceStatus>(["present", "demi", "absent"]);
@@ -454,35 +575,41 @@ export async function upsertWholesalerDebtCloudAction(entry: WholesalerDebtEntry
   if (ctx.role !== "proprietaire") {
     return { ok: false, erreur: "Le carnet grossistes est réservé au propriétaire." };
   }
+  const disabled = await lireModulesDesactives(ctx);
+  if (disabled === null || disabled.has("achats")) {
+    return { ok: false, erreur: "Module Achats indisponible ou désactivé." };
+  }
   if (!SAFE_ID_RE.test(entry.id) || !entry.fournisseurNom.trim()) {
     return { ok: false, erreur: "Nom du grossiste requis." };
   }
   const total = Math.round(Number(entry.montantTotalDa) * 100) / 100;
-  const regle = Math.max(0, Math.round(Number(entry.montantRegleDa) * 100) / 100);
-  if (!Number.isFinite(total) || total <= 0 || total > 100_000_000 || regle > total) {
+  if (!Number.isFinite(total) || total <= 0 || total > 100_000_000) {
     return { ok: false, erreur: "Montant invalide." };
   }
+  const dateEcheance = entry.dateEcheance && ISO_DATE_RE.test(entry.dateEcheance) ? entry.dateEcheance : null;
 
-  if (regle !== Number(entry.montantRegleDa)) {
-    return { ok: false, tableAvailable: true, erreur: "Versements déjà enregistrés : utilisez le bouton de règlement, il tient le compte des tranches." };
-  }
   try {
     const db = await createClient();
-    /* RPC 69 et non un `upsert` complet : l'écriture précédente réécrivait
-       `reglements` avec le tableau du navigateur — une tranche versée sur un
-       autre poste disparaissait à la première modification du libellé. La RPC
-       ne touche ni aux versements ni au déjà-réglé ; elle recalcule le statut
-       et refuse un total inférieur au montant réglé. */
     const { error } = await db.rpc("enregistrer_dette_grossiste", {
       p_id: entry.id,
-      p_fournisseur_nom: entry.fournisseurNom.trim(),
-      p_telephone: (entry.telephone ?? "").trim(),
+      p_fournisseur_nom: entry.fournisseurNom.trim().slice(0, 120),
+      p_telephone: (entry.telephone ?? "").trim().slice(0, 40),
       p_categorie: entry.categorie,
       p_montant_total_da: total,
-      p_date_echeance: entry.dateEcheance && ISO_DATE_RE.test(entry.dateEcheance) ? entry.dateEcheance : null,
-      p_note: (entry.note ?? "").trim(),
+      p_date_echeance: dateEcheance,
+      p_note: (entry.note ?? "").trim().slice(0, 300),
     });
     if (error) {
+      if (error.code === "PGRST202" || error.code === "42883") {
+        return {
+          ok: false,
+          tableAvailable: false,
+          erreur: "Migration SQL 68 requise pour enregistrer une dette grossiste sans écraser les règlements.",
+        };
+      }
+      if (error.code === "P0001") {
+        return { ok: false, tableAvailable: true, erreur: error.message };
+      }
       return {
         ok: false,
         tableAvailable: !isMissingTableError(error),
@@ -506,20 +633,111 @@ export async function payWholesalerDebtCloudAction(input: {
   const ctx = await getSessionContext();
   if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
   if (ctx.role !== "proprietaire") return { ok: false, erreur: "Réservé au propriétaire." };
+  const disabled = await lireModulesDesactives(ctx);
+  if (disabled === null || disabled.has("achats")) {
+    return { ok: false, erreur: "Module Achats indisponible ou désactivé." };
+  }
   if (!SAFE_ID_RE.test(input.debtId)) return { ok: false, erreur: "Dette invalide." };
   const pay = Math.round(Number(input.montantDa) * 100) / 100;
   if (!Number.isFinite(pay) || pay <= 0 || pay > 100_000_000) return { ok: false, erreur: "Montant invalide." };
 
   try {
     const db = await createClient();
-    const { error } = await db.rpc("enregistrer_paiement_dette_grossiste", {
-      p_dette_id: input.debtId, p_montant_da: pay, p_mode: input.mode,
+    const rpcRes = await db.rpc("enregistrer_paiement_dette_grossiste", {
+      p_dette_id: input.debtId,
+      p_montant_da: pay,
+      p_mode: input.mode,
       p_note: (input.note ?? "").trim().slice(0, 140),
     });
-    if (error) return { ok: false, tableAvailable: !isMissingTableError(error), erreur: error.code === "P0001" ? error.message : messageUtilisateur(error, "Règlement refusé") };
+    if (!rpcRes.error) {
+      revalidatePath("/tableau-de-bord");
+      return { ok: true, tableAvailable: true };
+    }
+    if (rpcRes.error.code !== "PGRST202" && rpcRes.error.code !== "42883") {
+      return {
+        ok: false,
+        tableAvailable: !isMissingTableError(rpcRes.error),
+        erreur: rpcRes.error.code === "P0001" ? rpcRes.error.message : messageUtilisateur(rpcRes.error, "Règlement refusé"),
+      };
+    }
+    // Repli pré-migration 66
+    const { data: row, error: readErr } = await db
+      .from("dettes_grossistes")
+      .select("montant_total_da, montant_regle_da, statut, reglements")
+      .eq("id", input.debtId)
+      .eq("client_id", ctx.clientId)
+      .maybeSingle();
+    if (readErr) {
+      return { ok: false, tableAvailable: !isMissingTableError(readErr), erreur: messageUtilisateur(readErr, "Lecture refusée") };
+    }
+    if (!row || row.statut !== "ouvert") return { ok: false, erreur: "Dette introuvable ou déjà soldée." };
+    const total = Number(row.montant_total_da) || 0;
+    const paid = Number(row.montant_regle_da) || 0;
+    const applied = Math.min(Math.max(0, total - paid), pay);
+    const nextPaid = Math.round((paid + applied) * 100) / 100;
+    const prevRegs = Array.isArray(row.reglements) ? row.reglements : [];
+    const nextRegs = [
+      ...prevRegs,
+      { montantDa: applied, mode: input.mode, note: (input.note ?? "").trim().slice(0, 140), at: new Date().toISOString() },
+    ];
+    const { error: updErr } = await db
+      .from("dettes_grossistes")
+      .update({
+        montant_regle_da: nextPaid,
+        statut: nextPaid >= total ? "solde" : "ouvert",
+        reglements: nextRegs,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", input.debtId)
+      .eq("client_id", ctx.clientId);
+    if (updErr) return { ok: false, tableAvailable: true, erreur: messageUtilisateur(updErr, "Règlement refusé") };
     revalidatePath("/tableau-de-bord");
     return { ok: true, tableAvailable: true };
   } catch {
     return { ok: false, erreur: "Réseau indisponible." };
+  }
+}
+
+export async function loadShopProfileCloudAction(): Promise<{
+  ok: boolean;
+  profile: Record<string, unknown> | null;
+}> {
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, profile: null };
+  try {
+    const db = await createClient();
+    const { data, error } = await db
+      .from("clients")
+      .select("profil_metier_json")
+      .eq("id", ctx.clientId)
+      .maybeSingle();
+    if (error) {
+      if (isMissingTableError(error)) return { ok: true, profile: null };
+      return { ok: false, profile: null };
+    }
+    const raw = (data as { profil_metier_json?: unknown } | null)?.profil_metier_json;
+    return { ok: true, profile: raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null };
+  } catch {
+    return { ok: false, profile: null };
+  }
+}
+
+export async function saveShopProfileCloudAction(profile: Record<string, unknown>): Promise<{ ok: boolean }> {
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false };
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) return { ok: false };
+  try {
+    if (JSON.stringify(profile).length > 32_768) return { ok: false };
+    const db = await createClient();
+    const { error } = await db
+      .from("clients")
+      .update({ profil_metier_json: profile })
+      .eq("id", ctx.clientId);
+    if (error) return { ok: false };
+    revalidatePath("/parametres");
+    revalidatePath("/tableau-de-bord");
+    return { ok: true };
+  } catch {
+    return { ok: false };
   }
 }

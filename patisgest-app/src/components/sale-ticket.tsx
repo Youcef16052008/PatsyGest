@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import ThermalPrintControls from "./thermal-print-controls";
-import { buildEscPosSaleReceipt } from "@/lib/suite-pro-dz";
+import { buildEscPosSaleReceipt, buildThermalReceiptLines } from "@/lib/suite-pro-dz";
 import { type Etablissement } from "@/lib/etablissement";
 import { isPaymentMode, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
 import { whatsappSaleReceiptUrl } from "@/lib/whatsapp";
@@ -37,6 +37,11 @@ export type SaleTicketData = {
   modePaiement?: PaymentMode | string | null;
   totalHT: number;
   totalTTC: number;
+  timbreFiscalDa?: number;
+  discountDa?: number;
+  packagingDa?: number;
+  packagingLabel?: string;
+  splitDetails?: string;
   lots: string[];
   at: string;
   demo?: boolean;
@@ -55,21 +60,31 @@ function formatAmount(value: number): string {
     : "0.00";
 }
 
-/** Génère un motif de barres 1D déterministe et lisible pour le numéro de ticket. */
-function buildBarcodeBars(code: string): number[] {
-  const clean = (code || "T000001").toUpperCase().replace(/[^A-Z0-9-]/g, "");
-  const bars: number[] = [2, 1, 2, 1, 1, 2]; // start guard
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean.charCodeAt(i);
-    const bits = (ch * 31 + i * 17) & 0x3f;
-    bars.push(bits & 1 ? 2 : 1);
-    bars.push(bits & 2 ? 2 : 1);
-    bars.push(bits & 4 ? 3 : 1);
-    bars.push(bits & 8 ? 2 : 1);
-    bars.push(bits & 16 ? 2 : 1);
-    bars.push(bits & 32 ? 1 : 2);
+/** Table d'encodage Code 39 (norme 1D scannable par toutes les douchettes USB/Bluetooth). */
+const CODE39_TABLE: Record<string, string> = {
+  "0": "nnnwwnwnn", "1": "wnnwnnnnw", "2": "nnwwnnnnw", "3": "wnwwnnnnn", "4": "nnnwwnnnw",
+  "5": "wnnwwnnnn", "6": "nnwwwnnnn", "7": "nnnwnnwnw", "8": "wnnwnnwnn", "9": "nnwwnnwnn",
+  A: "wnnnnwnnw", B: "nnwnnwnnw", C: "wnwnnwnnn", D: "nnnnwwnnw", E: "wnnnwwnnn",
+  F: "nnwnwwnnn", G: "nnnnnwwnw", H: "wnnnnwwnn", I: "nnwnnwwnn", J: "nnnnwwwnn",
+  K: "wnnnnnnww", L: "nnwnnnnww", M: "wnwnnnnwn", N: "nnnnwnnww", O: "wnnnwnnwn",
+  P: "nnwnwnnwn", Q: "nnnnnnwww", R: "wnnnnnwwn", S: "nnwnnnwwn", T: "nnnnwnwwn",
+  U: "wwnnnnnnw", V: "nwwnnnnnw", W: "wwwnnnnnn", X: "nwnnwnnnw", Y: "wwnnwnnnn",
+  Z: "nwwnwnnnn", "-": "nwnnnnwnw", ".": "wwnnnnwnn", " ": "nwwnnnwnn", "$": "nwnwnwnnn",
+  "/": "nwnwnnnwn", "+": "nwnnnwnwn", "%": "nnnwnwnwn", "*": "nwnnwnwnn",
+};
+
+/** Encode un numéro de ticket en véritable Code 39 (*DATA*) lisible par douchette. */
+export function buildBarcodeBars(code: string): number[] {
+  const clean = (code || "T000001").toUpperCase().replace(/[^A-Z0-9\-. $/+%]/g, "").slice(0, 20);
+  const full = `*${clean || "T000001"}*`;
+  const bars: number[] = [];
+  for (let i = 0; i < full.length; i++) {
+    const pattern = CODE39_TABLE[full[i]] ?? CODE39_TABLE["-"];
+    for (let j = 0; j < pattern.length; j++) {
+      bars.push(pattern[j] === "w" ? 3 : 1);
+    }
+    if (i < full.length - 1) bars.push(1); // inter-character narrow space
   }
-  bars.push(2, 1, 1, 2, 2); // stop guard
   return bars;
 }
 
@@ -107,10 +122,15 @@ export default function SaleTicket({
   data: SaleTicketData;
   scopeKey?: string;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const isAr = locale === "ar";
+  const [showFiscal, setShowFiscal] = useState(false);
+  const [paperOverride, setPaperOverride] = useState<58 | 80 | null>(null);
   const settings = useSoftwareSettings(scopeKey ?? data.scopeKey ?? "demo");
   const shopName = data.etablissement?.nom?.trim() || "Boutique";
   const shopAddress = data.etablissement?.adresse?.trim() || "";
+  const fiscalParts = [data.etablissement?.rc ? `RC: ${data.etablissement.rc}` : "", data.etablissement?.nif ? `NIF: ${data.etablissement.nif}` : "", data.etablissement?.nis ? `NIS: ${data.etablissement.nis}` : ""].filter(Boolean);
+  const fiscalHeader = showFiscal && fiscalParts.length ? fiscalParts.join(" · ") : undefined;
   const lines: SaleTicketLine[] =
     data.lines && data.lines.length > 0
       ? data.lines
@@ -157,10 +177,10 @@ export default function SaleTicket({
       unit: l.unit,
       totalDa: l.totalTTC,
     })),
-    modePaiement: modeLabel,
+    modePaiement: data.splitDetails ? `${modeLabel} (${data.splitDetails})` : modeLabel,
   });
 
-  const widthMm = settings.defaultPrintWidthMm === 58 ? 58 : 80;
+  const widthMm = paperOverride ?? (settings.defaultPrintWidthMm === 58 ? 58 : 80);
   const header = settings.receiptHeader.trim();
   const footer = settings.receiptFooter.trim() || DEFAULT_RECEIPT_FOOTER;
 
@@ -199,6 +219,8 @@ export default function SaleTicket({
       <div className="pg-card-head no-print">
         <h2>{t.ticketTitle}</h2>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1" aria-label="Largeur du ticket">{([58,80] as const).map(mm=><button key={mm} type="button" onClick={()=>setPaperOverride(mm)} aria-pressed={widthMm===mm} className={widthMm===mm ? "pg-button text-xs" : "pg-button pg-button-secondary text-xs"}>{mm} mm</button>)}</div>
+          {fiscalParts.length>0 && <button type="button" className="pg-button pg-button-secondary text-xs" aria-pressed={showFiscal} onClick={()=>setShowFiscal(v=>!v)}>{showFiscal ? "Masquer RC/NIF" : "Facture B2B (RC/NIF)"}</button>}
           <input
             type="tel"
             value={clientPhone}
@@ -225,11 +247,12 @@ export default function SaleTicket({
 
       <ThermalPrintControls
         defaultWidthMm={widthMm}
-        buildBytes={(width) =>
-          buildEscPosSaleReceipt({
+        buildBytes={(width) => {
+          const params = {
             widthMm: width,
             shopName,
             shopAddress,
+            fiscalHeader,
             numero: ticketNumber,
             dateStr,
             timeStr,
@@ -239,11 +262,17 @@ export default function SaleTicket({
               unit: l.unit,
               totalDa: l.totalTTC,
             })),
+            discountDa: data.discountDa,
+            packagingDa: data.packagingDa,
+            packagingLabel: data.packagingLabel,
+            timbreFiscalDa: data.timbreFiscalDa,
             totalDa: data.totalTTC,
-            modePaiement: modeLabel,
+            modePaiement: data.splitDetails ? `${modeLabel} (${data.splitDetails})` : modeLabel,
             footer: data.demo ? "DEMONSTRATION - AUCUN PAIEMENT REEL" : footer,
-          })
-        }
+          };
+          return buildEscPosSaleReceipt(params);
+        }}
+        utf8Lines={width=>buildThermalReceiptLines({widthMm:width,shopName,shopAddress,fiscalHeader,numero:ticketNumber,dateStr,timeStr,lines:lines.map(l=>({label:l.label,qty:l.qty,unit:l.unit,totalDa:l.totalTTC})),discountDa:data.discountDa,packagingDa:data.packagingDa,packagingLabel:data.packagingLabel,timbreFiscalDa:data.timbreFiscalDa,totalDa:data.totalTTC,modePaiement:data.splitDetails ? `${modeLabel} (${data.splitDetails})` : modeLabel,footer:data.demo ? "DEMONSTRATION - AUCUN PAIEMENT REEL" : footer})}
       />
       <div
         className="sale-ticket mx-auto w-[80mm] max-w-full wrap-anywhere border border-dashed border-slate-400 bg-white px-3.5 py-4 font-mono text-[11px] leading-snug text-black"
@@ -255,6 +284,7 @@ export default function SaleTicket({
         {shopAddress && (
           <div className="mt-0.5 text-center text-[10px] uppercase">{shopAddress}</div>
         )}
+        {fiscalHeader && <div className="mt-0.5 text-center text-[10px] font-semibold">{fiscalHeader}</div>}
         {header && <div className="mt-1 text-center text-[10px] font-semibold">{header}</div>}
         {data.demo && <div className="mt-1 text-center text-[10px] font-bold">{t.ticketDemo}</div>}
 
@@ -280,6 +310,8 @@ export default function SaleTicket({
               </span>
             </div>
           ))}
+          {data.packagingDa != null && data.packagingDa>0 && <div className="flex items-baseline justify-between gap-2 text-[10px]"><span>{data.packagingLabel || (isAr ? "التغليف / العلبة" : "Emballage / Boîte")}</span><span>+{formatAmount(data.packagingDa)}</span></div>}
+          {data.discountDa != null && data.discountDa>0 && <div className="flex items-baseline justify-between gap-2 text-[10px] font-bold"><span>{isAr ? "تخفيض" : "Remise / Anti-Gaspi"}</span><span>-{formatAmount(data.discountDa)}</span></div>}
         </div>
 
         <div className="my-2 border-t border-dashed border-slate-500" />
@@ -288,13 +320,15 @@ export default function SaleTicket({
           <span>{t.ticketTotal} DA</span>
           <span className="tabular-nums">{formatAmount(data.totalTTC)}</span>
         </div>
+        {data.timbreFiscalDa != null && data.timbreFiscalDa>0 && <><div className="mt-0.5 flex items-baseline justify-between text-[10px]"><span>{isAr ? "الطابع الجبائي (نقداً)" : "Timbre fiscal (LF 2026 · espèces)"}</span><span>+{formatAmount(data.timbreFiscalDa)}</span></div><div className="mt-0.5 flex items-baseline justify-between text-[12px] font-extrabold"><span>{isAr ? "الصافي للدفع دج" : "NET À PAYER DA"}</span><span>{formatAmount(Math.round((data.totalTTC+data.timbreFiscalDa)*100)/100)}</span></div></>}
 
         <div className="my-2 border-t border-dashed border-slate-500" />
 
         <div className="flex items-baseline justify-between text-[11px] uppercase">
           <span>{modeLabel}</span>
-          <span className="tabular-nums">{formatAmount(data.totalTTC)}</span>
+          <span className="tabular-nums">{formatAmount(Math.round((data.totalTTC+(data.timbreFiscalDa ?? 0))*100)/100)}</span>
         </div>
+        {data.splitDetails && <div className="mt-0.5 text-center text-[10px]">{data.splitDetails}</div>}
 
         <div className="mt-2 text-center text-[11px] font-semibold uppercase">
           {totalArticleCount} ARTICLE(S)

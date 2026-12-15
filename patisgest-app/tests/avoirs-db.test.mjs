@@ -1,6 +1,6 @@
 // MOD-06 / US-06.4 — retours et avoirs (motif, remise en stock OU destruction tracée).
 //
-// Le CDC exige que le vendeur puisse reprendre un produit vendu et choisir
+// Le CDC historique permettait au vendeur de reprendre un produit vendu et choisir
 // explicitement entre deux devenirs : remise en stock commercialisable, ou
 // destruction consignée (tracée, avec motif). Un avoir qui ne tranche pas ce
 // point est une faille sanitaire : on ne remet pas en vente ce qui a été
@@ -26,6 +26,8 @@ const SITE = 'dddddddd-dddd-dddd-dddd-dddddddddd01';
 const ARTICLE = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1';
 const USER = '11111111-1111-1111-1111-111111111111';
 const AUTH = '22222222-2222-2222-2222-222222222222';
+const OWNER = '55555555-5555-4555-8555-555555555555';
+const OWNER_AUTH = '66666666-6666-4666-8666-666666666666';
 
 async function base() {
   const db = new PGlite();
@@ -48,7 +50,7 @@ async function tenant(db) {
     insert into public.articles(id, client_id, code, nom, niveau, unite, pv_ht, tva)
       values ('${ARTICLE}', '${CLIENT}', 'GATEAU', 'Gâteau', 'produit', 'piece', 1000, 19);
     insert into public.utilisateurs(id, client_id, auth_user_id, email, role)
-      values ('${USER}', '${CLIENT}', '${AUTH}', 'vendeur@test.dz', 'vendeur');
+      values ('${USER}', '${CLIENT}', '${AUTH}', 'vendeur@test.dz', 'vendeur'), ('${OWNER}', '${CLIENT}', '${OWNER_AUTH}', 'owner@test.dz', 'proprietaire');
     -- Migration 59 : vendre et rendre exigent une affectation de site
     -- (patisgest_site_autorise). Le vendeur est ici affecté à sa boutique.
     insert into public.equipe_sites(utilisateur_id, site_id)
@@ -57,10 +59,12 @@ async function tenant(db) {
 }
 
 /** Exécute en tant qu'utilisateur applicatif réel (sinon PGlite est superuser). */
-async function commeVendeur(db, fn) {
+async function commeVendeur(db, fn) { return commeActeur(db, AUTH, fn); }
+async function commeProprietaire(db, fn) { return commeActeur(db, OWNER_AUTH, fn); }
+async function commeActeur(db, auth, fn) {
   await db.exec('begin');
   try {
-    await db.exec(`set local role authenticated; select set_config('test.uid','${AUTH}',true)`);
+    await db.exec(`set local role authenticated; select set_config('test.uid','${auth}',true)`);
     return await fn();
   } finally {
     await db.exec('commit');
@@ -94,7 +98,7 @@ test('US-06.4 : un avoir avec remise en stock remet la marchandise en vente', as
   const db = await base();
   await tenant(db);
   const vente = await vendre(db, 3);
-  const res = await commeVendeur(db, async () => {
+  const res = await commeProprietaire(db, async () => {
     const r = await db.query(
       `select public.enregistrer_avoir($1, $2, 'Client a changé d’avis', $3) as res`,
       [vente.sale_id, 'remise_en_stock', 2],
@@ -112,7 +116,7 @@ test('US-06.4 : un avoir en destruction ne remet rien en vente', async () => {
   const db = await base();
   await tenant(db);
   const vente = await vendre(db, 3);
-  await commeVendeur(db, async () => {
+  await commeProprietaire(db, async () => {
     await db.query(
       `select public.enregistrer_avoir($1, $2, 'Produit tombé par terre', $3)`,
       [vente.sale_id, 'destruction', 1],
@@ -127,7 +131,7 @@ test('US-06.4 : la destruction est tracée comme un mouvement, pas comme un stoc
   const db = await base();
   await tenant(db);
   const vente = await vendre(db, 3);
-  await commeVendeur(db, async () => {
+  await commeProprietaire(db, async () => {
     await db.query(`select public.enregistrer_avoir($1,'destruction','Casse',$2)`, [vente.sale_id, 1]);
   });
   const mvts = await db.query(`select type, qte, motif from public.mouvements where type like 'avoir%' order by type`);
@@ -142,7 +146,7 @@ test('US-06.4 : on ne peut pas rendre plus que ce qui a été vendu', async () =
   await tenant(db);
   const vente = await vendre(db, 2);
   await assert.rejects(
-    commeVendeur(db, async () => {
+    commeProprietaire(db, async () => {
       await db.query(`select public.enregistrer_avoir($1,'remise_en_stock','Trop',$2)`, [vente.sale_id, 5]);
     }),
     /quantit|d.passe|dépasse|sup.rieure/i,
@@ -154,11 +158,11 @@ test('US-06.4 : les avoirs successifs ne peuvent pas dépasser la vente cumulée
   const db = await base();
   await tenant(db);
   const vente = await vendre(db, 3);
-  await commeVendeur(db, async () => {
+  await commeProprietaire(db, async () => {
     await db.query(`select public.enregistrer_avoir($1,'remise_en_stock','Premier',$2)`, [vente.sale_id, 2]);
   });
   await assert.rejects(
-    commeVendeur(db, async () => {
+    commeProprietaire(db, async () => {
       await db.query(`select public.enregistrer_avoir($1,'remise_en_stock','Second',$2)`, [vente.sale_id, 2]);
     }),
     /quantit|d.passe|dépasse|sup.rieure/i,
@@ -172,7 +176,7 @@ test('US-06.4 : un motif est obligatoire', async () => {
   await tenant(db);
   const vente = await vendre(db, 1);
   await assert.rejects(
-    commeVendeur(db, async () => {
+    commeProprietaire(db, async () => {
       await db.query(`select public.enregistrer_avoir($1,'remise_en_stock','   ',$2)`, [vente.sale_id, 1]);
     }),
     /motif/i,
@@ -185,7 +189,7 @@ test('US-06.4 : un mode inconnu est refusé (pas de troisième voie implicite)',
   await tenant(db);
   const vente = await vendre(db, 1);
   await assert.rejects(
-    commeVendeur(db, async () => {
+    commeProprietaire(db, async () => {
       await db.query(`select public.enregistrer_avoir($1,'peut_etre','Motif',$2)`, [vente.sale_id, 1]);
     }),
     /mode/i,
@@ -221,7 +225,7 @@ test('US-06.4 : l’avoir est journalisé par la migration 40, sans code dédié
   const db = await base();
   await tenant(db);
   const vente = await vendre(db, 2);
-  await commeVendeur(db, async () => {
+  await commeProprietaire(db, async () => {
     await db.query(`select public.enregistrer_avoir($1,'destruction','Casse',$2)`, [vente.sale_id, 1]);
   });
   const j = await db.query(`select action, table_cible from public.journal_audit where table_cible='avoirs'`);
@@ -241,7 +245,7 @@ test('US-06.4 : l’avoir fige les montants de la vente d’origine', async () =
   const db = await base();
   await tenant(db);
   const vente = await vendre(db, 3);
-  const res = await commeVendeur(db, async () => {
+  const res = await commeProprietaire(db, async () => {
     const r = await db.query(
       `select public.enregistrer_avoir($1,'remise_en_stock','Client',$2) as res`,
       [vente.sale_id, 2],
@@ -262,7 +266,7 @@ test('US-06.4 : le prix du jour ne réécrit pas un avoir déjà émis', async (
   const db = await base();
   await tenant(db);
   const vente = await vendre(db, 3);
-  await commeVendeur(db, async () => {
+  await commeProprietaire(db, async () => {
     await db.query(`select public.enregistrer_avoir($1,'remise_en_stock','Retour A',$2)`, [vente.sale_id, 1]);
   });
   // Le propriétaire change le prix de vente après coup.
@@ -271,4 +275,13 @@ test('US-06.4 : le prix du jour ne réécrit pas un avoir déjà émis', async (
   assert.equal(Number(a.rows[0].pu_ht), 1000, 'l’avoir garde le prix facturé au client');
   assert.equal(Number(a.rows[0].total_ht), 1000);
   await db.close();
+});
+
+test('US-06.4 actif : le vendeur ne peut plus émettre un avoir sans le propriétaire', async () => {
+  const db = await base();
+  try {
+    await tenant(db);
+    const vente = await vendre(db, 1);
+    await assert.rejects(commeVendeur(db, () => db.query(`select public.enregistrer_avoir($1,'remise_en_stock','Refus vendeur',$2)`, [vente.sale_id, 1])), /reservee au proprietaire/i);
+  } finally { await db.close(); }
 });

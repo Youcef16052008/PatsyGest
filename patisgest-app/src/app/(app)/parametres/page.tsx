@@ -36,6 +36,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { lireAccesEquipeServeur } from "@/lib/staff-access-server";
 import ParametresShellTabs, { type ParametresTab } from "@/components/parametres-shell-tabs";
 import SoftwareSettingsPanel from "@/components/software-settings-panel";
+import CashSecuritySettings, { type CashSecuritySettings as CashSecurityInitial } from "@/components/cash-security-settings";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Paramètres — PâtisGest" };
@@ -362,6 +363,17 @@ export default async function Parametres() {
   const owner = ctx.role === "proprietaire";
   const scopeKey = ctx.mode === "supabase" ? ctx.clientId : "demo";
   const guideScopeKey = `${ctx.clientId}:${ctx.authUserId}`;
+  let cashSecurity: CashSecurityInitial | null = null;
+  if (owner && ctx.mode === "supabase") {
+    try {
+      const db = await createClient();
+      const { data } = await db.from("clients").select("pin_patron_hash, plafond_remise_vendeur_pct, plafond_sortie_vendeur_da, plafond_sorties_jour_vendeur_da, plafond_credit_vendeur_da, encaisser_timbre_fiscal").eq("id", ctx.clientId).maybeSingle();
+      if (data) {
+        const row = data as unknown as Record<string, unknown>;
+        cashSecurity = { pinConfigure: typeof row.pin_patron_hash === "string" && row.pin_patron_hash.length > 0, plafondRemiseVendeurPct: Number(row.plafond_remise_vendeur_pct ?? 0), plafondSortieVendeurDa: Number(row.plafond_sortie_vendeur_da ?? 0), plafondSortiesJourVendeurDa: Number(row.plafond_sorties_jour_vendeur_da ?? 0), plafondCreditVendeurDa: Number(row.plafond_credit_vendeur_da ?? 0), encaisserTimbreFiscal: row.encaisser_timbre_fiscal !== false };
+      }
+    } catch (error) { logIgnoredError("parametres:securite-caisse", error); }
+  }
 
   // Même ancre d'ancienneté que le layout : le statut affiché dans
   // Paramètres correspond exactement à la visibilité du Guide.
@@ -451,6 +463,7 @@ export default async function Parametres() {
             mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
           />
           <SitesSettings sites={sites} error={sitesError} />
+          {owner && <CashSecuritySettings initial={cashSecurity} mode={ctx.mode === "pilote-local" ? "demo" : "supabase"} />}
           <StorageModeSettings
             scopeKey={scopeKey}
             shopName={etablissement.nom}
@@ -470,8 +483,6 @@ export default async function Parametres() {
           {isRealOwner && (
             <OwnerAccountSwitcher
               shopName={ctx.clientNom}
-              activeRole={ctx.role}
-              actingAsOwner={ctx.actingAsOwner}
               accounts={shopAccounts}
               isDemo={ctx.mode === "pilote-local"}
             />

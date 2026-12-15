@@ -2,6 +2,7 @@
 
 import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { saveKitchenStageCloudAction } from "@/lib/actions-cakes";
 import { submitEmployeePriceProposalCloud } from "@/lib/actions-price-alerts";
 import {
   DEMO_OWNER_ALERTS_KEY_PREFIX,
@@ -10,6 +11,7 @@ import {
   type PriceAlertProductCategory,
 } from "@/lib/owner-price-guard";
 import { dateLisible, plusJours, quantite, type ProductionItem } from "@/lib/workspace-data";
+import { normalizeKitchenStageFromDb, type KitchenStage } from "@/lib/tomorrow-lab";
 import { useLocale } from "./locale-provider";
 import { LabRestockAlerts, OfflineOperationsPanel } from "./network-ops-suite-panel";
 
@@ -21,9 +23,10 @@ export type KitchenCakeItem = {
   portions: number;
   statut: string;
   notes?: string | null;
+  briefSummary?: string | null;
+  allergies?: string[];
+  kitchenStage?: string | null;
 };
-
-type KitchenStage = "a_faire" | "en_preparation" | "cuisson_deco" | "pret_boutique";
 
 const STAGE_LABEL: Record<KitchenStage, string> = {
   a_faire: "À préparer",
@@ -73,6 +76,7 @@ export default function KitchenLabScreen({
 
   const stagesSnapshot = useSyncExternalStore(
     (cb) => {
+      if (mode !== "demo") return () => {};
       window.addEventListener("storage", cb);
       window.addEventListener("patisgest-kitchen-stages", cb);
       return () => {
@@ -81,6 +85,7 @@ export default function KitchenLabScreen({
       };
     },
     () => {
+      if (mode !== "demo") return "{}";
       try {
         return window.localStorage.getItem(stageStorageKey) ?? "{}";
       } catch {
@@ -103,9 +108,23 @@ export default function KitchenLabScreen({
   const [priceFeedback, setPriceFeedback] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [stageError, setStageError] = useState("");
+  const [stagePending, setStagePending] = useState<string | null>(null);
+  const [remoteStages, setRemoteStages] = useState<Record<string, KitchenStage>>({});
   const [ordersLimit, setOrdersLimit] = useState(8);
 
-  function setStage(itemId: string, nextStage: KitchenStage) {
+  async function setStage(itemId: string, nextStage: KitchenStage) {
+    if (mode === "supabase") {
+      const [targetType, ...id] = itemId.split("-");
+      if (targetType !== "cake" && targetType !== "of") { setStageError("Identifiant laboratoire invalide."); return; }
+      setStagePending(itemId); setStageError("");
+      try {
+        const res = await saveKitchenStageCloudAction({ targetType, targetId: id.join("-"), stage: nextStage });
+        if (!res.ok) { setStageError(res.erreur ?? "Avancement non enregistré."); return; }
+        setRemoteStages(prev => ({...prev, [itemId]: nextStage}));
+      } catch { setStageError("Avancement non confirmé. Réessayez sans modifier le statut."); return; }
+      finally { setStagePending(null); }
+    }
+    if (mode === "supabase") { setStageError(""); return; }
     try {
       const next = { ...stages, [itemId]: nextStage };
       window.localStorage.setItem(stageStorageKey, JSON.stringify(next));
@@ -116,8 +135,10 @@ export default function KitchenLabScreen({
     }
   }
 
-  function currentStage(itemId: string, rawStatut: string): KitchenStage {
-    if (stages[itemId]) return stages[itemId];
+  function currentStage(itemId: string, rawStatut: string, remote?: string | null): KitchenStage {
+    if (mode === "supabase" && remoteStages[itemId]) return remoteStages[itemId];
+    if (mode === "demo" && stages[itemId]) return stages[itemId];
+    if (mode === "supabase") { const normalized = normalizeKitchenStageFromDb(remote); if (normalized) return normalized; }
     if (rawStatut === "termine" || rawStatut === "produit" || rawStatut === "livre") return "pret_boutique";
     if (rawStatut === "encours" || rawStatut === "partiel") return "en_preparation";
     return "a_faire";
@@ -224,7 +245,7 @@ export default function KitchenLabScreen({
         </button>
       </div>
 
-      <p className="pg-kitchen-local-note">Les repères d’avancement ci-dessous sont enregistrés uniquement sur cet appareil. Ils ne modifient pas le statut officiel des commandes ou des fournées.</p>
+      <p className="pg-kitchen-local-note">{mode === "demo" ? "Les repères d’avancement sont enregistrés uniquement sur cet appareil (démo) et ne modifient pas le statut officiel." : "L’avancement est enregistré côté serveur et partagé avec l’atelier ; les repères ne modifient pas le statut officiel."}</p>
       {stageError && <p className="pg-notice" data-kind="error" role="alert">{stageError}</p>}
       {priceFeedback && (
         <div className="pg-notice" data-kind={priceFeedback.kind}>
@@ -291,7 +312,7 @@ export default function KitchenLabScreen({
           ) : (
             <div className="space-y-3">
               {[...todayCakes, ...tomorrowCakes].map((c) => {
-                const st = currentStage(`cake-${c.id}`, c.statut);
+                const st = currentStage(`cake-${c.id}`, c.statut, c.kitchenStage);
                 return (
                   <article key={c.id} className="rounded-xl border p-3.5 space-y-2.5" style={{ background: "var(--pg-subtle)" }}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -301,6 +322,8 @@ export default function KitchenLabScreen({
                           {c.eventDate === today ? "AUJOURD’HUI" : "DEMAIN"} · {c.numero}
                           {c.notes ? ` · ${c.notes}` : ""}
                         </span>
+                        {c.briefSummary && <p className="mt-1 text-xs font-medium">{c.briefSummary}</p>}
+                        {c.allergies && c.allergies.length > 0 && <p className="mt-1 text-xs font-bold text-red-700" role="alert">Allergies : {c.allergies.join(", ")}</p>}
                       </div>
                       <span className="pg-badge" data-tone={STAGE_TONE[st]}>
                         {stageLabels[st]}
@@ -311,7 +334,8 @@ export default function KitchenLabScreen({
                         <button
                           key={target}
                           type="button"
-                          onClick={() => setStage(`cake-${c.id}`, target)}
+                          disabled={stagePending === `cake-${c.id}`}
+                          onClick={() => void setStage(`cake-${c.id}`, target)}
                           aria-pressed={st === target}
                           aria-label={`${stageLabels[target]} · ${c.client}`}
                           className={st === target ? "pg-button text-xs" : "pg-button pg-button-secondary text-xs"}
@@ -345,7 +369,7 @@ export default function KitchenLabScreen({
           ) : (
             <div className="space-y-3">
               {activeOrders.slice(0, ordersLimit).map((o) => {
-                const st = currentStage(`of-${o.id}`, o.statut);
+                const st = currentStage(`of-${o.id}`, o.statut, o.kitchenStage);
                 return (
                   <article key={o.id} className="rounded-xl border p-3.5 space-y-2.5" style={{ background: "var(--pg-subtle)" }}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -364,7 +388,8 @@ export default function KitchenLabScreen({
                         <button
                           key={target}
                           type="button"
-                          onClick={() => setStage(`of-${o.id}`, target)}
+                          disabled={stagePending === `of-${o.id}`}
+                          onClick={() => void setStage(`of-${o.id}`, target)}
                           aria-pressed={st === target}
                           aria-label={`${stageLabels[target]} · ${o.title} · ${o.numero}`}
                           className={st === target ? "pg-button text-xs" : "pg-button pg-button-secondary text-xs"}

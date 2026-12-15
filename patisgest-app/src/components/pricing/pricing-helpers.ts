@@ -181,7 +181,7 @@ export function writeSyncedDashboardFinance(
   isDemo: boolean,
   summary: ReturnType<typeof computePricingHubSummary>,
 ): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || !isDemo) return;
   try {
     const hubKey = `${PRICING_HUB_STORAGE_PREFIX}${scopeKey}`;
     window.localStorage.setItem(hubKey, JSON.stringify(config));
@@ -197,7 +197,9 @@ export function writeSyncedDashboardFinance(
     window.localStorage.setItem(financeKey, JSON.stringify(syncedFinance));
     window.dispatchEvent(new Event(MONTHLY_FINANCE_EVENT));
 
-    const bridge = buildSigBridgeFromHub(summary, jourLocal());
+    const ratios = Object.values(syncedFinance.bySite).map(s => s.materialsRatioPct).filter(r => Number.isFinite(r) && r > 0 && r < 95);
+    const avgMaterialsPct = ratios.length ? ratios.reduce((a,b) => a+b,0)/ratios.length : 28;
+    const bridge = buildSigBridgeFromHub(summary, jourLocal(), 100-avgMaterialsPct);
     const serializedBridge = JSON.stringify(bridge);
     window.localStorage.setItem(`${MONTHLY_FINANCE_BRIDGE_PREFIX}${scopeKey}`, serializedBridge);
     window.localStorage.setItem(`${LEGACY_MONTHLY_FINANCE_BRIDGE_PREFIX}${scopeKey}`, serializedBridge);

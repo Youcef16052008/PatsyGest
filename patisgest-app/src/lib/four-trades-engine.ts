@@ -641,7 +641,7 @@ export function computeInventoryReconciliation(
   const lines = rows.map((r) => {
     const theo = Math.max(0, Number.isFinite(r.theoreticalQty) ? r.theoreticalQty : 0);
     const counted = Math.max(0, Number.isFinite(r.countedQty) ? r.countedQty : 0);
-    const varianceQty = Math.round((counted - theo) * 1000) / 1000;
+    const varianceQty = Math.round((counted - theo) * 10000) / 10000;
     const varianceDa = Math.round(varianceQty * Math.max(0, r.unitCostDa || 0) * 100) / 100;
     if (Math.abs(varianceQty) > 0.0001) discrepanciesCount++;
     if (varianceDa < 0) totalShrinkageDa += Math.abs(varianceDa);

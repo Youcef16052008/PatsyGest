@@ -16,27 +16,32 @@ export type StarterDzArticle = {
 };
 
 export const PACK_PATISSERIE_DZ: StarterDzArticle[] = [
+  // Boulangerie algérienne (LF 2026 : pain subventionné exonéré 0 %)
   { code: "PF-BGO", nom: "Baguette ordinaire (subventionnée)", niveau: "produit", unite: "pcs", seuil: 100, prixDa: 10, tvaReel: 0, secteur: "boulangerie" },
-  { code: "PF-BAG", nom: "Baguette traditionnelle", niveau: "produit", unite: "pcs", seuil: 40, prixDa: 10, tvaReel: 0, secteur: "boulangerie" },
+  { code: "PF-BAG", nom: "Baguette améliorée / traditionnelle", niveau: "produit", unite: "pcs", seuil: 60, prixDa: 15, tvaReel: 0, secteur: "boulangerie" },
   { code: "PF-PCM", nom: "Pain complet / céréales", niveau: "produit", unite: "pcs", seuil: 20, prixDa: 50, tvaReel: 9, secteur: "boulangerie" },
   { code: "PF-KHD", nom: "Khobz Dar / Pain maison", niveau: "produit", unite: "pcs", seuil: 20, prixDa: 70, tvaReel: 9, secteur: "boulangerie" },
   { code: "PF-MAT", nom: "Matlouh traditionnel", niveau: "produit", unite: "pcs", seuil: 20, prixDa: 60, tvaReel: 9, secteur: "boulangerie" },
   { code: "PF-SND", nom: "Pain sandwich / Burger", niveau: "produit", unite: "pcs", seuil: 30, prixDa: 40, tvaReel: 9, secteur: "boulangerie" },
+  // Viennoiserie
   { code: "PF-BRI", nom: "Brioche artisanale", niveau: "produit", unite: "pcs", seuil: 12, prixDa: 160, tvaReel: 19, secteur: "viennoiserie" },
   { code: "PF-CRO", nom: "Croissant au beurre", niveau: "produit", unite: "pcs", seuil: 24, prixDa: 60, tvaReel: 19, secteur: "viennoiserie" },
   { code: "PF-PAC", nom: "Pain au chocolat", niveau: "produit", unite: "pcs", seuil: 24, prixDa: 70, tvaReel: 19, secteur: "viennoiserie" },
   { code: "PF-CHP", nom: "Chausson aux pommes", niveau: "produit", unite: "pcs", seuil: 12, prixDa: 90, tvaReel: 19, secteur: "viennoiserie" },
+  // Pâtisserie française & orientale
   { code: "PF-MIL", nom: "Mille-feuille vanille", niveau: "produit", unite: "pcs", seuil: 12, prixDa: 180, tvaReel: 19, secteur: "patisserie" },
   { code: "PF-ECL", nom: "Éclair au chocolat", niveau: "produit", unite: "pcs", seuil: 12, prixDa: 200, tvaReel: 19, secteur: "patisserie" },
   { code: "PF-TAR", nom: "Tartelette fruits", niveau: "produit", unite: "pcs", seuil: 10, prixDa: 240, tvaReel: 19, secteur: "patisserie" },
   { code: "PF-BAK", nom: "Baklawa amandes", niveau: "produit", unite: "kg", seuil: 3, prixDa: 3200, tvaReel: 19, secteur: "patisserie" },
   { code: "PF-MAK", nom: "Makrout el louz / miel", niveau: "produit", unite: "kg", seuil: 4, prixDa: 1800, tvaReel: 19, secteur: "patisserie" },
   { code: "PF-KAL", nom: "Kalb El Louz", niveau: "produit", unite: "pcs", seuil: 20, prixDa: 120, tvaReel: 19, secteur: "patisserie" },
+  // Cake Shop & Sur-mesure
   { code: "PF-ANN", nom: "Gâteau anniversaire (10 parts)", niveau: "produit", unite: "pcs", seuil: 2, prixDa: 3800, tvaReel: 19, secteur: "cake_shop" },
   { code: "PF-BEN", nom: "Bento Cake personnalisé", niveau: "produit", unite: "pcs", seuil: 4, prixDa: 1600, tvaReel: 19, secteur: "cake_shop" },
   { code: "PF-CUP", nom: "Boîte 6 Cupcakes décorés", niveau: "produit", unite: "boîte", seuil: 4, prixDa: 1200, tvaReel: 19, secteur: "cake_shop" },
+  // Matières premières essentielles algériennes (TVA LF 2026)
   { code: "MP-FSB", nom: "Farine subventionnée (sac 50 kg)", niveau: "matiere", unite: "kg", seuil: 100, prixDa: 20, tvaReel: 0, secteur: "boulangerie" },
-  { code: "MP-FAR", nom: "Farine pâtissière / boulangère", niveau: "matiere", unite: "kg", seuil: 25, prixDa: 20, tvaReel: 0, secteur: "commun" },
+  { code: "MP-FAR", nom: "Farine libre T45 / T55 pâtissière", niveau: "matiere", unite: "kg", seuil: 25, prixDa: 95, tvaReel: 9, secteur: "commun" },
   { code: "MP-SEM", nom: "Semoule fine / moyenne / grosse", niveau: "matiere", unite: "kg", seuil: 25, prixDa: 115, tvaReel: 9, secteur: "commun" },
   { code: "MP-LEV", nom: "Levure boulangère fraîche", niveau: "matiere", unite: "kg", seuil: 3, prixDa: 420, tvaReel: 9, secteur: "boulangerie" },
   { code: "MP-AME", nom: "Améliorant pain boulanger", niveau: "matiere", unite: "kg", seuil: 2, prixDa: 1400, tvaReel: 19, secteur: "boulangerie" },

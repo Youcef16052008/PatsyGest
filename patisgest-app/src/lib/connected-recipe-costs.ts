@@ -8,13 +8,71 @@ export type ConnectedCostVersion = {
 export type ConnectedCostFamily = {id:string;produit_id:string|null};
 export type CostConversion = {from:string;to:string;factor:number};
 
+export type CumpLotInput = {
+  article_id: string;
+  qte_rest: number;
+  pu: number;
+  bloque?: boolean | null;
+};
+
+/**
+ * ML-06 : Calcule le Coût Unitaire Moyen Pondéré (CUMP) actif par article sur les lots
+ * non bloqués avec stock > 0 (`Σ(qte_rest × pu) / Σ(qte_rest)`), avec repli automatique
+ * sur le dernier prix d'achat connu (`fallbackPuByArticle`) lorsqu'un article est à stock 0.
+ */
+export function computeActiveCumpByArticle(
+  lots: readonly CumpLotInput[],
+  fallbackPuByArticle?: ReadonlyMap<string, number>,
+): Map<string, number> {
+  const weightedSum = new Map<string, number>();
+  const qtySum = new Map<string, number>();
+  const latestAnyLotPu = new Map<string, number>();
+
+  for (const l of lots) {
+    const pu = Number(l.pu ?? 0);
+    const qte = Number(l.qte_rest ?? 0);
+    if (!Number.isFinite(pu) || pu <= 0) continue;
+    if (!latestAnyLotPu.has(l.article_id)) {
+      latestAnyLotPu.set(l.article_id, pu);
+    }
+    if (l.bloque || !Number.isFinite(qte) || qte <= 0) continue;
+    weightedSum.set(l.article_id, (weightedSum.get(l.article_id) ?? 0) + qte * pu);
+    qtySum.set(l.article_id, (qtySum.get(l.article_id) ?? 0) + qte);
+  }
+
+  const out = new Map<string, number>();
+  for (const [artId, totalQty] of qtySum.entries()) {
+    if (totalQty > 0) {
+      const avg = (weightedSum.get(artId) ?? 0) / totalQty;
+      if (Number.isFinite(avg) && avg > 0) {
+        out.set(artId, Math.round(avg * 10000) / 10000);
+      }
+    }
+  }
+  if (fallbackPuByArticle) {
+    for (const [artId, fbPu] of fallbackPuByArticle.entries()) {
+      if (!out.has(artId) && Number.isFinite(fbPu) && fbPu > 0) {
+        out.set(artId, Math.round(fbPu * 10000) / 10000);
+      }
+    }
+  }
+  for (const [artId, lotPu] of latestAnyLotPu.entries()) {
+    if (!out.has(artId) && Number.isFinite(lotPu) && lotPu > 0) {
+      out.set(artId, Math.round(lotPu * 10000) / 10000);
+    }
+  }
+  return out;
+}
+
 /** Coût FEFO d'une série complète, y compris sous-recettes, parage, cuisson et MO.
- * Aucun accès DB/DOM. Une pénurie, conversion absente ou boucle donne null, jamais un coût partiel présenté comme complet.
+ * Aucun accès DB/DOM. Une pénurie sans coût de repli, conversion absente ou boucle donne null.
  */
 export function computeConnectedRecipeUnitCosts(input:{
  today:string;articles:readonly ConnectedCostArticle[];families:readonly ConnectedCostFamily[];
  versions:readonly ConnectedCostVersion[];lotsByArticle:ReadonlyMap<string,FefoLot[]>;
  hourlyRate:number|null;chargesPct:number;conversions?:readonly CostConversion[];costScope?:"full"|"materials";
+ /** ML-06 : Dernier prix d'achat / CUMP connu par article (repli lorsque le stock FEFO est à 0). */
+ fallbackUnitCostByArticle?:ReadonlyMap<string,number>;
 }):Record<string,number|null>{
  const articles=new Map(input.articles.map(a=>[a.id,a]));
  const codes=new Map(input.articles.map(a=>[a.code,a]));
@@ -64,8 +122,17 @@ export function computeConnectedRecipeUnitCosts(input:{
     const qty=convert(q*(1+parage/100),String(l.u??article.unite),article.unite);
     if(qty==null)return null;
     const result=computeFefoCost(input.lotsByArticle.get(article.id)??[],qty,input.today);
-    if(result.insuffisant)return null;
-    total+=result.cout;
+    if(result.insuffisant){
+     const fallbackPu=input.fallbackUnitCostByArticle?.get(article.id);
+     if(fallbackPu!=null&&Number.isFinite(fallbackPu)&&fallbackPu>0){
+      const missingQty=Math.max(0,qty-result.couvert);
+      total+=result.cout+missingQty*fallbackPu;
+     }else{
+      return null;
+     }
+    }else{
+     total+=result.cout;
+    }
    }
   }
   const value=Number.isFinite(total)&&total>=0?Math.round(total/net*100)/100:null;

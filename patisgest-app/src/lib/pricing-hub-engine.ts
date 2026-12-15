@@ -352,15 +352,17 @@ export function buildSyncedMonthlyFinanceConfig(
 export function buildSigBridgeFromHub(
   s: PricingHubSummary,
   today: string,
+  grossMarginPct = 72,
 ): SigOverheadBridge {
+  const margin = Number.isFinite(grossMarginPct) && grossMarginPct > 0 && grossMarginPct <= 100 ? grossMarginPct : 72;
   return {
     overheadRatePct: s.overheadRatePct,
     externalRatePct: s.externalRatePct,
     payrollRatePct: s.payrollRatePct,
-    grossMarginPct: 72,
+    grossMarginPct: margin,
     updatedAt: today,
     breakEvenDailyDa:
-      s.dailyOverheadDa > 0 ? Math.round(s.dailyOverheadDa / 0.72) : null,
+      s.dailyOverheadDa > 0 ? Math.round(s.dailyOverheadDa / (margin / 100)) : null,
   };
 }
 

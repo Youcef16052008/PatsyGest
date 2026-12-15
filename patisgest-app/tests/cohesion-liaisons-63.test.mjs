@@ -22,8 +22,8 @@ const UX = randomUUID();
 
 async function as(db, uid, work) {
   await db.exec('reset role');
-  await db.query("select set_config('test.uid', $1, false)", [uid ?? '']);
-  await db.exec(uid === null ? 'set role anon' : 'set role authenticated');
+  await db.query("select set_config('test.uid', $1, false)", [uid === 'service_role' ? '' : uid ?? '']);
+  await db.exec(uid === null ? 'set role anon' : uid === 'service_role' ? 'set role service_role' : 'set role authenticated');
   try {
     return await work();
   } finally {
@@ -306,9 +306,10 @@ test('Migration 63 : alerte_jours, retrait comptoir en perte, téléphone équip
         await db.query(`delete from public.${table} where client_id = $1`, [C]);
       }
 
-      // Exécute la restauration en tant que propriétaire
-      const summary = await as(db, OWNER, async () => {
-        const r = await db.query('select public.restaurer_sauvegarde($1::jsonb) r', [JSON.stringify(dump)]);
+      // 76 révoque la façade publique, même pour le propriétaire. Le serveur utilise service_role.
+      await as(db, OWNER, async () => assert.rejects(db.query('select public.restaurer_sauvegarde($1::jsonb)', [JSON.stringify(dump)]), /permission denied/));
+      const summary = await as(db, 'service_role', async () => {
+        const r = await db.query('select public.patisgest_restaurer_sauvegarde_admin($1::jsonb,$2::uuid,true) r', [JSON.stringify(dump), OWNER]);
         return r.rows[0].r;
       });
       assert.equal(Number(summary.insere.sig_configurations), 1);
@@ -338,11 +339,12 @@ test('Migration 63 : alerte_jours, retrait comptoir en perte, téléphone équip
 
       // Rejet inter-tenant sur une nouvelle table Suite Pro DZ (pointages_avances -> site d'un autre tenant)
       const poisoned = structuredClone(dump);
+      poisoned.tables = poisoned.tables.filter(t => !['ventes', 'avoirs', 'clotures'].includes(t.table));
       const pt = poisoned.tables.find((x) => x.table === 'pointages_avances');
       pt.lignes[0].site_id = OTHER_SHOP;
-      await as(db, OWNER, async () => {
+      await as(db, 'service_role', async () => {
         await assert.rejects(
-          () => db.query('select public.restaurer_sauvegarde($1::jsonb)', [JSON.stringify(poisoned)]),
+          () => db.query('select public.patisgest_restaurer_sauvegarde_admin($1::jsonb,$2::uuid,false)', [JSON.stringify(poisoned), OWNER]),
           /inter-tenant|autre etablissement/i,
         );
       });

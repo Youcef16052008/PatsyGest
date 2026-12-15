@@ -30,17 +30,17 @@
     ],
     "src/lib/actions-achats.ts": [
       "createCommandeReal",
-      "createFournisseur",
-      "receiveCommandeReal"
+      "createFournisseur"
     ],
     "src/lib/actions-auth.ts": [
       "login",
       "logout",
       "quickDemoLogin",
-      "returnToOwnerAccount",
       "switchOwnerToAccount"
     ],
     "src/lib/actions-caisse.ts": [
+      "chargerSyntheseJourCaisseAction",
+      "configurerSecuriteCaisseAction",
       "createAvoir",
       "importZReal",
       "sellCart"
@@ -50,16 +50,13 @@
       "assignCakeProductionReal",
       "createCakeReal",
       "editerCakeReal",
-      "evolveCakeReal"
+      "evolveCakeReal",
+      "saveKitchenStageCloudAction"
     ],
     "src/lib/actions-charges.ts": [
       "createExpenseBillAction",
       "deleteExpenseBillAction",
       "updateExpenseBillAction"
-    ],
-    "src/lib/actions-clotures.ts": [
-      "saisirCloture",
-      "validerComptageTiroir"
     ],
     "src/lib/actions-couts.ts": [
       "analyserHausseMatiereReal",
@@ -82,8 +79,10 @@
     "src/lib/actions-dz-terrain.ts": [
       "deleteDrawerCashOutCloudAction",
       "loadDzTerrainCloudAction",
+      "loadShopProfileCloudAction",
       "payWholesalerDebtCloudAction",
       "savePricingHubConfigCloudAction",
+      "saveShopProfileCloudAction",
       "upsertCakeDzMetaCloudAction",
       "upsertDrawerCashOutCloudAction",
       "upsertExpressAttendanceCloudAction",
@@ -175,7 +174,6 @@
       "rappelLotReal"
     ],
     "src/lib/actions-recettes.ts": [
-      "activateVersionReal",
       "createFamilleReal",
       "createVersionReal"
     ],
@@ -194,11 +192,13 @@
       "enregistrerSite"
     ],
     "src/lib/actions-stock.ts": [
+      "appliquerInventairePhysiqueAction",
       "autoStockFromDocumentAction",
       "createArticle",
       "discardBoutiqueStockAction",
       "receiveColisage",
       "receiveLot",
+      "receptionnerColisageAction",
       "recordDailyProductionAction",
       "transferReal",
       "updateArticleAlertAction"
@@ -218,12 +218,15 @@
       "traiterDemandeVitrine"
     ],
     "src/lib/assistant/actions-assistant.ts": [
+      "askPatiAssistantAction",
+      "confirmPatiAssistantAction",
       "confirmPatiCreditAction",
       "confirmPatiLossAction",
       "confirmPatiProductionAction",
       "confirmPatiStockAction",
       "confirmerReglementPati",
       "getPatiCockpitAction",
+      "getPatiCockpitRichAction",
       "preparePatiLossAction",
       "preparePatiStockAction"
     ],

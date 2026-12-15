@@ -19,6 +19,7 @@ const ALIASES: Record<string, string> = {
   equipe: "equipe",
   "equipe-acces": "equipe",
   identite: "commerce",
+  "securite-caisse": "commerce",
   etablissement: "commerce",
   conformite: "conformite",
   sauvegarde: "conformite",

@@ -13,6 +13,7 @@ export type LigneVenteComptableBrute = {
   date_vente: string;
   total_ht: number;
   total_ttc: number;
+  timbre_fiscal_da?: number;
   lignes: { tva?: number; ht?: number; ttc?: number; qte?: number; puHT?: number }[] | null;
 };
 
@@ -52,6 +53,8 @@ export function validerLignesVentesComptables(lignes: unknown): Resultat<LigneVe
     }
     const totalHt = nombreFin(brut.total_ht);
     const totalTtc = nombreFin(brut.total_ttc);
+    const timbre = brut.timbre_fiscal_da === undefined || brut.timbre_fiscal_da === null ? undefined : nombreFin(brut.timbre_fiscal_da);
+    if (timbre === null || (timbre !== undefined && timbre < 0)) return { ok: false, raison: `vente ${i + 1} : timbre fiscal invalide` };
     if (totalHt === null || totalTtc === null) {
       return { ok: false, raison: `vente ${i + 1} : montant non numérique` };
     }
@@ -88,6 +91,7 @@ export function validerLignesVentesComptables(lignes: unknown): Resultat<LigneVe
       date_vente: String(brut.date_vente),
       total_ht: totalHt,
       total_ttc: totalTtc,
+      ...(timbre !== undefined ? { timbre_fiscal_da: timbre } : {}),
       lignes: detail,
     });
   }

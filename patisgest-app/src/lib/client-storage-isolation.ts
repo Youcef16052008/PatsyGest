@@ -1,9 +1,13 @@
 /**
- * Helpers de stockage pour poste partagé. Ne constitue pas un chiffrement.
- * Les files métier durables ne doivent jamais être purgées à la déconnexion.
+ * Isolation stricte du stockage navigateur sur poste partagé (RT-06).
+ *
+ * - Toutes les clés locales sont scopées par `${clientId}:${authUserId}:${role}`.
+ * - Aucune donnée financière patron (salaires, SIG, solde bancaire, historique chat patron)
+ *   ne doit persister en clair dans `localStorage` entre deux sessions.
+ * - La déconnexion et le changement d'utilisateur purgent toutes les clés sensibles.
  */
 
-import { logIgnoredError } from "./safe-error.ts";
+import { logIgnoredError } from "./safe-error";
 
 export interface StorageScope {
   clientId?: string | null;
@@ -36,8 +40,6 @@ export const SENSITIVE_STORAGE_PREFIXES = [
 ] as const;
 
 function sanitizeSegment(raw: string | null | undefined, fallback: string): string {
-  // Encodage réversible : supprimer les séparateurs provoquerait des collisions.
-  // Le marqueur ~ distingue aussi un identifiant réel d'un repli anonyme.
   return raw == null || raw === "" ? fallback : `~${encodeURIComponent(raw)}`;
 }
 
@@ -88,7 +90,7 @@ export function purgeSensitiveStorage(storage: StorageLike | null | undefined): 
 }
 
 /**
- * Retire les champs financiers confidentiels patron (salaires et solde bancaire connus)
+ * Retire les champs financiers confidentiels patron (salaires, solde bancaire, SIG)
  * avant toute sérialisation locale sur un poste partagé.
  */
 export function stripOwnerSecretsForLocalCache<T extends Record<string, unknown>>(

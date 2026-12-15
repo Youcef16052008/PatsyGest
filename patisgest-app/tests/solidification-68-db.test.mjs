@@ -40,8 +40,9 @@ test('Migration 68 — Solidification Backend & Bases PostgreSQL (PGlite réel)'
   try {
     assert.ok(version >= 68, 'app_schema_version doit atteindre au moins 68 (69 en production)');
 
-    // Double rejeu idempotent de la migration 67
+    // Double rejeu historique isolé : la surcharge 2 args est réintroduite par 68, puis retirée par 75.
     await db.exec(mig67Sql);
+    await db.exec(await readFile(new URL('../supabase/75-hotfix-pilote-securite-caisse.sql', import.meta.url), 'utf8'));
 
     await db.exec(`
       insert into auth.users(id, email) values

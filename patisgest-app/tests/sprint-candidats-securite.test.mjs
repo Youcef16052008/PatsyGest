@@ -7,7 +7,7 @@ import { creerChaineActive } from './support/chaine-active.mjs';
 
 const files=['72-verite-caisse-et-antivol.sql.txt','73-cakes-labo-stock-couts.sql.txt','74-terrain-dz-offline-securite.sql.txt','75-hotfix-pilote-securite-caisse.sql.txt'];
 test('Candidats SQL : prix figés et rejeu des signatures', async t => {
- const {db}=await creerChaineActive();
+ const {db}=await creerChaineActive({ through: '71-qodra-flow-roi-audit.sql' });
  try {
   for (const file of files) await db.exec(await readFile(new URL(`../../audit/candidats-en-cours/${file}`,import.meta.url),'utf8'));
   const client=randomUUID(),site=randomUUID(),seller=randomUUID(),owner=randomUUID(),article=randomUUID();

@@ -66,12 +66,11 @@ l’apparence ne change ni les données ni les droits.
 
 ### Licence & abonnement
 
-Cette version est **gratuite et sans limite de durée** : pas d’essai qui
-s’écoule, pas d’écran de verrouillage, pas de paiement dans l’application, et
-les comptes créés (inscription libre ou espace Master) sont actifs sans
-échéance. L’essai daté (60–90 jours) et la validation des paiements existent
-toujours dans le code mais sont **désactivés par défaut** ; ils se réactivent
-avec `PATISGEST_MODE_GRATUIT=0` (voir `src/lib/licence-mode.ts`).
+L’essai daté (60–90 jours) et la validation des paiements sont **actifs par défaut**.
+Pour un pilote gratuit et sans échéance, activer explicitement
+`NEXT_PUBLIC_PATISGEST_MODE_GRATUIT=1` (ou `true`). L’alias historique serveur
+`PATISGEST_MODE_GRATUIT` reste accepté si la variable publique n’est pas définie ;
+`0` désactive le mode gratuit. Voir `src/lib/licence-mode.ts`.
 
 ### Photos de recettes
 

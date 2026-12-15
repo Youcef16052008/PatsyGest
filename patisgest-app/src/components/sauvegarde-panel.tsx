@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import Link from "next/link";
 import { analyserSauvegarde, confirmerRestauration, type RestaurationState } from "@/lib/actions-restauration";
-import { MAX_OCTETS_RESTAURATION, MAX_OCTETS_SAUVEGARDE, TABLES_EXCLUES } from "@/lib/sauvegarde";
+import { MAX_OCTETS_ACTION_SAUVEGARDE, MAX_OCTETS_RESTAURATION, TABLES_EXCLUES } from "@/lib/sauvegarde";
 
 const btn = "rounded-lg bg-violet-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50";
 const btnGhost = "rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50";
@@ -44,33 +44,32 @@ export default function SauvegardePanel() {
     "Résultat non confirmé. Vérifiez l’état des données avant de réessayer : une restauration partielle peut avoir eu lieu.",
   );
   const enCours = enAnalyse || enRestau;
-  /* Deux canaux, un seul plafond visible pour l'utilisateur :
-     - ≤ 4 Mio : Server Actions (analyse puis confirmation), avec le tableau
-       détaillé par table ;
-     - > 4 Mio : `POST /api/sauvegarde/restaurer` (16 Mio), qui ne renvoie que
-       les compteurs. Le dump reste en mémoire du navigateur : il n'est jamais
-       transmis au serveur avant la confirmation explicite. */
-  const tropVolumineux = (fichier?.size ?? 0) > MAX_OCTETS_SAUVEGARDE;
-  const parRoute = (fichier?.size ?? 0) > MAX_OCTETS_SAUVEGARDE;
+  /* Deux canaux : Server Actions jusqu’à 4 Mio, puis la route dédiée jusqu’à 16 Mio.
+     L’analyse est facultative sur la route ; seule la confirmation autorise une écriture. */
+  const tropVolumineux = (fichier?.size ?? 0) > MAX_OCTETS_ACTION_SAUVEGARDE;
+  const parRoute = tropVolumineux;
   const tropGrosPourLaRoute = (fichier?.size ?? 0) > MAX_OCTETS_RESTAURATION;
   const [routeEnCours, setRouteEnCours] = useState(false);
   const [routeEtat, setRouteEtat] = useState<RestaurationState | null>(null);
 
-  async function restaurerParRoute() {
-    if (!fichier || tropGrosPourLaRoute) return;
+  async function restaurerParRoute(mode: "analyser" | "confirmer" = "confirmer") {
+    if (!fichier || tropGrosPourLaRoute || (mode === "confirmer" && confirmation.trim().toUpperCase() !== "RESTAURER")) return;
     setRouteEtat(null);
     setRouteEnCours(true);
     try {
+      const form = new FormData();
+      form.set("mode", mode); form.set("fichier", fichier);
+      if (mode === "confirmer") form.set("confirmation", confirmation.trim().toUpperCase());
       const reponse = await fetch("/api/sauvegarde/restaurer", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: fichier,
+        headers: { "X-Patisgest-Restore-Confirmation": mode === "confirmer" ? confirmation.trim().toUpperCase() : "" },
+        body: form,
         cache: "no-store",
       });
       const corps: unknown = await reponse.json().catch(() => null);
       const lisible = (corps ?? {}) as {
         erreur?: unknown;
-        insere?: Record<string, number>;
+        insere?: Record<string, number> | { table: string; lignes: number }[];
         ignore?: Record<string, number>;
       };
       if (!reponse.ok) {
@@ -82,7 +81,13 @@ export default function SauvegardePanel() {
         });
         return;
       }
-      const insere = Object.entries(lisible.insere ?? {}).map(([table, lignes]) => ({ table, lignes }));
+      if (mode === "analyser") {
+        const donnees = lisible as { analyse?: { table: string; lignes: number }[]; total?: number; succes?: string };
+        if (!Array.isArray(donnees.analyse)) { setRouteEtat({ erreur: "Analyse non confirmée. Réessayez." }); return; }
+        setRouteEtat({ analyse: donnees.analyse, total: donnees.total, succes: donnees.succes });
+        return;
+      }
+      const insere = Array.isArray(lisible.insere) ? lisible.insere : Object.entries(lisible.insere ?? {}).map(([table, lignes]) => ({ table, lignes }));
       const total = insere.reduce((n, i) => n + i.lignes, 0);
       const ignorees = Object.keys(lisible.ignore ?? {});
       setRouteEtat({
@@ -95,6 +100,7 @@ export default function SauvegardePanel() {
             : "."),
       });
       setFichier(null);
+      setConfirmation("");
     } catch {
       setRouteEtat({ erreur: "Serveur inaccessible : restauration non confirmée. Vérifiez vos données avant de réessayer." });
     } finally {
@@ -121,10 +127,11 @@ export default function SauvegardePanel() {
         <div className="mt-3 space-y-3">
           <label className="block text-xs font-semibold text-slate-600">
             Fichier de sauvegarde (.json)
-            <input type="file" accept="application/json,.json" disabled={enCours}
+            <input type="file" accept="application/json,.json" disabled={enCours || routeEnCours}
               onChange={(e) => {
                 setFichier(e.currentTarget.files?.[0] ?? null);
                 setConfirmation("");
+                setRouteEtat(null);
               }}
               className={input} />
           </label>
@@ -135,8 +142,7 @@ export default function SauvegardePanel() {
           )}
           {tropVolumineux && !tropGrosPourLaRoute && (
             <p className="text-xs text-amber-700">
-              Fichier de plus de 4 Mio : il sera restauré par la route dédiée (16 Mio maximum). L’aperçu table par
-              table n’est pas disponible sur ce canal — les compteurs sont affichés après la restauration.
+              Fichier de plus de 4 Mio : il sera traité par la route dédiée (16 Mio maximum). L’aperçu est facultatif ; l’écriture exige toujours une confirmation explicite.
             </p>
           )}
           {tropGrosPourLaRoute && <p role="alert" className="text-sm text-red-700">Fichier trop volumineux (16 Mio maximum).</p>}
@@ -145,10 +151,10 @@ export default function SauvegardePanel() {
             <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
               <p className="font-bold text-slate-700">Restauration directe (fichier volumineux)</p>
               <p className="mt-1">
-                Le fichier est envoyé au serveur au moment de la confirmation, et à ce moment seulement.
-                Tapez <b>RESTAURER</b> puis lancez la restauration.
+                Vous pouvez analyser le fichier, puis taper <b>RESTAURER</b> pour autoriser l’écriture. Aucune donnée n’est restaurée pendant l’analyse.
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" disabled={routeEnCours || tropGrosPourLaRoute} onClick={() => void restaurerParRoute("analyser")} className={btnGhost}>1. Analyser le fichier (facultatif)</button>
                 <input
                   name="confirmation-route"
                   value={confirmation}
@@ -167,6 +173,7 @@ export default function SauvegardePanel() {
                   {routeEnCours ? "Restauration…" : "Restaurer ce fichier"}
                 </button>
               </div>
+              {routeEtat?.analyse && <p role="status" className="mt-2">Contenu du fichier ({routeEtat.total} ligne(s)) : {routeEtat.analyse.filter(i => i.lignes > 0).map(i => `${i.table} : ${i.lignes}`).join(" · ") || "aucune ligne"}</p>}
               {routeEtat?.erreur && <p role="alert" className="mt-2 text-sm text-red-700">{routeEtat.erreur}</p>}
               {routeEtat?.succes && <p role="status" className="mt-2 text-sm text-emerald-700">{routeEtat.succes}</p>}
               {routeEtat?.insere && routeEtat.insere.length > 0 && (

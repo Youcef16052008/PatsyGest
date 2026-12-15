@@ -1,9 +1,9 @@
 import "server-only";
 import { canReadCosts, canWrite, type SessionContext } from "@/lib/auth";
 import { articleAffiche, lireArticles, lireLots, lireSites, type WorkspaceDB } from "@/lib/workspace-read";
-import { jourLocal, stockParSite } from "@/lib/workspace-data";
+import { jourLocal } from "@/lib/workspace-data";
 import StockColisageInventoryPanel from "./stock-colisage-inventory-panel";
-import { receiveColisage } from "@/lib/actions-stock";
+import { appliquerInventairePhysiqueAction, receiveColisage } from "@/lib/actions-stock";
 import { allergenesDerives, verifierDeclaration } from "@/lib/allergenes";
 import type { LabelIngredient, LabelLot } from "@/lib/label-model";
 import StockWriteForms from "./stock-write-forms";
@@ -54,13 +54,14 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
   }
 
   const today = jourLocal();
-  const quantitesCourantes = stockParSite(lots ?? [], today);
-  const theoriqParArticle = new Map<string, number>();
-  for (const perSite of Object.values(quantitesCourantes)) {
-    for (const [articleId, qte] of Object.entries(perSite ?? {})) {
-      theoriqParArticle.set(articleId, (theoriqParArticle.get(articleId) ?? 0) + qte);
-    }
+  // L'inventaire physique inclut les lots bloqués, périmés et congelés présents sur le site.
+  const quantitesPhysiques: Record<string, Record<string, number>> = {};
+  for (const lot of lots ?? []) {
+    if (!(lot.qte > 0)) continue;
+    const byArticle = quantitesPhysiques[lot.siteId] ??= {};
+    byArticle[lot.articleId] = Math.round(((byArticle[lot.articleId] ?? 0) + lot.qte) * 10000) / 10000;
   }
+  const siteInventaire = (sites ?? []).find(s => s.type === "laboratoire") ?? (sites ?? [])[0];
   const coutsUnitaires = ctx.role !== "labo"
     ? Object.fromEntries(((articles ?? []).map((a) => [a.id, Number((a as { pu_moyen?: unknown }).pu_moyen ?? 0)]) as [string, number][]))
     : {};
@@ -86,12 +87,16 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
             id: a.id,
             nom: a.nom,
             unite: a.unite,
-            theoriq: Math.round((theoriqParArticle.get(a.id) ?? 0) * 1000) / 1000,
+            theoriq: lots ? Math.round((quantitesPhysiques[siteInventaire?.id ?? ""]?.[a.id] ?? 0) * 10000) / 10000 : undefined,
             coutUnitaireDa: Math.round((coutsUnitaires[a.id] ?? 0) * 100) / 100,
           }))}
           canViewMoney={ctx.role !== "labo"}
           today={today}
-          onReceive={receiveColisage.bind(null, ctx.clientId, ctx.authUserId, (sites ?? []).find((s) => s.type === "laboratoire")?.id ?? (sites ?? [])[0]?.id ?? "")}
+          sites={sites ?? []}
+          theoreticalBySite={lots ? quantitesPhysiques : undefined}
+          scopeKey={`${ctx.clientId}:${ctx.authUserId}:${ctx.role}`}
+          onApplyInventory={lots && sites ? appliquerInventairePhysiqueAction.bind(null, {}) : undefined}
+          onReceive={receiveColisage.bind(null, ctx.clientId, ctx.authUserId, siteInventaire?.id ?? "")}
         />
         {produits.length > 0 && (
           <Disclosure title="Photos des gâteaux" description="Une photo par gâteau : elle s’affiche sur la caisse tactile." icon="cake">

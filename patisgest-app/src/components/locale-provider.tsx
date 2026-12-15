@@ -57,8 +57,11 @@ type EntreeTexte = { fr: string; ar: string; en: string };
 function useDomTranslation(locale: Locale, arReady: boolean) {
   const textes = useRef(new WeakMap<Text, EntreeTexte>());
   const attributs = useRef(new WeakMap<Element, Record<string, EntreeTexte>>());
+  const aTraduitHorsFr = useRef(false);
 
   useEffect(() => {
+    if (locale === "fr" && !aTraduitHorsFr.current) return;
+    if (locale === "ar" && !arReady) return;
     function cible(entree: EntreeTexte) {
       if (locale === "ar") return entree.ar;
       if (locale === "en") return entree.en;
@@ -135,24 +138,36 @@ function useDomTranslation(locale: Locale, arReady: boolean) {
       }
     }
 
-    parcourir(document.body);
+    const racinePrincipale = document.querySelector("main") ?? document.body;
+    parcourir(racinePrincipale);
+    document.querySelectorAll('[role="dialog"]').forEach(d => parcourir(d));
+    if (locale === "fr") { aTraduitHorsFr.current = false; return; }
+    aTraduitHorsFr.current = true;
+    const pendingNodes = new Set<Node>();
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => {
+      debounceTimer = null;
+      const batch = [...pendingNodes]; pendingNodes.clear();
+      for (const node of batch) if (node.isConnected) parcourir(node);
+    };
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
-        if (mutation.type === "characterData") parcourir(mutation.target);
-        else if (mutation.type === "attributes" && mutation.target instanceof Element) traiterAttributs(mutation.target);
+        if (mutation.type === "characterData") pendingNodes.add(mutation.target);
+        else if (mutation.type === "attributes" && mutation.target instanceof Element) pendingNodes.add(mutation.target);
         else if (mutation.type === "childList") {
-          for (const ajoute of mutation.addedNodes) parcourir(ajoute);
+          for (const ajoute of mutation.addedNodes) pendingNodes.add(ajoute);
         }
       }
+      if (pendingNodes.size > 0 && debounceTimer === null) debounceTimer = setTimeout(flush, 100);
     });
-    observer.observe(document.body, {
+    observer.observe(racinePrincipale, {
       subtree: true,
       childList: true,
       characterData: true,
       attributes: true,
       attributeFilter: [...ATTRS_TRADUISIBLES],
     });
-    return () => observer.disconnect();
+    return () => { if (debounceTimer !== null) clearTimeout(debounceTimer); pendingNodes.clear(); observer.disconnect(); };
   }, [locale, arReady]);
 }
 

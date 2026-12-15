@@ -73,6 +73,7 @@ export default function FreeRecipesWorkspace({
   cloudTableAvailable = false,
   demoState = null,
   onDemoStateChange,
+  initialSigOverheadPct = null,
 }: {
   scopeKey: string;
   hidePricingUi?: boolean;
@@ -86,6 +87,7 @@ export default function FreeRecipesWorkspace({
   cloudTableAvailable?: boolean;
   demoState?: State | null;
   onDemoStateChange?: (next: State) => boolean | void;
+  initialSigOverheadPct?: number | null;
 }) {
   const [weighingRecipe, setWeighingRecipe] = useState<FreeRecipe | null>(null);
   const [tab, setTab] = useState<Tab>("libre");
@@ -132,6 +134,7 @@ export default function FreeRecipesWorkspace({
       };
     },
     () => {
+      if (!isOwnerCosts || sessionMode !== "demo") return null;
       try {
         return window.localStorage.getItem(sigBridgeKey) ?? window.localStorage.getItem(`patisgest-sig-overhead-bridge-v1-${scopeKey}`);
       } catch {
@@ -142,6 +145,10 @@ export default function FreeRecipesWorkspace({
   );
 
   const sigBridge = useMemo<SigOverheadBridge | null>(() => {
+    if (sessionMode !== "demo") {
+      if (!isOwnerCosts) return null;
+      return initialSigOverheadPct !== null && Number.isFinite(initialSigOverheadPct) ? { overheadRatePct: initialSigOverheadPct, externalRatePct: 0, payrollRatePct: 0, grossMarginPct: 0, updatedAt: "" } : null;
+    }
     if (!isOwnerCosts || !rawSigBridge) return null;
     try {
       const parsed = JSON.parse(rawSigBridge) as Partial<SigOverheadBridge>;
@@ -156,7 +163,7 @@ export default function FreeRecipesWorkspace({
     } catch {
       return null;
     }
-  }, [isOwnerCosts, rawSigBridge]);
+  }, [isOwnerCosts, rawSigBridge, sessionMode, initialSigOverheadPct]);
 
   /** Taux de charges de structure réellement appliqué aux fiches recette. */
   const effectiveOverheadPct =

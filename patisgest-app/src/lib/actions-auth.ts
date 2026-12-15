@@ -5,10 +5,12 @@ import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { demoEnabled, getRealSessionContext, getSessionContext, PILOT_ACCOUNTS, PILOT_COOKIE_NAME } from "./auth";
-import { OWNER_SWITCH_COOKIE, signOwnerSwitchToken } from "./owner-switch";
 import { comptePilotePropre } from "./pilot-account";
 import { equipeExperimentaleActive } from "./equipe-experimental";
+import { createAdminClient } from "./supabase/admin";
 import { createClient } from "./supabase/server";
+import { modeGratuit } from "./licence-mode";
+import { TRIAL_DURATION_DEFAULT_DAYS } from "./trial-crypto";
 import { authenticateDemoStaff } from "./demo-staff-store";
 import { createRateLimiter } from "./rate-limit";
 import {
@@ -20,7 +22,6 @@ import {
 export interface LoginState { erreur: string }
 
 const loginLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 15 * 60_000 });
-const ownerReturnLimiter = createRateLimiter({ maxAttempts: 5, windowMs: 15 * 60_000 });
 
 /** Pose le cookie de session démo signé (comptes pilote ET comptes employés créés). */
 async function setSignedPilotCookie(email: string): Promise<void> {
@@ -76,7 +77,7 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
 
   try {
     const supabase = await createClient();
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data: signInData, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       if (demoEnabled()) {
         const staff = authenticateDemoStaff(email, password);
@@ -92,7 +93,54 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
       await resetPersistentRateLimit(loginBucket, loginLimiter);
       const store = await cookies();
       store.delete(PILOT_COOKIE_NAME);
-      store.delete(OWNER_SWITCH_COOKIE);
+
+      // Provisionnement automatique après confirmation d'e-mail (PATISGEST_REQUIRE_EMAIL_CONFIRM=1)
+      const signedUser = signInData?.user;
+      const meta = (signedUser?.user_metadata ?? {}) as Record<string, unknown>;
+      const signupDisabled = process.env.PATISGEST_SIGNUP_DISABLED === "1";
+      const pendingEtab = typeof meta.pending_nom_etab === "string" ? meta.pending_nom_etab.trim() : "";
+      if (!signupDisabled && signedUser?.id && pendingEtab.length >= 2) {
+        try {
+          const { data: existingUtil } = await supabase
+            .from("utilisateurs")
+            .select("id")
+            .eq("auth_user_id", signedUser.id)
+            .maybeSingle();
+          if (!existingUtil) {
+            const nomProp =
+              typeof meta.nom === "string" && meta.nom.trim().length >= 2
+                ? meta.nom.trim()
+                : (signedUser.email ?? email).split("@")[0];
+            const pendingTel =
+              typeof meta.pending_telephone === "string" && meta.pending_telephone.trim()
+                ? meta.pending_telephone.trim().slice(0, 40)
+                : null;
+            const admin = createAdminClient();
+            if (admin) {
+              const prov = await admin.rpc("provisionner_espace_patisserie_admin", {
+                p_auth_user_id: signedUser.id,
+                p_nom_etab: pendingEtab.slice(0, 100),
+                p_nom_prop: nomProp.slice(0, 100),
+                p_email: (signedUser.email ?? email).toLowerCase(),
+                p_telephone: pendingTel,
+                p_duree_essai: TRIAL_DURATION_DEFAULT_DAYS,
+                p_mode_gratuit: modeGratuit(),
+              });
+              if (prov.error) logIgnoredError("actions-auth:auto-provision-admin", prov.error);
+            } else {
+              const prov = await supabase.rpc("creer_espace_patisserie", {
+                p_nom_etablissement: pendingEtab.slice(0, 100),
+                p_nom_proprietaire: nomProp.slice(0, 100),
+                p_telephone: pendingTel,
+                p_duree_essai: TRIAL_DURATION_DEFAULT_DAYS,
+              });
+              if (prov.error) logIgnoredError("actions-auth:auto-provision-rpc", prov.error);
+            }
+          }
+        } catch (provErr) {
+          logIgnoredError("actions-auth:auto-provision", provErr);
+        }
+      }
     }
   } catch {
     if (demoEnabled()) {
@@ -128,14 +176,18 @@ export async function quickDemoLogin(formData: FormData): Promise<void> {
   const payload = Buffer.from(JSON.stringify({ email, expires: Date.now() + 8 * 3600_000 })).toString("base64url");
   const signature = createHmac("sha256", process.env.PATISGEST_DEMO_SECRET!).update(payload).digest("hex");
   const store = await cookies();
-  store.delete(OWNER_SWITCH_COOKIE);
   store.set(PILOT_COOKIE_NAME, `${payload}.${signature}`, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 8 * 3600, secure: process.env.NODE_ENV === "production" });
   redirect("/tableau-de-bord");
 }
 
 /**
- * Permet au propriétaire connecté d'utiliser directement un compte Labo ou Vendeur
- * de sa propre boutique sans mot de passe secondaire, avec retour en un clic.
+ * RT-05 : Bascule sécurisée vers un compte employé.
+ * Ne pose JAMAIS de cookie d'emprunt laissant le JWT propriétaire actif dans le navigateur :
+ *  - en mode Supabase : déconnecte réellement la session propriétaire (`signOut` + purge des
+ *    cookies Auth) puis redirige vers `/connexion?email=...&switch=1` pour que l'employé se
+ *    connecte sur son propre compte Auth ;
+ *  - en mode démo locale (`pilote-local`) : bascule directement le cookie démo signé vers le
+ *    compte pilote cible.
  */
 export async function switchOwnerToAccount(formData: FormData): Promise<void> {
   const realOwner = await getRealSessionContext();
@@ -147,183 +199,81 @@ export async function switchOwnerToAccount(formData: FormData): Promise<void> {
   const targetUserIdRaw = String(formData.get("targetUtilisateurId") ?? "").trim();
   const targetEmailRaw = String(formData.get("targetEmail") ?? "").trim().toLowerCase();
 
-  let resolved: {
-    role: "labo" | "vendeur";
-    email: string;
-    nom: string;
-    utilisateurId: string;
-  } | null = null;
+  let targetEmail = "";
+  let targetRole: "labo" | "vendeur" | null = null;
 
   if (realOwner.mode === "pilote-local") {
     const byEmail = targetEmailRaw ? comptePilotePropre(PILOT_ACCOUNTS, targetEmailRaw) : null;
     if (byEmail && byEmail.clientId === realOwner.clientId && (byEmail.role === "labo" || byEmail.role === "vendeur")) {
-      resolved = {
-        role: byEmail.role,
-        email: byEmail.email,
-        nom: byEmail.nom,
-        utilisateurId: byEmail.utilisateurId,
-      };
+      targetEmail = byEmail.email;
+      targetRole = byEmail.role;
     } else if (targetRoleRaw === "labo" || targetRoleRaw === "vendeur") {
       const match = Object.values(PILOT_ACCOUNTS).find(
         (acc) => acc.clientId === realOwner.clientId && acc.role === targetRoleRaw,
       );
       if (match) {
-        resolved = {
-          role: targetRoleRaw,
-          email: match.email,
-          nom: match.nom,
-          utilisateurId: match.utilisateurId,
-        };
+        targetEmail = match.email;
+        targetRole = targetRoleRaw;
       }
     }
-  } else {
-    // Mode Supabase : vérifie que le compte cible appartient bien au même client_id.
-    if (targetUserIdRaw) {
-      try {
-        const supabase = await createClient();
-        const { data } = await supabase
-          .from("utilisateurs")
-          .select("id, nom, email, role")
-          .eq("client_id", realOwner.clientId)
-          .eq("id", targetUserIdRaw)
-          .maybeSingle();
-        if (data && (data.role === "labo" || data.role === "vendeur")) {
-          resolved = {
-            role: data.role,
-            email: String(data.email ?? realOwner.email),
-            nom: String(data.nom ?? (data.role === "labo" ? "Laboratoire" : "Vendeur")),
-            utilisateurId: String(data.id),
-          };
-        }
-      } catch (ignoredErr) {
-        /* fallback ci-dessous si vue role demandée */
-        logIgnoredError("actions-auth", ignoredErr);
+    if (!targetEmail || !targetRole) redirect("/parametres");
+    const store = await cookies();
+      await setSignedPilotCookie(targetEmail);
+    redirect(targetRole === "vendeur" ? "/caisse" : "/production");
+  }
+
+  // Mode Supabase : vérifie que le compte cible appartient au même client_id
+  if (targetUserIdRaw) {
+    try {
+      const supabase = await createClient();
+      const { data } = await supabase
+        .from("utilisateurs")
+        .select("id, email, role")
+        .eq("client_id", realOwner.clientId)
+        .eq("id", targetUserIdRaw)
+        .maybeSingle();
+      if (data && (data.role === "labo" || data.role === "vendeur") && data.email) {
+        targetEmail = String(data.email).trim().toLowerCase();
+        targetRole = data.role;
       }
+    } catch (ignoredErr) {
+      logIgnoredError("actions-auth:switch-lookup", ignoredErr);
     }
-    if (!resolved && (targetRoleRaw === "labo" || targetRoleRaw === "vendeur")) {
-      resolved = {
-        role: targetRoleRaw,
-        email: realOwner.email,
-        nom: targetRoleRaw === "labo" ? `Laboratoire (${realOwner.clientNom})` : `Vendeur (${realOwner.clientNom})`,
-        utilisateurId: realOwner.utilisateurId,
-      };
-    }
+  } else if (targetEmailRaw && (targetRoleRaw === "labo" || targetRoleRaw === "vendeur")) {
+    targetEmail = targetEmailRaw;
+    targetRole = targetRoleRaw;
   }
 
-  if (!resolved) redirect("/parametres");
-
-  let token: string;
-  try {
-    token = signOwnerSwitchToken({
-      ownerAuthUserId: realOwner.authUserId,
-      clientId: realOwner.clientId,
-      targetRole: resolved.role,
-      targetEmail: resolved.email,
-      targetNom: resolved.nom,
-      targetUtilisateurId: resolved.utilisateurId,
-      expires: Date.now() + 8 * 3600_000,
-    });
-  } catch (err) {
-    logIgnoredError("actions-auth:owner-switch-secret", err);
-    redirect("/parametres");
-  }
-  (await cookies()).set(OWNER_SWITCH_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 8 * 3600,
-    secure: process.env.NODE_ENV === "production",
-  });
-  redirect(resolved.role === "vendeur" ? "/caisse" : "/production");
-}
-
-export interface RetourProprietaireState { erreur: string }
-
-/**
- * Revient sur le compte Propriétaire — APRÈS ré-authentification.
- *
- * S01-F001 : l'action supprimait le cookie d'emprunt et redirigeait, sans
- * redemander quoi que ce soit. Un vendeur à qui le propriétaire avait prêté
- * son compte quelques minutes (pour une clôture, par exemple) pouvait donc
- * « revenir au compte Propriétaire » depuis la tablette de la boutique et
- * garder un accès illimité aux coûts, aux marges et aux paramètres.
- *
- * Le mot de passe du propriétaire est revérifié contre Supabase : la même
- * preuve que la connexion initiale.
- */
-export async function returnToOwnerAccount(
-  _prev: RetourProprietaireState,
-  formData: FormData,
-): Promise<RetourProprietaireState> {
-  const realOwner = await getRealSessionContext();
-  const password = String(formData.get("motdepasse") ?? "");
-
-  if (!realOwner) {
-    // Session de démonstration : aucune frontière de sécurité réelle (le
-    // cookie de démo n'ouvre que des données locales). On garde le confort.
-    if (demoEnabled()) {
-      (await cookies()).delete(OWNER_SWITCH_COOKIE);
-      redirect("/tableau-de-bord");
-    }
-    return { erreur: "Session propriétaire introuvable : reconnectez-vous." };
-  }
-  if (realOwner.role !== "proprietaire") {
-    return { erreur: "Seul le compte Propriétaire peut revenir à lui-même." };
-  }
-  if (realOwner.mode === "pilote-local" && demoEnabled()) {
-    // En mode démonstration locale, aucune base Supabase n'est interrogée :
-    // le retour au compte propriétaire démo retire simplement le cookie d'emprunt.
-    (await cookies()).delete(OWNER_SWITCH_COOKIE);
-    redirect("/parametres");
-  }
-  if (!password) {
-    return { erreur: "Saisissez le mot de passe du compte Propriétaire." };
-  }
-
-  const ip = await getRequestClientIp();
-  const returnBucket = `owner-return:${realOwner.authUserId}:${ip}`;
-  const rateDecision = await consumePersistentRateLimit(
-    returnBucket,
-    5,
-    15 * 60,
-    ownerReturnLimiter,
-  );
-  if (!rateDecision.allowed) {
-    const minutes = Math.max(1, Math.ceil(rateDecision.retryAfterMs / 60_000));
-    return {
-      erreur: `Trop de tentatives de retour Propriétaire. Réessayez dans ${minutes} min.`,
-    };
-  }
-
+  // Déconnexion complète du JWT propriétaire (aucun jeton patron ne reste dans le navigateur).
+  const store = await cookies();
+  store.delete(PILOT_COOKIE_NAME);
+  for (const cookie of store.getAll()) { if (/^patisgest_owner_/.test(cookie.name)) store.delete(cookie.name); }
   try {
     const supabase = await createClient();
-    const { error } = await supabase.auth.signInWithPassword({
-      email: realOwner.email,
-      password,
-    });
-    if (error) {
-      return { erreur: "Mot de passe incorrect : retour au compte Propriétaire refusé." };
-    }
-  } catch {
-    return { erreur: "Vérification impossible (base injoignable). Réessayez dans un instant." };
+    await supabase.auth.signOut();
+  } catch (ignoredErr) {
+    logIgnoredError("actions-auth:switch-signout", ignoredErr);
+  }
+  for (const cookie of store.getAll()) {
+    if (/^sb-.*-auth-token(?:\.\d+)?$/.test(cookie.name) || /^patisgest_owner_/.test(cookie.name)) store.delete(cookie.name);
   }
 
-  await resetPersistentRateLimit(returnBucket, ownerReturnLimiter);
-  (await cookies()).delete(OWNER_SWITCH_COOKIE);
-  redirect("/parametres");
+  const query = targetEmail
+    ? `?email=${encodeURIComponent(targetEmail)}&switch=1`
+    : "?switch=1";
+  redirect(`/connexion${query}`);
 }
 
 export async function logout(): Promise<void> {
   const store = await cookies();
   const wasDemo = !!store.get(PILOT_COOKIE_NAME);
   store.delete(PILOT_COOKIE_NAME);
-  store.delete(OWNER_SWITCH_COOKIE);
   if (!wasDemo) {
     try { const supabase = await createClient(); await supabase.auth.signOut(); } catch (ignoredErr) { /* network unavailable */ logIgnoredError("actions-auth", ignoredErr); }
   }
   // Clear any pre-existing Supabase browser cookies even when leaving the local demo.
   for (const cookie of store.getAll()) {
-    if (/^sb-.*-auth-token(?:\.\d+)?$/.test(cookie.name)) store.delete(cookie.name);
+    if (/^sb-.*-auth-token(?:\.\d+)?$/.test(cookie.name) || /^patisgest_owner_/.test(cookie.name)) store.delete(cookie.name);
   }
   redirect("/connexion");
 }
