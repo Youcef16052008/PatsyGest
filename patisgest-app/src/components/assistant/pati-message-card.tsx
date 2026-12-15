@@ -77,15 +77,25 @@ export function PatiMessageCard({
       {/* Lignes détaillées */}
       {response.rows.length > 0 && (
         <div className="mt-3 border-t pt-1" style={{ borderColor: "var(--pg-line)" }}>
-          {response.rows.map((row, idx) => (
+          {response.rows.map((row, idx) => {
+            // Même lien déjà annoncé dans la piste « liens » ou dans le bloc de résultat :
+            // on ne le répète pas comme bouton de ligne.
+            const alreadyShown = Boolean(
+              row.whatsappHref &&
+                (response.links.some((link) => link.href === row.whatsappHref) ||
+                  msg.actionResult?.whatsappHref === row.whatsappHref),
+            );
+            return (
             <DetailRowItem
               key={`${row.title}-${idx}`}
               row={row}
               isAr={isAr}
               isEn={isEn}
               onSubmitQuery={onSubmitQuery}
+              hideWhatsapp={alreadyShown}
             />
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -241,9 +251,20 @@ export function PatiMessageCard({
       )}
 
       {/* Liens vers modules ou WhatsApp */}
-      {response.links.length > 0 && (
+      {(() => {
+        // Un même lien WhatsApp ne doit pas apparaître deux fois : la confirmation d'action
+        // affiche déjà le bouton « Ouvrir WhatsApp » au-dessus.
+        const seenWhatsapp = new Set<string>();
+        const links = response.links.filter((link) => {
+          if (link.kind !== "whatsapp") return true;
+          if (msg.actionResult?.whatsappHref && link.href === msg.actionResult.whatsappHref) return false;
+          if (seenWhatsapp.has(link.href)) return false;
+          seenWhatsapp.add(link.href);
+          return true;
+        });
+        return links.length > 0 ? (
         <div className="mt-3 flex flex-wrap gap-2">
-          {response.links.map((link, idx) =>
+          {links.map((link, idx) =>
             link.external ? (
               <a
                 key={`${link.href}-${idx}`}
@@ -284,7 +305,8 @@ export function PatiMessageCard({
             ),
           )}
         </div>
-      )}
+        ) : null;
+      })()}
 
       {/* Suggestions rapides */}
       {response.quickSuggestions.length > 0 && (

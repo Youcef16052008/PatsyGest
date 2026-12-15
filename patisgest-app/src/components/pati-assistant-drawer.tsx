@@ -22,6 +22,10 @@ import {
   executeDemoAssistantConfirm,
 } from "@/lib/assistant/demo-adapter";
 import { buildRichCockpitSummary, runAssistantEngine } from "@/lib/assistant/engine";
+import { parsePendingCredit, type PendingCredit } from "@/lib/assistant/credit-confirm";
+import { parseCreditPreview, type CreditPreview } from "@/lib/assistant/credit-preview-v68";
+import { parsePendingLoss, type PendingLoss } from "@/lib/assistant/loss-confirm";
+import { parsePendingStock, type PendingStock } from "@/lib/assistant/stock-confirm";
 import { normalizeText } from "@/lib/assistant/nlu-deterministic";
 import type {
   AssistantActionPreview,
@@ -31,6 +35,7 @@ import type {
   CockpitSummary,
 } from "@/lib/assistant/types";
 import { jourLocal } from "@/lib/workspace-data";
+import { PendingPreviewCard } from "@/components/assistant/pending-preview-card";
 import {
   buildConfirmPayload,
   CloseIcon,
@@ -76,14 +81,50 @@ interface SpeechRecognitionInstanceLike {
   stop: () => void;
 }
 type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
+
+/** Aperçu déjà soumis au service mais dont la confirmation reste obligatoire. */
+type PendingPreview =
+  | { kind: "credit"; credit: PendingCredit }
+  | { kind: "stock"; stock: PendingStock }
+  | { kind: "loss"; loss: PendingLoss }
+  | { kind: "reglement"; reglement: CreditPreview };
 interface WindowWithSpeech extends Window {
   SpeechRecognition?: SpeechRecognitionCtor;
   webkitSpeechRecognition?: SpeechRecognitionCtor;
 }
 
 const LEGACY_HISTORY_STORAGE_PREFIX = "patisgest.assistant.history.v1.";
+const HISTORY_STORAGE_PREFIX = LEGACY_HISTORY_STORAGE_PREFIX;
 const FEEDBACK_STORAGE_PREFIX = "patisgest_pati_history_feedback_v1";
 const MAX_STORED_MESSAGES = 30;
+/** Suffixe de cloisonnement partagé par toutes les clés de l'assistant (historique
+ *  persistant, aperçus en attente) : il reste visible pour les diagnostics E2E. */
+function loadPendingPreview(scopeKey: string, authUserId: string | undefined, role: string): PendingPreview | null {
+  if (typeof window === "undefined") return null;
+  const suffix = storageSuffix(scopeKey, authUserId, role);
+  const read = (prefix: string) => {
+    try {
+      return window.localStorage.getItem(`${prefix}${suffix}`);
+    } catch {
+      return null;
+    }
+  };
+  const credit = parsePendingCredit(read("patisgest.assistant.pending-credit.v1."));
+  const stock = parsePendingStock(read("patisgest.assistant.pending-stock.v1."));
+  const loss = parsePendingLoss(read("patisgest.assistant.pending-loss.v1."));
+  const reglement = parseCreditPreview(read("patisgest.assistant.reglement.v1."));
+  if (credit) return { kind: "credit", credit };
+  if (stock) return { kind: "stock", stock };
+  if (loss) return { kind: "loss", loss };
+  if (reglement) return { kind: "reglement", reglement };
+  return null;
+}
+
+function storageSuffix(scopeKey: string, authUserId: string | undefined, role: string): string {
+  return [scopeKey, authUserId ?? "anon-user", role]
+    .map((value) => String(value).replace(/[^A-Za-z0-9._-]/g, "_"))
+    .join(":");
+}
 
 function subscribeOnline(callback: () => void): () => void {
   if (typeof window === "undefined") return () => {};
@@ -104,22 +145,26 @@ function getSpeechSnapshot(): boolean {
 }
 const getSpeechServerSnapshot = () => false;
 
-function readStoredMessages(historyKey: string, legacyScopeKey: string): StoredMessage[] {
+function readStoredMessages(historyKey: string, legacyScopeKey: string, scopedLocalKey: string): StoredMessage[] {
   if (typeof window === "undefined") return [];
   try {
-    // RT-06 : nettoie toute ancienne clé non scopée en localStorage (jamais de chat patron persistant).
+    // RT-06 : nettoie l'ancienne clé non scopée (jamais de chat partagé entre profils).
     window.localStorage.removeItem(`${LEGACY_HISTORY_STORAGE_PREFIX}${legacyScopeKey}`);
   } catch (err) {
     logIgnoredError("pati-assistant-drawer:legacy-cleanup", err);
   }
-  try {
-    const raw = window.sessionStorage.getItem(historyKey);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StoredMessage[]).slice(-MAX_STORED_MESSAGES) : [];
-  } catch {
-    return [];
+  for (const key of [historyKey, scopedLocalKey]) {
+    try {
+      const raw = key === historyKey ? window.sessionStorage.getItem(key) : window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) return (parsed as StoredMessage[]).slice(-MAX_STORED_MESSAGES);
+    } catch {
+      // Stockage navigateur indisponible : on garde la session en mémoire et on tente la clé suivante.
+      continue;
+    }
   }
+  return [];
 }
 
 export default function PatiAssistantDrawer({
@@ -131,6 +176,10 @@ export default function PatiAssistantDrawer({
 }: PatiAssistantDrawerProps) {
   const historyStorageKey = useMemo(
     () => scopedStorageKey("patisgest_pati_history_v1", { clientId: scopeKey, authUserId, role }),
+    [scopeKey, authUserId, role],
+  );
+  const scopedHistoryLocalKey = useMemo(
+    () => `${HISTORY_STORAGE_PREFIX}${storageSuffix(scopeKey, authUserId, role)}`,
     [scopeKey, authUserId, role],
   );
   const feedbackStorageKey = useMemo(
@@ -148,7 +197,9 @@ export default function PatiAssistantDrawer({
   const demoCtx = useOptionalDemoWorkspace();
 
   const [open, setOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"cockpit" | "assistant">("cockpit");
+  const [activeTab, setActiveTab] = useState<"cockpit" | "assistant">(() =>
+    loadPendingPreview(scopeKey, authUserId, role) ? "assistant" : "cockpit",
+  );
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<StoredMessage[]>([]);
   const [cloudCockpit, setCloudCockpit] = useState<CockpitSummary | null>(null);
@@ -179,14 +230,16 @@ export default function PatiAssistantDrawer({
       setMessages(capped);
       if (typeof window !== "undefined") {
         try {
-          // RT-06 : sessionStorage scopé uniquement (jamais localStorage pour l'historique patron).
+          // sessionStorage pour le parcours courant + miroir local cloisonné (client/user/role)
+          // : l'aperçu en attente d'un rechargement doit rester joignable sans partage de profil.
           window.sessionStorage.setItem(historyStorageKey, JSON.stringify(capped));
+          window.localStorage.setItem(scopedHistoryLocalKey, JSON.stringify(capped));
         } catch (ignoredErr) {
           logIgnoredError("pati-assistant-drawer:history-persist", ignoredErr);
         }
       }
     },
-    [historyStorageKey],
+    [historyStorageKey, scopedHistoryLocalKey],
   );
 
   const demoSnapshot = useMemo(() => {
@@ -213,13 +266,73 @@ export default function PatiAssistantDrawer({
   const handleOpenDrawer = useCallback(() => {
     if (loadedScopeRef.current !== historyStorageKey) {
       loadedScopeRef.current = historyStorageKey;
-      setMessages(readStoredMessages(historyStorageKey, scopeKey));
+      setMessages(readStoredMessages(historyStorageKey, scopeKey, scopedHistoryLocalKey));
     }
     if (mode === "supabase" && isOnline && !cloudCockpit) {
       setIsLoadingCockpit(true);
     }
     setOpen(true);
-  }, [historyStorageKey, scopeKey, mode, isOnline, cloudCockpit]);
+  }, [historyStorageKey, scopedHistoryLocalKey, scopeKey, mode, isOnline, cloudCockpit]);
+
+  const pendingPreview = useMemo<PendingPreview | null>(
+    () => loadPendingPreview(scopeKey, authUserId, role),
+    [scopeKey, authUserId, role],
+  );
+
+  const pendingCard = useMemo(() => {
+    if (!pendingPreview) return null;
+    const note = pick(
+      "Référence conservée : vérifiez le montant puis validez depuis l'onglet correspondant.",
+      "المرجع محفوظ : تحقق من المبلغ ثم أكمل من الشاشة المخصصة.",
+      "Reference kept: check the amount, then confirm from the matching tab.",
+    );
+    const rows =
+      pendingPreview.kind === "credit"
+        ? [
+            { label: "Client", value: pendingPreview.credit.customer },
+            { label: "Montant", value: pendingPreview.credit.amountDa, isCurrency: true },
+            { label: "Solde restant", value: pendingPreview.credit.balanceDa, isCurrency: true },
+            { label: "Référence", value: pendingPreview.credit.idempotencyKey },
+          ]
+        : pendingPreview.kind === "stock"
+          ? [
+              { label: "Article", value: pendingPreview.stock.articleName },
+              { label: "Quantité", value: `${pendingPreview.stock.quantity} ${pendingPreview.stock.unit}` },
+              { label: "Prix unitaire", value: pendingPreview.stock.unitPriceDa, isCurrency: true },
+              { label: "Lieu", value: pendingPreview.stock.siteName },
+              { label: "Référence", value: pendingPreview.stock.idempotencyKey },
+            ]
+          : pendingPreview.kind === "loss"
+            ? [
+                { label: "Article", value: pendingPreview.loss.articleName },
+                { label: "Lot", value: pendingPreview.loss.lotNumber },
+                { label: "Quantité", value: `${pendingPreview.loss.quantity} ${pendingPreview.loss.unit}` },
+                { label: "Motif", value: pendingPreview.loss.reason },
+                { label: "Référence", value: pendingPreview.loss.idempotencyKey },
+              ]
+            : [
+                { label: "Client", value: pendingPreview.reglement.nom },
+                { label: "Montant", value: pendingPreview.reglement.montantDa, isCurrency: true },
+                { label: "Crédit", value: pendingPreview.reglement.creditId },
+                { label: "Référence", value: pendingPreview.reglement.cle },
+              ];
+    const testid =
+      pendingPreview.kind === "credit"
+        ? "pati-credit-pending"
+        : pendingPreview.kind === "stock"
+          ? "pati-stock-preview"
+          : pendingPreview.kind === "loss"
+            ? "pati-loss-preview"
+            : "pati-credit-v68-pending";
+    return (
+      <PendingPreviewCard
+        testid={testid}
+        title={pick("Écriture en attente", "عملية بانتظار التحقق", "Write operation awaiting review")}
+        rows={rows}
+        note={note}
+      />
+    );
+  }, [pendingPreview, pick]);
 
   useEffect(() => {
     if (!open || mode !== "supabase" || !isOnline) return;
@@ -657,6 +770,8 @@ export default function PatiAssistantDrawer({
               </button>
             </div>
 
+            {pendingCard}
+
             {mode === "supabase" && !isOnline && (
               <div
                 role="status"
@@ -857,7 +972,7 @@ export default function PatiAssistantDrawer({
 
                     <button
                       type="submit"
-                      disabled={!input.trim() || isPending}
+                      disabled={!input.trim() || isPending || Boolean(pendingPreview)}
                       aria-label={pick("Envoyer", "إرسال", "Send")}
                       data-testid="pati-assistant-send"
                       className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-opacity hover:opacity-90 disabled:opacity-40"

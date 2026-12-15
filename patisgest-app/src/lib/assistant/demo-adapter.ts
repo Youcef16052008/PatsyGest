@@ -95,7 +95,28 @@ export function buildDemoAssistantSnapshot(state: State, shopName: string, scope
       statut: c.status,
       notes: c.notes ?? "",
     })),
-    recipes: [],
+    recipes: (state.recipes ?? []).flatMap((recipe) => {
+      const version = recipe.versions.at(-1);
+      if (!version) return [];
+      const ingredients = version.ingredients.map((ingredient) => {
+        const article = state.articles.find((item) => item.id === ingredient.articleId);
+        return {
+          articleId: ingredient.articleId,
+          nom: article?.nom ?? ingredient.articleId,
+          unite: article?.unite ?? "",
+          qtyPerBatch: ingredient.qty,
+          paragePct: ingredient.parage ?? 0,
+        };
+      });
+      return [{
+        id: recipe.id,
+        versionId: String(version.version),
+        nom: recipe.name,
+        productId: recipe.productId,
+        baseYield: version.baseYield,
+        ingredients,
+      }];
+    }),
     impactVersions: demoImpactVersions(state),
     unitCostsByArticleId: {},
     dailyProduction: null,

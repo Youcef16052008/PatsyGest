@@ -137,11 +137,14 @@ export function DetailRowItem({
   isAr,
   isEn = false,
   onSubmitQuery,
+  hideWhatsapp = false,
 }: {
   row: AssistantDetailRow;
   isAr: boolean;
   isEn?: boolean;
   onSubmitQuery: (query: string) => void;
+  /** Vrai quand le même lien WhatsApp est déjà affiché ailleurs dans la carte. */
+  hideWhatsapp?: boolean;
 }) {
   return (
     <div
@@ -157,9 +160,9 @@ export function DetailRowItem({
             {row.subtitle}
           </div>
         )}
-        {(row.whatsappHref || row.prefillCommand) && (
+        {((row.whatsappHref && !hideWhatsapp) || row.prefillCommand) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {row.whatsappHref && (
+            {row.whatsappHref && !hideWhatsapp && (
               <a
                 href={row.whatsappHref}
                 target="_blank"

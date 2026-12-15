@@ -351,50 +351,17 @@ export function LanguageSelector() {
 
 export function LanguageToggle({ compact = false }: { compact?: boolean }) {
   const { locale, setLocale } = useLocale();
-  const options: { value: Locale; short: string; label: string }[] = [
-    { value: "fr", short: "FR", label: "Français" },
-    { value: "ar", short: "عربي", label: "العربية" },
-    { value: "en", short: "EN", label: "English" },
-  ];
-  const groupLabel =
-    locale === "ar"
-      ? "لغة الواجهة"
-      : locale === "en"
-        ? "Interface language"
-        : "Langue de l’interface";
-
+  const ar = locale === "fr";
   return (
-    <div
-      role="radiogroup"
-      aria-label={groupLabel}
-      data-i18n-skip=""
-      className={`inline-flex items-center rounded-lg border border-[var(--pg-control)] bg-[var(--pg-subtle)] p-0.5 ${
-        compact ? "gap-0.5" : "gap-0.5"
-      }`}
+    <button
+      type="button"
+      onClick={() => setLocale(ar ? "ar" : "fr")}
+      className={`pg-icon-button ${compact ? "min-h-7 px-2 text-[11px]" : "px-3 py-1.5 text-xs"}`}
+      title={ar ? "Passer en arabe (العربية)" : "Passer en français"}
+      aria-label={ar ? "Langue : Français — basculer en arabe" : "Langue : العربية — basculer en français"}
+      style={{ width: "auto", fontWeight: 800 }}
     >
-      {options.map((opt) => {
-        const active = locale === opt.value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            aria-label={opt.label}
-            title={opt.label}
-            onClick={() => setLocale(opt.value)}
-            className={`inline-flex items-center justify-center rounded-md px-2 text-xs font-bold leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              compact ? "min-h-7 min-w-8" : "min-h-8 min-w-9"
-            } ${
-              active
-                ? "bg-[var(--pg-accent)] text-white shadow-xs"
-                : "text-[var(--pg-muted)] hover:text-[var(--pg-ink)] hover:bg-[var(--pg-surface)]/70"
-            }`}
-          >
-            {opt.short}
-          </button>
-        );
-      })}
-    </div>
+      {ar ? "عربي" : "FR"}
+    </button>
   );
 }
