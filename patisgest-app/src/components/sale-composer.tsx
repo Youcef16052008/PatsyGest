@@ -1489,6 +1489,7 @@ export default function SaleComposer({
       {cart.length > 0 && (
         <div
           className="pg-pos-sticky-bar no-print"
+          data-testid="pos-sticky-bar"
           role="region"
           aria-label={locale === "ar" ? "شريط التحصيل السريع" : locale === "en" ? "Quick checkout bar" : "Barre d’encaissement rapide"}
         >

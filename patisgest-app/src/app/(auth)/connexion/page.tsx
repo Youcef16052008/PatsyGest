@@ -8,8 +8,8 @@ import LoginForm from "./login-form";
 
 const DEMO_ROLES = [
   { email: "amina@patisserie.dz", fr: "Essayer · Propriétaire", ar: "جرّب · المالك", en: "Try · Owner" },
-  { email: "sara@patisserie.dz", fr: "Laboratoire", ar: "المخبر", en: "Kitchen lab" },
-  { email: "amine@patisserie.dz", fr: "Vendeur", ar: "البائع", en: "Cashier" },
+  { email: "sara@patisserie.dz", fr: "Essayer · Laboratoire", ar: "جرّب · المخبر", en: "Try · Kitchen lab" },
+  { email: "amine@patisserie.dz", fr: "Essayer · Vendeur", ar: "جرّب · البائع", en: "Try · Cashier" },
 ] as const;
 
 export default async function ConnexionPage({
