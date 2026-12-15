@@ -6,6 +6,7 @@ import {
   controleEquilibre,
   ecrituresComptables,
   entetesComptables,
+  extraireEcrituresPaiementsCakes,
   type AvoirComptable,
   type VenteComptable,
 } from "@/lib/export-comptable";
@@ -58,13 +59,18 @@ export async function GET(request: Request) {
 
     const ventesLecture = await lirePages<VenteComptable>(
       async (offset, limite) => {
-        let q = supabase
-          .from("ventes")
-          .select("id, numero, date_vente, site_id, total_ht, total_ttc, lignes")
-          .eq("client_id", ctx.clientId);
-        if (periode.du) q = q.gte("date_vente", periode.du);
-        if (periode.au) q = q.lte("date_vente", periode.au);
-        const { data, error } = await q.order("id").range(offset, offset + limite - 1);
+        const build = (cols: string) => {
+          let q = supabase.from("ventes").select(cols).eq("client_id", ctx.clientId);
+          if (periode.du) q = q.gte("date_vente", periode.du);
+          if (periode.au) q = q.lte("date_vente", periode.au);
+          return q.order("id").range(offset, offset + limite - 1);
+        };
+        let { data, error } = await build(
+          "id, numero, date_vente, site_id, total_ht, total_ttc, timbre_fiscal_da, lignes",
+        );
+        if (error && error.code === "42703") {
+          ({ data, error } = await build("id, numero, date_vente, site_id, total_ht, total_ttc, lignes"));
+        }
         return { data: (data ?? null) as VenteComptable[] | null, error };
       },
       20000,
@@ -184,11 +190,54 @@ export async function GET(request: Request) {
         totalHT: v.total_ht,
         totalTTC: v.total_ttc,
         tva,
+        timbreFiscal: v.timbre_fiscal_da ?? 0,
         lignes: lignes.length > 0 ? lignes : undefined,
       };
     });
 
-    const ecritures = ecrituresComptables({ ventes, avoirs });
+    // ML-17 + ML-08 : encaissements réels de commandes gâteaux paginés (acompte J1, solde J5, remboursement)
+    // filtrés strictement sur la date réelle d'encaissement (zéro double-compte, pas de troncature 1 000 lignes).
+    const cakesRes = await lirePages<{ id: string; numero?: string | null; tva_pct?: number | null; paiements?: unknown }>(
+      async (offset, limite) => {
+        const { data, error } = await supabase
+          .from("cakes")
+          .select("id, numero, tva_pct, paiements")
+          .eq("client_id", ctx.clientId)
+          .order("id", { ascending: true })
+          .range(offset, offset + limite - 1);
+        return {
+          data: (data ?? null) as Array<{ id: string; numero?: string | null; tva_pct?: number | null; paiements?: unknown }> | null,
+          error,
+        };
+      },
+      20000,
+    );
+    if (!cakesRes.ok) {
+      return NextResponse.json(
+        {
+          erreur:
+            cakesRes.raison === "limite"
+              ? "Trop de commandes gâteaux (> 20 000). Découpez l'export par période."
+              : "Lecture des encaissements gâteaux impossible.",
+        },
+        { status: cakesRes.raison === "limite" ? 413 : 500, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const cakesEcritures = extraireEcrituresPaiementsCakes(
+      cakesRes.lignes.map((c) => ({
+        id: c.id,
+        numero: c.numero,
+        site: ctx.clientNom,
+        tvaPct: c.tva_pct,
+        paiements: c.paiements,
+      })),
+      { du: periode.du, au: periode.au },
+    );
+
+    const ecritures = ecrituresComptables({
+      ventes: [...ventes, ...cakesEcritures.ventes],
+      avoirs: [...avoirs, ...cakesEcritures.avoirs],
+    });
     const equilibre = controleEquilibre(ecritures);
 
     if (!equilibre.verse) {
@@ -208,7 +257,20 @@ export async function GET(request: Request) {
 
     const csv = versCsv(
       entetesComptables,
-      ecritures.map((l) => [l.date, l.piece, l.compteAuxiliaire, l.ht, l.tva, l.ttc, l.sens, l.anomalie] as ValeurCsv[]),
+      ecritures.map(
+        (l) =>
+          [
+            l.date,
+            l.piece,
+            l.compteAuxiliaire,
+            l.ht,
+            l.tva,
+            l.ttc,
+            l.timbreFiscal,
+            l.sens,
+            l.anomalie,
+          ] as ValeurCsv[],
+      ),
     );
 
     return new NextResponse(csv, {
@@ -223,6 +285,7 @@ export async function GET(request: Request) {
         "X-PatisGest-Total-Ht": String(equilibre.totalHT),
         "X-PatisGest-Total-Tva": String(equilibre.totalTVA),
         "X-PatisGest-Total-Ttc": String(equilibre.totalTTC),
+        "X-PatisGest-Total-Timbre": String(equilibre.totalTimbreFiscal),
       },
     });
   } catch {

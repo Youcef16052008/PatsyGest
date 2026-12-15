@@ -1,3 +1,4 @@
+import { logIgnoredError } from "@/lib/safe-error";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -7,15 +8,14 @@ import { logout } from "@/lib/actions-auth";
 import { WORKSPACE_LINKS } from "@/lib/workspace-nav";
 import { ADVANCED_MODE_COOKIE, readAdvancedMode } from "@/lib/appearance";
 import { lireModulesDesactives } from "@/lib/modules-access";
+import { isModuleHrefEnabled } from "@/lib/module-filter";
 import WorkspaceNav from "@/components/workspace-nav";
 import NetworkStatusPill from "@/components/network-status-pill";
 import TrialGuardClient from "@/components/trial-guard-client";
 import StaffAccessGuard from "@/components/staff-access-guard";
-import RetourProprietaireForm from "@/components/retour-proprietaire-form";
 import { lireTelephoneContactEquipeServeur, verifierAccesEquipe } from "@/lib/staff-access-server";
 import ClientLogout from "@/components/client-logout";
 import { LanguageToggle } from "@/components/locale-provider";
-import GuidedTourOverlay from "@/components/guided-tour-overlay";
 import { Icon } from "@/components/workspace-icons";
 import { createClient } from "@/lib/supabase/server";
 import { verifierVersionSchema, VERSION_SCHEMA_MINIMALE } from "@/lib/schema-version";
@@ -24,7 +24,6 @@ import { lireStatutEssaiPartage } from "@/lib/trial-server";
 import { essaiActif } from "@/lib/licence-mode";
 import type { ServerLicenseBundle } from "@/lib/trial-lock-client";
 import PatiAssistantDrawer from "@/components/pati-assistant-drawer";
-import { assistantModulesAutorises } from "@/lib/assistant/access";
 
 export const dynamic = "force-dynamic";
 const navCouts = new Set(["/recettes", "/simulation"]);
@@ -58,26 +57,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const trialStatus = suiviLicence && ctx.mode === "supabase" ? await lireStatutEssaiPartage() : null;
   const disabled = await lireModulesDesactives(ctx);
   const advancedMode = readAdvancedMode((await cookies()).get(ADVANCED_MODE_COOKIE)?.value);
-  const nav = WORKSPACE_LINKS.filter(({ href, advanced }) => (advancedMode || !advanced) && (!navCouts.has(href) || canReadCosts(ctx.role) || (ctx.role === "labo" && href === "/recettes")) && (href === '/parametres' || href === '/tableau-de-bord' || (canAccessModule(ctx.role, href.slice(1)) && disabled !== null && !disabled.has(href.slice(1)))));
+  const nav = WORKSPACE_LINKS.filter(({ href, advanced }) => isModuleHrefEnabled(href, disabled) && (advancedMode || !advanced) && (!navCouts.has(href) || canReadCosts(ctx.role) || (ctx.role === "labo" && href === "/recettes")) && (href === '/parametres' || href === '/tableau-de-bord' || canAccessModule(ctx.role, href.slice(1))));
   const demo = ctx.mode === "pilote-local";
   const serverLocked = suiviLicence && Boolean(trialStatus?.verrouille);
-  // Ancienneté du compte connecté : le Guide s'affiche jusqu'à 30 jours.
-  // En cas de lecture impossible, le premier passage local prend le relais.
-  let accountCreatedAtIso: string | null = null;
-  if (ctx.mode === "supabase") {
-    try {
-      const db = await createClient();
-      const { data } = await db
-        .from("utilisateurs")
-        .select("created_at")
-        .eq("auth_user_id", ctx.authUserId)
-        .maybeSingle();
-      const raw = (data as { created_at?: string | null } | null)?.created_at;
-      accountCreatedAtIso = typeof raw === "string" && raw.trim() ? raw : null;
-    } catch {
-      accountCreatedAtIso = null;
-    }
-  }
   // S02-F001 : l'accès de l'équipe est décidé ici, côté serveur, et non plus
   // dans le navigateur. Un compte désactivé ou hors horaires ne reçoit jamais
   // les enfants du layout, même si son localStorage est vide ou modifié.
@@ -114,18 +96,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       )}
       <SuiteProProvider key={`${ctx.clientId}:${ctx.authUserId}:${ctx.role}`} identity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} mode={demo ? "demo" : "supabase"} role={ctx.role} userName={ctx.nom.split(" (")[0]}>
       <NetworkStatusPill />
-      {ctx.actingAsOwner && (
-        <div
-          role="status"
-          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-sm"
-          style={{ background: "var(--pg-warn-bg)", color: "var(--pg-warn-ink)" }}
-        >
-          <span>
-            <b>Mode accès compte :</b> vous utilisez <b>{ctx.nom.split(" (")[0]}</b> ({ROLE_LABELS[ctx.role]}) depuis votre compte Propriétaire.
-          </span>
-          <RetourProprietaireForm nomProprietaire={ctx.actingAsOwner.ownerNom} isDemo={demo} />
-        </div>
-      )}
       {serverLocked ? null : (
         <StaffAccessGuard
           verdict={accesEquipe}
@@ -138,14 +108,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </StaffAccessGuard>
       )}
-      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && assistantModulesAutorises(disabled) && <PatiAssistantDrawer key={`${ctx.clientId}:${ctx.authUserId}`} mode={demo ? "demo" : "supabase"} scopeKey={`${ctx.clientId}:${ctx.authUserId}`} clientId={ctx.clientId} authUserId={ctx.authUserId} shopName={ctx.clientNom ?? "Boutique"} creditWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_CREDIT_WRITES === "1"} v68WritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES === "1"} stockWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_STOCK_WRITES === "1"} lossWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_LOSS_WRITES === "1"} />}
+      {ctx.role === "proprietaire" && !serverLocked && accesEquipe.autorise && disabled !== null && <PatiAssistantDrawer key={`${ctx.clientId}:${ctx.authUserId}`} mode={demo ? "demo" : "supabase"} scopeKey={`${ctx.clientId}:${ctx.authUserId}`} clientId={ctx.clientId} authUserId={ctx.authUserId} shopName={ctx.clientNom ?? "Boutique"} creditWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_CREDIT_WRITES === "1"} v68WritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES === "1"} stockWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_STOCK_WRITES === "1"} lossWritesEnabled={!demo && process.env.PATISGEST_ASSISTANT_LOSS_WRITES === "1"} />}
       </SuiteProProvider>
     </main>
-    <GuidedTourOverlay
-      role={ctx.role}
-      scopeKey={`${ctx.clientId}:${ctx.authUserId}`}
-      accountCreatedAtIso={accountCreatedAtIso}
-    />
     <footer className="pg-footer"><Link href="/mentions-legales">Mentions légales &amp; CGU</Link><span>PâtisGest · Espace de gestion</span></footer>
   </div>;
 }

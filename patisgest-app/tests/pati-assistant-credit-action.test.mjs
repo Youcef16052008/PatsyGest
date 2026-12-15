@@ -6,7 +6,8 @@ const fauxClient = (opts = {}) => makeClient({ ...opts, rpc: (name, args) => nam
 const scope = { clientId: session().clientId, authUserId: session().authUserId };
 
 const { confirmPatiCreditAction } = await import('../src/lib/assistant/actions-assistant.ts');
-const input = { ...scope, creditId: '44444444-4444-4444-8444-444444444444', idempotencyKey: '55555555-5555-4555-8555-555555555555', amountDa: 300 };
+const siteId = '22222222-2222-4222-8222-222222222223';
+const input = { ...scope, creditId: '44444444-4444-4444-8444-444444444444', idempotencyKey: '55555555-5555-4555-8555-555555555555', amountDa: 300, siteId };
 
 test('règlement assistant : arrêté par défaut, même pour le propriétaire', async () => {
   delete process.env.PATISGEST_ASSISTANT_CREDIT_WRITES;
@@ -35,7 +36,21 @@ test('règlement assistant : périmètre session et référence identique transm
   assert.ok(db.appels.some(a => a.op === 'eq' && a.args[0] === 'client_id' && a.args[1] === scope.clientId));
   const rpc = db.appels.find(a => a.op === 'rpc' && a.nom !== 'mes_modules_desactives');
   assert.equal(rpc.nom, 'pati_encaisser_credit');
-  assert.deepEqual(rpc.args, { p_credit_id: input.creditId, p_montant_da: 300, p_cle: input.idempotencyKey });
+  assert.deepEqual(rpc.args, { p_credit_id: input.creditId, p_montant_da: 300, p_cle: input.idempotencyKey, p_site_id: siteId });
+});
+
+test('règlement assistant : une ancienne référence sans site ne choisit qu’une boutique unique', async () => {
+  process.env.PATISGEST_ASSISTANT_CREDIT_WRITES = '1';
+  const db = fauxClient({ data: [{ id: siteId, type: 'boutique' }], rpc: () => ({ data: { duplicate: true }, error: null, status: 200 }) });
+  installer({ session: session(), client: db });
+  const old = { ...input }; delete old.siteId;
+  assert.deepEqual(await confirmPatiCreditAction(old), { ok: true, duplicate: true });
+  assert.equal(db.appels.find(a => a.op === 'rpc' && a.nom === 'pati_encaisser_credit').args.p_site_id, siteId);
+  assert.equal(db.appels.some(a => a.op === 'insert'), false);
+  const ambiguous = fauxClient({ data: [{ id: siteId }, { id: '22222222-2222-4222-8222-222222222224' }] });
+  installer({ session: session(), client: ambiguous });
+  assert.equal((await confirmPatiCreditAction(old)).ok, false);
+  assert.equal(ambiguous.appels.some(a => a.op === 'rpc' && a.nom === 'pati_encaisser_credit'), false);
 });
 
 test('règlement assistant : aucun repli en cas de RPC absente ou de réponse incertaine', async () => {
@@ -151,5 +166,70 @@ test('confirmations : session changée et modules indisponibles refusent les éc
     assert.equal((await action(args)).ok, false);
     assert.deepEqual(db.appels.filter(a => a.op === 'rpc').map(a => a.nom), ['mes_modules_desactives']);
     assert.equal(db.appels.some(a => a.op === 'from'), false);
+  }
+});
+
+
+test('règlement rich : reçu WhatsApp avec solde réel et sans double décompte au rejeu', async () => {
+  const { confirmPatiAssistantAction } = await import('../src/lib/assistant/actions-assistant.ts');
+  process.env.PATISGEST_ASSISTANT_CREDIT_WRITES = '1';
+  delete process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES;
+  const base = { kind: 'encaisser_credit', creditId: input.creditId, siteId, amountDa: 250, date: '2026-12-14' };
+  for (const duplicate of [false, true]) {
+    const idempotencyKey = duplicate ? '66666666-6666-4666-8666-666666666661' : '66666666-6666-4666-8666-666666666662';
+    let applied = duplicate ? 250 : 0;
+    const baseClient = fauxClient({ rpc: name => {
+      if (name === 'pati_encaisser_credit') { if (!duplicate) applied = 250; return { data: { duplicate }, error: null, status: 200 }; }
+      return { data: null, error: null, status: 200 };
+    } });
+    const db = { ...baseClient, from(table) {
+      const builder = baseClient.from(table);
+      if (table !== 'credits_clients') return builder;
+      return { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: input.creditId, nom_debiteur: 'Karim', telephone: '0555000000', montant_total_da: 1000, montant_regle_da: applied }, error: null }) }) }) }) };
+    } };
+    installer({ session: session(), client: db });
+    const result = await confirmPatiAssistantAction({ ...base, idempotencyKey });
+    assert.equal(result.ok, true); assert.equal(result.duplicate, duplicate);
+    assert.equal(result.whatsappLabel, 'Envoyer reçu WhatsApp');
+    assert.match(new URL(result.whatsappHref).searchParams.get('text'), /Reste à régler : 750 DA/);
+  }
+});
+
+
+test('règlement rich : relecture indisponible, premier reçu estimé seulement ; rejeu sans lien', async () => {
+  const { confirmPatiAssistantAction } = await import('../src/lib/assistant/actions-assistant.ts');
+  process.env.PATISGEST_ASSISTANT_CREDIT_WRITES = '1'; delete process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES;
+  for (const duplicate of [false, true]) {
+    let reads = 0;
+    const baseClient = fauxClient({ rpc: name => name === 'pati_encaisser_credit' ? { data: { duplicate }, error: null, status: 200 } : { data: null, error: null, status: 200 } });
+    const db = { ...baseClient, from(table) {
+      const builder = baseClient.from(table);
+      if (table !== 'credits_clients') return builder;
+      return { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => {
+        reads++;
+        return reads === 1 ? { data: { id: input.creditId, nom_debiteur: 'Karim', telephone: '0555000000', montant_total_da: 1000, montant_regle_da: 0 }, error: null }
+          : reads === 2 ? { data: { id: input.creditId }, error: null } : duplicate ? { data: null, error: { message: 'lecture indisponible' } } : { data: { id: input.creditId }, error: null };
+      } }) }) }) };
+    } };
+    installer({ session: session(), client: db });
+    const key = duplicate ? '66666666-6666-4666-8666-666666666663' : '66666666-6666-4666-8666-666666666664';
+    const result = await confirmPatiAssistantAction({ kind: 'encaisser_credit', creditId: input.creditId, siteId, amountDa: 250, date: '2026-12-14', idempotencyKey: key });
+    assert.equal(result.ok, true); assert.equal(result.duplicate, duplicate);
+    if (duplicate) { assert.equal(result.whatsappHref, undefined); assert.equal(result.whatsappLabel, undefined); }
+    else { assert.match(new URL(result.whatsappHref).searchParams.get('text'), /Reste à régler : 750 DA/); }
+  }
+});
+
+test('règlement rich : le cache mémoire d’idempotence est isolé par établissement et utilisateur', async () => {
+  const { confirmPatiAssistantAction } = await import('../src/lib/assistant/actions-assistant.ts');
+  process.env.PATISGEST_ASSISTANT_CREDIT_WRITES = '1'; delete process.env.PATISGEST_ASSISTANT_CREDIT_V68_WRITES;
+  const key = '66666666-6666-4666-8666-666666666665';
+  for (const ctx of [session(), { ...session(), authUserId: 'auth-2' }, { ...session(), clientId: '11111111-1111-4111-8111-111111111112' }]) {
+    const db = fauxClient({ data: { id: input.creditId }, rpc: name => name === 'pati_encaisser_credit' ? { data: { duplicate: false }, error: null, status: 200 } : { data: null, error: null, status: 200 } });
+    installer({ session: ctx, client: db });
+    const payload = { kind: 'encaisser_credit', creditId: input.creditId, siteId, amountDa: 250, date: '2026-12-14', idempotencyKey: key };
+    assert.equal((await confirmPatiAssistantAction(payload)).duplicate, false);
+    assert.equal((await confirmPatiAssistantAction(payload)).duplicate, true);
+    assert.equal(db.appels.filter(a => a.op === 'rpc' && a.nom === 'pati_encaisser_credit').length, 1);
   }
 });

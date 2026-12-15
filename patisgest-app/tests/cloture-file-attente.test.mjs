@@ -22,7 +22,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const lire = (p) => readFileSync(path.join(ROOT, p), 'utf8');
 
 const cloture = lire('src/components/cloture-form.tsx');
-const rapide = lire('src/components/cash-closing-quick.tsx');
+const rapide = lire('src/components/seller-blind-closing.tsx');
 const file = lire('src/lib/sale-queue.ts');
 
 test('la file locale expose une lecture sûre utilisable par la clôture', () => {
@@ -37,7 +37,7 @@ test('la file locale expose une lecture sûre utilisable par la clôture', () =>
   );
 });
 
-for (const [nom, source] of [['cloture-form.tsx', cloture], ['cash-closing-quick.tsx', rapide]]) {
+for (const [nom, source] of [['cloture-form.tsx', cloture], ['seller-blind-closing.tsx', rapide]]) {
   test(`${nom} : signale les ventes non synchronisées avant d'enregistrer`, () => {
     assert.match(
       source,
@@ -48,7 +48,7 @@ for (const [nom, source] of [['cloture-form.tsx', cloture], ['cash-closing-quick
 }
 
 test('VAGUE 3 : clôture bloque aussi une file illisible et utilise un snapshot stable', () => {
-  for (const [nom, source] of [['cloture-form.tsx', cloture], ['cash-closing-quick.tsx', rapide]]) {
+  for (const [nom, source] of [['cloture-form.tsx', cloture], ['seller-blind-closing.tsx', rapide]]) {
     assert.match(source, /snapshotAttenteClotureNavigateur/, `${nom} : snapshot React instable`);
     assert.match(source, /attente\.illisible/, `${nom} : une file corrompue laisse le bouton actif`);
   }

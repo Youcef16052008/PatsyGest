@@ -18,6 +18,7 @@ import {
   EMPTY_OFFLINE_OPS_SNAPSHOT,
   dismissOfflineOp,
   retryOfflineOp,
+  resumeAuthPausedOps,
   scopedOfflineOps,
   snapshotOfflineOpsNavigateur,
   subscribeOfflineOps,
@@ -42,6 +43,7 @@ export function OfflineOperationsPanel() {
   const rows = scopedOfflineOps(queue, suite.identity);
   const [queueError, setQueueError] = useState("");
   const [dismissId, setDismissId] = useState<string | null>(null);
+  const paused = rows.some(op => op.status === "paused_auth");
   async function manage(opId: string, action: "retry" | "dismiss") {
     setQueueError("");
     try {
@@ -50,6 +52,11 @@ export function OfflineOperationsPanel() {
       if (action === "retry") await suite.sync();
       else await suite.refresh();
     } catch (e) { setQueueError(e instanceof Error ? e.message : "Modification impossible. File conservée."); }
+  }
+  async function resume() {
+    setQueueError("");
+    try { await resumeAuthPausedOps(suite.identity); await suite.sync(); }
+    catch (e) { setQueueError(e instanceof Error ? e.message : "Impossible de reprendre la synchronisation."); }
   }
   return (
     <details
@@ -73,6 +80,7 @@ export function OfflineOperationsPanel() {
           {suite.syncing ? "Synchronisation…" : "Synchroniser sans effacer"}
         </button>
       </div>
+      {paused && <div role="alert" className="pg-notice" data-kind="warning"><p>Session expirée : les opérations sont conservées et la synchronisation est en pause.</p><div className="mt-2 flex flex-wrap gap-2"><Link href="/connexion" className="pg-button pg-button-secondary">Se reconnecter</Link><button type="button" className="pg-button" disabled={suite.syncing} onClick={() => void resume()}>Reprendre la synchronisation</button></div></div>}
       {queueError && <p role="alert" className="pg-notice" data-kind="warning">{queueError}</p>}
       {suite.storageError && (
         <p role="alert" className="pg-notice" data-kind="warning">
@@ -87,6 +95,7 @@ export function OfflineOperationsPanel() {
         {rows.slice(0, 20).map((op) => (
           <li className="py-2 text-sm" key={op.id}>
             <b>{op.label}</b> · {op.kind} · {op.attempts} tentative(s)
+            {op.status === "paused_auth" && <span className="ms-2 pg-badge" data-tone="warning">En pause · reconnexion requise</span>}
             {op.status === "failed" && <span className="ms-2 pg-badge" data-tone="danger">Refus isolé</span>}
             {op.lastError && <p className="text-xs text-red-700">{op.lastError}</p>}
             {op.status === "failed" && suite.mode === "supabase" && <div className="mt-2 flex gap-2">

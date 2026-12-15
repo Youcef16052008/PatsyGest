@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { getSessionContext } from "./auth";
-import { createClient } from "./supabase/server";
+import { createAdminClient } from "./supabase/admin";
+import { resoudreSecretHmacSauvegarde, verifierSignatureHmacSauvegarde } from "./sauvegarde-hmac";
 import { messageUtilisateur } from "./erreurs-db";
 import { lireFichierSauvegarde, resumeSauvegarde } from "./sauvegarde";
 import { estProprietaireSeul } from "./permissions";
@@ -29,13 +30,16 @@ export type RestaurationState = {
  * la transaction. Ce fichier est partiel et ne constitue pas un rollback.
  */
 export async function analyserSauvegarde(_prev: RestaurationState, formData: FormData): Promise<RestaurationState> {
-  const ctx = await getSessionContext();
+  const ctx = await getSessionContext({ allowLocked: true });
   if (!ctx) return { erreur: "Session requise." };
   if (!estProprietaireSeul(ctx.role)) return { erreur: "Restauration réservée au propriétaire." };
+  if (ctx.mode !== "supabase") return { erreur: "Restauration serveur indisponible en mode démonstration locale." };
 
   const lecture = await lireFichierSauvegarde(formData.get("fichier"), ctx.clientId);
   if ("erreur" in lecture) return lecture;
   const { dump } = lecture;
+  const hmac = verifierSignatureHmacSauvegarde(dump, ctx.clientId, resoudreSecretHmacSauvegarde());
+  if (!hmac.ok) return { erreur: hmac.erreur };
 
   const analyse = resumeSauvegarde(dump);
   return {
@@ -50,9 +54,10 @@ export async function analyserSauvegarde(_prev: RestaurationState, formData: For
  * n'est pas gardé en mémoire du serveur entre deux actions).
  */
 export async function confirmerRestauration(_prev: RestaurationState, formData: FormData): Promise<RestaurationState> {
-  const ctx = await getSessionContext();
+  const ctx = await getSessionContext({ allowLocked: true });
   if (!ctx) return { erreur: "Session requise." };
   if (!estProprietaireSeul(ctx.role)) return { erreur: "Restauration réservée au propriétaire." };
+  if (ctx.mode !== "supabase") return { erreur: "Restauration serveur indisponible en mode démonstration locale." };
   if (String(formData.get("confirmation") ?? "").trim().toUpperCase() !== "RESTAURER") {
     return { erreur: "Tapez RESTAURER pour confirmer." };
   }
@@ -60,17 +65,20 @@ export async function confirmerRestauration(_prev: RestaurationState, formData: 
   const lecture = await lireFichierSauvegarde(formData.get("fichier"), ctx.clientId);
   if ("erreur" in lecture) return lecture;
   const { dump } = lecture;
+  const hmac = verifierSignatureHmacSauvegarde(dump, ctx.clientId, resoudreSecretHmacSauvegarde());
+  if (!hmac.ok) return { erreur: hmac.erreur };
 
   try {
-    const supabase = await createClient();
+    const supabase = createAdminClient();
+    if (!supabase) return { erreur: "Restauration indisponible : clé service serveur non configurée." };
     // Pourquoi une RPC et pas des INSERT depuis le client : 11 des 21 tables
     // (ventes, clotures, recette_versions, ordres_fabrication…) n'ont AUCUNE
     // policy INSERT — elles s'écrivent par des RPC SECURITY DEFINER. Un
     // INSERT direct échouerait au milieu de la restauration et laisserait la
     // base à moitié restaurée en annonçant un succès partiel. La fonction
-    // public.restaurer_sauvegarde (migration 18) fait tout dans une seule
-    // transaction, vérifie le rôle et refuse tout client_id étranger.
-    const { data, error } = await supabase.rpc("restaurer_sauvegarde", { p_dump: dump });
+    // L’ancienne RPC publique restaurer_sauvegarde est révoquée depuis 76 ;
+    // la façade admin vérifie le rôle et refuse tout client_id étranger.
+    const { data, error } = await supabase.rpc("patisgest_restaurer_sauvegarde_admin", { p_dump: dump, p_actor_auth_id: ctx.authUserId, p_allow_fiscal_override: false });
     if (error) return { erreur: messageUtilisateur(error, "Restauration refusée") };
 
     // Une réponse absente ou mal formée n'est pas une preuve d'absence d'écriture.

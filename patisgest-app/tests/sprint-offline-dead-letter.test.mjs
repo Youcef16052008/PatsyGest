@@ -11,7 +11,7 @@ test('refus confirmé isolé : opérations indépendantes synchronisées, récep
  await enqueueOfflineOp(entry('dette',{id:'facture'}),s);
  const calls=[];
  const result=await syncOfflineOps(id,async op=>{calls.push(op.kind); return op.id===transfer.id ? {ok:false,permanent:true,erreur:'Refus métier'} : {ok:true,operationId:op.id};},s);
- assert.deepEqual(calls,['transfert','dette']); assert.deepEqual(result,{synced:1,failed:1,remaining:2});
+ assert.deepEqual(calls,['transfert','dette']); assert.deepEqual(result,{synced:1,failed:1,pausedAuth:0,remaining:2});
  assert.equal(rows(s).find(op=>op.id===transfer.id).status,'failed');
  await assert.rejects(dismissOfflineOp(id,transfer.id,s),/réception dépend/);
  assert.equal(await dismissOfflineOp(id,receipt.id,s),false);

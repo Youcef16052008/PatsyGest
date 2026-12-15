@@ -337,7 +337,7 @@ export default function MasterPortal({
           <strong>Mode « tout gratuit » actif.</strong> Aucun essai ne s’écoule et aucun paiement
           n’est demandé dans l’application : les comptes créés ici sont actifs sans échéance.
           L’essai daté et la validation des paiements se réactivent avec{" "}
-          <code>PATISGEST_MODE_GRATUIT=0</code>.
+          <code>NEXT_PUBLIC_PATISGEST_MODE_GRATUIT=0</code> (ou en retirant le drapeau gratuit).
         </div>
       )}
 

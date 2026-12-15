@@ -123,9 +123,37 @@ export function starterDemoSupplierDebts(today: string): SupplierDebtEntry[] {
 }
 
 export type ThermalWidthMm = 58 | 80;
-const ascii = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/œ/g, "oe").replace(/Œ/g, "OE").replace(/[’]/g, "'").replace(/[–—]/g, "-").replace(/[^\x20-\x7e]/g, " ");
+const ARABIC_OR_EXTENDED_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+/** Détecte la présence de caractères arabes nécessitant un rendu raster ESC/POS (GS v 0) ou HTML thermique. */
+export function hasArabicOrNonAscii(text: string): boolean {
+  return ARABIC_OR_EXTENDED_RE.test(text);
+}
+
+const AR_LATIN: Record<string, string> = {
+  "ا": "a", "أ": "a", "إ": "i", "آ": "aa", "ب": "b", "ت": "t", "ث": "th", "ج": "j",
+  "ح": "h", "خ": "kh", "د": "d", "ذ": "dh", "ر": "r", "ز": "z", "س": "s", "ش": "sh",
+  "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "ع": "a", "غ": "gh", "ف": "f", "ق": "q",
+  "ك": "k", "ل": "l", "م": "m", "ن": "n", "ه": "h", "و": "ou", "ي": "i", "ى": "a",
+  "ة": "a", "ء": "'", "ئ": "i", "ؤ": "o", "٠": "0", "١": "1", "٢": "2", "٣": "3",
+  "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9", "،": ",", "؛": ";",
+};
+const transliterateArabic = (s: string) =>
+  s.replace(/[\u0600-\u06ff]/g, (ch) => AR_LATIN[ch] ?? "");
+const ascii = (s: string) =>
+  transliterateArabic(s)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/œ/g, "oe")
+    .replace(/Œ/g, "OE")
+    .replace(/[’]/g, "'")
+    .replace(/[–—]/g, "-")
+    .replace(/[^\x20-\x7e]/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 function wrap(s: string, cols: number): string[] {
   const clean = ascii(s);
+  if (!clean) return [];
   return clean.match(new RegExp(`.{1,${cols}}`, "g")) ?? [""];
 }
 function twoCols(left: string, right: string, cols: number) {
@@ -134,16 +162,225 @@ function twoCols(left: string, right: string, cols: number) {
 }
 function escPos(lines: string[]): Uint8Array {
   // Seuls les octets de contrôle codés ici sont admis. Les données utilisateur sont déjà nettoyées.
-  const text = lines.join("\n") + "\n\n\n";
+  const text = lines.filter((l) => l.length > 0).join("\n") + "\n\n\n";
   return new Uint8Array([0x1b, 0x40, ...Array.from(text, c => c.charCodeAt(0)), 0x1d, 0x56, 0x42, 0]);
 }
-export function buildEscPosSaleReceipt(p: { widthMm: ThermalWidthMm; shopName: string; shopAddress?: string; shopPhone?: string; numero?: string; dateStr: string; timeStr: string; lines: readonly { label: string; qty: number; unit?: string; totalDa?: number }[]; totalDa: number; modePaiement?: string; footer?: string }): Uint8Array {
-  const cols = p.widthMm === 58 ? 32 : 48, sep = "-".repeat(cols);
-  const lines = [ascii(p.shopName.toUpperCase()), ...wrap(p.shopAddress ?? "", cols), ascii(p.shopPhone ?? ""), ascii(`Ticket ${p.numero ?? ""}`), sep, twoCols(p.dateStr, p.timeStr, cols), sep];
-  for (const l of p.lines) lines.push(twoCols(`${l.qty} ${l.unit ?? ""} x ${l.label}`, l.totalDa === undefined ? "" : da(l.totalDa), cols));
-  return escPos([...lines, sep, twoCols("TOTAL A PAYER", da(p.totalDa), cols), twoCols("Reglement", ascii(p.modePaiement ?? ""), cols), sep, ...wrap(p.footer ?? "Merci de votre visite !", cols)]);
+
+/**
+ * Construit une trame ESC/POS raster 1-bit (`GS v 0`, 0x1D 0x76 0x30 0x00 xL xH yL yH <data>)
+ * compatible Xprinter 58 mm (384 px) et 80 mm (576 px) pour imprimer fidèlement l'arabe (بقلاوة، قلب اللوز).
+ */
+export function buildEscPosRasterCommand(bitmap: {
+  widthPx: number;
+  heightPx: number;
+  monoBytes: Uint8Array;
+}): Uint8Array {
+  const widthPx = Math.max(8, Math.floor(bitmap.widthPx));
+  const widthBytes = Math.ceil(widthPx / 8);
+  const heightPx = Math.max(1, Math.floor(bitmap.heightPx));
+  const expectedLen = widthBytes * heightPx;
+  if (bitmap.monoBytes.length !== expectedLen) {
+    throw new Error(`Bitmap ESC/POS invalide (${bitmap.monoBytes.length} octets reçus, ${expectedLen} attendus).`);
+  }
+  const xL = widthBytes & 0xff;
+  const xH = (widthBytes >> 8) & 0xff;
+  const yL = heightPx & 0xff;
+  const yH = (heightPx >> 8) & 0xff;
+  const header = new Uint8Array([0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH]);
+  const footer = new Uint8Array([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00]);
+  const out = new Uint8Array(header.length + bitmap.monoBytes.length + footer.length);
+  out.set(header, 0);
+  out.set(bitmap.monoBytes, header.length);
+  out.set(footer, header.length + bitmap.monoBytes.length);
+  return out;
 }
-export function buildEscPosKitchenTicket(p: { widthMm: ThermalWidthMm; shopName: string; numero: string; clientNom: string; eventDate: string; nbParts: number; statut: string; notes?: string }): Uint8Array {
+
+export type EscPosSaleReceiptParams = {
+  widthMm: ThermalWidthMm;
+  shopName: string;
+  shopAddress?: string;
+  shopPhone?: string;
+  fiscalHeader?: string;
+  numero?: string;
+  dateStr: string;
+  timeStr: string;
+  lines: readonly { label: string; qty: number; unit?: string; totalDa?: number }[];
+  discountDa?: number;
+  packagingDa?: number;
+  packagingLabel?: string;
+  timbreFiscalDa?: number;
+  totalDa: number;
+  modePaiement?: string;
+  footer?: string;
+};
+
+/** Construit les lignes UTF-8 complètes d'un ticket de caisse (préserve l'arabe natif pour raster/HTML thermique). */
+export function buildThermalReceiptLines(p: EscPosSaleReceiptParams): string[] {
+  const sep = p.widthMm === 58 ? "--------------------------------" : "------------------------------------------------";
+  const cleanLine = (s?: string) => (s ?? "").replace(/[\x00-\x1f\x7f]/g, " ").trim();
+  const out: string[] = [
+    cleanLine(p.shopName),
+    cleanLine(p.shopAddress),
+    cleanLine(p.shopPhone),
+    cleanLine(p.fiscalHeader),
+    cleanLine(`Ticket ${p.numero ?? ""}`),
+    sep,
+    cleanLine(`${p.dateStr}  ${p.timeStr}`),
+    sep,
+  ];
+  for (const l of p.lines) {
+    const qtyPart = `${l.qty}${l.unit ? ` ${l.unit}` : ""}`;
+    const pricePart = l.totalDa === undefined ? "" : `  ${da(l.totalDa)}`;
+    out.push(cleanLine(`${qtyPart} × ${l.label}${pricePart}`));
+  }
+  if (p.packagingDa && p.packagingDa > 0) {
+    out.push(cleanLine(`${p.packagingLabel || "Emballage / Boîte"}  +${da(p.packagingDa)}`));
+  }
+  if (p.discountDa && p.discountDa > 0) {
+    out.push(cleanLine(`Remise / Anti-gaspi  -${da(p.discountDa)}`));
+  }
+  out.push(
+    sep,
+    cleanLine(`TOTAL A PAYER : ${da(p.totalDa)}`),
+    ...(p.timbreFiscalDa && p.timbreFiscalDa > 0 ? [cleanLine(`Timbre fiscal (especes) : +${da(p.timbreFiscalDa)}`), cleanLine(`NET A PAYER : ${da(p.totalDa + p.timbreFiscalDa)}`)] : []),
+    cleanLine(p.modePaiement ? `Règlement : ${p.modePaiement}` : ""),
+    sep,
+    cleanLine(p.footer ?? "Merci de votre visite !"),
+  );
+  return out.filter((l) => l.length > 0);
+}
+
+export type EscPosKitchenTicketParams = {
+  widthMm: ThermalWidthMm;
+  shopName: string;
+  numero: string;
+  clientNom: string;
+  eventDate: string;
+  nbParts: number;
+  statut: string;
+  notes?: string;
+};
+
+/** Construit les lignes UTF-8 complètes d'un bon cuisine (préserve l'arabe natif pour raster/HTML thermique). */
+export function buildThermalKitchenLines(p: EscPosKitchenTicketParams): string[] {
+  const sep = p.widthMm === 58 ? "================================" : "================================================";
+  const cleanLine = (s?: string) => (s ?? "").replace(/[\x00-\x1f\x7f]/g, " ").trim();
+  return [
+    "BON CUISINE / LABO",
+    cleanLine(p.shopName),
+    sep,
+    cleanLine(`CMD : ${p.numero}`),
+    cleanLine(`RETRAIT : ${p.eventDate}`),
+    cleanLine(`PARTS : ${p.nbParts}`),
+    cleanLine(`Client : ${p.clientNom}`),
+    cleanLine(`Statut : ${p.statut}`),
+    cleanLine(p.notes),
+    "[ ] Montage  [ ] Déco  [ ] Boîte",
+  ].filter((l) => l.length > 0);
+}
+
+/**
+ * Rasterise des lignes UTF-8 (y compris arabe RTL) en image 1-bit ESC/POS (`GS v 0`)
+ * via Canvas 2D navigateur (384 px pour 58 mm, 576 px pour 80 mm). Retourne `null` hors navigateur.
+ */
+export function renderThermalLinesToEscPosRaster(
+  lines: readonly string[],
+  widthMm: ThermalWidthMm,
+): Uint8Array | null {
+  if (typeof document === "undefined") return null;
+  const cleanLines = lines.map((l) => l.replace(/[\x00-\x1f\x7f]/g, " ").trim()).filter(Boolean);
+  if (cleanLines.length === 0) return null;
+  const widthPx = widthMm === 58 ? 384 : 576;
+  const fontSize = widthMm === 58 ? 22 : 26;
+  const lineHeight = Math.round(fontSize * 1.42);
+  const padX = 8;
+  const padY = 12;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = widthPx;
+  const measureCtx = canvas.getContext("2d");
+  if (!measureCtx) return null;
+  measureCtx.font = `600 ${fontSize}px "Noto Naskh Arabic", "Tahoma", "Arial", sans-serif`;
+
+  const wrapped: { text: string; rtl: boolean }[] = [];
+  const maxTextW = widthPx - padX * 2;
+  for (const raw of cleanLines) {
+    const rtl = hasArabicOrNonAscii(raw);
+    const words = raw.split(/\s+/);
+    let current = "";
+    for (const w of words) {
+      const candidate = current ? `${current} ${w}` : w;
+      if (measureCtx.measureText(candidate).width <= maxTextW || !current) {
+        current = candidate;
+      } else {
+        wrapped.push({ text: current, rtl });
+        current = w;
+      }
+    }
+    if (current) wrapped.push({ text: current, rtl });
+  }
+
+  const heightPx = Math.max(lineHeight + padY * 2, wrapped.length * lineHeight + padY * 2);
+  canvas.height = heightPx;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, widthPx, heightPx);
+  ctx.fillStyle = "#000000";
+  ctx.font = `600 ${fontSize}px "Noto Naskh Arabic", "Tahoma", "Arial", sans-serif`;
+  ctx.textBaseline = "top";
+
+  wrapped.forEach((row, idx) => {
+    const y = padY + idx * lineHeight;
+    if (row.rtl) {
+      ctx.direction = "rtl";
+      ctx.textAlign = "right";
+      ctx.fillText(row.text, widthPx - padX, y, maxTextW);
+    } else {
+      ctx.direction = "ltr";
+      ctx.textAlign = "left";
+      ctx.fillText(row.text, padX, y, maxTextW);
+    }
+  });
+
+  const img = ctx.getImageData(0, 0, widthPx, heightPx).data;
+  const widthBytes = Math.ceil(widthPx / 8);
+  const monoBytes = new Uint8Array(widthBytes * heightPx);
+  for (let y = 0; y < heightPx; y++) {
+    for (let x = 0; x < widthPx; x++) {
+      const p = (y * widthPx + x) * 4;
+      const lum = 0.299 * img[p] + 0.587 * img[p + 1] + 0.114 * img[p + 2];
+      if (lum < 165) {
+        monoBytes[y * widthBytes + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+  }
+  return buildEscPosRasterCommand({ widthPx, heightPx, monoBytes });
+}
+
+export function buildEscPosSaleReceipt(p: EscPosSaleReceiptParams): Uint8Array {
+  const cols = p.widthMm === 58 ? 32 : 48, sep = "-".repeat(cols);
+  const lines = [
+    ascii(p.shopName.toUpperCase()),
+    ...wrap(p.shopAddress ?? "", cols),
+    ascii(p.shopPhone ?? ""),
+    ...wrap(p.fiscalHeader ?? "", cols),
+    ascii(`Ticket ${p.numero ?? ""}`),
+    sep,
+    twoCols(p.dateStr, p.timeStr, cols),
+    sep,
+  ];
+  for (const l of p.lines) lines.push(twoCols(`${l.qty} ${l.unit ?? ""} x ${l.label}`, l.totalDa === undefined ? "" : da(l.totalDa), cols));
+  if (p.packagingDa && p.packagingDa > 0) {
+    lines.push(twoCols(p.packagingLabel || "Emballage / Boite", `+${da(p.packagingDa)}`, cols));
+  }
+  if (p.discountDa && p.discountDa > 0) {
+    lines.push(twoCols("Remise / Anti-gaspi", `-${da(p.discountDa)}`, cols));
+  }
+  return escPos([...lines, sep, twoCols("TOTAL A PAYER", da(p.totalDa), cols), ...(p.timbreFiscalDa && p.timbreFiscalDa > 0 ? [twoCols("Timbre fiscal (especes)", `+${da(p.timbreFiscalDa)}`, cols), twoCols("NET A PAYER", da(p.totalDa + p.timbreFiscalDa), cols)] : []), twoCols("Reglement", p.modePaiement ?? "", cols), sep, ...wrap(p.footer ?? "Merci de votre visite !", cols)]);
+}
+export function buildEscPosKitchenTicket(p: EscPosKitchenTicketParams): Uint8Array {
   const cols = p.widthMm === 58 ? 32 : 48;
   return escPos(["BON CUISINE / LABO", ascii(p.shopName), "=".repeat(cols), ...wrap(`CMD: ${p.numero}`, cols), ...wrap(`RETRAIT: ${p.eventDate}`, cols), ascii(`PARTS: ${p.nbParts}`), ...wrap(`Client: ${p.clientNom}`, cols), ascii(`Statut: ${p.statut}`), ...wrap(p.notes ?? "", cols), "[ ] Montage [ ] Deco [ ] Boite"]);
 }

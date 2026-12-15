@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { logIgnoredError } from "@/lib/safe-error";
 import {
   HORIZON_LABELS,
   PRICING_HUB_STORAGE_PREFIX,
@@ -66,58 +67,75 @@ export function PricingHubWorkspace({
   ingredientImpactSlot,
 }: PricingHubProps) {
   const isDemo = mode === "demo";
+  const isolatedScopeKey = isDemo ? "demo" : `${scopeKey}:proprietaire`;
   const defaultSiteId = sites[0]?.id ?? "Labo";
   const [config, setConfig] = useState<PricingHubConfig>(() =>
     createDefaultPricingHubConfig(sites, isDemo),
   );
   const [hydrated, setHydrated] = useState(false);
+  const [cloudAdvances, setCloudAdvances] = useState<ReturnType<typeof computeWorkerAdvancesForMonth> | null>(null);
+  const [cloudAttendance, setCloudAttendance] = useState<ReturnType<typeof computeMonthlyAttendanceSummary> | null>(null);
   const [activeTab, setActiveTab] = useState<HubTab>("tarifs");
+  useEffect(() => {
+    const syncHash = () => {
+      const hash = window.location.hash.slice(1);
+      if (hash === "equipe") { setActiveTab("equipe"); window.requestAnimationFrame(() => document.getElementById("equipe")?.scrollIntoView({ block: "start" })); }
+      else if (TABS.some(tab => tab.id === hash)) setActiveTab(hash as HubTab);
+    };
+    syncHash(); window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
 
   const rawDrawerCashOuts = useSyncExternalStore(
     subscribeDrawerAdvances,
-    () => readDrawerCashOutsRaw(scopeKey),
+    () => isDemo ? readDrawerCashOutsRaw(scopeKey) : "[]",
     () => "[]",
   );
 
   const rawExpressAttendance = useSyncExternalStore(
     subscribeExpressAttendance,
-    () => readExpressAttendanceRaw(scopeKey),
+    () => isDemo ? readExpressAttendanceRaw(scopeKey) : "[]",
     () => "[]",
   );
 
   const monthPrefix = jourLocal().slice(0, 7);
   const monthlyAdvances = useMemo(() => {
+    if (!isDemo) return cloudAdvances ?? { byWorkerId: {}, byWorkerName: {}, totalAdvancesDa: 0 };
     try {
       const parsed = sanitizeDrawerCashOuts(JSON.parse(rawDrawerCashOuts));
       return computeWorkerAdvancesForMonth(parsed, monthPrefix);
     } catch {
       return { byWorkerId: {}, byWorkerName: {}, totalAdvancesDa: 0 };
     }
-  }, [rawDrawerCashOuts, monthPrefix]);
+  }, [rawDrawerCashOuts, monthPrefix, isDemo, cloudAdvances]);
 
   const monthlyAttendance = useMemo(() => {
+    if (!isDemo) return cloudAttendance ?? computeMonthlyAttendanceSummary([], monthPrefix, jourLocal());
     try {
       const parsed = JSON.parse(rawExpressAttendance);
       return computeMonthlyAttendanceSummary(Array.isArray(parsed) ? parsed : [], monthPrefix, jourLocal());
     } catch {
       return computeMonthlyAttendanceSummary([], monthPrefix, jourLocal());
     }
-  }, [rawExpressAttendance, monthPrefix]);
+  }, [rawExpressAttendance, monthPrefix, isDemo, cloudAttendance]);
 
   // Chargement localStorage + hydratation cloud Supabase (propriétaire uniquement).
   const loadedScopeRef = useRef<string | null>(null);
   const skipNextCloudSaveRef = useRef(false);
   useEffect(() => {
-    if (loadedScopeRef.current === scopeKey) return;
-    loadedScopeRef.current = scopeKey;
+    if (loadedScopeRef.current === isolatedScopeKey) return;
+    loadedScopeRef.current = isolatedScopeKey;
     let active = true;
     const timer = window.setTimeout(() => {
-      try {
-        const raw = window.localStorage.getItem(`${PRICING_HUB_STORAGE_PREFIX}${scopeKey}`);
-        const parsed = parsePricingHubConfig(raw, sites, isDemo);
-        if (active) setConfig(parsed);
-      } catch {
-        if (active) setConfig(createDefaultPricingHubConfig(sites, isDemo));
+      if (isDemo) {
+        try {
+          const raw = window.localStorage.getItem(`${PRICING_HUB_STORAGE_PREFIX}${scopeKey}`);
+          const parsed = parsePricingHubConfig(raw, sites, true);
+          if (active) setConfig(parsed);
+        } catch { if (active) setConfig(createDefaultPricingHubConfig(sites, true)); }
+      } else {
+        try { window.localStorage.removeItem(`${PRICING_HUB_STORAGE_PREFIX}${scopeKey}`); } catch (error) { logIgnoredError("pricing-hub:cleanup", error); }
+        if (active) setConfig(createDefaultPricingHubConfig(sites, false));
       }
       if (active) setHydrated(true);
 
@@ -133,13 +151,17 @@ export function PricingHubWorkspace({
             skipNextCloudSaveRef.current = true;
             setConfig(sanitized);
           }
-          if (snap.drawerCashOuts.length > 0) {
+          if (isDemo && snap.drawerCashOuts.length > 0) {
             const merged = mergeDrawerCashOuts(loadDrawerCashOuts(scopeKey), snap.drawerCashOuts);
             saveDrawerCashOuts(scopeKey, merged);
           }
-          if (snap.attendance.length > 0) {
+          if (isDemo && snap.attendance.length > 0) {
             const mergedAtt = mergeExpressAttendance(loadExpressAttendance(scopeKey), snap.attendance);
             saveExpressAttendance(scopeKey, mergedAtt);
+          }
+          if (!isDemo) {
+            setCloudAdvances(computeWorkerAdvancesForMonth(snap.drawerCashOuts, monthPrefix));
+            setCloudAttendance(computeMonthlyAttendanceSummary(snap.attendance, monthPrefix, jourLocal()));
           }
         });
       }
@@ -148,7 +170,7 @@ export function PricingHubWorkspace({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [scopeKey, sites, isDemo]);
+  }, [isolatedScopeKey, scopeKey, sites, isDemo, monthPrefix]);
 
   const summary = useMemo(
     () => computePricingHubSummary(config, liveMonthlyRevenueDa),
@@ -166,8 +188,7 @@ export function PricingHubWorkspace({
   // Synchronisation automatique vers localStorage + panneau Finance + cloud Supabase (debounced).
   useEffect(() => {
     if (!hydrated) return;
-    writeSyncedDashboardFinance(scopeKey, config, sites, isDemo, summary);
-    if (isDemo) return;
+    if (isDemo) { writeSyncedDashboardFinance(scopeKey, config, sites, true, summary); return; }
     if (skipNextCloudSaveRef.current) {
       skipNextCloudSaveRef.current = false;
       return;
@@ -350,7 +371,7 @@ export function PricingHubWorkspace({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => { setActiveTab(tab.id); window.history.replaceState(null, "", `#${tab.id}`); }}
               aria-label={tab.label}
               aria-current={active ? "page" : undefined}
               className={`min-h-[48px] rounded-lg px-3 py-2 text-left transition-colors ${
@@ -400,7 +421,7 @@ export function PricingHubWorkspace({
 
       {/* ONGLET 3 : ÉQUIPE & SALAIRES FLEXIBLES (JOUR / MOIS / SAISONNIER) */}
       {activeTab === "equipe" && (
-        <PricingEquipeTab
+        <div id="equipe"><PricingEquipeTab
           sites={sites}
           config={config}
           updateConfig={updateConfig}
@@ -412,7 +433,7 @@ export function PricingHubWorkspace({
           monthPrefix={monthPrefix}
           monthlyAdvances={monthlyAdvances}
           monthlyAttendance={monthlyAttendance}
-        />
+        /></div>
       )}
 
       {/* ONGLET 4 : MATIÈRES PREMIÈRES & ALERTES HAUSSES */}

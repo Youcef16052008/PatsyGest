@@ -36,7 +36,7 @@ export async function enregistrerAccesEquipe(
   ownerPhone?: string,
 ): Promise<ResultatEnregistrementAcces> {
   const { ctx } = await getSessionContextDetaille({ allowLocked: true });
-  if (!ctx || ctx.actingAsOwner) {
+  if (!ctx) {
     return { ok: false, erreur: "Réservé au compte Propriétaire." };
   }
   if (ctx.role !== "proprietaire") {

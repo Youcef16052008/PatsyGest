@@ -26,3 +26,12 @@ describe("aperçus démo en lecture seule", () => {
     assert.equal(prepareDemoAction("Ajouter 2 sacs de farine à 2200 DA", { ...state, sites: [...sites, { ...laboratory, id: "second-labo" }] }, "2026-05-10"), null);
   });
 });
+
+it("démo réception : colisage explicite, conversion métrique et bornes", () => {
+  const state = createDemoWorkspace();
+  assert.equal(prepareDemoAction("Ajouter 2 sacs 25 kg farine à 4400 DA", state, "2026-05-10")?.unitPriceDa, 88);
+  const butter = prepareDemoAction("Ajouter 500 g beurre à 1200 DA", state, "2026-05-10");
+  assert.equal(butter?.qty, 0.5); assert.equal(butter?.unitPriceDa, 2400);
+  assert.equal(prepareDemoAction("Ajouter 10001 kg farine à 2 DA", state, "2026-05-10"), null);
+  assert.equal(prepareDemoAction("Ajouter 2 kg farine à 500001 DA", state, "2026-05-10"), null);
+});

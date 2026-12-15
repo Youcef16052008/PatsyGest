@@ -28,11 +28,22 @@ test('Pilote : les panneaux B2B et transferts sont masqués sans autorisation, a
     source('components/cash-workspace.tsx'), source('components/pilot-dashboard.tsx'),
   ]);
   assert.match(page, /if \(modulesDesactives === null\) return/);
-  assert.match(page, /transfertsEnabled=\{!modulesDesactives\.has\("transferts"\)\}/);
-  assert.match(caisse, /transfertsEnabled && <>[\s\S]*?<B2bQuickDeliveryComposer[\s\S]*?<SignedTransferSlipsPanel/);
+  assert.match(page, /disabledModules=\{modulesDesactives\}/);
+  assert.match(caisse, /if \(disabledModules == null\) return/);
+  assert.match(caisse, /const transfertsOn = !disabledModules\?\.has\("transferts"\)/);
+  assert.match(caisse, /transfertsOn && \([\s\S]*?<B2bQuickDeliveryComposer[\s\S]*?<SignedTransferSlipsPanel/);
   assert.match(dashboardPage, /if \(disabled === null\) return/);
   assert.match(dashboardPage, /transfertsEnabled=\{!disabled\.has\("transferts"\)\}/);
   assert.match(dashboard, /transfertsEnabled = false/);
-  assert.match(dashboard, /transfertsEnabled \? <B2bWholesalerLedger[\s\S]*?: <CreditsWorkspace/);
+  assert.match(dashboard, /const transfertsOn = transfertsEnabled/);
+  assert.match(dashboard, /transfertsOn \? \([\s\S]*?<B2bWholesalerLedger[\s\S]*?\) : \([\s\S]*?<CreditsWorkspace/);
   assert.match(dashboard, /transfertsEnabled && sites && sites\.length > 0 && articles && lots && \(/);
+});
+
+test('Ticket thermique : le timbre est séparé du total TTC et le net est imprimé', async () => {
+  const { buildThermalReceiptLines, buildEscPosSaleReceipt } = await import('../src/lib/suite-pro-dz.ts');
+  const params = { widthMm: 80, shopName: 'Boutique', dateStr: '14/12/2026', timeStr: '12:00', lines: [], totalDa: 595, timbreFiscalDa: 6 };
+  assert.ok(buildThermalReceiptLines(params).some(l => l.includes('Timbre fiscal') && l.includes('6 DA')));
+  assert.ok(buildThermalReceiptLines(params).some(l => l.includes('NET A PAYER') && l.includes('601 DA')));
+  assert.match(Buffer.from(buildEscPosSaleReceipt(params)).toString('ascii'), /NET A PAYER/);
 });

@@ -10,47 +10,43 @@ import {
   type SubscriptionStatus,
   type TrialLicensePayload,
 } from "./trial-crypto";
+import {
+  GRACE_CACHE_ESSAI_MS,
+  resoudreStatutEssaiSurTimeout,
+  type CachedTrialEntry,
+  type ClientTrialStatus,
+} from "./trial-timeout-policy";
 
-import { resoudreStatutEssaiSurTimeout, type CachedTrialEntry, type ClientTrialStatus } from "./trial-timeout-policy";
-export type { ClientTrialStatus } from "./trial-timeout-policy";
+export {
+  GRACE_CACHE_ESSAI_MS,
+  resoudreStatutEssaiSurTimeout,
+  type CachedTrialEntry,
+  type ClientTrialStatus,
+};
 
 /*
- * Déduplication par requête HTTP.
+ * Déduplication par requête HTTP + cache serveur vérifié à grâce bornée (Lot B.2).
  *
- * Le layout a besoin du statut complet (jeton signé pour le client) et la
- * garde de session n'a besoin que de `verrouille` : les deux doivent partager
- * UN SEUL appel RPC par requête, sinon chaque page en déclencherait deux ou
- * trois.
- *
- * Deux mécanismes complémentaires :
- *  • `cache()` de React — vrai périmètre « requête » sous Next (RSC, actions,
- *    routes). Hors rendu React, la fonction s'exécute simplement sans cache :
- *    jamais d'erreur, seulement moins d'économies.
- *  • déduplication en vol PAR ÉTABLISSEMENT — deux appels simultanés du même
- *    compte dans le même tick partagent la même promesse, cache React ou pas
- *    (utile en test et hors rendu). Deux comptes ne se partagent jamais.
- *
- * Sur panne : repli borné par session, sans effacer un verrou connu.
- * Sans cache identifié, le contrat historique retourne null. La garde auth
- * conserve son comportement existant : ce changement n'est pas un verrou
- * fail-closed global et ne modifie pas le mode gratuit.
+ * - En cas de latence ou timeout RPC (> 5 s), on NE déverrouille PAS en fail-open
+ *   un compte précédemment connu comme verrouillé ou dont l'essai est expiré :
+ *   on réutilise le dernier statut vérifié tant qu'il reste dans la fenêtre de grâce
+ *   (15 minutes), et on recalcule l'expiration locale à l'horloge serveur.
  */
 const DELAI_RPC_ESSAI_MS = 5_000;
+const MAX_CACHE_ENTRIES = 512;
+
 let delaiRpcMs = DELAI_RPC_ESSAI_MS;
 
-/**
- * S16-F002 : la déduplication en vol était UNE variable de module, donc
- * partagée par tous les établissements. Deux requêtes simultanées de deux
- * comptes distincts hors rendu React (route handler, action, test) recevaient
- * la même promesse : le second client lisait le statut du premier.
- *
- * La clé est le condensat du cookie de session Supabase : deux comptes ne
- * partagent jamais une lecture, un même compte n'en fait qu'une.
- */
 const essaisEnVol = new Map<string, Promise<ClientTrialStatus | null>>();
-// Cache serveur best-effort, non durable, borné pour éviter une fuite mémoire.
-const derniersStatuts = new Map<string, CachedTrialEntry>();
-const MAX_STATUTS_CACHES = 500;
+const cacheStatutVerifie = new Map<string, CachedTrialEntry>();
+
+function enregistrerStatutVerifie(cle: string, status: ClientTrialStatus, nowMs = Date.now()): void {
+  if (cacheStatutVerifie.size >= MAX_CACHE_ENTRIES && !cacheStatutVerifie.has(cle)) {
+    const oldest = cacheStatutVerifie.keys().next().value;
+    if (oldest) cacheStatutVerifie.delete(oldest);
+  }
+  cacheStatutVerifie.set(cle, { status, verifiedAtMs: nowMs });
+}
 
 async function cleDeRequete(): Promise<string> {
   try {
@@ -64,24 +60,23 @@ async function cleDeRequete(): Promise<string> {
     if (!jeton) return "anonyme";
     return createHash("sha256").update(jeton).digest("hex").slice(0, 32);
   } catch {
-    // Hors contexte Next (test, script) : une clé unique suffit.
     return "anonyme";
   }
 }
 
-/**
- * Une promesse RPC sans réponse ne doit pas rester partagée par tous les rendus
- * de la requête. Après la borne, on rend `null` au résolveur de repli
- * et on libère la place dans `essaisEnVol` pour l'appel
- * suivant.
- */
-function lireStatutEssaiBorne(): Promise<ClientTrialStatus | null> {
+function lireStatutEssaiBorne(cle: string): Promise<ClientTrialStatus | null> {
   let minuteur: ReturnType<typeof setTimeout> | undefined;
-  const rpc = Promise.resolve().then(() => lireStatutEssaiServeur());
-  // Le RPC peut rejeter après l'expiration : éviter un rejet non traité.
+  const rpc = Promise.resolve()
+    .then(() => lireStatutEssaiServeur())
+    .then((res) => {
+      if (res && cle !== "anonyme") enregistrerStatutVerifie(cle, res);
+      return res;
+    });
   void rpc.catch(() => {});
   const limite = new Promise<ClientTrialStatus | null>((resolve) => {
-    minuteur = setTimeout(() => resolve(null), delaiRpcMs);
+    minuteur = setTimeout(() => {
+      resolve(cle === "anonyme" ? null : resoudreStatutEssaiSurTimeout(null, cacheStatutVerifie.get(cle)));
+    }, delaiRpcMs);
   });
   return Promise.race([rpc, limite]).finally(() => {
     if (minuteur !== undefined) clearTimeout(minuteur);
@@ -90,23 +85,15 @@ function lireStatutEssaiBorne(): Promise<ClientTrialStatus | null> {
 
 async function lireStatutEssaiMemoise(): Promise<ClientTrialStatus | null> {
   const cle = await cleDeRequete();
-  // Sans identité, ne partager ni cache ni promesse RPC entre requêtes.
-  if (cle === "anonyme") return lireStatutEssaiBorne();
+  if (cle === "anonyme") return lireStatutEssaiBorne(cle);
   const dejaEnVol = essaisEnVol.get(cle);
   if (dejaEnVol) return dejaEnVol;
-  const promesse = lireStatutEssaiBorne().then(fresh => {
-    const previous = derniersStatuts.get(cle);
-    const resolved = resoudreStatutEssaiSurTimeout(fresh, previous);
-    if (fresh) {
-      derniersStatuts.delete(cle);
-      derniersStatuts.set(cle, { status: fresh, verifiedAtMs: Date.now() });
-      if (derniersStatuts.size > MAX_STATUTS_CACHES) {
-        const oldest = derniersStatuts.keys().next().value;
-        if (oldest !== undefined) derniersStatuts.delete(oldest);
-      }
-    }
-    return resolved;
-  }).finally(() => { essaisEnVol.delete(cle); });
+  const promesse = lireStatutEssaiBorne(cle).then((fresh) => {
+    if (cle === "anonyme") return fresh;
+    return resoudreStatutEssaiSurTimeout(fresh, cacheStatutVerifie.get(cle));
+  }).finally(() => {
+    essaisEnVol.delete(cle);
+  });
   essaisEnVol.set(cle, promesse);
   return promesse;
 }
@@ -115,13 +102,10 @@ async function lireStatutEssaiMemoise(): Promise<ClientTrialStatus | null> {
 export const lireStatutEssaiPartage: () => Promise<ClientTrialStatus | null> =
   cache(lireStatutEssaiMemoise);
 
-/**
- * Réinitialise la déduplication en vol (tests uniquement). Le délai peut être
- * réduit pour prouver la borne sans attendre cinq secondes en CI.
- */
+/** Réinitialise la déduplication en vol et le cache vérifié (tests uniquement). */
 export function reinitialiserStatutEssaiPartage(delaiTestMs?: number): void {
   essaisEnVol.clear();
-  derniersStatuts.clear();
+  cacheStatutVerifie.clear();
   delaiRpcMs = Number.isFinite(delaiTestMs) && (delaiTestMs ?? 0) > 0
     ? Math.floor(delaiTestMs!)
     : DELAI_RPC_ESSAI_MS;

@@ -21,10 +21,11 @@
  * Le compte suivant ne peut ni les afficher ni les envoyer. Le stockage local
  * n’est toutefois pas chiffré : ne partagez pas le profil système avec un tiers.
  */
-import { logIgnoredError } from "./safe-error.ts";
 import { oublierCetAppareil } from "./catalogue-cache";
 import { categorieCleFileVente } from "./sale-queue";
 import { OFFLINE_OPS_STORAGE_KEY } from "./offline-ops-queue";
+import { purgeSensitiveStorage } from "./client-storage-isolation";
+import { logIgnoredError } from "./safe-error";
 
 /** Préférences d'affichage : elles ne révèlent rien du compte précédent. */
 const PREFERENCES_CONSERVEES = new Set(["patisgest.lang", "patisgest.theme"]);
@@ -46,16 +47,16 @@ function listerCles(st: StockageMinimal): string[] {
         if (cle) cles.add(cle);
       }
     }
-  } catch (ignoredErr) {
+  } catch (err) {
     /* stockage capricieux : on continue avec l'énumération d'objet */
-    logIgnoredError("deconnexion-locale", ignoredErr);
+    logIgnoredError("deconnexion.listerCles", err);
   }
   if (cles.size === 0) {
     try {
       for (const cle of Object.keys(st)) cles.add(cle);
-    } catch (ignoredErr) {
+    } catch (err) {
       /* rien d'énumérable */
-      logIgnoredError("deconnexion-locale", ignoredErr);
+      logIgnoredError("deconnexion.objectKeys", err);
     }
   }
   return [...cles];
@@ -67,20 +68,19 @@ export function oublierDonneesLocalesDeSession(
 ): void {
   try {
     oublierCetAppareil(storage);
-  } catch (ignoredErr) {
+  } catch (err) {
     // Un stockage indisponible ne doit jamais empêcher de se déconnecter.
-    logIgnoredError("deconnexion-locale", ignoredErr);
+    logIgnoredError("deconnexion.oublierCetAppareil", err);
   }
 
-  let st = storage as StockageMinimal | undefined;
+  let st: StockageMinimal | undefined = storage;
   if (!st) {
     try {
       st =
         typeof window !== "undefined" && window.localStorage
           ? window.localStorage
           : undefined;
-    } catch (ignoredErr) {
-      logIgnoredError("deconnexion-locale", ignoredErr);
+    } catch {
       st = undefined;
     }
   }
@@ -93,9 +93,18 @@ export function oublierDonneesLocalesDeSession(
     try {
       if (typeof st.removeItem === "function") st.removeItem(cle);
       else if (typeof st.setItem === "function") st.setItem(cle, "");
-    } catch (ignoredErr) {
+    } catch (err) {
       /* une clé récalcitrante ne bloque pas la déconnexion */
-      logIgnoredError("deconnexion-locale", ignoredErr);
+      logIgnoredError("deconnexion.removeItem", err);
+    }
+  }
+
+  // RT-06 : purge aussi sessionStorage (chat PATI patron scopé, etc.) si disponible dans le navigateur.
+  if (!storage && typeof window !== "undefined") {
+    try {
+      if (window.sessionStorage) purgeSensitiveStorage(window.sessionStorage);
+    } catch (err) {
+      logIgnoredError("deconnexion.sessionStorage", err);
     }
   }
 }

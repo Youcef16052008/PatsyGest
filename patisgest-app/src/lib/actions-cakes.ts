@@ -117,7 +117,7 @@ export async function createCakeReal(_prev: JournalState, formData: FormData): P
   }
 }
 
-/** Évolution d'un devis : paiement ou transition selon rôle (RPC evoluer_cake). */
+/** Évolution d'un devis : paiement (mode + site) ou transition selon rôle (RPC evoluer_cake_detail). */
 
 export async function evolveCakeReal(_prev: JournalState, formData: FormData): Promise<JournalState> {
   const ctx = await getSessionContext();
@@ -134,28 +134,104 @@ export async function evolveCakeReal(_prev: JournalState, formData: FormData): P
   if (ctx.role === "vendeur" && !["payer", "confirme", "livre"].includes(input.transition)) {
     return { erreur: "Action réservée au propriétaire ou au laboratoire." };
   }
+  const modePaiementRaw = String(formData.get("modePaiement") ?? "especes").trim().toLowerCase();
+  const modePaiement = ["especes", "carte", "mobile", "cheque_virement"].includes(modePaiementRaw)
+    ? modePaiementRaw
+    : "especes";
+  const siteIdRaw = String(formData.get("siteId") ?? "").trim();
+  const siteId = /^[0-9a-f-]{36}$/i.test(siteIdRaw) ? siteIdRaw : null;
+  const optionalAmount = (key: string) => { const raw = String(formData.get(key) ?? "").trim(); if (!raw) return null; const value = Number(raw.replace(",", ".")); if (!Number.isFinite(value) || value < 0 || value > 10000000) throw new Error("Montant de livraison ou de caution invalide."); return Math.round(value * 100) / 100; };
+  let fraisLivraison: number | null = null, caution: number | null = null;
+  try { fraisLivraison = optionalAmount("fraisLivraisonDa"); caution = optionalAmount("cautionPresentoirDa"); } catch (e) { return { erreur: e instanceof Error ? e.message : "Montant invalide." }; }
+  if (input.transition === "payer" && !siteId) return { erreur: "Boutique obligatoire pour enregistrer le paiement du gâteau." };
+  const annulationModeRaw = String(formData.get("annulationAcompteMode") ?? "conserve").trim().toLowerCase();
+  const annulationAcompteMode = annulationModeRaw === "rembourse" ? "rembourse" : "conserve";
+  const cautionStatut = String(formData.get("cautionStatut") ?? "").trim();
+  if (cautionStatut && !["none", "recue", "rendue", "retenue"].includes(cautionStatut)) return { erreur: "Statut de caution invalide." };
+
   try {
     const supabase = await createClient();
-    const { data, error } = await supabase.rpc("evoluer_cake", {
+    let { data, error } = await supabase.rpc("evoluer_cake_detail", {
       p_id: input.id,
       p_transition: input.transition,
       p_montant: input.montant,
+      p_mode_paiement: modePaiement,
+      p_site_id: siteId,
+      p_frais_livraison_da: fraisLivraison,
+      p_caution_presentoir_da: caution,
+      p_annulation_acompte_mode: annulationAcompteMode,
     });
+    if (error && (error.code === "PGRST202" || error.code === "42883")) {
+      if (fraisLivraison !== null || caution !== null || (input.transition === "payer" && (siteId || modePaiement !== "especes"))) return { erreur: "Migration SQL 73 requise pour les paiements, livraison et caution des gâteaux." };
+      ({ data, error } = await supabase.rpc("evoluer_cake", {
+        p_id: input.id,
+        p_transition: input.transition,
+        p_montant: input.montant,
+      }));
+    }
     if (error) return { erreur: mapError(error) };
-    const r = data as { statut?: string; balance?: number } | null;
+    const r = data as { statut?: string; balance?: number; of_action?: string; acompte_action?: string } | null;
     revalidatePath("/cake-design");
     revalidatePath("/production");
-    return { succes: `OK — statut ${r?.statut}${ctx.role !== "labo" && r?.balance !== undefined ? `, solde ${r.balance}` : ""}.` };
+    revalidatePath("/caisse");
+    revalidatePath("/cloture");
+    revalidatePath("/tableau-de-bord");
+    return { succes: `OK — statut ${r?.statut}${ctx.role !== "labo" && r?.balance !== undefined ? `, solde ${r.balance} DA` : ""}.` };
   } catch {
     return { erreur: "Supabase est inaccessible depuis ce serveur." };
+  }
+}
+
+/** Persiste en base l'étape d'avancement laboratoire d'un gâteau ou d'un OF (RPC enregistrer_etape_cuisine). */
+
+export async function saveKitchenStageCloudAction(input: {
+  targetType: "cake" | "of";
+  targetId: string;
+  stage: "a_faire" | "en_preparation" | "cuisson_deco" | "pret_boutique";
+}): Promise<{ ok: boolean; erreur?: string }> {
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (ctx.role !== "proprietaire" && ctx.role !== "labo") {
+    return { ok: false, erreur: "Avancement laboratoire réservé au chef labo ou au propriétaire." };
+  }
+  if (!/^[0-9a-f-]{36}$/i.test(input.targetId)) {
+    return { ok: false, erreur: "Identifiant invalide." };
+  }
+  const uiToDbStage: Record<"a_faire" | "en_preparation" | "cuisson_deco" | "pret_boutique", "todo" | "prep" | "decor" | "ready"> = {
+    a_faire: "todo",
+    en_preparation: "prep",
+    cuisson_deco: "decor",
+    pret_boutique: "ready",
+  };
+  const dbStage = uiToDbStage[input.stage];
+  if (!dbStage || (input.targetType !== "cake" && input.targetType !== "of")) {
+    return { ok: false, erreur: "Étape laboratoire invalide." };
+  }
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.rpc("enregistrer_etape_cuisine", {
+      p_target_type: input.targetType,
+      p_target_id: input.targetId,
+      p_stage: dbStage,
+    });
+    if (error) return { ok: false, erreur: mapError(error) };
+    revalidatePath("/production");
+    revalidatePath("/tableau-de-bord");
+    revalidatePath("/cake-design");
+    return { ok: true };
+  } catch {
+    return { ok: false, erreur: "Supabase est inaccessible depuis ce serveur." };
   }
 }
 
 /** Associe la production à un devis historique non confirmé. */
 
 export async function assignCakeProductionReal(_prev: JournalState, formData: FormData): Promise<JournalState> {
-  const denied = await requireAnyRole();
-  if (denied) return denied;
+  const ctx = await getSessionContext();
+  if (!ctx) return { erreur: "Session requise." };
+  if (!canCreateOrEditCakeQuotes(ctx.role)) {
+    return { erreur: "Seul le propriétaire peut associer une recette à un devis." };
+  }
   const id=String(formData.get("id") ?? "");
   let production;
   try {

@@ -47,6 +47,8 @@ export interface CanonicalCakePaymentInput {
   at?: string | null;
 }
 
+export interface CanonicalCautionMovementInput { montantDa: number; type: "encaissement" | "restitution"; modePaiement?: string | null; dateDz?: string | null; at?: string | null; }
+
 export interface PaymentBreakdownDa {
   especes: number;
   carte: number;
@@ -77,6 +79,9 @@ export interface DailyCashSynthese {
   cakesEncaissementsChequeDa: number;
   cakesRemboursementsEspecesDa: number;
   cakesEncaissementsTtcDa: number;
+  cautionsEncaisseesEspecesDa: number;
+  cautionsRestitueesEspecesDa: number;
+  cautionsNetEspecesDa: number;
   sortiesMarcheDa: number;
   sortiesAvancesDa: number;
   sortiesPatronDa: number;
@@ -197,6 +202,7 @@ export interface ComputeDailyCashTruthInput {
   avoirs?: CanonicalAvoirInput[];
   reglementsCredits?: CanonicalCreditPaymentInput[];
   cakesPayments?: CanonicalCakePaymentInput[];
+  cautionMovements?: CanonicalCautionMovementInput[];
   /** Si fourni (YYYY-MM-DD), filtre `cakesPayments` sur ce jour exact (évite tout double-compte J1/J5). */
   targetDateDz?: string;
   sortiesTiroir?: CanonicalDrawerOutInput[];
@@ -232,6 +238,7 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
   for (const v of input.ventes) { money(v.totalTtc ?? NaN); money(v.timbreFiscalDa); }
   for (const a of input.avoirs ?? []) { money(a.totalTtc ?? NaN); money(a.montantRembourse); }
   for (const r of input.reglementsCredits ?? []) money(r.montantDa ?? NaN);
+  for (const c of input.cautionMovements ?? []) { money(c.montantDa ?? NaN); if (c.type !== "encaissement" && c.type !== "restitution") throw new Error("Type de caution invalide."); }
   for (const o of input.sortiesTiroir ?? []) money(o.amountDa ?? NaN);
   for (const c of input.cakesPayments ?? []) {
     money(c.montantDa ?? NaN, true);
@@ -352,6 +359,19 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
     }
   }
 
+  let cautionsEncaisseesEspecesDa = 0;
+  let cautionsRestitueesEspecesDa = 0;
+  for (const c of input.cautionMovements ?? []) {
+    if (input.targetDateDz) {
+      const day = typeof c.dateDz === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.dateDz) ? c.dateDz : typeof c.at === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(c.at) && Number.isFinite(Date.parse(c.at)) ? new Date(Date.parse(c.at) + 3_600_000).toISOString().slice(0, 10) : null;
+      if (day !== input.targetDateDz) continue;
+    }
+    if (normalizePaymentMode(c.modePaiement ?? "especes") !== "especes") continue;
+    if (c.type === "restitution") cautionsRestitueesEspecesDa = round2(cautionsRestitueesEspecesDa + c.montantDa);
+    else cautionsEncaisseesEspecesDa = round2(cautionsEncaisseesEspecesDa + c.montantDa);
+  }
+  const cautionsNetEspecesDa = round2(cautionsEncaisseesEspecesDa - cautionsRestitueesEspecesDa);
+
   let sortiesMarcheDa = 0;
   let sortiesAvancesDa = 0;
   let sortiesPatronDa = 0;
@@ -371,7 +391,7 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
   const { especesAttenduesHorsTimbreDa, especesAttenduesDa, attenduTiroirHorsTimbreDa, attenduTiroirDa } = computeDrawerTotals({
     fondInitialDa, ventesEspecesDa, reglementsCreditsEspecesDa,
     cakesEncaissementsEspecesDa, avoirsEspecesDa, cakesRemboursementsEspecesDa,
-    sortiesTiroirDa, avancesSalarialesDa, timbreFiscalDa,
+    sortiesTiroirDa, avancesSalarialesDa, timbreFiscalDa, cautionsNetEspecesDa,
   }, input.inclureTimbre);
 
 
@@ -396,6 +416,9 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
     cakesEncaissementsChequeDa,
     cakesRemboursementsEspecesDa,
     cakesEncaissementsTtcDa,
+    cautionsEncaisseesEspecesDa,
+    cautionsRestitueesEspecesDa,
+    cautionsNetEspecesDa,
     sortiesMarcheDa,
     sortiesAvancesDa,
     sortiesPatronDa,
@@ -420,13 +443,15 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
 export function computeDrawerTotals(flows: Pick<DailyCashSynthese,
   "fondInitialDa" | "ventesEspecesDa" | "reglementsCreditsEspecesDa" |
   "cakesEncaissementsEspecesDa" | "avoirsEspecesDa" | "cakesRemboursementsEspecesDa" |
-  "sortiesTiroirDa" | "avancesSalarialesDa" | "timbreFiscalDa">, inclureTimbre = true) {
+  "sortiesTiroirDa" | "avancesSalarialesDa" | "timbreFiscalDa"> & { cautionsNetEspecesDa?: number }, inclureTimbre = true) {
   const required = ["fondInitialDa", "ventesEspecesDa", "reglementsCreditsEspecesDa", "cakesEncaissementsEspecesDa", "avoirsEspecesDa", "cakesRemboursementsEspecesDa", "sortiesTiroirDa", "avancesSalarialesDa", "timbreFiscalDa"] as const;
   for (const key of required) {
     const value = flows[key];
     if (!Number.isFinite(value) || value < 0 || !Number.isSafeInteger(Math.round(value * 100))) throw new Error("Flux espèces invalide.");
   }
-  const especesAttenduesHorsTimbreDa = round2(flows.ventesEspecesDa + flows.reglementsCreditsEspecesDa + flows.cakesEncaissementsEspecesDa - flows.avoirsEspecesDa - flows.cakesRemboursementsEspecesDa - flows.sortiesTiroirDa - flows.avancesSalarialesDa);
+  const caution = flows.cautionsNetEspecesDa ?? 0;
+  if (!Number.isFinite(caution) || !Number.isSafeInteger(Math.round(caution * 100))) throw new Error("Flux cautions invalide.");
+  const especesAttenduesHorsTimbreDa = round2(flows.ventesEspecesDa + flows.reglementsCreditsEspecesDa + flows.cakesEncaissementsEspecesDa + caution - flows.avoirsEspecesDa - flows.cakesRemboursementsEspecesDa - flows.sortiesTiroirDa - flows.avancesSalarialesDa);
   const especesAttenduesDa = round2(especesAttenduesHorsTimbreDa + (inclureTimbre ? flows.timbreFiscalDa : 0));
   return {
     especesAttenduesHorsTimbreDa, especesAttenduesDa,
@@ -456,6 +481,9 @@ const SYNTHESIS_FIELDS = {
   cakesEncaissementsChequeDa: "cakes_encaissements_cheque_da",
   cakesRemboursementsEspecesDa: "cakes_remboursements_especes_da",
   cakesEncaissementsTtcDa: "cakes_encaissements_ttc_da",
+  cautionsEncaisseesEspecesDa: "cautions_encaissees_especes_da",
+  cautionsRestitueesEspecesDa: "cautions_restituees_especes_da",
+  cautionsNetEspecesDa: "cautions_net_especes_da",
   sortiesMarcheDa: "sorties_marche_da",
   sortiesAvancesDa: "sorties_avances_da",
   sortiesPatronDa: "sorties_patron_da",
@@ -478,7 +506,7 @@ export function parseSyntheseJourCaisse(raw: unknown, options: { allowLegacyWith
   const cakeKeys = Object.values(SYNTHESIS_FIELDS).filter(key => key.startsWith("cakes_"));
   const hasCakes = cakeKeys.some(key => key in r);
   if (!hasCakes && !options.allowLegacyWithoutCakes) return null;
-  const signed = new Set<string>(["caNetTtcDa", "cakesEncaissementsTtcDa", "especesAttenduesHorsTimbreDa", "especesAttenduesDa", "attenduTiroirHorsTimbreDa", "attenduTiroirDa"]);
+  const signed = new Set<string>(["caNetTtcDa", "cakesEncaissementsTtcDa", "cautionsNetEspecesDa", "especesAttenduesHorsTimbreDa", "especesAttenduesDa", "attenduTiroirHorsTimbreDa", "attenduTiroirDa"]);
   const number = (value: unknown): number | null => {
     if (typeof value !== "number" && typeof value !== "string") return null;
     if (typeof value === "string" && !value.trim()) return null;
@@ -490,7 +518,8 @@ export function parseSyntheseJourCaisse(raw: unknown, options: { allowLegacyWith
     const alias = field === "fondInitialDa" ? "fond_initial_da" : field === "especesAttenduesDa" ? "especes_attendues_da" : null;
     if (alias && key in r && alias in r && number(r[key]) !== number(r[alias])) return null;
     if (!(key in r) && alias) value = r[alias];
-    if (key.startsWith("cakes_") && !hasCakes) value = 0; // version antérieure documentée
+    if (key.startsWith("cakes_") && !hasCakes) value = 0;
+    if (key.startsWith("cautions_") && !(key in r) && !Object.keys(r).some(k => k.startsWith("cautions_"))) value = 0; // version antérieure documentée
     const n = number(value);
     if (n === null || (!signed.has(field) && n < 0)) return null;
     if (field === "ticketsCount" && !Number.isSafeInteger(n)) return null;
@@ -498,7 +527,8 @@ export function parseSyntheseJourCaisse(raw: unknown, options: { allowLegacyWith
   }
   const eq = (a: number, b: number) => Math.round(a * 100) === Math.round(b * 100);
   if (!eq(result.caNetTtcDa, result.ventesBrutTtcDa - result.avoirsTtcDa + result.cakesEncaissementsTtcDa)) return null;
-  if (!eq(result.especesAttenduesHorsTimbreDa, result.ventesEspecesDa + result.reglementsCreditsEspecesDa + result.cakesEncaissementsEspecesDa - result.avoirsEspecesDa - result.cakesRemboursementsEspecesDa - result.sortiesTiroirDa - result.avancesSalarialesDa)) return null;
+  if (!eq(result.especesAttenduesHorsTimbreDa, result.ventesEspecesDa + result.reglementsCreditsEspecesDa + result.cakesEncaissementsEspecesDa + result.cautionsNetEspecesDa - result.avoirsEspecesDa - result.cakesRemboursementsEspecesDa - result.sortiesTiroirDa - result.avancesSalarialesDa)) return null;
+  if (!eq(result.cautionsNetEspecesDa, result.cautionsEncaisseesEspecesDa - result.cautionsRestitueesEspecesDa)) return null;
   if (!eq(result.attenduTiroirDa, result.fondInitialDa + result.especesAttenduesDa) || !eq(result.attenduTiroirHorsTimbreDa, result.fondInitialDa + result.especesAttenduesHorsTimbreDa)) return null;
   if ("inclure_timbre" in r && typeof r.inclure_timbre !== "boolean") return null;
   const extra = result.especesAttenduesDa - result.especesAttenduesHorsTimbreDa;

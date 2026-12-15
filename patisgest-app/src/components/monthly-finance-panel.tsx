@@ -172,6 +172,9 @@ export default function MonthlyFinancePanel({
         siteId: s.siteId,
         label: s.label,
         revenuePeriodDa: s.revenuePeriodDa,
+        avoirsPeriodDa: s.avoirsPeriodDa,
+        drawerCashOutsExclOwnerDa: s.drawerExpensesDa,
+        lossesDa: s.lossesDa,
       })),
     [allSnapshots],
   );
@@ -181,6 +184,9 @@ export default function MonthlyFinancePanel({
         siteId: s.siteId,
         label: s.label,
         revenuePeriodDa: s.revenuePeriodDa,
+        avoirsPeriodDa: s.avoirsPeriodDa,
+        drawerCashOutsExclOwnerDa: s.drawerExpensesDa,
+        lossesDa: s.lossesDa,
       })),
     [selectedSnapshots],
   );

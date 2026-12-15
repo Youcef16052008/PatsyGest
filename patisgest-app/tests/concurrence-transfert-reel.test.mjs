@@ -117,9 +117,14 @@ lancer('D2/D4/D7/D9 : les garde-fous tenant 39 tiennent sur PostgreSQL réel', a
     };
     await assert.rejects(
       db.query('select public.restaurer_sauvegarde($1::jsonb)', [JSON.stringify(dump)]),
-      // Libellé sans accents depuis la migration 63 (même contrat que phase1-security-regressions).
+      /permission denied/,
+      'D7: la façade publique est fermée au propriétaire depuis la migration 76',
+    );
+    await db.query('reset role; set role service_role');
+    await assert.rejects(
+      db.query('select public.patisgest_restaurer_sauvegarde_admin($1::jsonb,$2::uuid,false)', [JSON.stringify(dump), AUTH]),
       /Reference etrangere inter-tenant detectee/,
-      'D7: le propriétaire A ne restaure pas une famille liée à un article B',
+      'D7: même le chemin serveur refuse une famille liée à un article d’un autre tenant',
     );
     await db.query('reset role');
     const restored = await db.query("select count(*)::int as n from recette_familles where id='cccccccc-0000-0000-0000-000000000039'");

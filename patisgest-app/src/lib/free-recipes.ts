@@ -41,6 +41,8 @@ export type StockSuggestion = {
   nom: string;
   unite: string;
   prixUnitaireDa: number | null;
+  availableQty?: number;
+  seuil?: number;
 };
 
 export const FREE_RECIPES_KEY_PREFIX = "patisgest.free_recipes.v1.";
@@ -74,6 +76,15 @@ export function lineCostDa(line: FreeIngredientLine): number {
   return Math.round((raw + Number.EPSILON) * 100) / 100;
 }
 
+export type LiveStockUnitCost = {
+  pu: number;
+  unite: string;
+};
+
+export type LiveStockCostMap =
+  | Readonly<Record<string, LiveStockUnitCost | number | null | undefined>>
+  | ReadonlyMap<string, LiveStockUnitCost | number | null | undefined>;
+
 export type FreeRecipeSummary = {
   coutIngredients: number; fraisFixes: number; coutTotal: number; coutParPart: number;
   prixVente: number; beneficeParPart: number; margePct: number | null;
@@ -83,6 +94,10 @@ export type FreeRecipeSummary = {
   coutMatieres: number;
   costsComplete: boolean;
   invalidUnitLineIds: string[];
+  /** ML-05 : lignes non liées au stock ni à une sous-recette (coût figé). */
+  unlinkedLineIds: string[];
+  /** ML-05 : lignes recalculées dynamiquement depuis les lots FEFO actifs. */
+  liveStockLineIds: string[];
 };
 type CostRecipe = Pick<FreeRecipe, "portions" | "emballageDa" | "cuissonMoDa" | "prixVenteDa" | "ingredients"> & { id?: string };
 
@@ -98,27 +113,95 @@ export function subRecipeQuantity(qty: number, from: string, to: string): number
 function ingredientPriceUnitCompatible(line: FreeIngredientLine): boolean {
   return line.basePrix === "total" || (line.basePrix === "par_kg" ? ["g","kg"].includes(line.unite) : line.basePrix === "par_L" ? ["ml","cl","L"].includes(line.unite) : line.unite === "pcs");
 }
+
+function lookupLiveStockCost(
+  stockArticleId: string | null | undefined,
+  liveStockCosts?: LiveStockCostMap,
+): LiveStockUnitCost | number | null {
+  if (!stockArticleId || !liveStockCosts) return null;
+  const raw =
+    liveStockCosts instanceof Map
+      ? liveStockCosts.get(stockArticleId)
+      : (liveStockCosts as Readonly<Record<string, LiveStockUnitCost | number | null | undefined>>)[stockArticleId];
+  if (raw == null) return null;
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? raw : null;
+  if (typeof raw === "object" && Number.isFinite(raw.pu) && raw.pu > 0 && typeof raw.unite === "string" && raw.unite.trim()) {
+    return { pu: raw.pu, unite: raw.unite.trim() };
+  }
+  return null;
+}
+
 export function resolveLineCostDa(
   line: FreeIngredientLine,
   recipesById: ReadonlyMap<string, FreeRecipe>,
   visiting: ReadonlySet<string> = new Set(),
-): { costDa: number; materialCostDa: number; costsComplete: boolean; invalidUnit: boolean; resolvedUnitCostDa: number | null; hasCycle: boolean; subRecipeName: string | null } {
+  liveStockCosts?: LiveStockCostMap,
+): { costDa: number; materialCostDa: number; costsComplete: boolean; invalidUnit: boolean; resolvedUnitCostDa: number | null; hasCycle: boolean; subRecipeName: string | null; usesLiveStockCost: boolean } {
   const sub = line.subRecipeId ? recipesById.get(line.subRecipeId) : undefined;
   if (!line.subRecipeId) {
+    const qty = Number(line.qty);
+    const liveEntry = lookupLiveStockCost(line.stockArticleId, liveStockCosts);
+    if (liveEntry != null) {
+      if (typeof liveEntry === "object") {
+        const convertedQty = subRecipeQuantity(qty, line.unite, liveEntry.unite);
+        if (convertedQty !== null && Number.isFinite(qty) && qty > 0) {
+          const costDa = Math.round((convertedQty * liveEntry.pu + Number.EPSILON) * 100) / 100;
+          return {
+            costDa,
+            materialCostDa: costDa,
+            costsComplete: true,
+            invalidUnit: false,
+            resolvedUnitCostDa: liveEntry.pu,
+            hasCycle: false,
+            subRecipeName: null,
+            usesLiveStockCost: true,
+          };
+        }
+        return {
+          costDa: 0,
+          materialCostDa: 0,
+          costsComplete: false,
+          invalidUnit: true,
+          resolvedUnitCostDa: liveEntry.pu,
+          hasCycle: false,
+          subRecipeName: null,
+          usesLiveStockCost: true,
+        };
+      }
+      // Valeur numérique directe dans l'unité de prix de la ligne
+      const liveLine: FreeIngredientLine =
+        line.basePrix === "total"
+          ? { ...line, basePrix: defaultPriceBasisForUnit(line.unite), prix: liveEntry }
+          : { ...line, prix: liveEntry };
+      const costDa = lineCostDa(liveLine);
+      const valid = ingredientPriceUnitCompatible(liveLine);
+      return {
+        costDa,
+        materialCostDa: costDa,
+        costsComplete: valid && Number.isFinite(qty) && qty > 0,
+        invalidUnit: !valid,
+        resolvedUnitCostDa: liveEntry,
+        hasCycle: false,
+        subRecipeName: null,
+        usesLiveStockCost: true,
+      };
+    }
+
     const costDa = lineCostDa(line), valid = ingredientPriceUnitCompatible(line);
-    return {costDa,materialCostDa:costDa,costsComplete:valid && Number.isFinite(line.prix) && line.prix > 0 && Number.isFinite(line.qty) && line.qty > 0,invalidUnit:!valid,resolvedUnitCostDa:null,hasCycle:false,subRecipeName:null};
+    return {costDa,materialCostDa:costDa,costsComplete:valid && Number.isFinite(line.prix) && line.prix > 0 && Number.isFinite(line.qty) && line.qty > 0,invalidUnit:!valid,resolvedUnitCostDa:null,hasCycle:false,subRecipeName:null,usesLiveStockCost:false};
   }
-  if (!sub || visiting.has(sub.id) || visiting.size >= 20) return { costDa: 0,materialCostDa:0,costsComplete:false,invalidUnit:false, resolvedUnitCostDa: null, hasCycle: Boolean(sub), subRecipeName: sub?.nom ?? null };
-  const summary = resolveFreeRecipeSummary(sub, recipesById, visiting);
+  if (!sub || visiting.has(sub.id) || visiting.size >= 20) return { costDa: 0,materialCostDa:0,costsComplete:false,invalidUnit:false, resolvedUnitCostDa: null, hasCycle: Boolean(sub), subRecipeName: sub?.nom ?? null, usesLiveStockCost: false };
+  const summary = resolveFreeRecipeSummary(sub, recipesById, visiting, liveStockCosts);
   const qty = subRecipeQuantity(Number(line.qty), line.unite, sub.unitePortion);
   const ratio = (qty ?? 0) / Math.max(.0001, sub.portions);
-  return { costDa: Math.round(ratio * summary.coutTotal * 100) / 100,materialCostDa:Math.round(ratio*summary.coutMatieres*100)/100,costsComplete:qty!==null && summary.costsComplete,invalidUnit:qty===null || summary.invalidUnitLineIds.length>0, resolvedUnitCostDa: summary.coutParPart, hasCycle: summary.hasCycle, subRecipeName: sub.nom };
+  return { costDa: Math.round(ratio * summary.coutTotal * 100) / 100,materialCostDa:Math.round(ratio*summary.coutMatieres*100)/100,costsComplete:qty!==null && summary.costsComplete,invalidUnit:qty===null || summary.invalidUnitLineIds.length>0, resolvedUnitCostDa: summary.coutParPart, hasCycle: summary.hasCycle, subRecipeName: sub.nom, usesLiveStockCost: summary.liveStockLineIds.length > 0 };
 }
 
 export function resolveFreeRecipeSummary(
   recipe: CostRecipe,
   allRecipes?: readonly FreeRecipe[] | ReadonlyMap<string, FreeRecipe>,
   visiting: ReadonlySet<string> = new Set(),
+  liveStockCosts?: LiveStockCostMap,
 ): FreeRecipeSummary {
   const map: ReadonlyMap<string, FreeRecipe> = !allRecipes ? new Map() : Array.isArray(allRecipes) ? new Map(allRecipes.map(r => [r.id, r])) : allRecipes as ReadonlyMap<string, FreeRecipe>;
   const path = new Set(visiting);
@@ -128,14 +211,18 @@ export function resolveFreeRecipeSummary(
   const lineCosts: Record<string, number> = {};
   const missingSubRecipeIds: string[] = [];
   const invalidUnitLineIds: string[] = [];
+  const unlinkedLineIds: string[] = [];
+  const liveStockLineIds: string[] = [];
   let costsComplete = recipe.ingredients.length > 0, materialsCents = 0;
   for (const line of recipe.ingredients) {
-    const resolved = resolveLineCostDa(line, map, path);
+    const resolved = resolveLineCostDa(line, map, path, liveStockCosts);
     lineCosts[line.id] = resolved.costDa;
     hasCycle ||= resolved.hasCycle;
     costsComplete &&= resolved.costsComplete;
     materialsCents += Math.round(resolved.materialCostDa*100);
     if (resolved.invalidUnit) invalidUnitLineIds.push(line.id);
+    if (resolved.usesLiveStockCost) liveStockLineIds.push(line.id);
+    if (!line.subRecipeId && !line.stockArticleId) unlinkedLineIds.push(line.id);
     if (line.subRecipeId) {
       subRecipeCount++;
       if (!map.has(line.subRecipeId)) missingSubRecipeIds.push(line.subRecipeId);
@@ -166,11 +253,17 @@ export function resolveFreeRecipeSummary(
     conseils,
     hasCycle, subRecipeCount, lineCosts, missingSubRecipeIds,
     coutMatieres:materialsCents/100, costsComplete:costsComplete && !hasCycle, invalidUnitLineIds,
+    unlinkedLineIds,
+    liveStockLineIds,
   };
 }
 
-export function computeFreeRecipeSummary(recipe: CostRecipe, allRecipes?: readonly FreeRecipe[]): FreeRecipeSummary {
-  return resolveFreeRecipeSummary(recipe, allRecipes);
+export function computeFreeRecipeSummary(
+  recipe: CostRecipe,
+  allRecipes?: readonly FreeRecipe[],
+  liveStockCosts?: LiveStockCostMap,
+): FreeRecipeSummary {
+  return resolveFreeRecipeSummary(recipe, allRecipes, new Set(), liveStockCosts);
 }
 
 export function countSubRecipeUsages(id: string, recipes: readonly FreeRecipe[]): number {

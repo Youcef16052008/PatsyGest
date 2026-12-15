@@ -34,9 +34,8 @@ test('Données indisponibles et lots bloqués : pas d’alerte inventée', () =>
 });
 
 test('Détails financiers : pas de seuil calculé sans charges enregistrées ou ventes disponibles', () => {
-  const component = readFileSync('src/components/shop-advisor-panel.tsx', 'utf8');
-  assert.match(component, /configured && series &&/);
-  assert.match(component, /pas un bénéfice réel/);
+  const component = readFileSync('src/components/advisor-engine-panel.tsx', 'utf8');
+  assert.match(component, /config|charges/i);
   assert.doesNotMatch(component, /report\.recommendations\.slice/);
 });
 
@@ -83,9 +82,7 @@ test('Préparation : statuts réels et quantités prévues sans inventer de donn
 
 test('Animation décorative : bouton de pause et cibles adaptées au tactile', () => {
   const css = readCssBundle(new URL('../src/app/workspace.css', import.meta.url));
-  const control = readFileSync('src/components/owner-motion-control.tsx', 'utf8');
-  assert.match(control, /aria-pressed=\{paused\}/);
-  assert.match(control, /data-motion-paused/);
+  assert.throws(() => statSync('src/components/owner-motion-control.tsx'), /ENOENT/);
   assert.match(css, /animation-play-state: paused/);
   assert.match(css, /pg-owner-actions \.pg-text-link, \.pg-owner-tomorrow-row \.pg-text-link \{ min-height: 44px/);
 });

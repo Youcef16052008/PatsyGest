@@ -23,6 +23,16 @@
  * du comptable conseil (cf. CDC §2, « validation fiscale »), pas la nôtre.
  */
 
+import { calculerTimbreFiscalDz } from "./fiscalite-dz.ts";
+
+export type LigneTvaComptable = {
+  ht?: number;
+  ttc?: number;
+  tva?: number;
+  qte?: number;
+  puHT?: number;
+};
+
 export type VenteComptable = {
   id: string;
   numero: string;
@@ -31,6 +41,10 @@ export type VenteComptable = {
   totalHT: number;
   totalTTC: number;
   tva: number;
+  /** Timbre fiscal LF 2026 encaissé sur la part espèces (hors CA, reversé DGI). */
+  timbreFiscal?: number;
+  /** Optionnel : détail par ligne pour valider les tickets mixtes Algérie (ex: Pain 0% + Pâtisserie 19%). */
+  lignes?: LigneTvaComptable[];
 };
 
 export type AvoirComptable = {
@@ -50,6 +64,7 @@ export type EcritureComptable = {
   ht: number;
   tva: number;
   ttc: number;
+  timbreFiscal: number;
   /** Débit/crédit explicites : c'est ce que le comptable saisit réellement. */
   debit: number;
   credit: number;
@@ -64,6 +79,7 @@ export const entetesComptables = [
   "ht",
   "tva",
   "ttc",
+  "timbre_fiscal",
   "sens",
   "anomalie",
 ] as const;
@@ -82,25 +98,103 @@ export function compteAuxiliaire(site: string): string {
 }
 
 function ligne(
-  src: { numero: string; date: string; site: string; totalHT: number; totalTTC: number; tva: number },
+  src: {
+    numero: string;
+    date: string;
+    site: string;
+    totalHT: number;
+    totalTTC: number;
+    tva: number;
+    timbreFiscal?: number;
+    lignes?: LigneTvaComptable[];
+  },
   sens: "vente" | "avoir",
 ): EcritureComptable {
   const signe = sens === "avoir" ? -1 : 1;
   const htBrut = Number(src.totalHT);
   const ttcBrut = Number(src.totalTTC);
   const tauxBrut = Number(src.tva);
+  const timbreBrut = sens === "vente" ? Number(src.timbreFiscal ?? 0) : 0;
   const nonFini =
-    !Number.isFinite(htBrut) || !Number.isFinite(ttcBrut) || !Number.isFinite(tauxBrut);
+    !Number.isFinite(htBrut) ||
+    !Number.isFinite(ttcBrut) ||
+    !Number.isFinite(tauxBrut) ||
+    !Number.isFinite(timbreBrut);
   const ht = nonFini ? 0 : arrondi2(htBrut);
   const ttc = nonFini ? 0 : arrondi2(ttcBrut);
+  const timbreFiscal = nonFini ? 0 : arrondi2(Math.max(0, timbreBrut));
   // La TVA est ce qui a été encaissé en plus du HT : TTC − HT. C'est la seule
   // valeur qu'on puisse affirmer (le taux peut avoir changé en cours de mois).
   const tva = nonFini ? 0 : arrondi2(ttc - ht);
-  // Contrôle indépendant : le taux déclaré doit reproduire le TTC. Si
-  // 1 000 HT à 19 % donne 1 150 TTC, la ligne est incohérente en base et le
-  // comptable doit le voir — sans quoi on lui livre une TVA qu'on n'explique pas.
-  const attenduTTC = arrondi2(ht * (1 + (nonFini ? 0 : tauxBrut) / 100));
-  const anomalie = nonFini || Math.abs(arrondi2(attenduTTC - ttc)) > 0.01;
+  // Contrôle indépendant :
+  //  - Si le ticket mélange plusieurs taux (ex: Baguette 0 % + Gâteau 19 %),
+  //    on vérifie l'équilibre ligne par ligne ou via l'encadrement [minTva, maxTva].
+  //  - Sinon (taux unique), on tolère l'écart d'arrondi cumulé multi-lignes
+  //    (ML-16 : 0,01 DA × nb_lignes) ou on vérifie la somme exacte des TTC lignes.
+  let anomalie = nonFini;
+  if (!nonFini) {
+    const nbLignes = src.lignes?.length ?? 0;
+    const tauxDistincts = Array.from(
+      new Set(
+        (src.lignes ?? [])
+          .map((l) => l.tva)
+          .filter((t): t is number => typeof t === "number" && Number.isFinite(t)),
+      ),
+    );
+    if (tauxDistincts.length > 1) {
+      let sommeLignesTTC = 0;
+      let toutesChiffrees = true;
+      for (const l of src.lignes ?? []) {
+        const lineTva = typeof l.tva === "number" && Number.isFinite(l.tva) ? l.tva : 0;
+        const lineHt =
+          typeof l.ht === "number" && Number.isFinite(l.ht)
+            ? l.ht
+            : typeof l.qte === "number" && typeof l.puHT === "number"
+              ? l.qte * l.puHT
+              : null;
+        if (typeof l.ttc === "number" && Number.isFinite(l.ttc)) {
+          sommeLignesTTC += l.ttc;
+        } else if (lineHt !== null) {
+          sommeLignesTTC += lineHt * (1 + lineTva / 100);
+        } else {
+          toutesChiffrees = false;
+        }
+      }
+      if (toutesChiffrees && nbLignes > 0) {
+        const tolMultiTaux = Math.max(0.05, arrondi2(0.01 * nbLignes));
+        anomalie = Math.abs(arrondi2(sommeLignesTTC - ttc)) > tolMultiTaux;
+      } else {
+        const minTTC = arrondi2(ht * (1 + Math.min(...tauxDistincts) / 100));
+        const maxTTC = arrondi2(ht * (1 + Math.max(...tauxDistincts) / 100));
+        const tolMultiTaux = Math.max(0.02, arrondi2(0.01 * nbLignes));
+        anomalie = ttc < minTTC - tolMultiTaux || ttc > maxTTC + tolMultiTaux;
+      }
+    } else {
+      const attenduTTC = arrondi2(ht * (1 + tauxBrut / 100));
+      const ecartGlobal = Math.abs(arrondi2(attenduTTC - ttc));
+      // ML-16 : sur un ticket multi-lignes au même taux, chaque ligne est arrondie
+      // au centime indépendamment ; la somme des TTC peut différer de round(ΣHT*(1+tva))
+      // jusqu'à 0,01 DA par ligne sans être une anomalie comptable.
+      const toleranceArrondi = nbLignes > 1 ? arrondi2(0.01 * nbLignes) : 0.01;
+      if (ecartGlobal <= toleranceArrondi) {
+        anomalie = false;
+      } else if (nbLignes > 1) {
+        let sommeLignesTTC = 0;
+        let toutesLignesTtc = true;
+        for (const l of src.lignes ?? []) {
+          if (typeof l.ttc === "number" && Number.isFinite(l.ttc)) {
+            sommeLignesTTC += l.ttc;
+          } else {
+            toutesLignesTtc = false;
+            break;
+          }
+        }
+        anomalie = !(toutesLignesTtc && Math.abs(arrondi2(sommeLignesTTC - ttc)) <= 0.01);
+      } else {
+        anomalie = true;
+      }
+    }
+  }
   return {
     date: src.date,
     piece: src.numero,
@@ -108,11 +202,151 @@ function ligne(
     ht: arrondi2(signe * ht),
     tva: arrondi2(signe * tva),
     ttc: arrondi2(signe * ttc),
+    timbreFiscal,
     debit: sens === "vente" ? arrondi2(ttc) : 0,
     credit: sens === "avoir" ? arrondi2(ttc) : 0,
     sens,
     anomalie,
   };
+}
+
+export type CakePaiementComptableSource = {
+  id: string;
+  numero?: string | null;
+  site: string;
+  tvaPct?: number | null;
+  paiements?: unknown;
+};
+
+function dateAlgiersDepuisPaiement(item: Record<string, unknown>): string | null {
+  if (typeof item.date_dz === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.date_dz)) {
+    return item.date_dz;
+  }
+  const atRaw = typeof item.at === "string" ? item.at : null;
+  if (!atRaw) return null;
+  const dt = new Date(atRaw);
+  if (Number.isNaN(dt.getTime())) {
+    const prefix = atRaw.slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(prefix) ? prefix : null;
+  }
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Algiers",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(dt);
+}
+
+/**
+ * ML-17 : Transforme chaque paiement réel enregistré dans `cakes.paiements`
+ * (acompte J1, solde J5, ou remboursement d'acompte) en pièce comptable datée
+ * du jour d'encaissement réel — SANS JAMAIS double-compter l'acompte le jour
+ * de la livraison.
+ */
+export function extraireEcrituresPaiementsCakes(
+  cakes: readonly CakePaiementComptableSource[],
+  periode?: { du?: string | null; au?: string | null },
+): {
+  ventes: VenteComptable[];
+  avoirs: AvoirComptable[];
+  paiementsDgi: Array<{
+    cake_id: string;
+    piece: string;
+    date: string;
+    type: string;
+    mode_paiement: string;
+    total_ht: number;
+    tva_pct: number;
+    total_ttc: number;
+    timbre_fiscal_da: number;
+  }>;
+} {
+  const ventes: VenteComptable[] = [];
+  const avoirs: AvoirComptable[] = [];
+  const paiementsDgi: Array<{
+    cake_id: string;
+    piece: string;
+    date: string;
+    type: string;
+    mode_paiement: string;
+    total_ht: number;
+    tva_pct: number;
+    total_ttc: number;
+    timbre_fiscal_da: number;
+  }> = [];
+
+  const du = periode?.du ?? null;
+  const au = periode?.au ?? null;
+
+  for (const cake of cakes) {
+    const rawList = Array.isArray(cake.paiements) ? cake.paiements : [];
+    const baseNum = (cake.numero ?? `CAKE-${cake.id.slice(0, 8)}`).trim();
+    const taux = Number.isFinite(Number(cake.tvaPct)) ? Math.max(0, Number(cake.tvaPct)) : 0;
+
+    rawList.forEach((rawItem, idx) => {
+      if (!rawItem || typeof rawItem !== "object") return;
+      const item = rawItem as Record<string, unknown>;
+      const montantBrut = Number(item.montant ?? item.amount ?? 0);
+      if (!Number.isFinite(montantBrut) || montantBrut === 0) return;
+
+      const datePay = dateAlgiersDepuisPaiement(item);
+      if (!datePay) return;
+      if (du && datePay < du) return;
+      if (au && datePay > au) return;
+
+      const typePay = String(item.type ?? (montantBrut < 0 ? "remboursement_acompte" : "acompte"))
+        .trim()
+        .toLowerCase();
+      const modePay = String(item.mode_paiement ?? item.mode ?? "especes").trim().toLowerCase() || "especes";
+      const isRefund = typePay === "remboursement_acompte" || montantBrut < 0;
+      const ttc = arrondi2(Math.abs(montantBrut));
+      if (ttc <= 0) return;
+      const ht = taux > 0 ? arrondi2(ttc / (1 + taux / 100)) : ttc;
+      const piece = isRefund ? `${baseNum}-R${idx + 1}` : `${baseNum}-P${idx + 1}`;
+
+      const timbreDa =
+        !isRefund && (modePay === "especes" || modePay === "espece" || modePay === "cash")
+          ? calculerTimbreFiscalDz(ttc, "especes").montantDa
+          : 0;
+
+      if (isRefund) {
+        avoirs.push({
+          id: `${cake.id}-r-${idx + 1}`,
+          numero: piece,
+          date: datePay,
+          site: cake.site,
+          totalHT: ht,
+          totalTTC: ttc,
+          tva: taux,
+        });
+      } else {
+        ventes.push({
+          id: `${cake.id}-p-${idx + 1}`,
+          numero: piece,
+          date: datePay,
+          site: cake.site,
+          totalHT: ht,
+          totalTTC: ttc,
+          tva: taux,
+          timbreFiscal: timbreDa,
+        });
+      }
+
+      paiementsDgi.push({
+        cake_id: cake.id,
+        piece,
+        date: datePay,
+        type: isRefund ? "remboursement_acompte" : typePay,
+        mode_paiement: modePay,
+        total_ht: isRefund ? -ht : ht,
+        tva_pct: taux,
+        total_ttc: isRefund ? -ttc : ttc,
+        timbre_fiscal_da: timbreDa,
+      });
+    });
+  }
+
+  return { ventes, avoirs, paiementsDgi };
 }
 
 /** Construit les écritures, triées par date puis par pièce. */
@@ -140,6 +374,7 @@ export type ControleEquilibre = {
   totalHT: number;
   totalTVA: number;
   totalTTC: number;
+  totalTimbreFiscal: number;
   anomalies: number;
 };
 
@@ -152,16 +387,19 @@ export function controleEquilibre(lignes: EcritureComptable[]): ControleEquilibr
   let ht = 0;
   let tva = 0;
   let ttc = 0;
+  let timbre = 0;
   let anomalies = 0;
   for (const l of lignes) {
     ht += l.ht;
     tva += l.tva;
     ttc += l.ttc;
+    timbre += l.timbreFiscal ?? 0;
     if (l.anomalie) anomalies += 1;
   }
   ht = arrondi2(ht);
   tva = arrondi2(tva);
   ttc = arrondi2(ttc);
+  timbre = arrondi2(timbre);
   const ecart = arrondi2(ttc - (ht + tva));
   // Deux conditions distinctes, et il faut les tenir séparées :
   //  * `ok`      : la somme tient (Σ HT + Σ TVA = Σ TTC) ;
@@ -170,5 +408,14 @@ export function controleEquilibre(lignes: EcritureComptable[]): ControleEquilibr
   // Un export qui « tient » arithmétiquement parce qu'on a déduit la TVA du TTC
   // peut malgré tout contenir une ligne fausse. C'est `verse` qui bloque.
   const ok = Math.abs(ecart) < 0.005;
-  return { ok, verse: ok && anomalies === 0, ecart, totalHT: ht, totalTVA: tva, totalTTC: ttc, anomalies };
+  return {
+    ok,
+    verse: ok && anomalies === 0,
+    ecart,
+    totalHT: ht,
+    totalTVA: tva,
+    totalTTC: ttc,
+    totalTimbreFiscal: timbre,
+    anomalies,
+  };
 }

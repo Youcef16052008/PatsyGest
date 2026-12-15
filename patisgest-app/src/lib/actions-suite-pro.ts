@@ -4,7 +4,6 @@ import { revalidatePath } from "next/cache";
 import { getSessionContext } from "./auth";
 import { createClient } from "./supabase/server";
 import { messageUtilisateur } from "./erreurs-db";
-import { logIgnoredError } from "./safe-error";
 import { lireModulesDesactives } from "./modules-access";
 import { verifierAccesEquipe } from "./staff-access-server";
 import { OFFLINE_OP_KINDS, type OfflineQueuedOp, type OfflineOpAck } from "./offline-ops-queue";
@@ -24,7 +23,7 @@ const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 /** L'identité déclarée est comparée à la session, jamais utilisée comme autorisation. */
 export async function applySuiteProOperation(op: OfflineQueuedOp): Promise<OfflineOpAck & { tableAvailable?: boolean }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase" || ctx.clientId !== op.scopeKey || ctx.authUserId !== op.authUserId) return { ok: false, erreur: "Reconnectez le compte d’origine pour synchroniser cette opération." };
+  if (!ctx || ctx.mode !== "supabase" || ctx.clientId !== op.scopeKey || ctx.authUserId !== op.authUserId) return { ok: false, authExpired: true, erreur: "Reconnectez le compte d’origine pour synchroniser cette opération." };
   if (!UUID.test(op.id) || !OFFLINE_OP_KINDS.includes(op.kind) || !op.payload || JSON.stringify(op.payload).length > 200000) return { ok: false, erreur: "Opération invalide." };
   const ownerOnly = ["sig_config", "sig_snapshot", "pointage", "dette", "crm"].includes(op.kind);
   if (ownerOnly && ctx.role !== "proprietaire") return { ok: false, erreur: "Réservé au propriétaire." };
@@ -35,17 +34,38 @@ export async function applySuiteProOperation(op: OfflineQueuedOp): Promise<Offli
   const access = await verifierAccesEquipe({ role: ctx.role, demo: false });
   if (!access.autorise) return { ok: false, erreur: access.message };
   const disabled = await lireModulesDesactives(ctx);
-  const moduleName = op.kind === "cloture" ? "cloture" : op.kind === "transfert" ? "transferts" : op.kind === "reception" ? op.payload.type === "achat" ? "achats" : ctx.role === "vendeur" ? "stocks" : "transferts" : op.kind === "alerte_vitrine" ? op.payload.action === "statut" ? "production" : "caisse" : op.kind === "crm" ? "caisse" : null;
+  const moduleName =
+    op.kind === "cloture"
+      ? "cloture"
+      : op.kind === "transfert"
+        ? "transferts"
+        : op.kind === "reception"
+          ? op.payload.type === "achat"
+            ? "achats"
+            : ctx.role === "vendeur"
+              ? "stocks"
+              : "transferts"
+          : op.kind === "alerte_vitrine"
+            ? op.payload.action === "statut"
+              ? "production"
+              : "caisse"
+            : op.kind === "crm"
+              ? "caisse"
+              : op.kind === "dette"
+                ? "achats"
+                : op.kind === "sig_config" || op.kind === "sig_snapshot"
+                  ? "simulation"
+                  : null;
   if (disabled === null || (moduleName && disabled.has(moduleName))) return { ok: false, erreur: "Module indisponible ou désactivé." };
   try {
     const db = await createClient();
     const { data, error } = await db.rpc("suite_pro_appliquer_operation", { p_operation_id: op.id, p_kind: op.kind, p_payload: op.payload, p_expected_client: ctx.clientId, p_expected_user: ctx.authUserId });
-    if (error) return { ok: false, permanent: error.code === "P0001", tableAvailable: !missing(error), erreur: missing(error) ? "Migration 62 requise : opération conservée sur cet appareil, non synchronisée." : messageUtilisateur(error, "Opération refusée") };
+    if (error) return { ok: false, tableAvailable: !missing(error), permanent: error.code === "P0001" || error.code === "23505" || error.code === "23514" || error.code === "42501", transient: missing(error) || ["08006", "57014", "PGRST000", "PGRST001"].includes(error.code ?? ""), authExpired: error.code === "PGRST301", erreur: missing(error) ? "Migration 62 requise : opération conservée sur cet appareil, non synchronisée." : messageUtilisateur(error, "Opération refusée") };
     const ack = data as OfflineOpAck | null;
-    if (!ack?.ok || ack.operationId !== op.id) return { ok: false, erreur: "Accusé serveur non confirmé. L’opération reste en attente." };
+    if (!ack?.ok || ack.operationId !== op.id) return { ok: false, transient: true, erreur: "Accusé serveur non confirmé. L’opération reste en attente." };
     for (const path of ["/tableau-de-bord", "/cloture", "/stocks", "/production", "/transferts", "/achats", "/caisse"]) revalidatePath(path);
     return { ok: true, operationId: op.id, tableAvailable: true };
-  } catch (error) { logIgnoredError("actions-suite-pro:sync", error); return { ok: false, transient: true, erreur: "Réseau indisponible : opération conservée pour une nouvelle tentative." }; }
+  } catch { return { ok: false, erreur: "Réseau indisponible : opération conservée pour une nouvelle tentative." }; }
 }
 
 export async function loadSuiteProCloud(expectedClientId: string, expectedAuthUserId: string): Promise<SuiteProLoadResult> {
@@ -60,7 +80,9 @@ export async function loadSuiteProCloud(expectedClientId: string, expectedAuthUs
     // Collections bornées par date, paginées sans troncature silencieuse.
     async function all(table: string, since?: { field: string; date: string }) {
       const rows: Record<string, unknown>[] = [];
-      for (let start = 0; ; start += 500) {
+      const MAX_PAGES = 50;
+      for (let pageIdx = 0; pageIdx < MAX_PAGES; pageIdx++) {
+        const start = pageIdx * 500;
         let query = db.from(table).select("*").eq("client_id", ctx!.clientId);
         if (since) query = query.gte(since.field, since.date);
         const res = await query.order("id").range(start, start + 499);
@@ -68,14 +90,15 @@ export async function loadSuiteProCloud(expectedClientId: string, expectedAuthUs
         rows.push(...(res.data ?? []));
         if ((res.data?.length ?? 0) < 500) return rows;
       }
+      return rows;
     }
     const [configRes, histRes, attendance, debts, alerts, transfers, crm, sitesRes, articlesRes] = await Promise.all([
-      owner ? db.from("sig_configurations").select("*").eq("client_id", ctx.clientId).maybeSingle() : null,
-      owner ? db.from("sig_snapshots").select("data").eq("client_id", ctx.clientId).order("mois", { ascending: false }).limit(12) : null,
+      owner && !disabled.has("simulation") ? db.from("sig_configurations").select("*").eq("client_id", ctx.clientId).maybeSingle() : null,
+      owner && !disabled.has("simulation") ? db.from("sig_snapshots").select("data").eq("client_id", ctx.clientId).order("mois", { ascending: false }).limit(12) : null,
       owner ? all("pointages_avances", { field: "date_pointage", date: `${today.slice(0, 7)}-01` }) : [],
-      owner ? all("dettes_fournisseurs") : [],
-      all("alertes_vitrine", { field: "created_at", date: plusJours(today, -60) }),
-      all("bons_transfert_signes", { field: "created_at", date: plusJours(today, -60) }),
+      owner && !disabled.has("achats") ? all("dettes_fournisseurs") : [],
+      !disabled.has("caisse") || !disabled.has("production") ? all("alertes_vitrine", { field: "created_at", date: plusJours(today, -60) }) : [],
+      !disabled.has("transferts") ? all("bons_transfert_signes", { field: "created_at", date: plusJours(today, -60) }) : [],
       owner && !disabled.has("caisse") ? all("crm_clients") : [],
       db.from("sites").select("id,nom").eq("client_id", ctx.clientId),
       db.from(ctx.role === "labo" ? "labo_articles" : "articles").select("id,nom").eq("client_id", ctx.clientId),
@@ -103,6 +126,8 @@ export async function loadSuiteProCloud(expectedClientId: string, expectedAuthUs
 export async function loadActualPurchases30Days(today: string): Promise<{ ok: boolean; bySite: Record<string, number>; erreur?: string }> {
   const ctx = await getSessionContext();
   if (!ctx || ctx.mode !== "supabase" || ctx.role !== "proprietaire") return { ok: false, bySite: {} };
+  const disabled = await lireModulesDesactives(ctx);
+  if (disabled === null || disabled.has("achats")) return { ok: false, bySite: {}, erreur: "Module Achats désactivé." };
   try {
     const db = await createClient();
     const { data, error } = await db.rpc("achats_reels_30_jours", { p_jusqua: today });

@@ -63,12 +63,22 @@ export function prepareDemoAction(text: string, state: State, today: string): De
   const article = articleCandidates[0];
   const unit = qtyMatch[2] ? unitMap[qtyMatch[2]] : null;
   if (qtyMatch[2] && !unit) return null;
-  const converted = unit ? convertQuantity(value, unit, article.nom, article.unite) : { quantity: value, unit: article.unite, note: null };
-  if (!converted) return null;
+  const explicit = unit && ["sac", "carton", "plateau", "bidon"].includes(unit) ? /^\s+(?:de\s+)?(\d+(?:[.,]\d{1,4})?)\s*(kg|g|ml|litres?|l|pcs)(?=$|\s|[.,!?])/i.exec(query.slice(qtyMatch.index + qtyMatch[0].length)) : null;
+  const packUnit = explicit ? unitMap[explicit[2].toLowerCase()] : null;
+  const packSize = explicit ? Number(explicit[1].replace(",", ".")) : 0;
+  const packBase = packUnit ? convertQuantity(packSize, packUnit, article.nom, article.unite) : null;
+  if (explicit && (!packBase || packBase.quantity <= 0)) return null;
+  const converted = packBase ? { quantity: Math.round(value * packBase.quantity * 10000) / 10000, unit: article.unite, note: `${value} ${unit}(s) × ${packSize} ${packUnit} = ${Math.round(value * packBase.quantity * 10000) / 10000} ${article.unite}` } : unit ? convertQuantity(value, unit, article.nom, article.unite) : { quantity: value, unit: article.unite, note: null };
+  if (!converted || converted.quantity <= 0 || converted.quantity > 10000) return null;
   const amount = extractAmountDa(text);
   // Un coût réel doit être explicitement saisi, sans estimation implicite.
   if (amount === null || !/(?:\bà|\ba|prix)/i.test(text)) return null;
-  const price = Math.round((amount / (converted.quantity / value)) * 100) / 100;
+  const perStorage = /(?:par|le|la)\s+(kg|kilo|g|grammes?|litres?|l|ml|pcs|pièces?|pieces?)(?=$|\s|[.,!?])/i.test(text);
+  const perPack = /(?:par|le|la|chaque)\s+(sac|carton|plateau|bidon)(?=$|\s|[.,!?])/i.test(text);
+  const metricConversion = unit && unit !== article.unite.toLowerCase() && ["g", "kg", "ml", "l"].includes(unit);
+  const total = Boolean(explicit || metricConversion) && !perStorage && !perPack;
+  const price = Math.round((total ? amount / converted.quantity : perStorage ? amount : amount / (converted.quantity / value)) * 100) / 100;
+  if (price <= 0 || price > 500000) return null;
   const sites = (state.sites ?? []).filter(s => s.type === "laboratoire");
   // Une réception ne doit jamais choisir arbitrairement entre plusieurs laboratoires.
   if (sites.length !== 1) return null;

@@ -210,7 +210,7 @@ test('Actions prix : UUID et montants invalides rejetés avant accès base',asyn
 });
 test('Action vente : TTC vers HT, filtre client et niveau produit à l’écriture',async()=>{
  const {installer,session,fauxClient}=await import('./harness-execution.mjs');const {updateArticleSellingPriceAction}=await import('../src/lib/actions-couts.ts');
- const ctx=session(),id='33333333-3333-4333-8333-333333333333',client=fauxClient({data:{id}});installer({session:ctx,client});const fd=new FormData();fd.set('articleId',id);fd.set('prixTtc','119');fd.set('tva','19');const result=await updateArticleSellingPriceAction({},fd);assert.equal(result.pvHt,100);assert.equal(result.erreur,undefined);
+ const ctx=session(),id='33333333-3333-4333-8333-333333333333',client=fauxClient({data:{id,niveau:'produit'}});installer({session:ctx,client});const fd=new FormData();fd.set('articleId',id);fd.set('prixTtc','119');fd.set('tva','19');const result=await updateArticleSellingPriceAction({},fd);assert.equal(result.pvHt,100);assert.equal(result.erreur,undefined);
  assert.ok(client.appels.some(a=>a.op==='eq'&&a.args[0]==='client_id'&&a.args[1]===ctx.clientId));assert.ok(client.appels.some(a=>a.op==='eq'&&a.args[0]==='niveau'&&a.args[1]==='produit'));
 });
 test('Action matière : coût de référence enregistré par la RPC transactionnelle',async()=>{
@@ -221,7 +221,7 @@ test('Action matière : coût de référence enregistré par la RPC transactionn
  const appels=[];const client=fauxClient({rpc:(nom,args)=>{appels.push({nom,args});return {data:{lots_mis_a_jour:0,article_id:args.p_article_id,pu:args.p_nouveau_pu},error:null};}});
  installer({session:session(),client});const fd=new FormData();fd.set('articleId','33333333-3333-4333-8333-333333333333');fd.set('pu','950');
  const result=await updateRawMaterialPurchasePriceAction({},fd);
- assert.equal(result.erreur,undefined);assert.match(result.succes,/référence enregistré/);
+ assert.equal(result.erreur,undefined);assert.match(result.succes,/référence.*enregistré/);
  assert.equal(appels.length,1,'une seule RPC attendue');assert.equal(appels[0].nom,'maj_prix_achat_matiere');
  assert.equal(appels[0].args.p_nouveau_pu,950);
  // Aucune écriture directe : ni `lots`, ni `historique_prix`.

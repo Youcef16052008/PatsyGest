@@ -86,13 +86,14 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
     assert.equal(attendance.avanceDa,500);assert.equal(attendance.salaireJourDa,1800);
     await finance.getByRole('button',{name:/^Boutique Centre-Ville · SIG/}).click();
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('patisgest-monthly-finance-v1-demo')).bySite.Boutique.payrollSource==='attendance');
-    const closing=page.locator('section').filter({has:page.getByRole('heading',{name:'Fermeture de caisse du jour',exact:true})});
+    await go(page,'cloture');
+    const closing=page.locator('section').filter({has:page.getByRole('heading',{name:'Saisir une clôture · produits & tiroir-caisse',exact:true})});
     assert.match(await closing.innerText(),/avances de salaire/);
     state=await read(page);
     const cash=state.sales.filter(s=>s.site==='Boutique'&&s.date.slice(0,10)===attendance.date&&!s.venteACredit&&(s.modePaiement==='especes'||s.modePaiement==null)).reduce((sum,s)=>sum+Math.round(s.totalTTC*100),0)/100;
-    await closing.getByLabel('Fond de caisse du matin (DA)',{exact:true}).fill('1000');
-    await closing.getByLabel('Espèces comptées ce soir (DA)',{exact:true}).fill(String(Math.round((1000+cash-500)*100)/100));
-    await closing.getByRole('button',{name:'Valider le comptage',exact:true}).click();
+    await closing.getByLabel('Fond de caisse initial (DA)',{exact:true}).fill('1000');
+    await closing.getByLabel('Espèces comptées (DA)',{exact:true}).fill(String(Math.round((1000+cash-500)*100)/100));
+    await closing.getByRole('button',{name:'Enregistrer la clôture',exact:true}).click();
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).closings.at(-1)?.caisseBilan?.avances_salariales_da===500);
     const counted=(await read(page)).closings.at(-1).caisseBilan;
     assert.equal(counted.ecart,0);assert.equal(counted.especes_attendues,Math.round((cash-500)*100)/100);
@@ -101,7 +102,7 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
     assert.equal((await read(page)).closings.at(-1).caisseBilan.ecart,0);
     const evening=page.getByRole('region',{name:'Bilan du soir WhatsApp et Ticket Z'});
     const allToday=(await read(page)).sales.filter(s=>s.date.slice(0,10)===attendance.date).reduce((sum,s)=>sum+Math.round(s.totalTTC*100),0)/100;
-    assert.ok(normalize(await evening.locator('pre').innerText()).includes(`Ventes du jour : ${money(Math.round(allToday))}`));
+    assert.ok(normalize(await evening.locator('pre').innerText()).includes(`CA Net TTC du jour : ${money(Math.round(allToday))}`));
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 });
@@ -256,6 +257,110 @@ test('Suite Pro navigateur : départ signé FEFO, écart reçu sans double stock
     await lab.getByRole('button',{name:'Marquer envoyé',exact:true}).click();
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('patisgest.vitrine_alerts.v1.demo'))[0].statut==='envoye');
     assert.deepEqual((await read(page)).lots,beforeStatus,'un changement de statut ne crée pas de stock');
+    assert.deepEqual(errors,[]);
+  } finally {await browser.close();}
+});
+
+test('Inventaire démo : comptage et rapport consultables, aucune écriture serveur présentée',options,async()=>{
+  const browser=await ouvrirNavigateur();
+  try {
+    const page=await browser.newPage({viewport:{width:1200,height:900}});
+    await login(page); await go(page,'stocks');
+    const panel=page.getByRole('region',{name:'Colisage vrac & inventaire physique'});
+    await panel.getByRole('tab',{name:'Inventaire physique',exact:true}).click();
+    await panel.getByLabel('Quantité théorique Farine pâtissière',{exact:true}).fill('10');
+    await panel.getByLabel('Quantité comptée Farine pâtissière',{exact:true}).fill('9.5');
+    await panel.getByTestId('inventory-summary').waitFor();
+    assert.match(await panel.getByTestId('inventory-summary').innerText(),/Farine pâtissière \(-0.5 kg\)/);
+    assert.equal(await panel.getByTestId('inventory-apply').count(),0);
+    assert.equal(await panel.getByRole('button',{name:'Imprimer le PV A4'}).count(),1);
+  } finally {await browser.close();}
+});
+
+
+test('Caisse mobile : sticky, timbre, appoint, paiement mixte et remise persistés',options,async()=>{
+  const browser=await ouvrirNavigateur();
+  try {
+    const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await login(page);await go(page,'caisse');
+    const product=()=>page.locator('.pg-product-grid').getByRole('button',{name:/Éclair chocolat/}).first();
+    const sticky=page.getByTestId('pos-sticky-bar');
+    const sales=async()=> (await read(page)).sales;
+    const initial=(await sales()).length;
+    await product().click();await product().click();
+    assert.equal(await sticky.evaluate(el=>getComputedStyle(el).position),'fixed');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
+    await sticky.getByRole('button',{name:'Ticket',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.pg-sale-draft').getBoundingClientRect().top<150);
+    await page.getByRole('button',{name:'Appoint',exact:true}).click();
+    assert.equal(await page.getByLabel('Espèces reçues (aide au rendu)',{exact:true}).inputValue(),'601');
+    assert.match(await page.getByText(/À rendre :/).innerText(),/0,00 DA/);
+    assert.match(await page.getByTestId('pos-fiscal-stamp').innerText(),/6 DA/);
+    assert.match(await page.getByTestId('pos-total-with-stamp').innerText(),/601,00/);
+    await sticky.getByRole('button',{name:'Simuler la vente',exact:true}).click();
+    await page.waitForFunction(length=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).sales.length===length,initial+1);
+    let sale=(await sales())[0];
+    assert.equal(sale.totalTTC,595);assert.equal(sale.timbreFiscalDa,6);assert.equal(sale.lines[0].qty,2);
+    assert.match(await page.locator('.sale-ticket').innerText(),/NET À PAYER DA[\s\S]*601,00/);
+
+    await product().click();await product().click();
+    await page.getByTestId('pos-split-payment-toggle').click();
+    const split=page.getByTestId('pos-split-payment-panel');
+    await split.getByLabel('Partie espèces (DA)',{exact:true}).fill('300');
+    await split.getByLabel('Partie mobile / chèque (DA)',{exact:true}).fill('295');
+    assert.match(await split.getByRole('status').innerText(),/Ventilation enregistrée/);
+    assert.match(await page.getByTestId('pos-total-with-stamp').innerText(),/600,00/);
+    await sticky.getByRole('button',{name:'Simuler la vente',exact:true}).click();
+    await page.waitForFunction(length=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).sales.length===length,initial+2);
+    sale=(await sales())[0];
+    assert.equal(sale.totalTTC,595);assert.equal(sale.timbreFiscalDa,5);
+    assert.deepEqual(sale.paiementsDetail,[{mode:'especes',amountDa:300},{mode:'mobile',amountDa:295}]);
+    assert.match(await page.locator('.sale-ticket').innerText(),/300 DA espèces/);
+
+    await product().click();
+    await page.getByLabel('Remise en DA',{exact:true}).fill('10');
+    await page.getByRole('button',{name:'Remise DA',exact:true}).click();
+    assert.match(await page.getByTestId('pos-discount-line').innerText(),/10 DA/);
+    await sticky.getByRole('button',{name:'Simuler la vente',exact:true}).click();
+    await page.waitForFunction(length=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).sales.length===length,initial+3);
+    sale=(await sales())[0];assert.equal(sale.totalTTC,287.5);assert.equal(sale.discountDa,10);
+    assert.match(await page.locator('.sale-ticket').innerText(),/Remise \/ Anti-Gaspi/);
+    assert.deepEqual(errors,[]);
+  } finally {await browser.close();}
+});
+
+test('Ticket RawBT navigateur : ASCII français puis bitmap GS v 0 avec nom arabe',options,async()=>{
+  const browser=await ouvrirNavigateur();
+  try {
+    const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await login(page);await go(page,'caisse');
+    await page.evaluate(()=>{const original=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(this.href.startsWith('rawbt:')){window.__rawbtHref=this.href;return;}return original.call(this);};});
+    const product=()=>page.locator('.pg-product-grid').getByRole('button',{name:/Éclair chocolat/}).first();
+    const initial=(await read(page)).sales.length;
+    await product().click();await product().click();
+    await page.locator('form.pg-sale-draft-form').getByRole('button',{name:'Simuler la vente',exact:true}).click();
+    await page.waitForFunction(length=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).sales.length===length,initial+1);
+    await page.getByTestId('rawbt-print-button').click();
+    const ascii=await page.evaluate(()=>window.__rawbtHref);
+    assert.match(ascii,/^rawbt:base64,/);
+    const bytes=Buffer.from(ascii.slice('rawbt:base64,'.length),'base64');
+    assert.match(bytes.toString('ascii'),/Eclair chocolat/);assert.match(bytes.toString('ascii'),/NET A PAYER/);
+    assert.equal(bytes.includes(Buffer.from([0x1d,0x76,0x30,0x00])),false);
+    await page.evaluate(()=>{localStorage.setItem('patisgest.demo_etablissement.v1',JSON.stringify({nom:'حلويات وهران',adresse:null,telephone:null,nif:null,nis:null,rc:null}));window.dispatchEvent(new Event('patisgest-demo-etablissement'));window.__rawbtHref='';});
+    await product().click();
+    await page.locator('form.pg-sale-draft-form').getByRole('button',{name:'Simuler la vente',exact:true}).click();
+    await page.waitForFunction(length=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).sales.length===length,initial+2);
+    assert.match(await page.locator('.sale-ticket').innerText(),/حلويات وهران/);
+    await page.getByText('Arabe natif · Bitmap ESC/POS (GS v 0)',{exact:true}).waitFor();
+    await page.getByTestId('rawbt-print-button').click();
+    const raster=await page.evaluate(()=>window.__rawbtHref);
+    assert.match(raster,/^rawbt:base64,/);
+    const rasterBytes=Buffer.from(raster.slice('rawbt:base64,'.length),'base64');
+    assert.ok(rasterBytes.length>1000);
+    assert.deepEqual([...rasterBytes.slice(0,8)],[0x1b,0x40,0x1b,0x61,0x01,0x1d,0x76,0x30]);
+    assert.deepEqual([...rasterBytes.slice(8,11)],[0x00,0x48,0x00]);
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 });

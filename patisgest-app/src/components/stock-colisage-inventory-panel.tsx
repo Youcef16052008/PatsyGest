@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { logIgnoredError } from "@/lib/safe-error";
 import {
   BULK_COLISAGE_PRESETS,
   computeInventoryReconciliation,
@@ -22,6 +23,11 @@ export type ColisageArticleOption = {
 };
 
 export type ColisageReceiveResult = { ok: boolean; message: string };
+export type InventoryAdjustment = { articleId: string; countedQty: number; varianceQty: number };
+export type InventoryApplyResult = { erreur?: string; succes?: string };
+
+type InventorySite = { id: string; label: string; type?: string };
+const INVENTORY_PENDING_PREFIX = "patisgest.inventory.v1.";
 
 /**
  * Réception en vrac (sacs 50/25 kg, cartons, bidons, plateaux d'œufs) +
@@ -33,10 +39,18 @@ export default function StockColisageInventoryPanel({
   articles,
   canViewMoney = false,
   onReceive,
+  onApplyInventory,
+  sites = [],
+  theoreticalBySite,
+  scopeKey = "stock",
   today,
 }: {
   articles: ColisageArticleOption[];
   canViewMoney?: boolean;
+  sites?: InventorySite[];
+  theoreticalBySite?: Record<string, Record<string, number>>;
+  scopeKey?: string;
+  onApplyInventory?: (formData: FormData) => Promise<InventoryApplyResult>;
   onReceive?: (input: {
     articleId: string;
     numero: string;
@@ -131,22 +145,29 @@ export default function StockColisageInventoryPanel({
   const [countedBase, setCountedBase] = useState<Record<string, number>>({});
   const [unitCostDraft, setUnitCostDraft] = useState<Record<string, string>>({});
   const [inventoryFeedback, setInventoryFeedback] = useState<string | null>(null);
+  const [inventoryBusy, setInventoryBusy] = useState(false);
+  const [inventorySite, setInventorySite] = useState("");
+  const pendingRef = useRef<Record<string, string>>({});
+  const defaultSite = sites.find(s => s.type === "laboratoire") ?? sites[0];
+  const selectedSite = inventorySite || defaultSite?.id || "";
 
-  // Valeurs effectives : saisie locale d'abord, sinon données connectées (théorique + coût).
+  // Valeurs effectives : saisie locale d'abord, puis stock physique du site sélectionné.
   const effectiveBase = useMemo(() => {
     const map: Record<string, number> = { ...countedBase };
     for (const a of articles) {
-      if (map[a.id] === undefined && a.theoriq !== undefined && a.theoriq > 0) map[a.id] = a.theoriq;
+      const physical = theoreticalBySite && selectedSite ? theoreticalBySite[selectedSite]?.[a.id] ?? 0 : a.theoriq;
+      if (map[a.id] === undefined && physical !== undefined && physical >= 0) map[a.id] = physical;
     }
     return map;
-  }, [articles, countedBase]);
+  }, [articles, countedBase, selectedSite, theoreticalBySite]);
   const effectiveDraft = useMemo(() => {
     const map: Record<string, string> = { ...countedDraft };
     for (const a of articles) {
-      if (map[a.id] === undefined && a.theoriq !== undefined && a.theoriq > 0) map[a.id] = String(a.theoriq);
+      const physical = theoreticalBySite && selectedSite ? theoreticalBySite[selectedSite]?.[a.id] ?? 0 : a.theoriq;
+      if (map[a.id] === undefined && physical !== undefined && physical > 0) map[a.id] = String(physical);
     }
     return map;
-  }, [articles, countedDraft]);
+  }, [articles, countedDraft, selectedSite, theoreticalBySite]);
   const effectiveCosts = useMemo(() => {
     const map: Record<string, string> = { ...unitCostDraft };
     for (const a of articles) {
@@ -167,6 +188,7 @@ export default function StockColisageInventoryPanel({
     for (const a of articles) {
       const base = effectiveBase[a.id];
       if (base === undefined) continue;
+      if (effectiveDraft[a.id] === undefined || effectiveDraft[a.id].trim() === "") continue;
       const counted = Number(effectiveDraft[a.id]);
       if (!Number.isFinite(counted) || counted < 0) continue;
       lines.push({
@@ -174,7 +196,7 @@ export default function StockColisageInventoryPanel({
         nom: a.nom,
         unite: a.unite,
         theoreticalQty: base,
-        countedQty: Math.round(counted * 1000) / 1000,
+        countedQty: Math.round(counted * 10000) / 10000,
         unitCostDa: 0,
       });
     }
@@ -203,6 +225,64 @@ export default function StockColisageInventoryPanel({
   }
 
   const discrepancies = reconciliation.lines.filter((l) => Math.abs(l.varianceQty) > 0.0001);
+
+  function inventorySignature(lines: InventoryAdjustment[]) {
+    return JSON.stringify([selectedSite, lines.map(l => [l.articleId, l.varianceQty]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]);
+  }
+
+  function pendingInventory(signature: string): string | null {
+    if (pendingRef.current[signature]) return pendingRef.current[signature];
+    try {
+      const raw = localStorage.getItem(`${INVENTORY_PENDING_PREFIX}${scopeKey}`);
+      const saved = raw ? JSON.parse(raw) as Record<string, string> : {};
+      if (saved && typeof saved === "object" && !Array.isArray(saved) && typeof saved[signature] === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(saved[signature])) return saved[signature];
+    } catch (error) { logIgnoredError("inventory-pending", error); }
+    return null;
+  }
+
+  function rememberInventory(signature: string, id: string | null) {
+    if (id) pendingRef.current[signature] = id;
+    else delete pendingRef.current[signature];
+    try {
+      const key = `${INVENTORY_PENDING_PREFIX}${scopeKey}`;
+      const raw = localStorage.getItem(key);
+      const saved = raw ? JSON.parse(raw) as Record<string, string> : {};
+      const next = saved && typeof saved === "object" && !Array.isArray(saved) ? { ...saved } : {};
+      if (id) next[signature] = id;
+      else delete next[signature];
+      const entries = Object.entries(next).slice(-30);
+      localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
+    } catch (error) { logIgnoredError("inventory-pending", error); }
+  }
+
+  async function applyInventory() {
+    if (inventoryBusy) return;
+    if (!onApplyInventory) { setInventoryFeedback("Enregistrement indisponible : inventaire consultable uniquement sur cet écran."); return; }
+    if (!selectedSite) { setInventoryFeedback("Choisissez le site physique avant d’enregistrer l’inventaire."); return; }
+    if (!discrepancies.length) { setInventoryFeedback("Aucun écart à enregistrer."); return; }
+    const lines = discrepancies.map(l => ({ articleId: l.articleId, countedQty: l.countedQty, varianceQty: l.varianceQty }));
+    const signature = inventorySignature(lines);
+    const operationId = pendingInventory(signature) ?? crypto.randomUUID();
+    rememberInventory(signature, operationId);
+    const fd = new FormData();
+    fd.set("siteId", selectedSite);
+    fd.set("operationId", operationId);
+    fd.set("adjustments", JSON.stringify(lines));
+    setInventoryBusy(true); setInventoryFeedback(null);
+    try {
+      const result = await onApplyInventory(fd);
+      if (result.succes) {
+        rememberInventory(signature, null);
+        setCountedBase(prev => ({ ...prev, ...Object.fromEntries(lines.map(l => [l.articleId, l.countedQty])) }));
+        setInventoryFeedback(result.succes);
+      } else {
+        setInventoryFeedback(`${result.erreur ?? "Résultat d’inventaire non confirmé."} Si la connexion a été interrompue, réessayez sans modifier le comptage (référence ${operationId}).`);
+      }
+    } catch (error) {
+      logIgnoredError("inventory-apply", error);
+      setInventoryFeedback(`Connexion interrompue. Réessayez sans modifier le comptage (référence ${operationId}).`);
+    } finally { setInventoryBusy(false); }
+  }
 
   return (
     <section
@@ -375,6 +455,11 @@ export default function StockColisageInventoryPanel({
                 ? "Enter what you physically count; the app computes variances and an A4 shrinkage report."
                 : "Saisissez le comptage réel ; l'écart théorique/réel est chiffré et prêt pour le rapport A4."}
           </p>
+          {sites.length > 0 && <label className="pg-field text-xs max-w-xs">Site physique
+            <select className="pg-input" disabled={inventoryBusy} value={selectedSite} onChange={e => { setInventorySite(e.target.value); setCountedDraft({}); setCountedBase({}); setInventoryFeedback(null); }}>
+              {sites.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+          </label>}
           <div className="overflow-x-auto">
             <table className="w-full text-xs" aria-label="Comptage physique">
               <thead>
@@ -387,7 +472,7 @@ export default function StockColisageInventoryPanel({
                 </tr>
               </thead>
               <tbody>
-                {articles.slice(0, 24).map((a) => {
+                {articles.map((a) => {
                   const line = reconciliation.lines.find((l) => l.articleId === a.id);
                   return (
                     <tr key={a.id} className="border-b">
@@ -400,6 +485,7 @@ export default function StockColisageInventoryPanel({
                           className="pg-input ml-auto w-24 py-1 text-right text-xs tabular-nums"
                           placeholder="—"
                           aria-label={`Quantité théorique ${a.nom}`}
+                          readOnly={Boolean(theoreticalBySite)}
                           value={effectiveBase[a.id] !== undefined ? String(effectiveBase[a.id]) : ""}
                           onChange={(e) => captureTheoretical(a.id, e.target.value)}
                         />
@@ -412,6 +498,7 @@ export default function StockColisageInventoryPanel({
                           className="pg-input ml-auto w-24 py-1 text-right text-xs tabular-nums"
                           placeholder="—"
                           aria-label={`Quantité comptée ${a.nom}`}
+                          disabled={inventoryBusy}
                           value={effectiveDraft[a.id] ?? ""}
                           onChange={(e) => setCountedDraft((prev) => ({ ...prev, [a.id]: e.target.value }))}
                         />
@@ -515,9 +602,14 @@ export default function StockColisageInventoryPanel({
                 )}
                 <p className="mt-2 text-[11px]">Signatures : responsable labo _________ · propriétaire _________</p>
               </div>
-              <button type="button" className="pg-button no-print mt-2 text-xs" onClick={() => window.print()}>
-                <Icon name="print" size={14} /> Imprimer le PV A4
-              </button>
+              <div className="no-print mt-2 flex flex-wrap gap-2">
+                {onApplyInventory && <button type="button" className="pg-button text-xs" disabled={inventoryBusy || !selectedSite} onClick={applyInventory} data-testid="inventory-apply">
+                  {inventoryBusy ? "Enregistrement…" : "Appliquer les écarts au stock"}
+                </button>}
+                <button type="button" className="pg-button text-xs" onClick={() => window.print()}>
+                  <Icon name="print" size={14} /> Imprimer le PV A4
+                </button>
+              </div>
             </div>
           )}
           {inventoryFeedback && (

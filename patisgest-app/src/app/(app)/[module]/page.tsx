@@ -23,7 +23,7 @@ import { IngredientImpactConnected, type QuickPriceAlert } from "@/components/in
 import { TomorrowLabConnected } from "@/components/tomorrow-lab-panel";
 import FlowPlanningOptimizer from "@/components/flow/flow-planning-optimizer";
 import { computePriceAlerts } from "@/lib/price-alerts";
-import { computeCashReconciliation, computeReconciliation, type CashDrawerDeclaration, type ClosingRecord, type SaleRecord } from "@/lib/reconciliation";
+import type { CashDrawerDeclaration, ClosingRecord } from "@/lib/reconciliation";
 import { lireLots, lireVentesPeriode } from "@/lib/workspace-read";
 import { lireDemainAuLabo } from "@/lib/tomorrow-lab-server";
 import { jourLocal, plusJours } from "@/lib/workspace-data";
@@ -49,7 +49,7 @@ import FreeRecipesWorkspace from "@/components/free-recipes-workspace";
 import SellerBlindClosing from "@/components/seller-blind-closing";
 import StockAlertManager from "@/components/stock-alert-manager";
 import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
-import { moduleDescriptions, columnLabels, readableValue, buildQualiteAlerts, firstParam } from "./module-loaders";
+import { moduleDescriptions, columnLabels, readableValue, buildQualiteAlerts, firstParam, loadSimulationModuleData, loadRecettesModuleData, loadClotureModuleData } from "./module-loaders";
 
 const modules = {
   stocks: { title:'Articles & stocks', tables:[['articles','Articles'],['lots','Lots']] },
@@ -127,7 +127,7 @@ export default async function ModulePage({ params, searchParams }: {
   const supabase=await createClient();
   if (cleGuide) return <ModuleGuide key={cleGuide} cle={cleGuide} ctx={ctx} db={supabase} module={key} titre={info.title} />;
   if (key === 'stocks') return <StockWorkspace ctx={ctx} db={supabase} filtre={filtre}/>;
-  if (key === 'caisse') return <CashWorkspace ctx={ctx} db={supabase} transfertsEnabled={!modulesDesactives.has("transferts")}/>;
+  if (key === 'caisse') return <CashWorkspace ctx={ctx} db={supabase} disabledModules={modulesDesactives}/>;
   if (key === 'production') return <ProductionWorkspace ctx={ctx} db={supabase}/>;
   if (key === 'cloture' && ctx.role === 'vendeur') {
     const { data: sitesData } = await supabase.from('sites').select('id, nom, type').eq('client_id', ctx.clientId).order('nom');
@@ -148,83 +148,59 @@ export default async function ModulePage({ params, searchParams }: {
   }));
   let writeForms: ReactNode = null;
   if (key==='simulation' && coutsAutorises) {
-    // Impact d'une hausse matière + fiche RC-01..RC-10 + simulation globale.
-    const [famRes, sArtRes, histRes, fourRes, hubLots, hubSitesRes, hubBills, hubSales]=await Promise.all([
-      supabase.from('recette_familles').select('id, produit_id').eq('client_id',ctx.clientId),
-      supabase.from('articles').select('id, code, nom, niveau, unite, pv_ht, tva').eq('client_id',ctx.clientId).order('nom').limit(300),
-      supabase.from('historique_prix').select('article_id, fournisseur_id, date_prix, pu').eq('client_id',ctx.clientId).order('date_prix',{ascending:false}).limit(300),
-      supabase.from('fournisseurs').select('id, nom').eq('client_id',ctx.clientId),
-      supabase.from('lots').select('article_id,qte_rest,pu,bloque,date_reception').eq('client_id',ctx.clientId).gt('qte_rest',0).order('date_reception',{ascending:false}).limit(2000),
-      supabase.from('sites').select('id,nom,type').eq('client_id',ctx.clientId),
-      supabase.from('charges_factures').select('id,date_facture,categorie,organisme,reference,periode,montant_da,site_id,note,source').eq('client_id',ctx.clientId).order('date_facture',{ascending:false}).limit(100),
-      lireVentesPeriode(supabase,ctx.clientId,plusJours(jourLocal(),-29),jourLocal()),
-    ]);
-    const allArts=(sArtRes.data??[]) as {id:string;code:string;nom:string;niveau:string;unite:string;pv_ht:number;tva:number}[];
-    const artById=new Map(allArts.map(a=>[a.id,a]));
-    const fourById=new Map(((fourRes.data??[]) as {id:string;nom:string}[]).map(f=>[f.id,f.nom]));
-    const famProds=new Set(((famRes.data??[]) as {id:string;produit_id:string}[]).map(f=>f.produit_id));
-    const sProduits=allArts
-      .filter(a=>famProds.has(a.id))
-      .map(a=>({id:a.id,label:`${a.code} · ${a.nom}`}));
-    const histRows=((histRes.data??[]) as {article_id:string;fournisseur_id:string;date_prix:string;pu:number}[]);
-    const rawAlerts=computePriceAlerts(histRows
-      .map(h=>({articleId:h.article_id,fournisseurId:h.fournisseur_id,datePrix:h.date_prix,pu:Number(h.pu)})));
-    const quickAlerts: QuickPriceAlert[]=rawAlerts.flatMap(al=>{
-      const art=artById.get(al.articleId);
-      if(!art||art.niveau==='produit') return [];
-      const fNom=fourById.get(al.fournisseurId)??'Fournisseur';
-      return [{articleId:al.articleId,label:`${art.code} · ${art.nom} (${fNom})`,ancienPu:al.previous,nouveauPu:al.latest,variationPct:al.deltaPct,sourceAncien:`Dernier prix ${fNom}`,sourceNouveau:`Réception du ${al.dateLatest} (${fNom})`}];
-    });
-    const alertByArt=new Map(quickAlerts.map(a=>[a.articleId,a]));
-    const latestByArt=new Map<string,{pu:number;date:string;fNom:string}>();
-    for(const h of histRows){if(!latestByArt.has(h.article_id)) latestByArt.set(h.article_id,{pu:Number(h.pu),date:h.date_prix,fNom:fourById.get(h.fournisseur_id)??'Fournisseur'});}
-    const ingredients=allArts
-      .filter(a=>a.niveau!=='produit')
-      .map(a=>{
-        const al=alertByArt.get(a.id);
-        const lt=latestByArt.get(a.id);
-        return {
-          id:a.id,
-          label:`${a.code} · ${a.nom}`,
-          unite:a.unite||'u',
-          defaultAncien:al?.ancienPu??lt?.pu??null,
-          sourceAncien:al?.sourceAncien??(lt?`Réception ${lt.date} (${lt.fNom})`:undefined),
-          defaultNouveau:al?.nouveauPu??null,
-          sourceNouveau:al?.sourceNouveau,
-        };
-      });
+    const sim = await loadSimulationModuleData(supabase, ctx.clientId);
+    if (sim.catalogUnavailable) return <p role="alert">Catalogue Calcul &amp; Prix indisponible. Rechargez la page.</p>;
     const pAnc = Number(firstParam(recherche.ancien));
     const pNouv = Number(firstParam(recherche.nouveau));
-    const [versionsRes, conversionsRes, costingLots] = await Promise.all([
-      supabase.from('recette_versions').select('id,famille_id,version,active,rendement_qte,cuisson_perte_pct,ingredients').eq('client_id',ctx.clientId).limit(1000),
-      supabase.from('conversions').select('unite_from,unite_to,facteur').eq('client_id',ctx.clientId).limit(1000),
-      lireLotsPourArticles(supabase as unknown as ClientLots,ctx.clientId,allArts.map(a=>a.id)),
-    ]);
-    const materialCosts = !versionsRes.error && !costingLots.erreur ? computeConnectedRecipeUnitCosts({
-      today:jourLocal(),articles:allArts,families:famRes.data??[],versions:(versionsRes.data??[]).map(v=>({...v,mo_min:0,energie:0,emballage:0,frais_generaux:0})) as ConnectedCostVersion[],lotsByArticle:costingLots.lots,
-      hourlyRate:null,chargesPct:0,costScope:'materials',conversions:(conversionsRes.data??[]).map(c=>({from:c.unite_from,to:c.unite_to,factor:Number(c.facteur)})),
-    }) : {};
-    const hubSites=(hubSitesRes.data??[]).map(s=>({id:s.id,label:s.nom,type:s.type}));
-    const lotRows=hubLots.data??[];
-    const hubMaterials=allArts.filter(a=>a.niveau!=='produit').map(a=>({id:a.id,code:a.code,nom:a.nom,unite:a.unite,niveau:a.niveau==='sous_recette'?'sous_recette' as const:'matiere' as const,unitCostDa:lotRows.find(l=>l.article_id===a.id&&!l.bloque)?.pu??latestByArt.get(a.id)?.pu??0,stockQty:lotRows.filter(l=>l.article_id===a.id&&!l.bloque).reduce((n,l)=>n+Number(l.qte_rest),0)}));
-    if(sArtRes.error||hubLots.error||hubSitesRes.error)return <p role="alert">Catalogue Calcul &amp; Prix indisponible. Rechargez la page.</p>;
-    return <><PageIntro title="Calcul & Prix" description="Charges multi-fréquences, salaires flexibles et prix de vente."/><PricingHubWorkspace mode="supabase" scopeKey={ctx.clientId} sites={hubSites}
-      products={allArts.filter(a=>a.niveau==='produit').map(a=>({id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:Number(a.pv_ht??0),tva:Number(a.tva??0),directCostDa:famProds.has(a.id)?materialCosts[a.id]??0:Number(lotRows.find(l=>l.article_id===a.id&&!l.bloque)?.pu??0),costSource:famProds.has(a.id)?'Recette FEFO':'Lot actif'}))}
-      materials={hubMaterials} liveMonthlyRevenueDa={hubSales?.rows.reduce((n,v)=>n+Number(v.totalTTC),0)??0}
-      stockSuggestions={hubMaterials.map(m=>({id:m.id,nom:m.nom,unite:m.unite,prixUnitaireDa:m.unitCostDa||null,availableQty:m.stockQty}))}
-      priceHikes={rawAlerts.flatMap(h=>{const a=artById.get(h.articleId);return a&&a.niveau!=='produit'?[{articleId:a.id,articleNom:a.nom,unite:a.unite,oldPu:h.previous,newPu:h.latest,pct:h.deltaPct}]:[];})}
-      chargesScannerSlot={<InvoicePhotoIntake mode="supabase" defaultMode="facture_charge" catalog={allArts} sites={hubSites}/>}
-      chargesHistorySlot={<ChargesFacturesList bills={(hubBills.data??[]) as ChargeFactureRow[]} sites={hubSites} migrationMissing={Boolean(hubBills.error)}/>}
-      fefoCostSheetSlot={<><CostSheetForm produits={sProduits}/><SimulationForm produits={sProduits}/></>}
-      ingredientImpactSlot={<>      <IngredientImpactConnected
-        ingredients={ingredients}
-        alerts={quickAlerts}
-        initialArticleId={firstParam(recherche.matiere)}
-        initialAncien={Number.isFinite(pAnc) && pAnc >= 0 ? pAnc : undefined}
-        initialNouveau={Number.isFinite(pNouv) && pNouv >= 0 ? pNouv : undefined}
+    writeForms=(
+      <PricingHubWorkspace
+        mode="supabase"
+        scopeKey={ctx.clientId}
+        sites={sim.hubSites}
+        products={sim.hubProducts}
+        materials={sim.hubMaterials}
+        priceHikes={sim.hubPriceHikes}
+        liveMonthlyRevenueDa={sim.liveMonthlyRevenueDa}
+        stockSuggestions={sim.stockSuggestions}
+        chargesScannerSlot={
+          <InvoicePhotoIntake
+            mode="supabase"
+            defaultMode="facture_charge"
+            catalog={sim.allArts}
+            sites={sim.siteOptions}
+          />
+        }
+        chargesHistorySlot={
+          <ChargesFacturesList
+            bills={sim.chargeBills}
+            sites={sim.siteOptions}
+            migrationMissing={sim.chargesMigrationMissing}
+          />
+        }
+        fefoCostSheetSlot={
+          <>
+            <CostSheetForm produits={sim.sProduits}/>
+            <SimulationForm produits={sim.sProduits} />
+          </>
+        }
+        ingredientImpactSlot={
+          <IngredientImpactConnected
+            ingredients={sim.ingredients}
+            alerts={sim.quickAlerts}
+            initialArticleId={firstParam(recherche.matiere)}
+            initialAncien={Number.isFinite(pAnc) && pAnc >= 0 ? pAnc : undefined}
+            initialNouveau={Number.isFinite(pNouv) && pNouv >= 0 ? pNouv : undefined}
+          />
+        }
       />
-</>}
-    /></>;
+    );
+    return (
+      <>
+        <PageIntro title={info.title} description={moduleDescriptions[key]} />
+        {limitationSites}
+        <div className="pg-stack">{writeForms}</div>
+      </>
+    );
   } else if (key==='transferts' && canWrite(ctx.role)) {
     const [tArtRes, tSitesRes] = await Promise.all([
       supabase.from('articles').select('id, code, nom, unite').eq('client_id', ctx.clientId).order('nom').limit(300),
@@ -244,16 +220,7 @@ export default async function ModulePage({ params, searchParams }: {
     const lotRows=(lotRes.data??[]).flatMap(l=>{const a=arts.get(l.article_id); return a?[{id:l.id,label:`${l.numero} · ${a.code} ${a.nom}`}]:[];});
     writeForms=lotRes.error||artRes.error ? <p role="alert">Les lots de traçabilité sont indisponibles.</p> : <RecallForm lots={lotRows} />;
   } else if (key==='recettes' && coutsAutorises && canWrite(ctx.role)) {
-    // Guide Étape 5 : les « Fiches stock / Versions » sont supprimées de la page Recettes.
-    // Les recettes libres (cloud) restent, avec les suggestions d'ingrédients du stock.
-    const [artRes, cloudRes] = await Promise.all([
-      supabase.from('articles').select('id, code, nom, niveau, unite').eq('client_id',ctx.clientId).order('nom').limit(150),
-      loadFreeRecipesCloud(),
-    ]);
-    const artRows=((artRes.data??[]) as {id:string;code:string;nom:string;niveau:string;unite:string}[]);
-    const stockSuggestions = artRows
-      .filter((a) => a.niveau === 'matiere')
-      .map((a) => ({ id: a.id, nom: a.nom, unite: a.unite, prixUnitaireDa: null }));
+    const { stockSuggestions, cloudRes, initialSigOverheadPct } = await loadRecettesModuleData(supabase, ctx.clientId);
     writeForms = (
       <FreeRecipesWorkspace
         scopeKey={ctx.clientId}
@@ -266,6 +233,7 @@ export default async function ModulePage({ params, searchParams }: {
         userName={ctx.nom.split(" (")[0]}
         initialCloudRecipes={cloudRes.recipes}
         cloudTableAvailable={cloudRes.tableAvailable}
+        initialSigOverheadPct={initialSigOverheadPct}
       />
     );
   } else if (key==='recettes') {
@@ -284,55 +252,24 @@ export default async function ModulePage({ params, searchParams }: {
       />
     );
   } else if (key==='cloture' && canWrite(ctx.role)) {
-    // Clôture six flux + comptage tiroir-caisse séparé (repli pré-migration 21 sur caisse_bilan).
-    const loadClotures = async () => {
-      const full = await supabase
-        .from('clotures')
-        .select('id, date_cloture, site_id, revision, lignes, caisse_bilan')
-        .eq('client_id', ctx.clientId)
-        .order('date_cloture', { ascending: false })
-        .limit(60);
-      if (full.error && /caisse_bilan|column|42703/i.test(`${full.error.code ?? ''} ${full.error.message ?? ''}`)) {
-        return supabase
-          .from('clotures')
-          .select('id, date_cloture, site_id, revision, lignes')
-          .eq('client_id', ctx.clientId)
-          .order('date_cloture', { ascending: false })
-          .limit(60);
-      }
-      return full;
-    };
-    const [sitesRes,artRes,clotRes]=await Promise.all([
-      supabase.from('sites').select('id, nom').eq('client_id',ctx.clientId).order('nom'),
-      supabase.from('articles').select('id, code, nom, pv_ht').eq('client_id',ctx.clientId).eq('niveau','produit').order('nom'),
-      loadClotures(),
-    ]);
-    const siteLabels=Object.fromEntries(((sitesRes.data??[]) as {id:string;nom:string}[]).map(s=>[s.id,s.nom]));
-    const clotures=((clotRes.data??[]) as {id:string;date_cloture:string;site_id:string;revision:number;lignes:{articleId:string;code?:string;name?:string;vendu:number}[];caisse_bilan?:CashDrawerDeclaration|null}[])
-      .map(c=>({id:c.id,date:c.date_cloture,siteId:c.site_id,revision:c.revision,lignes:c.lignes??[],caisseBilan:c.caisse_bilan??null}) as ClosingRecord);
-    const dates = clotures.map(c => c.date).filter(Boolean).sort();
-    const ventesPeriode = dates.length > 0
-      ? await lireVentesPeriode(supabase, ctx.clientId, dates[0], dates[dates.length - 1])
-      : { rows: [], truncated: false };
-    const venteRows = ventesPeriode?.rows ?? [];
-    const sales: SaleRecord[] = venteRows.map(v=>({
-      siteId:v.siteId,
-      date:v.date,
-      lignes:v.lignes,
-      totalTTC:v.totalTTC,
-      modePaiement:v.modePaiement,
-      paiementsDetail:v.paiementsDetail,
-      venteACredit:v.venteACredit,
-      source:v.source,
-    }));
-    const recon=computeReconciliation(clotures,sales);
-    const cashRecon=computeCashReconciliation(clotures,sales);
+    const clot = await loadClotureModuleData(supabase, ctx.clientId);
     writeForms=<>
       <ClotureForm
-        sites={((sitesRes.data??[]) as {id:string;nom:string}[]).map(s=>({id:s.id,label:s.nom}))}
-        articles={((artRes.data??[]) as {id:string;code:string;nom:string;pv_ht:number|null}[]).map(a=>({id:a.id,label:`${a.code} — ${a.nom} (${Number(a.pv_ht??0).toLocaleString('fr-FR')} DA)`}))}
+        sites={clot.sites}
+        articles={clot.articles}
+        dailySyntheseBySite={clot.dailySyntheseBySite}
+        syntheseDate={clot.syntheseDate}
+        dailySales={clot.sales.map(s=>({
+          siteId:s.siteId,
+          date:s.date,
+          totalTTC:s.totalTTC??0,
+          modePaiement:s.modePaiement??null,
+          paiementsDetail:s.paiementsDetail,
+          venteACredit:s.venteACredit,
+          timbreFiscalDa:s.timbreFiscalDa,
+        }))}
       />
-      <ReconPanel entries={recon} cashEntries={cashRecon} siteLabels={siteLabels} ventesTronquees={Boolean(ventesPeriode?.truncated)} ventesChargees={venteRows.length} />
+      <ReconPanel entries={clot.recon} cashEntries={clot.cashRecon} siteLabels={clot.siteLabels} ventesTronquees={clot.ventesTronquees} ventesChargees={clot.ventesChargees} />
       <ExportPanel tables={TABLES_EXPORT.filter(t=>!t.cout||canReadCosts(ctx.role)).map(t=>({cle:t.cle,titre:t.titre,cout:t.cout}))} />
     </>;
   } else if (key==='qualite' && canWrite(ctx.role)) {
@@ -395,9 +332,8 @@ export default async function ModulePage({ params, searchParams }: {
       supabase.rpc('cake_liens_production'),
     ]);
     const links = (linkRes.data ?? []) as {cake_id:string;of_numero:string;lots:{numero:string}[]}[];
-    const cakeRows=((results.find(r=>r.label==='Devis et commandes')?.data??[]) as {id:string;numero:string;statut:string;client_nom:string;telephone:string|null;date_event:string;nb_parts:number;prix_ht:number;tva_pct:number;acompte:number;notes:string|null;cgv:boolean;cgv_version:string|null;version_id:string|null;of_id:string|null;origine?:string|null}[])
-      .map(c=>{const lien=links.find(l=>l.cake_id===c.id);return {id:c.id,numero:c.numero,statut:c.statut,ofId:c.of_id??null,origineVitrine:c.origine==='vitrine',clientNom:c.client_nom,telephone:c.telephone,dateEvent:c.date_event,nbParts:c.nb_parts,prixHt:c.prix_ht,tvaPct:Number(c.tva_pct??0),acompte:c.acompte,notes:c.notes,cgv:c.cgv,cgvVersion:c.cgv_version,versionId:c.version_id,ofNumero:lien?.of_numero??null,lots:lien?.lots??[]};});
-    writeForms=<CakeForms cakes={cakeRows} recipes={(recipeRes.data??[]) as {version_id:string;nom:string;version:number;rendement_qte:number;rendement_unite:string}[]} sites={(siteRes.data??[]) as {id:string;nom:string}[]} optionsError={Boolean(recipeRes.error || siteRes.error || linkRes.error)} role={ctx.role}/>;
+    const cakeRows=((results.find(r=>r.label==='Devis et commandes')?.data??[]) as {id:string;numero:string;statut:string;client_nom:string;telephone:string|null;date_event:string;nb_parts:number;prix_ht:number;tva_pct:number;acompte:number;notes:string|null;cgv:boolean;cgv_version:string|null;version_id:string|null;of_id:string|null;origine?:string|null;frais_livraison_da?:number;caution_presentoir_da?:number;caution_statut?:string;site_id?:string|null}[])
+      .map(c=>{const lien=links.find(l=>l.cake_id===c.id);return {id:c.id,numero:c.numero,statut:c.statut,ofId:c.of_id??null,origineVitrine:c.origine==='vitrine',clientNom:c.client_nom,telephone:c.telephone,dateEvent:c.date_event,nbParts:c.nb_parts,prixHt:c.prix_ht,tvaPct:Number(c.tva_pct??0),acompte:c.acompte,notes:c.notes,cgv:c.cgv,cgvVersion:c.cgv_version,versionId:c.version_id,ofNumero:lien?.of_numero??null,lots:lien?.lots??[],fraisLivraisonDa:Number(c.frais_livraison_da??0),cautionPresentoirDa:Number(c.caution_presentoir_da??0),cautionStatut:c.caution_statut,siteId:c.site_id??null};});
     writeForms=<><CakeForms cakes={cakeRows} recipes={(recipeRes.data??[]) as {version_id:string;nom:string;version:number;rendement_qte:number;rendement_unite:string}[]} sites={(siteRes.data??[]) as {id:string;nom:string}[]} optionsError={Boolean(recipeRes.error || siteRes.error || linkRes.error)} role={ctx.role}/><CakeZeroPaperTools canViewMoney={ctx.role!=='labo'} scopeKey={ctx.clientId} today={jourLocal()}/></>;
   } else if (key==='achats' && canWrite(ctx.role)) {
     // BC multi-lignes + réceptions partielles/totales (RPC creer/recevoir_commande).

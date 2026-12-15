@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState, useSyncExternalStore } from "react";
+import { useActionState, useEffect, useState, useSyncExternalStore } from "react";
 import { parseClosingInput } from "@/lib/journal-input";
 import { useSuitePro } from "./suite-pro-provider";
 import {
@@ -8,7 +8,9 @@ import {
   messageAttenteCloture,
   snapshotAttenteClotureNavigateur,
 } from "@/lib/file-attente-cloture";
-import { jourLocal } from "@/lib/workspace-data";
+import { chargerSyntheseJourCaisseAction } from "@/lib/actions-caisse";
+import { computeDailyCashTruth, withFondInitial, type DailyCashSynthese } from "@/lib/daily-cash-truth";
+import { dinars, jourLocal } from "@/lib/workspace-data";
 import DrawerCashOutsBar from "./drawer-cashouts-bar";
 import EveningZTicketPanel from "./evening-zticket-panel";
 
@@ -49,12 +51,35 @@ const flows: { key: keyof Omit<Row, "articleId">; title: string }[] = [
  * 1) Flux produits (6 quantités par produit fini).
  * 2) Tiroir-caisse (DA TTC : fond d'ouverture, espèces comptées, note d'écart) — facultatif.
  */
-export default function ClotureForm({ sites, articles }: { sites: Option[]; articles: Option[] }) {
+type DailySaleLite = { siteId: string; date: string; totalTTC: number; modePaiement?: string | null; paiementsDetail?: unknown; venteACredit?: boolean | null; timbreFiscalDa?: number };
+export default function ClotureForm({ sites, articles, dailySales, dailySyntheseBySite = {}, syntheseDate }: { sites: Option[]; articles: Option[]; dailySales?: DailySaleLite[]; dailySyntheseBySite?: Record<string, DailyCashSynthese>; syntheseDate?: string }) {
   const suite = useSuitePro();
   const [date, setDate] = useState(jourLocal);
   const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
   const [durable, setDurable] = useState("");
+  const [synthese, setSynthese] = useState<DailyCashSynthese | null>(null);
+  const [syntheseKey, setSyntheseKey] = useState("");
+  const [syntheseErreur, setSyntheseErreur] = useState("");
+  const [fond, setFond] = useState(0);
+  const [counted, setCounted] = useState("");
+  const fetchKey = `${siteId}:${date}`;
+  const initialServer = (!syntheseDate || date === syntheseDate) ? dailySyntheseBySite[siteId] ?? null : null;
+  useEffect(() => {
+    let active = true;
+    if (!siteId || !date || initialServer) return;
+    void chargerSyntheseJourCaisseAction({ siteId, date, fondInitialDa: 0 }).then(res => {
+      if (!active) return;
+      setSyntheseKey(`${siteId}:${date}`); setSynthese(res.synthese ?? null); setSyntheseErreur(!res.ok || !res.synthese ? res.erreur ?? "Synthèse indisponible." : "");
+    }).catch(() => { if (active) { setSyntheseKey(`${siteId}:${date}`); setSynthese(null); setSyntheseErreur("Synthèse serveur indisponible."); } });
+    return () => { active = false; };
+  }, [siteId, date, initialServer]);
   const entity = `${siteId}:${date}`;
+  const baseSynthese = initialServer ?? (syntheseKey === fetchKey ? synthese : null);
+  const fallback = dailySales && date === syntheseDate ? computeDailyCashTruth({ fondInitialDa: 0, ventes: dailySales.filter(s => s.siteId === siteId && s.date.slice(0,10) === date).map(s => ({ totalTtc: s.totalTTC, modePaiement: s.modePaiement, paiementsDetail: s.paiementsDetail, venteACredit: s.venteACredit, timbreFiscalDa: s.timbreFiscalDa })) }) : null;
+  const currentSynthese = baseSynthese ? withFondInitial(baseSynthese, fond) : fallback ? withFondInitial(fallback, fond) : null;
+  const currentSyntheseErreur = !currentSynthese && syntheseKey === fetchKey ? syntheseErreur : "";
+  const countedNum = counted.trim() !== "" && Number.isFinite(Number(counted)) ? Number(counted) : null;
+  const variance = currentSynthese && countedNum !== null ? Math.round((countedNum-currentSynthese.attenduTiroirDa)*100)/100 : null;
   const pendingClosing = suite.queuedOps.some(op => op.kind === "cloture" && op.payload.type === "produits" && op.payload.siteId === siteId && op.payload.date === date);
   const [state, action, pending] = useActionState(async (_previous: { erreur?: string; succes?: string }, fd: FormData): Promise<{ erreur?: string; succes?: string }> => {
     try {
@@ -96,10 +121,12 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
         (case « correction »). Les quantités produits et le comptage du tiroir-caisse sont enregistrés séparément.
       </p>
       <div className="mb-4">
-        <DrawerCashOutsBar scopeKey={suite.identity.clientId} date={date} mode="supabase" compact reconcileMode />
+        <DrawerCashOutsBar scopeKey={suite.identity.clientId} date={date} siteId={siteId} sites={sites} mode="supabase" role="proprietaire" compact reconcileMode />
       </div>
+      {currentSynthese && <div className="mb-4 rounded-xl border p-3 text-xs" aria-label="Synthèse caisse"><strong>{baseSynthese ? "Synthèse caisse serveur" : "Synthèse des ventes disponibles"} · {sites.find(s=>s.id===siteId)?.label} · {date}</strong><div className="mt-2 grid gap-2 sm:grid-cols-3"><span>CA net TTC : <b>{dinars(currentSynthese.caNetTtcDa,false)}</b></span><span>Ventes espèces : <b>{dinars(currentSynthese.ventesEspecesDa,false)}</b></span><span>Carte / mobile : <b>{dinars(currentSynthese.ventesCarteDa+currentSynthese.ventesMobileDa,false)}</b></span><span>Crédits : <b>{dinars(currentSynthese.ventesCreditDa,false)}</b></span><span>Sorties / avances : <b>{dinars(currentSynthese.sortiesTiroirDa+currentSynthese.avancesSalarialesDa,false)}</b></span><span>Attendu tiroir : <b>{dinars(currentSynthese.attenduTiroirDa,false)}</b></span></div></div>}
       <form action={action} className="space-y-4">
         <input type="hidden" name="lineCount" value={rows.length} />
+        <input type="hidden" name="sortiesEspeces" value="0" />
         <div className="flex flex-wrap items-end gap-3">
           <label className={`${label} w-40`}>
             Date
@@ -201,17 +228,7 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
                 min={0}
                 step="0.01"
                 placeholder="Ex. 5000"
-                className={field}
-              />
-            </label>
-            <label className={label}>
-              Sorties d&apos;espèces (DA)
-              <input
-                name="sortiesEspeces"
-                type="number"
-                min={0}
-                step="0.01"
-                placeholder="Ex. 0"
+              onChange={e => setFond(Math.max(0, Number(e.target.value) || 0))}
                 className={field}
               />
             </label>
@@ -222,7 +239,9 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
                 type="number"
                 min={0}
                 step="0.01"
-                placeholder="Ex. 34200"
+                placeholder={currentSynthese ? `Attendu : ${Math.round(currentSynthese.attenduTiroirDa)}` : "Ex. 34200"}
+                value={counted}
+                onChange={e=>setCounted(e.target.value)}
                 className={field}
               />
             </label>
@@ -237,6 +256,7 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
               />
             </label>
           </div>
+          {variance !== null && <p role="status" className="mt-2 text-xs font-semibold">Écart estimé : {dinars(variance)} (attendu {dinars(currentSynthese!.attenduTiroirDa)})</p>}
         </fieldset>
 
         {avertissementFile && (
@@ -254,15 +274,22 @@ export default function ClotureForm({ sites, articles }: { sites: Option[]; arti
         {state.erreur && <p role="alert" className="text-sm text-red-700">{state.erreur}</p>}
         {state.succes && <p role="status" className="text-sm text-emerald-700">{state.succes}</p>}
       </form>
+      {currentSyntheseErreur && <p role="status" className="pg-help mt-3">{currentSyntheseErreur} Le ticket Z ne peut pas être confirmé.</p>}
       <div className="mt-5">
         <EveningZTicketPanel
           scopeKey={suite.identity.clientId}
           cashOutScopeId={suite.identity.clientId}
           shopName={sites.find((s) => s.id === siteId)?.label ?? "Boutique"}
           todayIso={date}
-          revenueTodayDa={0}
-          cashSalesDa={0}
-          cardOrBaridiSalesDa={0}
+          revenueTodayDa={currentSynthese?.caNetTtcDa ?? 0}
+          cashSalesDa={currentSynthese?.ventesEspecesDa ?? 0}
+          cardOrBaridiSalesDa={currentSynthese ? currentSynthese.ventesCarteDa + currentSynthese.ventesMobileDa : 0}
+          cashExpectedDa={currentSynthese?.attenduTiroirDa}
+          cashCountedDa={currentSynthese ? countedNum : undefined}
+          cashVarianceDa={variance}
+          cautionsNetEspecesDa={currentSynthese?.cautionsNetEspecesDa ?? 0}
+          timbreFiscalDa={currentSynthese?.timbreFiscalDa ?? 0}
+          available={Boolean(currentSynthese)}
           compact
         />
       </div>

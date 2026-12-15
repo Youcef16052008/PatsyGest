@@ -1,4 +1,5 @@
-import { logIgnoredError } from "./safe-error.ts";
+import { cache } from "react";
+import { logIgnoredError } from "./safe-error";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -26,7 +27,6 @@ import {
   type AppModule,
   type Role,
 } from "./permissions";
-import { OWNER_SWITCH_COOKIE, verifyOwnerSwitchToken } from "./owner-switch";
 import { comptePilotePropre } from "./pilot-account";
 import { PILOT_ACCOUNTS } from "./pilot-accounts";
 import { findDemoStaffByEmail } from "./demo-staff-store";
@@ -60,12 +60,6 @@ export interface SessionContext {
   clientNom: string;
   role: Role;
   mode: "supabase" | "pilote-local";
-  /** Présent uniquement lorsque le propriétaire connecté utilise directement un compte labo/vendeur de sa boutique. */
-  actingAsOwner?: {
-    ownerNom: string;
-    ownerEmail: string;
-    ownerUtilisateurId: string;
-  };
 }
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -129,27 +123,59 @@ export async function getSessionContextDetaille(
   /*
    * Interrupteur unique du mode « tout gratuit » (`licence-mode.ts`).
    *
-   * Tant que `modeGratuit()` est actif — c'est le DÉFAUT — il n'y a ni essai
-   * qui s'écoule, ni verrouillage, ni paiement : on ne lit donc même pas la
-   * licence. Sans cette garde, le verrou serveur réactiverait l'expiration
-   * d'essai que `PATISGEST_MODE_GRATUIT=1` a précisément pour but d'éteindre,
-   * et court-circuiterait le seul interrupteur prévu pour la décision.
-   *
-   * Le jour où l'abonnement s'ouvre (`PATISGEST_MODE_GRATUIT=0`), le verrou
-   * serveur s'active de lui-même : aucune autre modification n'est requise.
+   * Le mode gratuit est un opt-in explicite (`NEXT_PUBLIC_PATISGEST_MODE_GRATUIT=1`
+   * ou alias serveur `PATISGEST_MODE_GRATUIT=1`). S'il est actif, il n'y a ni
+   * essai qui s'écoule, ni verrouillage, ni paiement : on ne lit donc pas la
+   * licence. Le défaut est fermé : sans opt-in, le verrou serveur s'applique.
    */
   if (!essaiActif()) return { ctx, raison: null };
 
-  // Une panne RPC conserve désormais un verrou connu dans le cache de session.
-  // Sans cache identifié, null reste indisponible et garde le contrat historique
-  // d'échec ouvert ; ce repli ne constitue pas une validation de licence.
-  const essai = await lireStatutEssaiPartage().catch(() => null);
+  // RT-05 : en production hors mode gratuit, échec fermé (fail-closed) si la lecture
+  // du statut d'essai échoue ou renvoie null, avec journalisation explicite.
+  const essai = await lireStatutEssaiPartage().catch((err) => {
+    console.error("[PatisGest][RT-05] Échec lecture statut d'essai serveur :", err);
+    return null;
+  });
   if (essai?.verrouille === true) return { ctx: null, raison: "essai-verrouille" };
+  const decision = resolveTrialSessionAccess(essai, {
+    isProduction: process.env.NODE_ENV === "production",
+    modeGratuit: false,
+  });
+  if (decision.configError) {
+    console.error(
+      "[PatisGest][RT-05] Mode payant actif en production mais lireStatutEssaiPartage() a retourné null — accès refusé (fail-closed). Vérifiez la configuration Supabase et la RPC statut_essai.",
+    );
+  }
+  if (!decision.allowed) return { ctx: null, raison: decision.raison };
   return { ctx, raison: null };
 }
 
-/** Session réelle sous-jacente (sans bascule de compte propriétaire). */
-export async function getRealSessionContext(): Promise<SessionContext | null> {
+/**
+ * Décision pure de verrou d'essai (RT-05) :
+ * - En mode gratuit : toujours autorisé.
+ * - Si `essai === null` en production : fail-closed (`essai-verrouille` + `configError: true`).
+ * - Si `essai.verrouille === true` : refusé (`essai-verrouille`).
+ */
+export function resolveTrialSessionAccess(
+  essai: { verrouille: boolean } | null,
+  options: { isProduction?: boolean; modeGratuit?: boolean } = {},
+): { allowed: true; raison: null; configError?: false } | { allowed: false; raison: "essai-verrouille"; configError?: boolean } {
+  if (options.modeGratuit === true) {
+    return { allowed: true, raison: null };
+  }
+  if (essai === null) {
+    if (options.isProduction) {
+      return { allowed: false, raison: "essai-verrouille", configError: true };
+    }
+    return { allowed: true, raison: null };
+  }
+  if (essai.verrouille === true) {
+    return { allowed: false, raison: "essai-verrouille" };
+  }
+  return { allowed: true, raison: null };
+}
+
+const readRealSessionContextCached = cache(async (): Promise<SessionContext | null> => {
   const cookieStore = await cookies();
   const pilotCookie = cookieStore.get(PILOT_COOKIE_NAME)?.value;
 
@@ -187,10 +213,23 @@ export async function getRealSessionContext(): Promise<SessionContext | null> {
 
   try {
     const supabase = await createClient();
-    const userRes = await Promise.race([
-      supabase.auth.getUser(),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
-    ]);
+    const fetchUserWithTimeout = async (timeoutMs: number) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          supabase.auth.getUser(),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    };
+    let userRes = await fetchUserWithTimeout(8000);
+    if (!userRes) {
+      userRes = await fetchUserWithTimeout(6000);
+    }
 
     if (!userRes || !userRes.data?.user?.email) return null;
     const user = userRes.data.user;
@@ -219,33 +258,16 @@ export async function getRealSessionContext(): Promise<SessionContext | null> {
   } catch {
     return null;
   }
+});
+
+/** Session réelle sous-jacente (sans bascule de compte propriétaire), mémoïsée par requête RSC. */
+export async function getRealSessionContext(): Promise<SessionContext | null> {
+  return readRealSessionContextCached();
 }
 
-/** Lecture brute de la session, appliquant une bascule signée uniquement pour un vrai propriétaire. */
+/** Lecture brute de la session (RT-05 : aucune usurpation par cookie actingAsOwner). */
 async function lireContexteBrut(): Promise<SessionContext | null> {
-  const realCtx = await getRealSessionContext();
-  if (!realCtx) return null;
-  if (realCtx.role !== "proprietaire") return realCtx;
-
-  const cookieStore = await cookies();
-  const switchToken = cookieStore.get(OWNER_SWITCH_COOKIE)?.value;
-  if (!switchToken) return realCtx;
-
-  const verified = verifyOwnerSwitchToken(switchToken, realCtx.authUserId, realCtx.clientId);
-  if (!verified) return realCtx;
-
-  return {
-    ...realCtx,
-    role: verified.targetRole,
-    nom: verified.targetNom,
-    email: verified.targetEmail,
-    utilisateurId: verified.targetUtilisateurId,
-    actingAsOwner: {
-      ownerNom: realCtx.nom,
-      ownerEmail: realCtx.email,
-      ownerUtilisateurId: realCtx.utilisateurId,
-    },
-  };
+  return getRealSessionContext();
 }
 
 /** Exige une session (sinon → page de connexion). */

@@ -142,7 +142,7 @@ test('H12-11 : export comptable complet, BOM et en-têtes', async () => {
   assert.equal(reponse.status, 200);
   const corps = await corpsCsvAvecBom(reponse);
   assert.equal(corps.startsWith(CSV_BOM), true);
-  assert.match(corps, /date;piece;compte_auxiliaire;ht;tva;ttc;sens;anomalie/);
+  assert.match(corps, /date;piece;compte_auxiliaire;ht;tva;ttc;timbre_fiscal;sens;anomalie/);
   assert.match(corps, /V-1/);
   assert.match(corps, /AV-1/);
 });

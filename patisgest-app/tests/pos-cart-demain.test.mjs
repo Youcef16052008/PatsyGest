@@ -268,3 +268,18 @@ test("Demain : un OF de gâteau sur commande ne couvre pas le besoin de vitrine"
  assert.equal(plan.lignes[0].dejaEnFabrication,0);
  assert.equal(plan.lignes[0].aPreparer,10);
 });
+
+test("Démo caisse : remise, emballage, timbre espèces et ventilation mixte sont persistés sans doublon", () => {
+  const state = createDemoWorkspace();
+  const article = state.articles.find(a => a.id === "eclair");
+  const opts = { ticket: "demo-fiscal-1", modePaiement: "especes", discountDa: 50, packagingDa: 75, packagingLabel: "Boîte" };
+  const result = sellCart(state, [{ articleId: article.id, qty: 2 }], opts);
+  const sale = result.sales[0];
+  assert.equal(sale.totalTTC, 620); assert.equal(sale.discountDa, 50); assert.equal(sale.packagingDa, 75); assert.equal(sale.timbreFiscalDa, 7);
+  assert.equal(sellCart(result, [{ articleId: article.id, qty: 2 }], opts).sales.length, result.sales.length);
+  const mixed = sellCart(state, [{ articleId: article.id, qty: 2 }], { ticket: "demo-fiscal-2", modePaiement: "especes", paiementsDetail: [{ mode: "especes", amountDa: 300 }, { mode: "mobile", amountDa: 295 }] }).sales[0];
+  assert.equal(mixed.totalTTC, 595); assert.equal(mixed.timbreFiscalDa, 5); assert.equal(mixed.paiementsDetail?.length, 2);
+  const card = sellCart(state, [{ articleId: article.id, qty: 2 }], { ticket: "demo-fiscal-3", modePaiement: "carte" }).sales[0];
+  assert.equal(card.timbreFiscalDa, undefined); assert.equal(card.modePaiement, "carte");
+  assert.throws(() => sellCart(state, [{ articleId: article.id, qty: 2 }], { ticket: "demo-fiscal-4", paiementsDetail: [{ mode: "especes", amountDa: 10 }, { mode: "mobile", amountDa: 10 }] }), /paiements mixtes/);
+});

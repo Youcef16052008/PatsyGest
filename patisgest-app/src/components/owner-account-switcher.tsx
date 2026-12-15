@@ -1,8 +1,7 @@
 "use client";
 
 import { switchOwnerToAccount } from "@/lib/actions-auth";
-import RetourProprietaireForm from "./retour-proprietaire-form";
-import type { Role } from "@/lib/permissions";
+import { oublierDonneesLocalesDeSession } from "@/lib/deconnexion-locale";
 import { Icon } from "./workspace-icons";
 
 export type ShopAccountItem = {
@@ -15,19 +14,15 @@ export type ShopAccountItem = {
 
 /**
  * Permet au Propriétaire d'ouvrir et d'utiliser directement les comptes
- * Laboratoire et Vendeur de sa boutique depuis Paramètres, puis de revenir
- * sur son compte Propriétaire en un clic.
+ * Laboratoire et Vendeur de sa boutique depuis Paramètres. La session doit
+ * être authentifiée à nouveau pour revenir au compte Propriétaire.
  */
 export default function OwnerAccountSwitcher({
   shopName,
-  activeRole,
-  actingAsOwner,
   accounts,
   isDemo = false,
 }: {
   shopName: string;
-  activeRole: Role;
-  actingAsOwner?: { ownerNom: string; ownerEmail: string };
   accounts: ShopAccountItem[];
   isDemo?: boolean;
 }) {
@@ -49,31 +44,16 @@ export default function OwnerAccountSwitcher({
         <div>
           <p className="pg-kicker">{`CONTRÔLE PROPRIÉTAIRE · ${shopName}`}</p>
           <h2>Accéder aux comptes de vos boutiques</h2>
-          <p>
-            Ouvrez le compte Laboratoire ou Vendeur pour vérifier leur écran, puis revenez en un clic.
-          </p>
+          <p>{isDemo ? "Ouvrez le compte Laboratoire ou Vendeur de démonstration pour vérifier leur écran." : "Par sécurité anti-vol, ouvrir un compte employé déconnecte totalement votre session Propriétaire et ouvre l’écran de connexion de l’employé."}</p>
         </div>
-        <span className="pg-badge" data-tone={actingAsOwner ? "warning" : "success"}>
-          {actingAsOwner ? `Vue active : ${activeRole === "labo" ? "Laboratoire" : "Vendeur"}` : "Compte Propriétaire"}
+        <span className="pg-badge" data-tone="success">
+          Compte Propriétaire
         </span>
       </div>
-
-      {actingAsOwner && (
-        <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
-          style={{ background: "var(--pg-warn-bg)", color: "var(--pg-warn-ink)" }}
-        >
-          <div className="text-sm">
-            <b>Vous utilisez actuellement un compte employé.</b> Cliquez pour reprendre immédiatement vos droits complets de propriétaire ({actingAsOwner.ownerNom}).
-          </div>
-          <RetourProprietaireForm nomProprietaire={actingAsOwner.ownerNom} isDemo={isDemo} />
-        </div>
-      )}
 
       <div className="grid gap-3 md:grid-cols-2">
         {displayList.map((acc) => {
           const isLabo = acc.role === "labo";
-          const isCurrent = Boolean(actingAsOwner && activeRole === acc.role);
           return (
             <div
               key={`${acc.role}-${acc.id}`}
@@ -98,7 +78,7 @@ export default function OwnerAccountSwitcher({
                 </p>
               </div>
 
-              <form action={switchOwnerToAccount}>
+              <form action={switchOwnerToAccount} onSubmit={() => { oublierDonneesLocalesDeSession(); }}>
                 <input type="hidden" name="targetRole" value={acc.role} />
                 {acc.id && !acc.id.startsWith("role-") && (
                   <input type="hidden" name="targetUtilisateurId" value={acc.id} />
@@ -106,12 +86,9 @@ export default function OwnerAccountSwitcher({
                 {acc.email && <input type="hidden" name="targetEmail" value={acc.email} />}
                 <button
                   type="submit"
-                  className={isCurrent ? "pg-button pg-button-secondary w-full" : "pg-button w-full"}
-                  disabled={isCurrent}
+                  className="pg-button w-full"
                 >
-                  {isCurrent
-                    ? `Déjà sur le compte ${isLabo ? "Laboratoire" : "Vendeur"}`
-                    : `Ouvrir le compte ${isLabo ? "Laboratoire" : "Vendeur"}`}
+                  {isDemo ? `Ouvrir le compte ${isLabo ? "Laboratoire" : "Vendeur"}` : `Déconnecter et connecter ${isLabo ? "Laboratoire" : "Vendeur"}`}
                 </button>
               </form>
             </div>

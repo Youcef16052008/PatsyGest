@@ -44,14 +44,11 @@ import {
 import { AdvisorEnginePanel } from "./advisor-engine-panel";
 import B2bWholesalerLedger from "./b2b-wholesaler-ledger";
 import CreditsWorkspace from "./credits-workspace";
-import CashClosingQuickWidget from "./cash-closing-quick";
 import DashboardShellTabs from "./dashboard-shell-tabs";
 import EveningZTicketPanel from "./evening-zticket-panel";
-import ExpressAttendancePanel from "./express-attendance-panel";
 import ExpressOnboarding from "./express-onboarding";
 import OwnerPriceAlerts from "./owner-price-alerts";
 import KitchenLabScreen from "./kitchen-lab-screen";
-import GuidedOnboardingCard from "./guided-onboarding-card";
 import { Tr } from "./locale-provider";
 import { Icon } from "./workspace-icons";
 import { Notice } from "./workspace-ui";
@@ -77,6 +74,7 @@ export type DashboardUpcomingCake = {
   resteDa: number;
   statut: string;
   notes?: string | null;
+  kitchenStage?: string | null;
 };
 
 type CloseStatus = { id: string; site: string; closed: boolean; cashDeclared: boolean }[] | null;
@@ -107,7 +105,6 @@ export default function PilotDashboard({
   creditsTableAvailable = true,
   initialOwnerAlerts = [],
   dailyEntries = [],
-  progression = null,
   sites = null,
   multiShopSales = null,
   multiShopClosings = [],
@@ -115,7 +112,6 @@ export default function PilotDashboard({
   salesTruncated = false,
   actualPurchasesBySite = null,
   onDemoImportPack,
-  accountCreatedAtIso: _accountCreatedAtIso = null,
   transfertsEnabled = false,
   caisseEnabled = false,
 }: {
@@ -161,6 +157,7 @@ export default function PilotDashboard({
     tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime,
   ) => void;
 }) {
+  const transfertsOn = transfertsEnabled;
   const insight = dashboardInsights(series, articles, lots, today);
   const closingSiteId = shopIds?.[0] ?? "";
   const closingSiteLabel = sites?.find((s) => s.id === closingSiteId)?.label ?? shop;
@@ -638,23 +635,7 @@ export default function PilotDashboard({
             </section>
           }
           closingWidgetSlot={
-            <CashClosingQuickWidget
-              today={today}
-              shop={`${shop} · ${closingSiteLabel}`}
-              mode={mode}
-              scopeKey={scopeKey}
-              siteId={closingSiteId}
-              canSave={cashToday !== null && !salesTruncated}
-              expectedCashDa={cashToday?.cashDa ?? 0}
-              cardDa={cashToday?.cardDa ?? 0}
-              transferDa={cashToday?.transferDa ?? 0}
-              totalVentesDa={(cashToday?.cashDa ?? 0) + (cashToday?.cardDa ?? 0) + (cashToday?.transferDa ?? 0)}
-              resteEncaisserDa={totalResteCakes + openCreditsTotal}
-              tickets={cashToday?.tickets ?? 0}
-              alreadyClosed={alreadyClosed}
-              ownerPhoneDefault={ownerPhoneDefault}
-              role={owner ? "proprietaire" : "vendeur"}
-            />
+            <section id="cloture-du-soir" className="pg-card pg-card-pad"><div className="pg-card-head"><h2>Clôture du soir</h2><Icon name="check" size={19}/></div><p>Comptez le tiroir et vérifiez les tickets non synchronisés dans la clôture dédiée.</p><Link href="/cloture" className="pg-button pg-button-secondary">Ouvrir la clôture <Icon name="arrow" size={16}/></Link></section>
           }
           operationsSecondarySlot={
             <div className="space-y-5">
@@ -724,14 +705,14 @@ export default function PilotDashboard({
 
               {caisseEnabled && (mode === "demo" || creditsTableAvailable) && (
                 <div id="carnet-credits">
-                  {transfertsEnabled ? <B2bWholesalerLedger
+                  {transfertsOn ? ( <B2bWholesalerLedger
                     mode={mode}
                     scopeKey={scopeKey}
                     shop={shop}
                     today={today}
                     initialCredits={initialCredits}
                     canSeeWholesalers={owner}
-                  /> : <CreditsWorkspace
+                  /> ) : ( <CreditsWorkspace
                     mode={mode}
                     scopeKey={scopeKey}
                     shop={shop}
@@ -739,16 +720,11 @@ export default function PilotDashboard({
                     initialCredits={initialCredits}
                     canManageAdmin={owner}
                     sites={digestSites.map((site) => ({ id: site.id, label: site.label }))}
-                  />}
+                  /> )}
                 </div>
               )}
 
-              <ExpressAttendancePanel
-                scopeKey={scopeKey}
-                todayIso={today}
-                mode={mode}
-                role="proprietaire"
-              />
+              <Link href="/simulation#equipe" className="pg-button pg-button-secondary">Ouvrir le pointage et l’équipe <Icon name="arrow" size={16}/></Link>
 
               {transfertsEnabled && <LabRestockAlerts />}
             </div>
@@ -826,7 +802,6 @@ export default function PilotDashboard({
                 <DailyProductionFlowChart summary={dailyProdSummary} />
               )}
 
-              <GuidedOnboardingCard role="proprietaire" mode={mode} progression={progression} scopeKey={scopeKey} />
             </div>
           }
           utilityFooterSlot={
@@ -914,18 +889,12 @@ export default function PilotDashboard({
                       portions: c.portions,
                       statut: c.statut,
                       notes: c.notes,
+                      kitchenStage: c.kitchenStage,
                     }))
                   : null
               }
             />
           </div>
-
-          <ExpressAttendancePanel
-            scopeKey={scopeKey}
-            todayIso={today}
-            mode={mode}
-            role="labo"
-          />
 
           <section className="pg-card pg-card-pad">
             <div className="pg-card-head">
@@ -952,7 +921,6 @@ export default function PilotDashboard({
             )}
           </section>
 
-          <GuidedOnboardingCard role="labo" mode={mode} scopeKey={scopeKey} />
         </div>
       )}
     </div>

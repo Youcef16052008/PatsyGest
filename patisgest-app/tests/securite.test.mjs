@@ -238,7 +238,7 @@ const gardeProprietaire = (src) =>
 test('sécu : la restauration passe par la RPC, jamais par des INSERT directs', () => {
   const src = read('src/lib/actions-restauration.ts');
   // Un INSERT direct échouerait sur les 11 tables sans policy INSERT.
-  assert.ok(/rpc\(\s*["']restaurer_sauvegarde["']/.test(src), 'la restauration doit appeler la RPC dédiée');
+  assert.ok(/rpc\(\s*["'](?:patisgest_restaurer_sauvegarde_admin|restaurer_sauvegarde)["']/.test(src), 'la restauration doit appeler la RPC dédiée');
   assert.equal(/\.from\([^)]*\)\s*\.insert\(/.test(src), false, 'aucun INSERT direct depuis le client');
   // La garde de rôle doit être côté serveur. Elle passe désormais par le
   // helper centralisé : accepter l'une OU l'autre forme, et exiger un vrai

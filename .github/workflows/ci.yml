@@ -41,6 +41,7 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       PATSYGEST_PG_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres
+      PATSYGEST_ASSISTANT_DISPOSABLE_PG: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -51,7 +52,7 @@ jobs:
       - run: npm ci
       - name: Préparer et vérifier les modèles OCR (tessdata)
         run: npm run prepare:tessdata && npm run check:tessdata
-      - name: Vérifier l'intégrité de la chaîne SQL (01..65)
+      - name: Vérifier l'intégrité de la chaîne SQL (01..76)
         run: npm run build:chain -- --check
       - run: npm audit --omit=dev
       - run: npm run typecheck
@@ -84,7 +85,7 @@ jobs:
         run: node --test design-studio/tests/*.test.mjs
 
   suite-pro-demo:
-    name: Suite Pro DZ · six parcours démo bureau et mobile
+    name: Suite Pro DZ et assistant · parcours démo bureau et mobile
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -122,11 +123,11 @@ jobs:
           echo "::error::La démo Suite Pro n'a pas démarré"
           tail -70 "$RUNNER_TEMP/suite-pro-app.log"
           exit 1
-      - name: Tester les six parcours Suite Pro
+      - name: Tester les parcours Suite Pro et PâtiAssistant
         shell: bash
         run: |
           set -o pipefail
-          npm run test:e2e:suite-pro 2>&1 | tee /tmp/e2e-suite-pro.log
+          { npm run test:e2e:suite-pro && node --test --test-concurrency=1 tests/e2e/pati-assistant-demo.spec.mjs; } 2>&1 | tee /tmp/e2e-suite-pro.log
       # Les journeaux Actions peuvent être inaccessibles (réseau) : on recopie
       # l'essentiel des échecs en annotations de workflow, lisibles via l'API
       # GitHub (check-runs/{id}/annotations), plus le journal du serveur démo.
@@ -243,7 +244,7 @@ jobs:
           export PATSYGEST_DISPOSABLE=yes
           test_file=tests/integration/auth-postgrest.mjs
           if [ "$PATSYGEST_SCHEMA_TEST" = active-68 ]; then
-            # Une vraie chaîne principale jusqu'à 68, dans une pile distincte.
+            # Une vraie chaîne principale jusqu’à 76 (RPC 68), dans une pile distincte.
             node tests/e2e/bootstrap-ci.mjs
             test_file=tests/integration/auth-caisse-68.mjs
           fi

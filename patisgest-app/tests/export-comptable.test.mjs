@@ -100,5 +100,5 @@ test('§8.3 : le compte auxiliaire est stable et propre (pas de doublon de casse
 });
 
 test('§8.3 : les en-têtes suivent exactement le format du CDC', () => {
-  assert.deepEqual(entetesComptables, ['date', 'piece', 'compte_auxiliaire', 'ht', 'tva', 'ttc', 'sens', 'anomalie']);
+  assert.deepEqual(entetesComptables, ['date', 'piece', 'compte_auxiliaire', 'ht', 'tva', 'ttc', 'timbre_fiscal', 'sens', 'anomalie']);
 });
