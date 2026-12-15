@@ -277,7 +277,7 @@ export default function DrawerCashOutsBar({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs pg-muted">
-            Tiroir du {activeDate}{siteLabel ? ` · ${siteLabel}` : ""} · Lié à la clôture du soir et aux salaires
+            Tiroir du {activeDate}{siteLabel ? ` · ${siteLabel}` : ""} · Lié à la clôture du soir et aux avances de salaire
           </p>
           <h3 className="text-base font-bold">
             {reconcileMode

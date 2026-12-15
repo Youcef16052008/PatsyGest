@@ -290,6 +290,7 @@ export default function SaleTicket({ data, scopeKey }: { data: SaleTicketData; s
             packagingDa: data.packagingDa,
             packagingLabel: data.packagingLabel,
             totalDa: data.totalTTC,
+            timbreFiscalDa: data.timbreFiscalDa ?? 0,
             modePaiement: data.splitDetails ? `${modeLabel} (${data.splitDetails})` : modeLabel,
             footer: data.demo ? "DEMONSTRATION - AUCUN PAIEMENT REEL" : customFooter,
           })

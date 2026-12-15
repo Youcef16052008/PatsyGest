@@ -504,7 +504,7 @@ export const REGLES_DYNAMIQUES_EN: readonly (readonly [RegExp, string])[] = [
   [/^DLC (.+)$/u, "Exp. $1"],
   [/^Écart tiroir · (.+)$/u, "Drawer variance · $1"],
   [/^Reste (.+)$/u, "Balance $1"],
-  [/^Tiroir du (.+) · Lié à la clôture du soir et aux salaires$/u, "Cash drawer $1 · Linked to evening closing & payroll"],
+  [/^Tiroir du (.+) · Lié à la clôture du soir et aux avances de salaire$/u, "Cash drawer $1 · Linked to evening closing & salary advances"],
   [/^Caisse clôturée · (\d+) alertes? stock · (.+) de crédits$/u, "Register closed · $1 stock alerts · $2 in credits"],
   [/^Caisse ouverte · (\d+) alertes? stock · (.+) de crédits$/u, "Register open · $1 stock alerts · $2 in credits"],
   [/^(\d+) j$/u, "$1 d"],

@@ -1218,10 +1218,19 @@ export default function SaleComposer({
                   step={10}
                   value={fixedDiscountDa}
                   onChange={(e) => setFixedDiscountDa(e.target.value)}
-                  placeholder="Remise DA"
-                  aria-label="Remise fixe en DA"
+                  placeholder="Montant en DA"
+                  aria-label="Remise en DA"
                   className="pg-input min-h-12 text-sm w-28 tabular-nums"
                 />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="pos"
+                  className="min-h-12 px-3 text-sm font-semibold"
+                  onClick={() => setFixedDiscountDa(String(Math.max(0, Math.round((Number(fixedDiscountDa) || 0) * 100) / 100)))}
+                >
+                  Remise DA
+                </Button>
               </div>
               {needsOwnerPinForDiscount && (
                 <VendorPinOverride
@@ -1311,7 +1320,7 @@ export default function SaleComposer({
                         type="number"
                         min={0}
                         step="any"
-                        aria-label={`Montant part ${idx + 1} en DA`}
+                        aria-label={idx === 0 ? "Partie espèces (DA)" : "Partie mobile / chèque (DA)"}
                         className="pg-input py-1.5 text-xs w-28 tabular-nums"
                         value={part.amountDa || ""}
                         onChange={(e) => {
@@ -1326,8 +1335,10 @@ export default function SaleComposer({
                       <span className="text-xs font-semibold">DA</span>
                     </div>
                   ))}
-                  {splitValidation.error && (
+                  {splitValidation.error ? (
                     <p className="text-xs font-semibold text-[var(--pg-warn-ink)]" role="alert">{splitValidation.error}</p>
+                  ) : (
+                    <p className="text-xs font-semibold text-[var(--pg-ok-ink)]" role="status">Ventilation enregistrée</p>
                   )}
                   {timbreFiscal.montantDa > 0 && cashPortionDa > 0 && (
                     <p className="text-[11px] font-semibold text-[var(--pg-muted)] tabular-nums">

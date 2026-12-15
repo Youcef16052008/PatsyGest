@@ -182,14 +182,28 @@ export function ClosingOperations(props: Props) {
         especesComptees: f.get("especesComptees"),
         motifSortie: f.get("motifSortie"),
       });
-      const caisseBilan = declaration ? {...declaration,avances_salariales_da:computeAdvancesDeductionForSiteDay(suite.attendance,String(f.get("site")),String(f.get("date")))} : null;
+      const siteId = String(f.get("site"));
+      const dateIso = String(f.get("date"));
+      const advances = computeAdvancesDeductionForSiteDay(suite.attendance,siteId,dateIso);
+      const caisseBilan = declaration ? {...declaration,avances_salariales_da:advances} : null;
+      // Miroir local de l'enregistrement serveur : l'attendu de tiroir et son écart
+      // sont conservés dans la clôture afin que le tableau de bord et le bilan du soir
+      // lisent la même vérité que l'API (les paiements créditeurs restent exclus).
+      const cashSales = data.sales.filter(s => (s.site ?? "Boutique") === siteId && s.date.slice(0,10) === dateIso && !s.venteACredit && (s.modePaiement === "especes" || s.modePaiement == null));
+      const cashTtc = cashSales.reduce((sum,s) => sum + Math.round((s.totalTTC + Number.EPSILON) * 100), 0) / 100;
+      const expectedCash = Math.round((cashTtc - (declaration?.sortiesEspeces ?? 0) - advances) * 100) / 100;
+      const settledCaisse = caisseBilan ? {
+        ...caisseBilan,
+        especes_attendues: expectedCash,
+        ecart: (Math.round((((declaration?.especesComptees ?? 0) + Number.EPSILON) * 100)) - Math.round((((declaration?.fondInitial ?? 0) + Number.EPSILON) * 100)) - Math.round((expectedCash + Number.EPSILON) * 100)) / 100,
+      } : null;
       const next = addDailyClosing(
         data,
         String(f.get("date")),
         String(f.get("site")),
         lines,
         f.get("revise") === "on",
-        caisseBilan,
+        settledCaisse,
       );
       if (save(next)) {
         form.reset();
