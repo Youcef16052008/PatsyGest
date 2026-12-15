@@ -1407,7 +1407,7 @@ export default function SaleComposer({
                 </div>
               )}
               {totalDiscountDa > 0 && (
-                <div className="flex justify-between text-xs text-[var(--pg-ok-ink)] font-semibold tabular-nums">
+                <div data-testid="pos-discount-line" className="flex justify-between text-xs text-[var(--pg-ok-ink)] font-semibold tabular-nums">
                   <span>Remise (-{effectiveDiscountPct}%)</span>
                   <span>-{dinars(totalDiscountDa, false)}</span>
                 </div>
@@ -1417,12 +1417,12 @@ export default function SaleComposer({
                 <strong className="pg-num tabular-nums">{totals.totalTTC !== null ? dinars(finalPayableDa) : "—"}</strong>
               </div>
               {timbreFiscal.applicable && (
-                <div className="rounded-lg border border-[var(--pg-tint-border)] bg-[var(--pg-tint)] px-3 py-2 space-y-1">
+                <div data-testid="pos-fiscal-stamp" className="rounded-lg border border-[var(--pg-tint-border)] bg-[var(--pg-tint)] px-3 py-2 space-y-1">
                   <div className="flex justify-between text-xs text-[var(--pg-muted)] tabular-nums">
                     <span>Timbre fiscal LF 2026 ({timbreFiscal.tauxPct}% espèces)</span>
                     <span className="font-semibold text-[var(--pg-ink)]">+{dinars(timbreFiscal.montantDa, false)}</span>
                   </div>
-                  <div className="flex justify-between text-base font-extrabold text-[var(--pg-link)] tabular-nums">
+                  <div data-testid="pos-total-with-stamp" className="flex justify-between text-base font-extrabold text-[var(--pg-link)] tabular-nums">
                     <span>Net à encaisser (incl. timbre)</span>
                     <span>{dinars(totalWithTimbreDa)}</span>
                   </div>
