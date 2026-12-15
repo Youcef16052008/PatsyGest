@@ -233,7 +233,7 @@ export function PricingEquipeTab({
                     step="100"
                     value={newWorkerDailyRate}
                     onChange={(e) => setNewWorkerDailyRate(e.target.value)}
-                    className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)]"
+                    className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)]"
                   />
                 </label>
                 <label>
@@ -246,7 +246,7 @@ export function PricingEquipeTab({
                     max="31"
                     value={newWorkerDaysMonth}
                     onChange={(e) => setNewWorkerDaysMonth(e.target.value)}
-                    className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)]"
+                    className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)]"
                   />
                 </label>
               </>
@@ -263,7 +263,7 @@ export function PricingEquipeTab({
                   step="1000"
                   value={newWorkerMonthlySalary}
                   onChange={(e) => setNewWorkerMonthlySalary(e.target.value)}
-                  className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)]"
+                  className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)]"
                 />
               </label>
             )}
@@ -280,7 +280,7 @@ export function PricingEquipeTab({
                     step="1000"
                     value={newWorkerSeasonalAmount}
                     onChange={(e) => setNewWorkerSeasonalAmount(e.target.value)}
-                    className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)]"
+                    className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)]"
                   />
                 </label>
                 <label>
@@ -310,7 +310,7 @@ export function PricingEquipeTab({
                 step="1"
                 value={newWorkerCnasPct}
                 onChange={(e) => setNewWorkerCnasPct(e.target.value)}
-                className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)]"
+                className="min-h-[42px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)]"
               />
             </label>
 
@@ -480,7 +480,7 @@ export function PricingEquipeTab({
                                 dailyRateDa: Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className="min-h-[38px] w-24 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-right text-xs font-semibold tabular-nums text-[var(--pg-text)]"
+                            className="min-h-[38px] w-24 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-end text-xs font-semibold tabular-nums text-[var(--pg-text)]"
                           />
                           <span className="text-[11px] text-[var(--pg-text-muted)]">DA/j ×</span>
                           <input
@@ -497,7 +497,7 @@ export function PricingEquipeTab({
                                 ),
                               })
                             }
-                            className="min-h-[38px] w-14 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-right text-xs font-semibold tabular-nums text-[var(--pg-text)]"
+                            className="min-h-[38px] w-14 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-end text-xs font-semibold tabular-nums text-[var(--pg-text)]"
                           />
                           <span className="text-[11px] text-[var(--pg-text-muted)]">j</span>
                         </>
@@ -516,7 +516,7 @@ export function PricingEquipeTab({
                                 monthlySalaryDa: Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className="min-h-[38px] w-28 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-right text-xs font-semibold tabular-nums text-[var(--pg-text)]"
+                            className="min-h-[38px] w-28 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-end text-xs font-semibold tabular-nums text-[var(--pg-text)]"
                           />
                           <span className="text-[11px] text-[var(--pg-text-muted)]">DA/mois</span>
                         </>
@@ -535,7 +535,7 @@ export function PricingEquipeTab({
                                 seasonalAmountDa: Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className="min-h-[38px] w-28 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-right text-xs font-semibold tabular-nums text-[var(--pg-text)]"
+                            className="min-h-[38px] w-28 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-2 text-end text-xs font-semibold tabular-nums text-[var(--pg-text)]"
                           />
                           <select
                             aria-label={`Période saisonnière ${w.name}`}

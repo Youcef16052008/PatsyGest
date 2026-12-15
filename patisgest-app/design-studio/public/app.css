@@ -1,0 +1,6 @@
+/* Studio de design — jetons d'accent par apparence. */
+:root { --accent: #2c5e47; }
+:root[data-design='pilotage'] { --accent: #254ea6; }
+:root[data-design='fabrication'] { --accent: #9a4510; }
+:root[data-design='comptoir'] { --accent: #9e1c46; }
+:root[data-design='essentiel'] { --accent: #663c99; }

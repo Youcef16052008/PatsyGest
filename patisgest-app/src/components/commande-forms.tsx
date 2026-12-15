@@ -94,7 +94,7 @@ function ReceptionBlock({ commande, sites, articlesById, voirPrix }: { commande:
         <b>{commande.numero}</b>
         <span className="text-slate-500">{commande.fournisseur}</span>
         <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold uppercase text-xs">{commande.statut}</span>
-        <label className={`${label} ml-auto w-44`}>Site de réception
+        <label className={`${label} ms-auto w-44`}>Site de réception
           <select name="siteId" required className={`${field} mt-0`}>
             {sites.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
@@ -136,8 +136,8 @@ function ReceptionBlock({ commande, sites, articlesById, voirPrix }: { commande:
       <button disabled={pending || durable || pendingReception || active.length === 0} className={`${btn} mt-2`}>
         {pending ? "Réception…" : `Recevoir (${active.length})`}
       </button>
-      {state.erreur && <p role="alert" className="ml-3 inline text-sm text-red-700">{state.erreur}</p>}
-      {state.succes && <p role="status" className="ml-3 inline text-sm text-emerald-700">{state.succes}</p>}
+      {state.erreur && <p role="alert" className="ms-3 inline text-sm text-red-700">{state.erreur}</p>}
+      {state.succes && <p role="status" className="ms-3 inline text-sm text-emerald-700">{state.succes}</p>}
     </form>
   );
 }

@@ -1,3 +1,4 @@
+@import "./fonts-arabic.css";
 @import "tailwindcss";
 @import "./styles/00-tokens.css";
 @import "./appearance.css";

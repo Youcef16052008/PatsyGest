@@ -25,6 +25,7 @@ export default function CreditsWorkspace({
   compact = false,
   canManageAdmin = false,
   sites = [],
+  defaultSiteId,
 }: {
   mode: "demo" | "supabase";
   scopeKey: string;
@@ -35,6 +36,8 @@ export default function CreditsWorkspace({
   canManageAdmin?: boolean;
   /** Sites où l'espèce encaissée entre dans le tiroir du jour. */
   sites?: { id: string; label: string }[];
+  /** Site de clôture courant ; conservé comme contexte, sans forcer un choix implicite. */
+  defaultSiteId?: string;
 }) {
   const storageKey = `${DEMO_CREDITS_KEY_PREFIX}${scopeKey}`;
   /*
@@ -365,12 +368,12 @@ export default function CreditsWorkspace({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <strong className="text-sm">{c.nomDebiteur}</strong>
-                    <span className="ml-2 pg-badge" data-tone={c.typeCompte === "cafe_entreprise" ? "planned" : "neutral"}>
+                    <span className="ms-2 pg-badge" data-tone={c.typeCompte === "cafe_entreprise" ? "planned" : "neutral"}>
                       {c.typeCompte === "cafe_entreprise" ? "Café / Pro" : "Client"}
                     </span>
                     {c.note && <span className="block text-xs pg-muted">{c.note}</span>}
                   </div>
-                  <div className="text-right">
+                  <div className="text-end">
                     <strong className="text-base">{dinars(reste, false)}</strong>
                     <span className="block text-xs pg-muted">sur {dinars(c.montantTotalDa, false)}</span>
                   </div>

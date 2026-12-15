@@ -13,56 +13,60 @@
 
 :root {
   color-scheme: light;
-  --pg-bg: #f6f4ed;
-  --pg-surface: #fffefa;
-  --pg-subtle: #f0eee5;
-  --pg-line: #dfdcd0;
-  --pg-control: #a7a69a;
-  --pg-ink: #1f2922;
-  --pg-muted: #525d54;
-  --pg-accent: #2c5e47;
-  --pg-accent-hover: #1e4634;
-  --pg-link: #25503c;
-  --pg-tint: #e4f0e8;
-  --pg-tint-border: #b6cfbf;
-  --pg-radius: 16px;
-  --pg-dark-bg: #131c17;
-  --pg-dark-surface: #1b2620;
-  --pg-dark-subtle: #233028;
-  --pg-dark-line: #37483e;
-  --pg-dark-ink: #f2f6ee;
-  --pg-dark-muted: #bac8bc;
-  --pg-dark-link: #a9dec0;
-  --pg-dark-tint: #264032;
-  --pg-dark-accent: #2f6b50;
+  --pg-bg: var(--ds-bg-canvas);
+  --pg-surface: var(--ds-bg-surface);
+  --pg-subtle: var(--ds-bg-subtle);
+  --pg-line: var(--ds-border-subtle);
+  --pg-control: var(--ds-border-default);
+  --pg-ink: var(--ds-text-primary);
+  --pg-muted: var(--ds-text-muted);
+  --pg-accent: var(--ds-accent);
+  --pg-accent-hover: var(--ds-accent-hover);
+  --pg-link: var(--ds-accent);
+  --pg-tint: var(--ds-accent-soft);
+  --pg-tint-border: var(--ds-accent-border);
+  --pg-radius: 12px;
+  --pg-dark-bg: #111613;
+  --pg-dark-surface: #18201B;
+  --pg-dark-subtle: #202A24;
+  --pg-dark-line: #2A3730;
+  --pg-dark-ink: #F3F6F4;
+  --pg-dark-muted: #9AA99F;
+  --pg-dark-link: #86EFAC;
+  --pg-dark-tint: #1B3328;
+  --pg-dark-accent: #2D7455;
   --pg-nav: var(--pg-surface);
   --pg-nav-ink: var(--pg-ink);
   --pg-nav-muted: var(--pg-muted);
   --pg-nav-active: var(--pg-tint);
   --pg-nav-active-ink: var(--pg-link);
   --pg-nav-line: var(--pg-line);
-  --pg-warn-bg: #fbecd5;
-  --pg-warn-ink: #714711;
-  --pg-warn-line: #dfbe87;
-  --pg-bad-bg: #fce7e5;
-  --pg-bad-ink: #922d2b;
-  --pg-bad-line: #eab6b0;
-  --pg-ok-bg: #e4f2e9;
-  --pg-ok-ink: #236045;
-  --pg-ok-line: #bfd7c7;
-  --pg-violet-bg: #eee7fa;
-  --pg-violet-ink: #5f4281;
-  --pg-shadow: 0 1px 2px rgba(22, 28, 24, .045), 0 4px 14px rgba(22, 28, 24, .035);
+  --pg-warn-bg: var(--ds-warning-soft);
+  --pg-warn-ink: var(--ds-warning-ink);
+  --pg-warn-line: var(--ds-warning-border);
+  --pg-bad-bg: var(--ds-danger-soft);
+  --pg-bad-ink: var(--ds-danger-ink);
+  --pg-bad-line: var(--ds-danger-border);
+  --pg-ok-bg: var(--ds-success-soft);
+  --pg-ok-ink: var(--ds-success-ink);
+  --pg-ok-line: var(--ds-success-border);
+  --pg-shadow: var(--ds-shadow-xs);
   --pg-border: var(--pg-line);
-  --pg-on-accent: #fff;
+  --pg-on-accent: var(--ds-accent-on);
+  --pg-bg-soft: var(--pg-subtle);
+  --pg-surface-soft: var(--pg-subtle);
+  --pg-bg-card: var(--pg-surface);
+  --pg-text: var(--pg-ink);
+  --pg-text-muted: var(--pg-muted);
+  --pg-accent-soft: var(--pg-tint);
 }
 :root[data-design='atelier'] {
-  --pg-bg: #f6f4ed; --pg-surface: #fffefa; --pg-subtle: #f0eee5; --pg-line: #dfdcd0; --pg-control: #a7a69a;
-  --pg-ink: #1f2922; --pg-muted: #525d54; --pg-accent: #2c5e47; --pg-accent-hover: #1e4634; --pg-link: #25503c;
-  --pg-tint: #e4f0e8; --pg-tint-border: #b6cfbf; --pg-radius: 16px; --pg-dark-bg: #131c17; --pg-dark-surface: #1b2620;
-  --pg-dark-subtle: #233028; --pg-dark-line: #37483e; --pg-dark-ink: #f2f6ee; --pg-dark-muted: #bac8bc; --pg-dark-link: #a9dec0;
-  --pg-dark-tint: #264032; --pg-dark-accent: #2f6b50;
-  --pg-title-font: Fraunces, Georgia, serif;
+  --pg-bg: #F7F6F2; --pg-surface: #FFFFFF; --pg-subtle: #EFEDE7; --pg-line: #E4E1D8; --pg-control: #CBC6B9;
+  --pg-ink: #141C17; --pg-muted: #56635B; --pg-accent: #2c5e47; --pg-accent-hover: #173F2D; --pg-link: #1F513B;
+  --pg-tint: #E6F2EC; --pg-tint-border: #B5D4C4; --pg-radius: 12px; --pg-dark-bg: #111613; --pg-dark-surface: #18201B;
+  --pg-dark-subtle: #202A24; --pg-dark-line: #2A3730; --pg-dark-ink: #F3F6F4; --pg-dark-muted: #9AA99F; --pg-dark-link: #86EFAC;
+  --pg-dark-tint: #1B3328; --pg-dark-accent: #2D7455;
+  --pg-title-font: var(--ds-font-display);
 }
 :root[data-design='pilotage'] {
   --pg-bg: #eef3fa; --pg-surface: #ffffff; --pg-subtle: #e7eef8; --pg-line: #d4dfee; --pg-control: #9eb0c9;
@@ -103,11 +107,10 @@
   --pg-control: color-mix(in srgb, var(--pg-muted) 55%, var(--pg-surface));
   --pg-accent: var(--pg-dark-accent); --pg-accent-hover: color-mix(in srgb, var(--pg-dark-accent) 85%, black);
   --pg-link: var(--pg-dark-link); --pg-tint: var(--pg-dark-tint); --pg-tint-border: var(--pg-control);
-  --pg-warn-bg: #3c2d1b; --pg-warn-ink: #f5cc95; --pg-warn-line: #775635;
-  --pg-bad-bg: #44282a; --pg-bad-ink: #ffb8b4; --pg-bad-line: #844d50;
-  --pg-ok-bg: #224437; --pg-ok-ink: #b1e4c5; --pg-ok-line: #45755e;
-  --pg-violet-bg: #403458; --pg-violet-ink: #e2cdf9;
-  --pg-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+  --pg-warn-bg: var(--ds-warning-soft); --pg-warn-ink: var(--ds-warning-ink); --pg-warn-line: var(--ds-warning-border);
+  --pg-bad-bg: var(--ds-danger-soft); --pg-bad-ink: var(--ds-danger-ink); --pg-bad-line: var(--ds-danger-border);
+  --pg-ok-bg: var(--ds-success-soft); --pg-ok-ink: var(--ds-success-ink); --pg-ok-line: var(--ds-success-border);
+  --pg-shadow: var(--ds-shadow-xs);
 }
 :root[data-mode='dark'][data-design='fabrication'] { --pg-nav: #20150e; --pg-nav-active: #542d14; }
 :root[data-mode='dark'][data-design='pilotage'] { --pg-nav: #111c30; --pg-nav-active: #27406d; }
@@ -116,23 +119,18 @@
 :root[data-mode='dark'][data-design='essentiel'] { --pg-nav: #20182b; --pg-nav-active: #3c2e54; }
 :root[data-design='atelier'] :is(.pg-page-intro h1, .pg-dashboard-lead h1, .pg-section-head h2) { font-family: Fraunces, Georgia, serif; font-weight: 650; }
 
-/* Palette partagée par les formulaires existants et les nouveaux écrans. Les
-   surfaces sont indépendantes de text-white (boutons, ticket, identité). */
+/* Pont de compatibilité neutre pour les utilitaires Tailwind slate et les états
+   sémantiques (clair/sombre et 5 thèmes). L'ancien remapping violet est entièrement retiré. */
 :root {
   --color-slate-50: var(--pg-subtle); --color-slate-100: var(--pg-bg);
   --color-slate-200: var(--pg-line); --color-slate-300: var(--pg-control);
   --color-slate-400: var(--pg-muted); --color-slate-500: var(--pg-muted); --color-slate-600: var(--pg-muted);
   --color-slate-700: var(--pg-ink); --color-slate-800: var(--pg-ink); --color-slate-900: var(--pg-ink);
-  --color-violet-50: var(--pg-tint); --color-violet-100: var(--pg-tint); --color-violet-200: var(--pg-tint-border);
-  --color-violet-300: var(--pg-tint-border); --color-violet-500: var(--pg-link); --color-violet-600: var(--pg-link);
-  --color-violet-700: var(--pg-accent); --color-violet-800: var(--pg-accent-hover); --color-violet-900: var(--pg-link); --color-violet-950: var(--pg-link);
 }
 body { min-height: 100dvh; background: var(--pg-bg); color: var(--pg-ink); font-family: Manrope, 'Segoe UI', system-ui, sans-serif; }
 .bg-white { background-color: var(--pg-surface); }
 .hover\:bg-white:hover { background-color: var(--pg-surface); }
-:is(.text-violet-700, .text-violet-800, .hover\:text-violet-700:hover, .hover\:text-violet-800:hover) { color: var(--pg-link); }
-.bg-violet-950, .bg-slate-800 { background-color: var(--pg-accent-hover); }
-.bg-violet-950.text-violet-50 { color: #fff; }
+.bg-slate-800 { background-color: var(--pg-accent-hover); }
 .bg-slate-500 { background-color: #53635d; }
 :is(.bg-amber-50, .bg-amber-100) { background-color: var(--pg-warn-bg); }
 :is(.text-amber-700, .text-amber-800, .text-amber-900) { color: var(--pg-warn-ink); }
@@ -152,17 +150,14 @@ button:disabled { cursor: not-allowed; }
 .pg-icon { display: inline-block; flex: none; vertical-align: middle; }
 .sale-ticket, .cake-ticket { background: #fff; color: #151515; border-color: #6b7371; }
 :is(.sale-ticket, .cake-ticket) .border-slate-400 { border-color: #6b7371; }
-/* Feuilles A4 zéro-papier (tournées B2B, inventaires, registre DCP, devis gâteaux) :
-   gabarit d'impression natif, sans librairie PDF externe, RTL arabe inclus. */
+html[dir='rtl'] body { font-family: 'Noto Sans Arabic', 'IBM Plex Sans Arabic', Manrope, 'Segoe UI', Tahoma, sans-serif; }
 .pg-a4-sheet { background: #ffffff; color: #151515; border: 1px solid var(--pg-line); border-radius: 14px; padding: 24px; }
-.pg-a4-sheet table { width: 100%; border-collapse: collapse; }
 @media print {
   html:has(.sale-ticket), html:has(.cake-ticket), html:has(.pg-a4-sheet) { color-scheme: light; background: white !important; }
   body:has(.pg-a4-sheet) .pg-topbar,
   body:has(.pg-a4-sheet) .pg-nav,
   body:has(.pg-a4-sheet) .pg-footer,
-  body:has(.pg-a4-sheet) .no-print,
-  body:has(.pg-a4-sheet) .print\:hidden { display: none !important; }
+  body:has(.pg-a4-sheet) .no-print { display: none !important; }
   .pg-a4-sheet { border: none !important; box-shadow: none !important; padding: 0 !important; width: 100% !important; max-width: 210mm !important; margin: 0 auto !important; color: #111 !important; background: #fff !important; }
   @page { margin: 12mm; }
 }

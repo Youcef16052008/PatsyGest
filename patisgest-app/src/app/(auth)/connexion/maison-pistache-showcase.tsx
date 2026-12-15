@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useLocale } from "@/components/locale-provider";
 
 interface NetworkInformationLike {
   saveData?: boolean;
@@ -26,13 +27,16 @@ function getAmbientVideoSnapshot(): boolean {
   if (!window.matchMedia("(min-width: 900px)").matches) return false;
   const conn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
   if (conn?.saveData) return false;
-  if (conn?.effectiveType && ["slow-2g", "2g"].includes(conn.effectiveType)) return false;
+  if (conn?.effectiveType && ["slow-2g", "2g", "3g"].includes(conn.effectiveType)) return false;
   return true;
 }
 
 const getAmbientVideoServerSnapshot = () => false;
 
 export default function MaisonPistacheShowcase() {
+  const { locale } = useLocale();
+  const isAr = locale === "ar";
+  const isEn = locale === "en";
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const enableVideo = useSyncExternalStore(
     subscribeAmbientVideoPreference,
@@ -53,7 +57,10 @@ export default function MaisonPistacheShowcase() {
   }, [enableVideo]);
 
   return (
-    <aside className="mp-showcase" aria-label="Présentation Maison Pistache">
+    <aside
+      className="mp-showcase"
+      aria-label={isAr ? "تقديم دار الفستق" : isEn ? "Maison Pistache Showcase" : "Présentation Maison Pistache"}
+    >
       <div className="mp-video-layer" aria-hidden="true">
         {enableVideo ? (
           <video
@@ -85,12 +92,19 @@ export default function MaisonPistacheShowcase() {
       <div className="mp-showcase-inner">
         <footer className="mp-showcase-footer">
           <h2 className="mp-showcase-headline">
-            L’artisanat pâtissier, piloté avec précision.
+            {isAr
+              ? "حرفية الحلويات، بإدارة دقيقة ومتكاملة."
+              : isEn
+                ? "Artisan pastry craft, run with precision."
+                : "L’artisanat pâtissier, piloté avec précision."}
           </h2>
 
           <p className="mp-showcase-sub">
-            Fiches techniques, coûts matières, commandes sur-mesure et caisse comptoir synchronisés
-            entre laboratoire et boutiques.
+            {isAr
+              ? "البطاقات التقنية، تكاليف المواد، طلبيات الكيك وكاشير البيع متزامنة بين المخبر والمحلات."
+              : isEn
+                ? "Technical recipes, ingredient costing, custom cake orders, and counter POS synced between kitchen lab and retail shops."
+                : "Fiches techniques, coûts matières, commandes sur-mesure et caisse comptoir synchronisés entre laboratoire et boutiques."}
           </p>
         </footer>
       </div>

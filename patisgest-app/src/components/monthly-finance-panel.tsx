@@ -945,9 +945,9 @@ export default function MonthlyFinancePanel({
                       <div className="flex items-baseline justify-between gap-3 text-xs tabular-nums">
                         <div className="min-w-0">
                           <span className={row.emphasize ? "font-bold" : "font-medium"}>{row.label}</span>
-                          <span className="ml-2 pg-muted hidden sm:inline">{row.sub}</span>
+                          <span className="ms-2 pg-muted hidden sm:inline">{row.sub}</span>
                         </div>
-                        <div className="shrink-0 text-right">
+                        <div className="shrink-0 text-end">
                           <strong
                             style={
                               row.id === "ebe"
@@ -957,7 +957,7 @@ export default function MonthlyFinancePanel({
                           >
                             {row.amount < 0 ? `−${da(Math.abs(row.amount))}` : da(row.amount)}
                           </strong>
-                          <span className="ml-2 pg-muted w-14 inline-block text-right">{pctLabel(row.pct)}</span>
+                          <span className="ms-2 pg-muted w-14 inline-block text-end">{pctLabel(row.pct)}</span>
                         </div>
                       </div>
                       <div
@@ -1164,16 +1164,16 @@ export default function MonthlyFinancePanel({
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs tabular-nums">
+                <table className="w-full border-collapse text-start text-xs tabular-nums">
                   <thead>
                     <tr className="border-b" style={{ borderColor: "var(--pg-line)", background: "var(--pg-subtle)" }}>
                       <th className="py-2 px-3 font-semibold">Boutique</th>
-                      <th className="py-2 px-3 font-semibold text-right">CA mensuel</th>
-                      <th className="py-2 px-3 font-semibold text-right">Marge brute</th>
-                      <th className="py-2 px-3 font-semibold text-right">Frais + part Labo</th>
-                      <th className="py-2 px-3 font-semibold text-right">Salaires</th>
-                      <th className="py-2 px-3 font-semibold text-right">Point Mort / j</th>
-                      <th className="py-2 px-3 font-semibold text-right">EBE Net</th>
+                      <th className="py-2 px-3 font-semibold text-end">CA mensuel</th>
+                      <th className="py-2 px-3 font-semibold text-end">Marge brute</th>
+                      <th className="py-2 px-3 font-semibold text-end">Frais + part Labo</th>
+                      <th className="py-2 px-3 font-semibold text-end">Salaires</th>
+                      <th className="py-2 px-3 font-semibold text-end">Point Mort / j</th>
+                      <th className="py-2 px-3 font-semibold text-end">EBE Net</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1183,14 +1183,14 @@ export default function MonthlyFinancePanel({
                           <button
                             type="button"
                             onClick={() => onSelectSingleBoutique(b.siteId)}
-                            className="font-bold text-left hover:underline"
+                            className="font-bold text-start hover:underline"
                             style={{ color: "var(--pg-ink)" }}
                           >
                             {b.label}
                           </button>
                         </td>
-                        <td className="py-2.5 px-3 text-right font-semibold">{da(b.monthlyRevenueDa)}</td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-end font-semibold">{da(b.monthlyRevenueDa)}</td>
+                        <td className="py-2.5 px-3 text-end">
                           <span
                             className="font-semibold"
                             style={{
@@ -1200,21 +1200,21 @@ export default function MonthlyFinancePanel({
                             {pctLabel(b.grossMarginPct)}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-end">
                           <span>{da(b.externalChargesDa)}</span>
                           {b.labExternalShareDa > 0 && (
                             <span className="block text-[11px] pg-muted">dont {da(b.labExternalShareDa)} labo</span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-end">
                           <span>{da(b.payrollDa)}</span>
                           <span className="block text-[11px] pg-muted">{pctLabel(b.payrollPct)}</span>
                         </td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-end">
                           {b.breakEvenDailyDa !== null ? da(b.breakEvenDailyDa) : "—"}
                         </td>
                         <td
-                          className="py-2.5 px-3 text-right font-bold"
+                          className="py-2.5 px-3 text-end font-bold"
                           style={{ color: b.ebeDa >= 0 ? "var(--pg-ok-ink)" : "var(--pg-bad-ink)" }}
                         >
                           <span>{signedDa(b.ebeDa)}</span>

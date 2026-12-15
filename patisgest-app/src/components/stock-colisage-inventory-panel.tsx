@@ -463,12 +463,12 @@ export default function StockColisageInventoryPanel({
           <div className="overflow-x-auto">
             <table className="w-full text-xs" aria-label="Comptage physique">
               <thead>
-                <tr className="border-b text-left pg-muted">
+                <tr className="border-b text-start pg-muted">
                   <th className="py-1.5">Matière</th>
-                  <th className="text-right">Théorique</th>
-                  <th className="text-right">Compté</th>
-                  {canViewMoney && <th className="text-right">Coût unit. (DA)</th>}
-                  <th className="text-right">Écart</th>
+                  <th className="text-end">Théorique</th>
+                  <th className="text-end">Compté</th>
+                  {canViewMoney && <th className="text-end">Coût unit. (DA)</th>}
+                  <th className="text-end">Écart</th>
                 </tr>
               </thead>
               <tbody>
@@ -477,12 +477,12 @@ export default function StockColisageInventoryPanel({
                   return (
                     <tr key={a.id} className="border-b">
                       <td className="py-1.5 font-semibold">{a.nom}</td>
-                      <td className="text-right">
+                      <td className="text-end">
                         <input
                           type="number"
                           min={0}
                           step="any"
-                          className="pg-input ml-auto w-24 py-1 text-right text-xs tabular-nums"
+                          className="pg-input ms-auto w-24 py-1 text-end text-xs tabular-nums"
                           placeholder="—"
                           aria-label={`Quantité théorique ${a.nom}`}
                           readOnly={Boolean(theoreticalBySite)}
@@ -490,12 +490,12 @@ export default function StockColisageInventoryPanel({
                           onChange={(e) => captureTheoretical(a.id, e.target.value)}
                         />
                       </td>
-                      <td className="text-right">
+                      <td className="text-end">
                         <input
                           type="number"
                           min={0}
                           step="any"
-                          className="pg-input ml-auto w-24 py-1 text-right text-xs tabular-nums"
+                          className="pg-input ms-auto w-24 py-1 text-end text-xs tabular-nums"
                           placeholder="—"
                           aria-label={`Quantité comptée ${a.nom}`}
                           disabled={inventoryBusy}
@@ -504,12 +504,12 @@ export default function StockColisageInventoryPanel({
                         />
                       </td>
                       {canViewMoney && (
-                        <td className="text-right">
+                        <td className="text-end">
                           <input
                             type="number"
                             min={0}
                             step="any"
-                            className="pg-input ml-auto w-24 py-1 text-right text-xs tabular-nums"
+                            className="pg-input ms-auto w-24 py-1 text-end text-xs tabular-nums"
                             placeholder="—"
                             aria-label={`Coût unitaire ${a.nom}`}
                             value={effectiveCosts[a.id] ?? ""}
@@ -518,7 +518,7 @@ export default function StockColisageInventoryPanel({
                         </td>
                       )}
                       <td
-                        className={`text-right font-semibold tabular-nums ${
+                        className={`text-end font-semibold tabular-nums ${
                           line && line.varianceQty < 0
                             ? "text-red-700"
                             : line && line.varianceQty > 0
@@ -567,29 +567,29 @@ export default function StockColisageInventoryPanel({
                 </h3>
                 <table className="mt-2 text-xs">
                   <thead>
-                    <tr className="border-b text-left">
+                    <tr className="border-b text-start">
                       <th className="py-1">Matière</th>
-                      <th className="text-right">Théorique</th>
-                      <th className="text-right">Compté</th>
-                      <th className="text-right">Écart</th>
-                      {canViewMoney && <th className="text-right">Valeur écart</th>}
+                      <th className="text-end">Théorique</th>
+                      <th className="text-end">Compté</th>
+                      <th className="text-end">Écart</th>
+                      {canViewMoney && <th className="text-end">Valeur écart</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {discrepancies.map((l) => (
                       <tr key={l.articleId} className="border-b">
                         <td className="py-1">{l.nom}</td>
-                        <td className="text-right tabular-nums">
+                        <td className="text-end tabular-nums">
                           {l.theoreticalQty} {l.unite}
                         </td>
-                        <td className="text-right tabular-nums">
+                        <td className="text-end tabular-nums">
                           {l.countedQty} {l.unite}
                         </td>
-                        <td className="text-right font-semibold tabular-nums">
+                        <td className="text-end font-semibold tabular-nums">
                           {l.varianceQty > 0 ? "+" : ""}
                           {l.varianceQty} {l.unite}
                         </td>
-                        {canViewMoney && <td className="text-right tabular-nums">{dinars(l.varianceDa, false)}</td>}
+                        {canViewMoney && <td className="text-end tabular-nums">{dinars(l.varianceDa, false)}</td>}
                       </tr>
                     ))}
                   </tbody>

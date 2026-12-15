@@ -146,7 +146,7 @@ export function ProductPricingRow({
         )}
       </div>
 
-      <div className="flex flex-col gap-2 sm:w-64 sm:shrink-0 sm:border-l sm:border-[var(--pg-border)] sm:pl-4">
+      <div className="flex flex-col gap-2 sm:w-64 sm:shrink-0 sm:border-s sm:border-[var(--pg-border)] sm:ps-4">
         <input type="hidden" name="articleId" value={product.id} />
         <div className="grid grid-cols-[1fr_84px] gap-2">
           <label className="block">
@@ -163,7 +163,7 @@ export function ProductPricingRow({
                 setDraftTtc(e.target.value);
                 setDemoNotice("");
               }}
-              className="min-h-[44px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-right text-sm font-semibold tabular-nums text-[var(--pg-text)] focus:border-[var(--pg-accent)] focus:outline-none"
+              className="min-h-[44px] w-full rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-card)] px-3 text-end text-sm font-semibold tabular-nums text-[var(--pg-text)] focus:border-[var(--pg-accent)] focus:outline-none"
             />
           </label>
           <label className="block">

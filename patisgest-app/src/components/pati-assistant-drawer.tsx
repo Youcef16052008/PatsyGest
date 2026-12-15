@@ -1,422 +1,877 @@
 "use client";
 
 import { logIgnoredError } from "@/lib/safe-error";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { confirmerReglementPati, confirmPatiCreditAction, confirmPatiStockAction, confirmPatiLossAction, getPatiCockpitAction, getPatiCockpitRichAction, askPatiAssistantAction, confirmPatiAssistantAction, preparePatiStockAction, preparePatiLossAction } from "@/lib/assistant/actions-assistant";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import { useLocale } from "@/components/locale-provider";
 import { useOptionalDemoWorkspace } from "@/components/demo-workspace";
-import { prepareDemoAction, type DemoActionPreview } from "@/lib/assistant/demo-actions";
-import { buildDemoSnapshot, demoCredits, runDemoClientReminder } from "@/lib/assistant/demo-adapter";
-import { buildCockpitSummary, type CockpitSummary } from "@/lib/assistant/engine";
-import { parseIntent } from "@/lib/assistant/nlu-deterministic";
-import { LOSS_PENDING_PREFIX, parsePendingLoss, type PendingLoss } from "@/lib/assistant/loss-confirm";
-import type { LossPreview } from "@/lib/assistant/loss-preview";
-import type { StockPreview } from "@/lib/assistant/stock-preview";
-import { STOCK_PENDING_PREFIX, parsePendingStock, type PendingStock } from "@/lib/assistant/stock-confirm";
-import { prepareCreditPreview, type CreditPreview } from "@/lib/assistant/credit-preview";
-import { CREDIT_PENDING_PREFIX, parsePendingCredit, type PendingCredit } from "@/lib/assistant/credit-confirm";
-import { CREDIT_PENDING_PREFIX as V68_PENDING_PREFIX, parseCreditPreview, type CreditPreview as V68Credit } from "@/lib/assistant/credit-preview-v68";
-import { uniqueCatalogMatch } from "@/lib/assistant/catalog-match";
-import { answerReadQuestion } from "@/lib/assistant/read-response";
-import { assistantWhatsappDetails, CLOUD_PENDING_PREFIX, HISTORY_PREFIX, MAX_HISTORY, parseCloudPending, parseHistory, safeAssistantWhatsappHref, safeAssistantWhatsappLabel, type HistoryMessage } from "@/lib/assistant/history";
+import {
+  askPatiAssistantAction,
+  confirmPatiAssistantAction,
+  getPatiCockpitRichAction,
+} from "@/lib/assistant/actions-assistant";
+import {
+  buildDemoAssistantSnapshot,
+  executeDemoAssistantConfirm,
+} from "@/lib/assistant/demo-adapter";
+import { buildRichCockpitSummary, runAssistantEngine } from "@/lib/assistant/engine";
+import { normalizeText } from "@/lib/assistant/nlu-deterministic";
+import type {
+  AssistantActionPreview,
+  AssistantExecutionResult,
+  AssistantLocale,
+  AssistantResponse,
+  CockpitSummary,
+} from "@/lib/assistant/types";
+import { jourLocal } from "@/lib/workspace-data";
+import {
+  buildConfirmPayload,
+  CloseIcon,
+  MicIcon,
+  QUICK_CHIPS_AR,
+  QUICK_CHIPS_EN,
+  QUICK_CHIPS_FR,
+  RefreshIcon,
+  SendIcon,
+  SparkleCompassIcon,
+  type FeedbackCounters,
+  type StoredMessage,
+} from "./assistant/pati-ui";
+import { PatiCockpitTab } from "./assistant/pati-cockpit-tab";
+import { PatiMessageCard } from "./assistant/pati-message-card";
 import { scopedStorageKey } from "@/lib/client-storage-isolation";
-import type { AssistantActionPreview, AssistantConfirmPayload, CockpitSummary as RichCockpitSummary } from "@/lib/assistant/types";
-import { dinars, jourLocal } from "@/lib/workspace-data";
 
-const subscribeOnline = (notify: () => void) => { window.addEventListener("online", notify); window.addEventListener("offline", notify); return () => { window.removeEventListener("online", notify); window.removeEventListener("offline", notify); }; };
-const onlineSnapshot = () => navigator.onLine;
-const serverOnlineSnapshot = () => true;
-interface SpeechRecognitionAlternative { transcript: string }
-interface SpeechRecognitionEvent { results: ArrayLike<ArrayLike<SpeechRecognitionAlternative>> }
-interface SpeechRecognitionInstance { lang: string; interimResults: boolean; maxAlternatives: number; onresult: ((event: SpeechRecognitionEvent) => void) | null; onerror: (() => void) | null; onend: (() => void) | null; start: () => void; stop: () => void }
-interface SpeechWindow extends Window { SpeechRecognition?: new () => SpeechRecognitionInstance; webkitSpeechRecognition?: new () => SpeechRecognitionInstance }
-const speechSnapshot = () => { const w = window as SpeechWindow; return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition); };
-const noSpeechSnapshot = () => false;
-const subscribeSpeech = () => () => {};
-type CockpitView = { todayRevenueDa: number; openCreditsDa: number; cashVarianceDa: number | null; alerts: { articleId: string; name: string; text: string }[]; cakes: { id: string; name: string; date: string; balanceDa: number; value?: string; whatsappHref?: string }[]; debtors: { id: string; name: string; balanceDa: number; value?: string; whatsappHref?: string }[]; suggestedProduction: { articleId: string; name: string; quantity: number; unit: string; value?: string }[]; supplierWhatsappHref: string | null };
+interface PatiAssistantDrawerProps {
+  mode: "supabase" | "demo";
+  scopeKey: string;
+  authUserId?: string;
+  role?: string;
+  shopName: string;
+}
 
-/** Les écritures Cloud ne sont actives que derrière leur indicateur de déploiement. */
-export default function PatiAssistantDrawer({ mode, shopName, scopeKey, clientId, authUserId, creditWritesEnabled, v68WritesEnabled, stockWritesEnabled, lossWritesEnabled }: { clientId: string; authUserId: string; mode: "demo" | "supabase"; shopName: string; scopeKey: string; creditWritesEnabled: boolean; v68WritesEnabled: boolean; stockWritesEnabled: boolean; lossWritesEnabled: boolean }) {
-  const demo = useOptionalDemoWorkspace();
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+interface SpeechRecognitionResultLike {
+  0?: SpeechRecognitionAlternativeLike;
+}
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
+interface WindowWithSpeech extends Window {
+  SpeechRecognition?: SpeechRecognitionCtor;
+  webkitSpeechRecognition?: SpeechRecognitionCtor;
+}
+
+const LEGACY_HISTORY_STORAGE_PREFIX = "patisgest.assistant.history.v1.";
+const FEEDBACK_STORAGE_PREFIX = "patisgest_pati_history_feedback_v1";
+const MAX_STORED_MESSAGES = 30;
+
+function subscribeOnline(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("online", callback);
+  window.addEventListener("offline", callback);
+  return () => {
+    window.removeEventListener("online", callback);
+    window.removeEventListener("offline", callback);
+  };
+}
+const getOnlineSnapshot = () => (typeof window === "undefined" ? true : window.navigator.onLine);
+const getOnlineServerSnapshot = () => true;
+const subscribeNoop = () => () => {};
+function getSpeechSnapshot(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as unknown as WindowWithSpeech;
+  return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+}
+const getSpeechServerSnapshot = () => false;
+
+function readStoredMessages(historyKey: string, legacyScopeKey: string): StoredMessage[] {
+  if (typeof window === "undefined") return [];
+  try {
+    // RT-06 : nettoie toute ancienne clé non scopée en localStorage (jamais de chat patron persistant).
+    window.localStorage.removeItem(`${LEGACY_HISTORY_STORAGE_PREFIX}${legacyScopeKey}`);
+  } catch (err) {
+    logIgnoredError("pati-assistant-drawer:legacy-cleanup", err);
+  }
+  try {
+    const raw = window.sessionStorage.getItem(historyKey);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredMessage[]).slice(-MAX_STORED_MESSAGES) : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function PatiAssistantDrawer({
+  mode,
+  scopeKey,
+  authUserId,
+  role = "proprietaire",
+  shopName,
+}: PatiAssistantDrawerProps) {
+  const historyStorageKey = useMemo(
+    () => scopedStorageKey("patisgest_pati_history_v1", { clientId: scopeKey, authUserId, role }),
+    [scopeKey, authUserId, role],
+  );
+  const feedbackStorageKey = useMemo(
+    () => scopedStorageKey(FEEDBACK_STORAGE_PREFIX, { clientId: scopeKey, authUserId, role }),
+    [scopeKey, authUserId, role],
+  );
   const { locale } = useLocale();
-  const ar = locale === "ar";
+  const assistantLocale: AssistantLocale = locale === "ar" ? "ar" : locale === "en" ? "en" : "fr";
+  const isAr = assistantLocale === "ar";
+  const isEn = assistantLocale === "en";
+  const pick = useCallback(
+    (fr: string, ar: string, en: string) => (isAr ? ar : isEn ? en : fr),
+    [isAr, isEn],
+  );
+  const demoCtx = useOptionalDemoWorkspace();
+
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<"cockpit" | "assistant">("cockpit");
-  const [summary, setSummary] = useState<CockpitSummary | null>(null);
-  const [rich, setRich] = useState<RichCockpitSummary | null>(null);
-  const [cloudPreview, setCloudPreview] = useState<AssistantActionPreview | null>(null);
-  const [cloudPending, setCloudPending] = useState<AssistantActionPreview | null>(null);
-  const [closingCloud, setClosingCloud] = useState(false);
-  const [listening, setListening] = useState(false);
-  const speech = useRef<SpeechRecognitionInstance | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const cloudBusy = useRef(false);
-  const speechSupported = useSyncExternalStore(subscribeSpeech, speechSnapshot, noSpeechSnapshot);
-  const historyKey = mode === "supabase" ? scopedStorageKey("patisgest_pati_history_v1", {clientId,authUserId,role:"proprietaire"}) : `${HISTORY_PREFIX}${scopeKey}`;
-  const cloudPendingKey = scopedStorageKey(CLOUD_PENDING_PREFIX, { clientId, authUserId, role: "proprietaire" });
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<"cockpit" | "assistant">("cockpit");
   const [input, setInput] = useState("");
-  const [messages, setMessages] = useState<HistoryMessage[]>([]);
-  const busy = useRef(false);
-  const messagesRef = useRef<HistoryMessage[]>([]);
-  const isOnline = useSyncExternalStore(subscribeOnline, onlineSnapshot, serverOnlineSnapshot);
-  const [preview, setPreview] = useState<DemoActionPreview | null>(null);
-  const [lossPreview, setLossPreview] = useState<LossPreview | null>(null);
-  const [stockPreview, setStockPreview] = useState<StockPreview | null>(null);
-  const [creditPreview, setCreditPreview] = useState<CreditPreview | null>(null);
-  const [v68Pending, setV68Pending] = useState<V68Credit | null>(null);
-  const [closingV68, setClosingV68] = useState(false);
-  const [pendingCredit, setPendingCredit] = useState<PendingCredit | null>(null);
-  const [pendingLoss, setPendingLoss] = useState<PendingLoss | null>(null);
-  const [pendingStock, setPendingStock] = useState<PendingStock | null>(null);
-  const [creditError, setCreditError] = useState<string | null>(null);
-  const [creditBusy, setCreditBusy] = useState(false);
-  const launcher = useRef<HTMLButtonElement>(null);
-  const close = useRef<HTMLButtonElement>(null);
-  const dialog = useRef<HTMLElement>(null);
-  const saveMessages = (next: HistoryMessage[]) => {
-    const limited = next.slice(-MAX_HISTORY);
-    messagesRef.current = limited;
-    setMessages(limited);
-    try { if (mode === "supabase") { sessionStorage.setItem(historyKey, JSON.stringify(limited)); localStorage.removeItem(`${HISTORY_PREFIX}${scopeKey}`); } else localStorage.setItem(historyKey, JSON.stringify(limited)); } catch (error) { logIgnoredError("pati-assistant-history-save", error); }
-  };
-  const openDrawer = () => {
-    try { if (mode === "supabase") localStorage.removeItem(`${HISTORY_PREFIX}${scopeKey}`); const stored = parseHistory((mode === "supabase" ? sessionStorage : localStorage).getItem(historyKey)); messagesRef.current = stored; setMessages(stored); } catch { messagesRef.current = []; setMessages([]); }
-    try {
-      const rawCloud = mode === "supabase" ? sessionStorage.getItem(cloudPendingKey) : null;
-      const savedCloud = parseCloudPending(rawCloud);
-      if (rawCloud && !savedCloud) setCreditError("Aperçu Cloud illisible : vérifiez le module concerné avant toute nouvelle opération.");
-      setCloudPending(savedCloud); if (savedCloud) setCloudPreview(savedCloud);
-      const raw = localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`);
-      const saved = parsePendingCredit(raw);
-      const rawV68 = localStorage.getItem(`${V68_PENDING_PREFIX}${scopeKey}`);
-      const savedV68 = parseCreditPreview(rawV68);
-      setV68Pending(savedV68);
-      const rawStock = localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`);
-      const savedStock = parsePendingStock(rawStock);
-      const rawLoss = localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`);
-      const savedLoss = parsePendingLoss(rawLoss);
-      setPendingCredit(saved); setPendingStock(savedStock); setPendingLoss(savedLoss);
-      setCreditError((raw && !saved) || (rawV68 && !savedV68) || (rawStock && !savedStock) || (rawLoss && !savedLoss) ? "Opération en attente illisible : vérifiez les données avant toute nouvelle opération." : rawCloud && !savedCloud ? "Aperçu Cloud illisible : vérifiez le module concerné avant toute nouvelle opération." : null);
-      setTab(saved || savedV68 || savedStock || savedLoss || savedCloud ? "assistant" : "cockpit");
-    } catch { setCreditError("Stockage indisponible : aucune écriture ne peut être lancée."); setTab("cockpit"); }
-    setOpen(true); void load();
-  };
-  const load = async () => {
-    setError(null);
-    if (mode === "supabase") {
-      setLoading(true);
-      try {
-        const [legacyResult, richResult] = await Promise.allSettled([getPatiCockpitAction(), getPatiCockpitRichAction(ar ? "ar" : locale === "en" ? "en" : "fr")]);
-        const legacy = legacyResult.status === "fulfilled" ? legacyResult.value : null;
-        const enhanced = richResult.status === "fulfilled" ? richResult.value : null;
-        if (legacy?.ok) setSummary(legacy.cockpit); else setSummary(null);
-        if (enhanced?.ok) setRich(enhanced.cockpit); else setRich(null);
-        if (!legacy?.ok && !enhanced?.ok) setError((legacy && !legacy.ok ? legacy.error : null) ?? (enhanced && !enhanced.ok ? enhanced.error : null) ?? "Impossible de charger les données Cloud.");
-        else if (!legacy?.ok && legacy && !legacy.ok && !legacy.error.includes("Modules requis")) setError(legacy.error);
-        else setError(null);
-        return legacy?.ok ? legacy.cockpit : null;
-      } catch { setSummary(null); setRich(null); setError("Impossible de charger les données Cloud."); return null; }
-      finally { setLoading(false); }
+  const [messages, setMessages] = useState<StoredMessage[]>([]);
+  const [cloudCockpit, setCloudCockpit] = useState<CockpitSummary | null>(null);
+  const [cockpitError, setCockpitError] = useState<string | null>(null);
+  const [isLoadingCockpit, setIsLoadingCockpit] = useState(false);
+  const isOnline = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getOnlineServerSnapshot);
+  const speechSupported = useSyncExternalStore(subscribeNoop, getSpeechSnapshot, getSpeechServerSnapshot);
+  const [confirmingMsgId, setConfirmingMsgId] = useState<string | null>(null);
+  const [creditsVersion, setCreditsVersion] = useState(0);
+  const [listening, setListening] = useState(false);
+  const [isPending, startTransition] = useTransition();
+
+  const speechRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const loadedScopeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleCredits = () => setCreditsVersion((v) => v + 1);
+    window.addEventListener("patisgest-credits-updated", handleCredits);
+    return () => window.removeEventListener("patisgest-credits-updated", handleCredits);
+  }, []);
+
+  const persistMessages = useCallback(
+    (next: StoredMessage[]) => {
+      const capped = next.slice(-MAX_STORED_MESSAGES);
+      setMessages(capped);
+      if (typeof window !== "undefined") {
+        try {
+          // RT-06 : sessionStorage scopé uniquement (jamais localStorage pour l'historique patron).
+          window.sessionStorage.setItem(historyStorageKey, JSON.stringify(capped));
+        } catch (ignoredErr) {
+          logIgnoredError("pati-assistant-drawer:history-persist", ignoredErr);
+        }
+      }
+    },
+    [historyStorageKey],
+  );
+
+  const demoSnapshot = useMemo(() => {
+    if (mode !== "demo" || !demoCtx?.data) return null;
+    void creditsVersion;
+    return buildDemoAssistantSnapshot(demoCtx.data, shopName, scopeKey, jourLocal());
+  }, [mode, demoCtx?.data, shopName, scopeKey, creditsVersion]);
+
+  const demoCockpit = useMemo(() => {
+    if (!demoSnapshot) return null;
+    return buildRichCockpitSummary(demoSnapshot, assistantLocale);
+  }, [demoSnapshot, assistantLocale]);
+
+  const loadCloudCockpit = useCallback(async () => {
+    if (mode !== "supabase") return;
+    setIsLoadingCockpit(true);
+    setCockpitError(null);
+    const res = await getPatiCockpitRichAction(assistantLocale);
+    if (res.ok) setCloudCockpit(res.cockpit);
+    else setCockpitError(res.error);
+    setIsLoadingCockpit(false);
+  }, [mode, assistantLocale]);
+
+  const handleOpenDrawer = useCallback(() => {
+    if (loadedScopeRef.current !== historyStorageKey) {
+      loadedScopeRef.current = historyStorageKey;
+      setMessages(readStoredMessages(historyStorageKey, scopeKey));
     }
-    if (!demo?.data) { setSummary(null); return null; }
-    const today = jourLocal();
-    const credits = demoCredits(today);
-    const next = credits ? buildCockpitSummary(buildDemoSnapshot(demo.data, credits, today, shopName)) : null;
-    setSummary(next);
-    return next;
-  };
-  const dismiss = () => { speech.current?.stop(); setListening(false); setOpen(false); requestAnimationFrame(() => launcher.current?.focus()); };
+    if (mode === "supabase" && isOnline && !cloudCockpit) {
+      setIsLoadingCockpit(true);
+    }
+    setOpen(true);
+  }, [historyStorageKey, scopeKey, mode, isOnline, cloudCockpit]);
+
+  useEffect(() => {
+    if (!open || mode !== "supabase" || !isOnline) return;
+    let cancelled = false;
+    void getPatiCockpitRichAction(assistantLocale).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        setCloudCockpit(res.cockpit);
+        setCockpitError(null);
+      } else {
+        setCockpitError(res.error);
+      }
+      setIsLoadingCockpit(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, mode, isOnline, assistantLocale]);
+
   useEffect(() => {
     if (!open) return;
-    close.current?.focus();
-    const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { speech.current?.stop(); setListening(false); setOpen(false); requestAnimationFrame(() => launcher.current?.focus()); }
-      if (event.key === "Tab" && dialog.current) {
-        const nodes = [...dialog.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), [tabindex="0"]')];
-        if (!nodes.length) return;
-        if (event.shiftKey && document.activeElement === nodes[0]) { event.preventDefault(); nodes[nodes.length - 1].focus(); }
-        else if (!event.shiftKey && document.activeElement === nodes[nodes.length - 1]) { event.preventDefault(); nodes[0].focus(); }
-      }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
     };
-    window.addEventListener("keydown", handler);
-    return () => { window.removeEventListener("keydown", handler); speech.current?.stop(); };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
-  const submit = async (query: string) => {
-    const text = query.trim().slice(0, 400);
-    if (!text || busy.current || pendingCredit || v68Pending || pendingStock || pendingLoss || cloudPending || creditBusy) return;
-    try { if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${V68_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`) || (mode === "supabase" && sessionStorage.getItem(cloudPendingKey))) { setCreditError("Une opération doit d’abord être vérifiée."); return; } } catch { setCreditError("Stockage indisponible."); return; }
-    busy.current = true;
-    setTab("assistant"); setInput(""); setCloudPreview(null); setPreview(null); setCreditPreview(null); setStockPreview(null); setLossPreview(null);
-    saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "user", text }]);
-    try {
-      const parsed = parseIntent(text);
-      const proposal = mode === "demo" && demo?.data && ["action_production_plan", "action_entree_stock"].includes(parsed.intent) ? prepareDemoAction(text, demo.data, jourLocal()) : null;
-      if (proposal) { setPreview(proposal); return; }
-      if (mode === "supabase" && isOnline && parsed.intent === "action_entree_stock") {
-        const prepared = await preparePatiStockAction(text);
-        if (prepared.ok) setStockPreview(prepared.preview);
-        else saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: prepared.error }]);
-        return;
-      }
-      if (mode === "supabase" && isOnline && parsed.intent === "action_declarer_pertes") {
-        const prepared = await preparePatiLossAction(text);
-        if (prepared.ok) setLossPreview(prepared.preview);
-        else saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: prepared.error }]);
-        return;
-      }
-      const current = mode === "supabase" && !isOnline ? null : await load();
-      if (mode === "demo" && parsed.intent === "action_relance_client") {
-        const credits = demoCredits(jourLocal());
-        if (credits) {
-          const rich = runDemoClientReminder(text, credits, jourLocal(), shopName, ar ? "ar" : locale === "en" ? "en" : "fr");
-          saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: rich.summary, ...(assistantWhatsappDetails(rich) ?? {}) }]);
-          return;
+
+  useEffect(() => {
+    if (open && activeTab === "assistant") {
+      feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages.length, open, activeTab]);
+
+  const autocompleteItems = useMemo(() => {
+    const trimmed = input.trim();
+    if (trimmed.length < 2) return [];
+    const tokens = trimmed.split(/\s+/);
+    const lastWord = normalizeText(tokens[tokens.length - 1] ?? "");
+    if (lastWord.length < 2) return [];
+
+    const pool: { label: string; kind: "article" | "client" }[] = [];
+    if (demoSnapshot) {
+      for (const a of demoSnapshot.articles) pool.push({ label: a.nom, kind: "article" });
+      for (const c of demoSnapshot.credits) {
+        if (c.statut === "ouvert" && c.montantTotalDa > c.montantRegleDa) {
+          pool.push({ label: c.nomDebiteur, kind: "client" });
         }
       }
-      if (mode === "supabase" && parsed.intent === "action_encaisser_credit" && current) {
-        const proposed = prepareCreditPreview(text, current.allDebtors, crypto.randomUUID());
-        if (proposed) { setCreditPreview(proposed); return; }
+    } else if (cloudCockpit) {
+      for (const d of cloudCockpit.topDebtors) pool.push({ label: d.title, kind: "client" });
+      for (const p of cloudCockpit.suggestedProduction) pool.push({ label: p.title, kind: "article" });
+    }
+
+    const seen = new Set<string>();
+    const matches: { label: string; kind: "article" | "client" }[] = [];
+    for (const item of pool) {
+      const norm = normalizeText(item.label);
+      if (seen.has(norm)) continue;
+      if (norm.includes(lastWord) && norm !== lastWord) {
+        seen.add(norm);
+        matches.push(item);
+        if (matches.length >= 4) break;
       }
-      if (mode === "supabase" && isOnline && (!(["action_entree_stock","action_declarer_pertes","action_encaisser_credit"].includes(parsed.intent)) || (parsed.intent === "action_encaisser_credit" && !current))) {
-        const richResult = await askPatiAssistantAction({text,locale:ar ? "ar" : locale === "en" ? "en" : "fr"});
-        if (richResult.ok) {
-          setRich(richResult.cockpit);
-          if (richResult.response.pendingAction) setCloudPreview(richResult.response.pendingAction);
-          saveMessages([...messagesRef.current,{id:crypto.randomUUID(),role:"assistant",text:richResult.response.summary,...(assistantWhatsappDetails(richResult.response) ?? {})}]);
-          return;
-        }
-        if (!current) { saveMessages([...messagesRef.current,{id:crypto.randomUUID(),role:"assistant",text:richResult.error}]); return; }
+    }
+    return matches;
+  }, [input, demoSnapshot, cloudCockpit]);
+
+  const applyAutocomplete = useCallback((label: string) => {
+    setInput((prev) => {
+      const parts = prev.trimEnd().split(/\s+/);
+      parts[parts.length - 1] = label;
+      return `${parts.join(" ")} `;
+    });
+    inputRef.current?.focus();
+  }, []);
+
+  const submitQuery = useCallback(
+    (rawQuery: string) => {
+      const text = rawQuery.trim();
+      if (!text) return;
+
+      setActiveTab("assistant");
+      setInput("");
+
+      const userMsg: StoredMessage = {
+        id: crypto.randomUUID(),
+        role: "user",
+        text,
+        at: new Date().toISOString(),
+      };
+      const baseMessages = [...messages, userMsg];
+      persistMessages(baseMessages);
+
+      if (mode === "demo") {
+        if (!demoSnapshot) return;
+        const response = runAssistantEngine(text, demoSnapshot, assistantLocale);
+        const assistantMsg: StoredMessage = {
+          id: response.id,
+          role: "assistant",
+          response,
+          at: new Date().toISOString(),
+          actionState: response.pendingAction ? "pending" : undefined,
+          feedback: null,
+        };
+        persistMessages([...baseMessages, assistantMsg]);
+        return;
       }
-      const href = parsed.intent === "action_relance_client" && current ? uniqueCatalogMatch(text, current.allDebtors)?.whatsappHref : undefined;
-      const response = mode === "supabase" && !isOnline ? "Connexion requise pour accéder aux données Cloud. Réessayez en ligne." : answerReadQuestion(text, current, ar ? "ar" : "fr");
-      saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: response, ...(href ? { href } : {}) }]);
-    } catch { saveMessages([...messagesRef.current,{id:crypto.randomUUID(),role:"assistant",text:ar ? "تعذر تنفيذ الطلب. أعد المحاولة." : "Requête indisponible. Réessayez."}]); }
-    finally { busy.current = false; }
-  };
-  const toggleVoice = () => {
-    if (listening && speech.current) { speech.current.stop(); setListening(false); return; }
-    const w = window as SpeechWindow;
-    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!Ctor) { setCreditError(ar ? "التعرّف الصوتي غير متاح في هذا المتصفح." : "Reconnaissance vocale indisponible dans ce navigateur."); return; }
-    try {
-      const rec = new Ctor(); rec.lang = ar ? "ar-DZ" : locale === "en" ? "en-US" : "fr-FR"; rec.interimResults = false; rec.maxAlternatives = 1;
-      rec.onresult = event => { const text = event.results?.[0]?.[0]?.transcript?.trim(); if (text) { setInput(text.slice(0, 400)); inputRef.current?.focus(); } };
-      rec.onerror = () => { setListening(false); setCreditError(ar ? "تعذر التقاط الصوت. تحقق من الإذن والميكروفون." : "Impossible d’écouter. Vérifiez l’autorisation microphone."); };
-      rec.onend = () => setListening(false); speech.current = rec; setListening(true); rec.start();
-    } catch { setListening(false); setCreditError(ar ? "تعذر بدء الميكروفون." : "Impossible de démarrer le microphone."); }
-  };
-  const closeCloudPending = async () => {
-    if (!cloudPending || creditBusy || !navigator.locks) { setCreditError("Verrouillage navigateur requis pour fermer cet aperçu."); return; }
-    try { await navigator.locks.request(`${CREDIT_PENDING_PREFIX}${scopeKey}`, async () => { const saved = parseCloudPending(sessionStorage.getItem(cloudPendingKey)); if (!saved || saved.idempotencyKey !== cloudPending.idempotencyKey) { setCreditError("L’aperçu a changé. Rouvrez l’assistant et vérifiez le module."); return; } sessionStorage.removeItem(cloudPendingKey); setCloudPending(null); setCloudPreview(null); setClosingCloud(false); setCreditError(null); }); } catch { setCreditError("Impossible de fermer l’aperçu en sécurité."); }
-  };
-  const confirmCloudPreview = async () => {
-    if (!cloudPreview || cloudBusy.current || creditBusy) return;
-    if (!isOnline || !navigator.locks) { setCreditError("Connexion et verrouillage navigateur requis pour confirmer cette opération."); return; }
-    const preview = cloudPending ?? cloudPreview;
-    const payload: AssistantConfirmPayload = { kind:preview.kind,idempotencyKey:preview.idempotencyKey,date:preview.date,articleId:preview.articleId,recipeId:preview.recipeId,recipeVersionId:preview.recipeVersionId,siteId:preview.siteId,qty:preview.qty,unitPriceDa:preview.unitPriceDa,creditId:preview.creditId,amountDa:preview.amountDa };
-    cloudBusy.current = true; setCreditBusy(true); setCreditError(null);
-    try {
-      await navigator.locks.request(`${CREDIT_PENDING_PREFIX}${scopeKey}`, async()=>{
-        if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${V68_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une autre opération doit d’abord être vérifiée."); return; }
-        const raw = sessionStorage.getItem(cloudPendingKey);
-        const saved = parseCloudPending(raw);
-        if (raw && (!saved || saved.idempotencyKey !== preview.idempotencyKey)) { setCreditError("Un autre aperçu doit d’abord être vérifié. Rouvrez l’assistant."); if (saved) { setCloudPending(saved); setCloudPreview(saved); } return; }
-        const record = saved ?? preview;
-        const serialized = JSON.stringify(record);
-        if (!parseCloudPending(serialized)) { setCreditError("Aperçu invalide : aucune opération envoyée."); return; }
-        sessionStorage.setItem(cloudPendingKey, serialized); setCloudPending(record); setCloudPreview(record);
-        const result = await confirmPatiAssistantAction(payload);
-        if (!result.ok) { setCreditError(`${result.message} Référence : ${record.idempotencyKey}. Vérifiez le module avant de réessayer.`); return; }
-        sessionStorage.removeItem(cloudPendingKey); setCloudPending(null); setCloudPreview(null); setClosingCloud(false);
-        const href = safeAssistantWhatsappHref(result.whatsappHref);
-        const hrefLabel = safeAssistantWhatsappLabel(result.whatsappLabel);
-        saveMessages([...messagesRef.current,{id:crypto.randomUUID(),role:"assistant",text:result.message,...(href ? {href,...(hrefLabel ? {hrefLabel} : {})} : {})}]); void load();
-      });
-    } catch {setCreditError(`Résultat incertain : vérifiez le module concerné avant de réessayer avec la référence ${preview.idempotencyKey}.`);}
-    finally {cloudBusy.current = false; setCreditBusy(false);}
-  };
-  const confirmCredit = async (candidate: CreditPreview | V68Credit, legacy: boolean) => {
-    if (!(legacy ? creditWritesEnabled : v68WritesEnabled) || !isOnline || creditBusy || !navigator.locks) { setCreditError("Fonction activée, connexion, stockage et verrouillage navigateur sont requis."); return; }
-    setCreditBusy(true); setCreditError(null);
-    try {
-      await navigator.locks.request(`${CREDIT_PENDING_PREFIX}${scopeKey}`, async () => {
-        const oldKey = `${CREDIT_PENDING_PREFIX}${scopeKey}`;
-        const newKey = `${V68_PENDING_PREFIX}${scopeKey}`;
-        const oldRaw = localStorage.getItem(oldKey), newRaw = localStorage.getItem(newKey);
-        if (localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une autre opération doit d’abord être vérifiée."); return; }
-        const oldRecord = parsePendingCredit(oldRaw), newRecord = parseCreditPreview(newRaw);
-        if ((oldRaw && !oldRecord) || (newRaw && !newRecord) || (oldRaw && newRaw)) { setCreditError("Opération en attente illisible ou multiple : vérifiez le carnet."); return; }
-        if (legacy) {
-          if (!oldRecord || newRaw || !("idempotencyKey" in candidate) || oldRecord.idempotencyKey !== candidate.idempotencyKey) { setCreditError("Règlement antérieur à vérifier dans le carnet."); return; }
-          const result = await confirmPatiCreditAction({ clientId, authUserId, creditId: oldRecord.creditId, amountDa: oldRecord.amountDa, idempotencyKey: oldRecord.idempotencyKey });
-          if (!result.ok) { setCreditError(`${result.error} Conservez la référence et vérifiez le carnet.`); return; }
-          localStorage.removeItem(oldKey); setPendingCredit(null);
-          saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: result.duplicate ? "Règlement déjà enregistré : aucun doublon créé." : "Règlement enregistré." }]);
+
+      if (!isOnline) {
+        const offlineResponse: AssistantResponse = {
+          id: crypto.randomUUID(),
+          intent: "inconnu",
+          confidence: 0,
+          title: pick("Connexion requise (mode Cloud)", "غير متصل بالإنترنت", "Connection required (Cloud mode)"),
+          summary: pick(
+            "L'assistant a besoin d'une connexion pour lire les chiffres réels en base Cloud. Réessayez dès le retour du réseau.",
+            "يتطلب المساعد الاتصال بالخادم لقراءة بيانات المحل المحدّثة. أعد المحاولة عند عودة الشبكة.",
+            "The assistant needs an internet connection to read live Cloud bakery data. Try again when online.",
+          ),
+          sourceLabel: pick("Hors ligne", "وضع غير متصل", "Offline"),
+          periodLabel: jourLocal(),
+          kpis: [],
+          rows: [],
+          links: [],
+          quickSuggestions: [],
+          pendingAction: null,
+          isUnknown: true,
+        };
+        persistMessages([...baseMessages, { id: offlineResponse.id, role: "assistant", response: offlineResponse, at: new Date().toISOString() }]);
+        return;
+      }
+
+      startTransition(async () => {
+        const res = await askPatiAssistantAction({ text, locale: assistantLocale });
+        if (res.ok) {
+          setCloudCockpit(res.cockpit);
+          persistMessages([
+            ...baseMessages,
+            {
+              id: res.response.id,
+              role: "assistant",
+              response: res.response,
+              at: new Date().toISOString(),
+              actionState: res.response.pendingAction ? "pending" : undefined,
+              feedback: null,
+            },
+          ]);
         } else {
-          if (oldRaw) { setPendingCredit(oldRecord); setCreditError("Un ancien règlement doit d’abord être vérifié."); return; }
-          const proposed: V68Credit = "cle" in candidate ? candidate : { cle: candidate.idempotencyKey, creditId: candidate.creditId, nom: candidate.customer, montantDa: candidate.amountDa, attempted: false };
-          if (newRecord && newRecord.cle !== proposed.cle) { setV68Pending(newRecord); setCreditError("Un autre règlement doit d’abord être vérifié."); return; }
-          const record = { ...(newRecord ?? proposed), attempted: true };
-          const serialized = JSON.stringify(record);
-          if (!parseCreditPreview(serialized)) { setCreditError("Aperçu invalide : aucun règlement envoyé."); return; }
-          localStorage.setItem(newKey, serialized); setV68Pending(record); setCreditPreview(null);
-          const result = await confirmerReglementPati({ clientId, authUserId, cle: record.cle, creditId: record.creditId, montantDa: record.montantDa });
-          if (!result.ok) { setCreditError(`${result.error} Conservez la référence et vérifiez le carnet.`); return; }
-          localStorage.removeItem(newKey); setV68Pending(null);
-          saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: result.duplicate ? "Règlement déjà enregistré : aucun doublon créé." : "Règlement enregistré." }]);
+          const errResp: AssistantResponse = {
+            id: crypto.randomUUID(),
+            intent: "inconnu",
+            confidence: 0,
+            title: pick("Requête indisponible", "تعذر تنفيذ الطلب", "Request unavailable"),
+            summary: res.error,
+            sourceLabel: "Cloud",
+            periodLabel: jourLocal(),
+            kpis: [],
+            rows: [],
+            links: [],
+            quickSuggestions: [],
+            pendingAction: null,
+            isUnknown: true,
+          };
+          persistMessages([...baseMessages, { id: errResp.id, role: "assistant", response: errResp, at: new Date().toISOString() }]);
         }
-        void load();
       });
-    } catch { setCreditError("Résultat ou stockage incertain : vérifiez le carnet et réessayez avec la même référence."); }
-    finally { setCreditBusy(false); }
-  };
-  const confirmStock = async (candidate: StockPreview) => {
-    if (!stockWritesEnabled || !isOnline || creditBusy || !navigator.locks) { setCreditError("Connexion, stockage et verrouillage navigateur sont requis."); return; }
-    setCreditBusy(true); setCreditError(null);
+    },
+    [messages, persistMessages, mode, demoSnapshot, assistantLocale, isOnline, pick],
+  );
+
+  const handleConfirmAction = useCallback(
+    async (msgId: string, preview: AssistantActionPreview) => {
+      if (confirmingMsgId) return;
+      setConfirmingMsgId(msgId);
+
+      const payload = buildConfirmPayload(preview);
+      let result: AssistantExecutionResult;
+
+      if (mode === "demo") {
+        result = !demoCtx?.data
+          ? { ok: false, message: pick("Espace démo non initialisé.", "فضاء التجربة غير مهيأ.", "Demo workspace not initialized.") }
+          : executeDemoAssistantConfirm(demoCtx.data, demoCtx.save, payload, scopeKey, shopName);
+      } else if (!isOnline) {
+        result = {
+          ok: false,
+          message: pick(
+            "Connexion requise pour confirmer cette écriture en base Cloud.",
+            "الاتصال مطلوب لتأكيد هذه العملية.",
+            "Internet connection required to confirm this Cloud update.",
+          ),
+        };
+      } else {
+        result = await confirmPatiAssistantAction(payload);
+        if (result.ok) void loadCloudCockpit();
+      }
+
+      persistMessages(
+        messages.map((m) =>
+          m.id === msgId && m.role === "assistant"
+            ? { ...m, actionState: result.ok ? "confirmed" : "error", actionResult: result }
+            : m,
+        ),
+      );
+      setConfirmingMsgId(null);
+    },
+    [confirmingMsgId, mode, demoCtx, scopeKey, shopName, isOnline, pick, loadCloudCockpit, messages, persistMessages],
+  );
+
+  const handleCancelAction = useCallback(
+    (msgId: string) => {
+      persistMessages(
+        messages.map((m) =>
+          m.id === msgId && m.role === "assistant"
+            ? {
+                ...m,
+                actionState: "cancelled",
+                actionResult: {
+                  ok: false,
+                  message: pick(
+                    "Action annulée. Aucune écriture effectuée.",
+                    "تم إلغاء العملية.",
+                    "Action cancelled. No changes were saved.",
+                  ),
+                },
+              }
+            : m,
+        ),
+      );
+    },
+    [messages, persistMessages, pick],
+  );
+
+  const handleFeedback = useCallback(
+    (msgId: string, value: "up" | "down") => {
+      persistMessages(
+        messages.map((m) => (m.id === msgId && m.role === "assistant" ? { ...m, feedback: value } : m)),
+      );
+      if (typeof window !== "undefined") {
+        try {
+          const raw = window.sessionStorage.getItem(feedbackStorageKey);
+          const cur: FeedbackCounters = raw ? (JSON.parse(raw) as FeedbackCounters) : { up: 0, down: 0 };
+          window.sessionStorage.setItem(
+            feedbackStorageKey,
+            JSON.stringify({
+              up: (cur.up ?? 0) + (value === "up" ? 1 : 0),
+              down: (cur.down ?? 0) + (value === "down" ? 1 : 0),
+            }),
+          );
+        } catch (ignoredErr) {
+          logIgnoredError("pati-assistant-drawer:feedback-persist", ignoredErr);
+        }
+      }
+    },
+    [messages, persistMessages, feedbackStorageKey],
+  );
+
+  const toggleVoice = useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (listening && speechRef.current) {
+      speechRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const w = window as unknown as WindowWithSpeech;
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) return;
     try {
-      // Même verrou que le crédit : deux onglets ne peuvent pas lancer simultanément les deux types d'opération.
-      await navigator.locks.request(`${CREDIT_PENDING_PREFIX}${scopeKey}`, async () => {
-        const key = `${STOCK_PENDING_PREFIX}${scopeKey}`;
-        const raw = localStorage.getItem(key);
-        if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${V68_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Un règlement doit d’abord être vérifié."); return; }
-        if (localStorage.getItem(`${LOSS_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une perte doit d’abord être vérifiée."); return; }
-        const existing = parsePendingStock(raw);
-        if (raw && !existing) { setCreditError("Réception en attente illisible ; vérifiez les stocks."); return; }
-        if (existing && existing.idempotencyKey !== candidate.idempotencyKey) { setPendingStock(existing); setCreditError("Une autre réception doit d’abord être vérifiée."); return; }
-        const record: PendingStock = existing ?? { ...candidate, state: "submitted" };
-        localStorage.setItem(key, JSON.stringify(record));
-        setPendingStock(record); setStockPreview(null);
-        const result = await confirmPatiStockAction({ clientId, authUserId, articleId: record.articleId, siteId: record.siteId, quantity: record.quantity, unitPriceDa: record.unitPriceDa, idempotencyKey: record.idempotencyKey });
-        if (!result.ok) { setCreditError(`${result.error} Conservez la référence et vérifiez les stocks avant toute nouvelle saisie.`); return; }
-        localStorage.removeItem(key); setPendingStock(null);
-        saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: result.duplicate ? "Réception déjà enregistrée : aucun doublon créé." : "Réception enregistrée." }]);
-        void load();
-      });
-    } catch { setCreditError("Résultat ou stockage incertain : vérifiez les stocks et réessayez avec la même référence."); }
-    finally { setCreditBusy(false); }
-  };
-  const confirmLoss = async (candidate: LossPreview) => {
-    if (!lossWritesEnabled || !isOnline || creditBusy || !navigator.locks) { setCreditError("Connexion, stockage et verrouillage navigateur sont requis."); return; }
-    setCreditBusy(true); setCreditError(null);
-    try {
-      // Même verrou que les autres confirmations Cloud, partagé entre onglets.
-      await navigator.locks.request(`${CREDIT_PENDING_PREFIX}${scopeKey}`, async () => {
-        const key = `${LOSS_PENDING_PREFIX}${scopeKey}`;
-        if (localStorage.getItem(`${CREDIT_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${V68_PENDING_PREFIX}${scopeKey}`) || localStorage.getItem(`${STOCK_PENDING_PREFIX}${scopeKey}`)) { setCreditError("Une autre opération doit d’abord être vérifiée."); return; }
-        const raw = localStorage.getItem(key);
-        const existing = parsePendingLoss(raw);
-        if (raw && !existing) { setCreditError("Perte en attente illisible ; vérifiez les stocks."); return; }
-        if (existing && existing.idempotencyKey !== candidate.idempotencyKey) { setPendingLoss(existing); setCreditError("Une autre perte doit d’abord être vérifiée."); return; }
-        const record: PendingLoss = existing ?? { ...candidate, state: "submitted" };
-        const serialized = JSON.stringify(record);
-        if (!parsePendingLoss(serialized)) { setCreditError("Aperçu invalide : aucune perte enregistrée."); return; }
-        localStorage.setItem(key, serialized);
-        setPendingLoss(record); setLossPreview(null);
-        const result = await confirmPatiLossAction({ clientId, authUserId, lotId: record.lotId, quantity: record.quantity, reason: record.reason, idempotencyKey: record.idempotencyKey });
-        if (!result.ok) { setCreditError(`${result.error} Conservez la référence et vérifiez les stocks avant toute nouvelle saisie.`); return; }
-        localStorage.removeItem(key); setPendingLoss(null);
-        saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: result.duplicate ? "Perte déjà enregistrée : aucun doublon créé." : "Perte enregistrée." }]);
-        void load();
-      });
-    } catch { setCreditError("Résultat ou stockage incertain : vérifiez les stocks et réessayez avec la même référence."); }
-    finally { setCreditBusy(false); }
-  };
-  const view: CockpitView | null = summary ?? (rich ? {
-    todayRevenueDa: rich.kpis.todayRevenueDa, openCreditsDa: rich.kpis.openCreditsDa, cashVarianceDa: rich.kpis.cashVarianceDa,
-    alerts: rich.urgencies.map((u, i) => ({ articleId: String(i), name: u.title, text: u.subtitle ?? "" })),
-    cakes: rich.upcomingCakes.map((u, i) => ({ id: String(i), name: u.title, date: u.subtitle ?? "", balanceDa: 0, value: u.value, whatsappHref: u.whatsappHref })),
-    debtors: rich.topDebtors.map((u, i) => ({ id: String(i), name: u.title, balanceDa: 0, value: u.value, whatsappHref: u.whatsappHref })),
-    suggestedProduction: rich.suggestedProduction.map((u, i) => ({ articleId: String(i), name: u.title, quantity: 0, unit: "", value: u.value })), supplierWhatsappHref: rich.supplierWhatsappHref,
-  } : null);
-  const today = jourLocal();
-  const tickets = rich?.kpis.todayTickets ?? (mode === "demo" && demo?.data ? demo.data.sales.filter(s => s.date.slice(0, 10) === today).length : null);
-  const overdue = rich?.kpis.overdueCreditsCount ?? (mode === "demo" && demo?.data ? (demoCredits(today) ?? []).filter(c => c.statut === "ouvert" && c.dateEcheance && c.dateEcheance < today && c.montantTotalDa > c.montantRegleDa).length : null);
-  return <div data-i18n-skip="" dir={ar ? "rtl" : "ltr"}>
-    {!open && <button ref={launcher} type="button" data-testid="pati-assistant-launcher" className="pg-button fixed bottom-20 end-4 z-40" onClick={openDrawer}>PâtiAssistant{view && view.alerts.length > 0 && <span aria-label={`${view.alerts.length} alertes urgentes`} className="pg-badge" data-tone="warning">{view.alerts.length}</span>}</button>}
-    {open && <>
-      <div className="fixed inset-0 z-40 bg-black/35" onClick={dismiss} aria-hidden="true" />
-      <aside ref={dialog} role="dialog" aria-modal="true" aria-label="PâtiAssistant" data-testid="pati-assistant-drawer" className="fixed inset-y-0 end-0 z-50 flex w-full max-w-[440px] flex-col border-s" style={{ background: "var(--pg-bg)", color: "var(--pg-ink)", borderColor: "var(--pg-line)" }}>
-        <header className="flex items-center justify-between border-b p-4" style={{ borderColor: "var(--pg-line)" }}><strong>PâtiAssistant</strong><button ref={close} type="button" onClick={dismiss} aria-label={ar ? "إغلاق" : "Fermer"}>✕</button></header>
-        <div className="flex gap-2 border-b p-3" role="tablist" aria-label="PâtiAssistant" style={{ borderColor: "var(--pg-line)" }}>
-          <button type="button" role="tab" aria-selected={tab === "cockpit"} data-testid="pati-tab-cockpit" className="pg-button" onClick={() => { void load(); setTab("cockpit"); }}>{ar ? "قمرة الصباح" : "Cockpit matin"}</button>
-          <button type="button" role="tab" aria-selected={tab === "assistant"} data-testid="pati-tab-assistant" className="pg-button" onClick={() => setTab("assistant")}>{ar ? "المساعد" : "Assistant"}</button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {mode === "supabase" && !isOnline && <p role="status" className="mb-3 rounded border p-2" style={{ background: "var(--pg-warn-bg)", color: "var(--pg-warn-ink)", borderColor: "var(--pg-line)" }}>{ar ? "الاتصال مطلوب للوصول إلى البيانات السحابية." : "Hors ligne : les données Cloud nécessitent une connexion."}</p>}
-          {tab === "cockpit" ? (loading ? <p role="status">Chargement…</p> : !view ? <p role={error ? "alert" : "status"}>{error ?? (ar ? "تعذر قراءة البيانات المحلية." : (mode === "demo" ? "Données locales indisponibles ou illisibles." : "Données Cloud indisponibles."))}</p> : <>
-            <p className="mb-3 text-sm">{ar ? (mode === "demo" ? "معاينة للقراءة فقط · بيانات تجريبية" : "معاينة للقراءة فقط · بيانات سحابية") : (mode === "demo" ? "Aperçu en lecture seule · Démo locale" : "Aperçu en lecture seule · Cloud")}</p>
-            {error && <p role="status" className="mb-3 text-sm">{error}</p>}
-            <div className="grid grid-cols-2 gap-2">{[
-              [ar ? "مبيعات اليوم" : "CA aujourd’hui", dinars(view.todayRevenueDa, false)],
-              [ar ? "الديون المفتوحة" : "Crédits ouverts", dinars(view.openCreditsDa, false)],
-              [ar ? "تنبيهات المخزون" : "Alertes stock", String(view.alerts.length)],
-              ...(tickets !== null ? [[ar ? "تذاكر اليوم" : "Tickets aujourd’hui", String(tickets)]] : []),
-              ...(overdue !== null ? [[ar ? "ديون متأخرة" : "Crédits en retard", String(overdue)]] : []),
-              [ar ? "فارق الصندوق" : "Écart tiroir", view.cashVarianceDa === null ? "—" : dinars(view.cashVarianceDa, false)],
-            ].map(([label, value]) => <div key={label} className="rounded-lg border p-3" style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}><div className="text-sm">{label}</div><b dir="ltr" className="tabular-nums inline-block" style={{ unicodeBidi: "isolate" }}>{value}</b></div>)}</div>
-            {view.supplierWhatsappHref && <p className="mt-4"><a href={view.supplierWhatsappHref} target="_blank" rel="noopener noreferrer" className="pg-button">{ar ? "قائمة المشتريات · واتساب" : "Liste grossiste · WhatsApp"}</a></p>}
-            <section className="mt-5"><h3 className="font-bold">{ar ? "طلبيات اليوم والغد" : "Gâteaux aujourd’hui / demain"}</h3><ul>{view.cakes.map(c => <li className="border-b py-2 text-sm" key={c.id} style={{ borderColor: "var(--pg-line)" }}>{c.name} · {c.date} · <span dir="ltr" style={{ unicodeBidi: "isolate" }}>{c.value ?? dinars(c.balanceDa, false)}</span> {c.whatsappHref && <a href={c.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp</a>}</li>)}</ul></section>
-            <section className="mt-5"><h3 className="font-bold">{ar ? "تنبيهات المخزون" : "Urgences stock"}</h3>{view.alerts.length ? <ul>{view.alerts.slice(0, 8).map((a, i) => <li className="border-b py-2 text-sm" key={`${a.articleId}-${i}`} style={{ borderColor: "var(--pg-line)" }}>{a.name} · {a.text}</li>)}</ul> : <p>Aucune alerte stock.</p>}</section>
-            <section className="mt-5"><h3 className="font-bold">{ar ? "الديون المفتوحة" : "Crédits ouverts"}</h3><ul>{view.debtors.map(d => <li className="border-b py-2 text-sm" key={d.id} style={{ borderColor: "var(--pg-line)" }}>{d.name} · <span dir="ltr" style={{ unicodeBidi: "isolate" }}>{d.value ?? dinars(d.balanceDa, false)}</span> {d.whatsappHref && <a href={d.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp</a>}</li>)}</ul></section>
-            <section className="mt-5"><h3 className="font-bold">{ar ? "مبيعات الأسبوع الماضي" : "Ventes J-7"}</h3><ul>{view.suggestedProduction.map(p => <li className="border-b py-2 text-sm" key={p.articleId} style={{ borderColor: "var(--pg-line)" }}>{p.name} · {p.value ?? `${p.quantity} ${p.unit}`}</li>)}</ul></section>
-            <button type="button" className="pg-button mt-4" onClick={() => void load()}>{ar ? "تحديث" : "Actualiser"}</button>
-          </>) : <>
-            <p className="text-sm">{ar ? (creditWritesEnabled || v68WritesEnabled || stockWritesEnabled || lossWritesEnabled ? "بعض العمليات متاحة بعد تأكيدك." : "الأسئلة متاحة؛ الكتابة غير متاحة بعد.") : (creditWritesEnabled || v68WritesEnabled || stockWritesEnabled || lossWritesEnabled ? "Certaines opérations Cloud sont disponibles après confirmation ; les autres restent désactivées." : "Lectures et aperçus disponibles ; les écritures ne sont pas activées.")}</p>
-            <div className="mt-3 flex flex-nowrap gap-2 overflow-x-auto" aria-label={ar ? "أسئلة سريعة" : "Questions rapides"}>
-              {(ar ? [["ملخص الصباح", "ملخص الصباح"], ["مبيعات البارح", "مبيعات البارح"], ["تنبيهات", "تنبيهات المخزون"], ["فوارق الصندوق", "فوارق الصندوق"]] : [["Brief matin", "Brief du matin"], ["Bilan hier", "ventes hier"], ["Alertes", "alertes urgentes"], ["Marges", "rentabilité et marges"], ["Écarts", "contrôle écarts"]]).map(([label, query]) => <button key={label} type="button" className="pg-button shrink-0 whitespace-nowrap" onClick={() => void submit(query)}>{label}</button>)}
+      const rec = new Ctor();
+      rec.lang = isAr ? "ar-DZ" : isEn ? "en-US" : "fr-FR";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+        if (transcript) {
+          setInput(transcript);
+          inputRef.current?.focus();
+        }
+      };
+      rec.onerror = () => setListening(false);
+      rec.onend = () => setListening(false);
+      speechRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  }, [listening, isAr, isEn]);
+
+  const cockpit = mode === "demo" ? demoCockpit : cloudCockpit;
+  const urgentCount = cockpit?.kpis.urgentAlertsCount ?? 0;
+  const quickChips = isAr ? QUICK_CHIPS_AR : isEn ? QUICK_CHIPS_EN : QUICK_CHIPS_FR;
+
+  return (
+    <div data-i18n-skip="" dir={isAr ? "rtl" : "ltr"}>
+      {!open && (
+        <button
+          type="button"
+          onClick={handleOpenDrawer}
+          aria-label={pick("Ouvrir PâtiAssistant", "فتح مساعد باتي", "Open PâtiAssistant")}
+          data-testid="pati-assistant-launcher"
+          className="pg-pati-launcher fixed bottom-4 end-4 z-40 inline-flex h-10 items-center gap-2 rounded-lg border px-3.5 text-[13px] font-semibold transition-colors active:scale-[0.985]"
+          style={{
+            background: "var(--pg-accent)",
+            borderColor: "var(--pg-accent-hover)",
+            color: "var(--pg-on-accent)",
+            boxShadow: "var(--ds-shadow-md)",
+          }}
+        >
+          <SparkleCompassIcon size={17} />
+          <span>{pick("PâtiAssistant", "مساعد باتي", "PâtiAssistant")}</span>
+          {urgentCount > 0 && (
+            <span
+              className="tabular-nums inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-[11px] font-extrabold"
+              style={{ background: "var(--pg-bad-bg)", color: "var(--pg-bad-ink)" }}
+              aria-label={pick(`${urgentCount} alertes urgentes`, `${urgentCount} تنبيهات عاجلة`, `${urgentCount} urgent alerts`)}
+            >
+              {urgentCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {open && (
+        <>
+          <div aria-hidden="true" onClick={() => setOpen(false)} className="fixed inset-0 z-40 bg-black/35" />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={pick("PâtiAssistant Propriétaire", "مساعد باتي للمالك", "Owner PâtiAssistant")}
+            data-testid="pati-assistant-drawer"
+            className="fixed inset-y-0 end-0 z-50 flex w-full max-w-[440px] flex-col border-s"
+            style={{
+              background: "var(--pg-bg)",
+              borderColor: "var(--pg-line)",
+              color: "var(--pg-ink)",
+              boxShadow: "var(--pg-shadow)",
+            }}
+          >
+            <header
+              className="flex items-center justify-between gap-2 border-b px-4 py-3"
+              style={{ background: "var(--pg-surface)", borderColor: "var(--pg-line)" }}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                  style={{ background: "var(--pg-tint)", color: "var(--pg-accent)" }}
+                >
+                  <SparkleCompassIcon size={18} />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="truncate text-[15px] font-extrabold leading-tight">
+                    {pick("PâtiAssistant", "مساعد باتي · قمرة المالك", "PâtiAssistant")}
+                  </h2>
+                  <p className="truncate text-[11px] font-medium" style={{ color: "var(--pg-muted)" }}>
+                    {shopName} ·{" "}
+                    {mode === "demo"
+                      ? pick("Démo locale", "بيانات تجريبية محلية", "Local demo")
+                      : pick("Données réelles · Cloud", "بيانات حقيقية · Cloud", "Live data · Cloud")}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {activeTab === "cockpit" && mode === "supabase" && (
+                  <button
+                    type="button"
+                    onClick={() => void loadCloudCockpit()}
+                    disabled={isLoadingCockpit}
+                    aria-label={pick("Actualiser le cockpit", "تحديث", "Refresh cockpit")}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-opacity hover:opacity-80 disabled:opacity-40"
+                    style={{ background: "var(--pg-subtle)", borderColor: "var(--pg-line)", color: "var(--pg-ink)" }}
+                  >
+                    <RefreshIcon size={14} />
+                  </button>
+                )}
+                {activeTab === "assistant" && messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => persistMessages([])}
+                    className="inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-semibold transition-opacity hover:opacity-80"
+                    style={{ background: "var(--pg-subtle)", borderColor: "var(--pg-line)", color: "var(--pg-muted)" }}
+                  >
+                    {pick("Effacer", "مسح", "Clear")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  aria-label={pick("Fermer PâtiAssistant", "إغلاق", "Close PâtiAssistant")}
+                  data-testid="pati-assistant-close"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-opacity hover:opacity-80"
+                  style={{ background: "var(--pg-subtle)", borderColor: "var(--pg-line)", color: "var(--pg-ink)" }}
+                >
+                  <CloseIcon size={16} />
+                </button>
+              </div>
+            </header>
+
+            <div
+              role="tablist"
+              aria-label={pick("Vues PâtiAssistant", "أوضاع المساعد", "PâtiAssistant views")}
+              className="grid grid-cols-2 gap-1.5 border-b px-4 py-2"
+              style={{ background: "var(--pg-surface)", borderColor: "var(--pg-line)" }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "cockpit"}
+                data-testid="pati-tab-cockpit"
+                onClick={() => setActiveTab("cockpit")}
+                className="rounded-lg py-1.5 text-[12.5px] font-bold transition-colors"
+                style={
+                  activeTab === "cockpit"
+                    ? { background: "var(--pg-accent)", color: "var(--pg-on-accent)" }
+                    : { background: "var(--pg-subtle)", color: "var(--pg-muted)" }
+                }
+              >
+                {pick("Cockpit matin", "قمرة الصباح", "Morning cockpit")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "assistant"}
+                data-testid="pati-tab-assistant"
+                onClick={() => setActiveTab("assistant")}
+                className="rounded-lg py-1.5 text-[12.5px] font-bold transition-colors"
+                style={
+                  activeTab === "assistant"
+                    ? { background: "var(--pg-accent)", color: "var(--pg-on-accent)" }
+                    : { background: "var(--pg-subtle)", color: "var(--pg-muted)" }
+                }
+              >
+                {pick("Assistant", "المساعد الفوري", "Assistant")}
+              </button>
             </div>
-            <div className="mt-4 space-y-3" aria-live="polite">{messages.map(m => <article key={m.id} className="break-words rounded-lg border p-3 text-sm" style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}><strong>{m.role === "user" ? (ar ? "أنت" : "Vous") : "PâtiAssistant"}</strong><p dir="auto" className="mt-1">{m.text}</p>{m.href && <a href={m.href} target="_blank" rel="noopener noreferrer" className="pg-button mt-2">{m.hrefLabel ?? (ar ? "فتح مسودة واتساب" : "Ouvrir le brouillon WhatsApp")}</a>}{m.role === "assistant" && <div className="mt-2 flex gap-2"><button type="button" aria-pressed={m.feedback === "up"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "up" } : x))}>{ar ? "مفيد" : "Utile"}</button><button type="button" aria-pressed={m.feedback === "down"} onClick={() => saveMessages(messagesRef.current.map(x => x.id === m.id ? { ...x, feedback: "down" } : x))}>{ar ? "غير مفيد" : "Pas utile"}</button></div>}</article>)}</div>
-            {(pendingLoss || lossPreview) && <div data-testid="pati-loss-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
-              <strong>{pendingLoss ? "Perte à vérifier" : (ar ? "معاينة الخسارة" : "Aperçu de la perte")}</strong>
-              <p className="my-2" dir="auto">{(pendingLoss ?? lossPreview)?.quantity} {(pendingLoss ?? lossPreview)?.unit} · {(pendingLoss ?? lossPreview)?.articleName} · {(pendingLoss ?? lossPreview)?.siteName} · lot {(pendingLoss ?? lossPreview)?.lotNumber} · {ar ? "المتبقي قبل العملية" : "Reste avant opération"} : {(pendingLoss ?? lossPreview)?.available} {(pendingLoss ?? lossPreview)?.unit}</p>
-              <p>{ar ? "السبب" : "Motif"} : {(pendingLoss ?? lossPreview)?.reason}</p>
-              {pendingLoss && <p>Référence : {pendingLoss.idempotencyKey}. Une interruption ne prouve pas l’échec ; réessayez uniquement avec cette référence.</p>}
-              {!lossWritesEnabled && <p>{ar ? "التسجيل غير مفعّل بعد." : "Enregistrement non activé."}</p>}
-              {lossWritesEnabled && <button type="button" data-testid="pati-loss-confirm" disabled={creditBusy || !isOnline} className="pg-button mt-2" onClick={() => { const target = pendingLoss ?? lossPreview; if (target) void confirmLoss(target); }}>{pendingLoss ? "Vérifier / réessayer" : "Confirmer la perte"}</button>}
-              {!pendingLoss && <button type="button" className="pg-button mt-2" onClick={() => setLossPreview(null)}>{ar ? "إغلاق" : "Annuler"}</button>}
-            </div>}
-            {(pendingStock || stockPreview) && <div data-testid="pati-stock-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
-              <strong>{pendingStock ? "Réception à vérifier" : "Aperçu de réception"}</strong>
-              <p className="my-2">{(pendingStock ?? stockPreview)?.quantity} {(pendingStock ?? stockPreview)?.unit} de {(pendingStock ?? stockPreview)?.articleName} · {(pendingStock ?? stockPreview)?.siteName} · {dinars((pendingStock ?? stockPreview)?.unitPriceDa ?? 0)} / {(pendingStock ?? stockPreview)?.unit}</p>
-              <p className="my-2">Interprétation : {dinars((pendingStock ?? stockPreview)?.inputPriceDa ?? 0)} {(pendingStock ?? stockPreview)?.inputUnit === "total" ? "au total" : `par ${(pendingStock ?? stockPreview)?.inputUnit}`}. {(pendingStock ?? stockPreview)?.assumption ? `Conditionnement à vérifier : ${(pendingStock ?? stockPreview)?.assumption}.` : ""} Aucune DLC n’a été renseignée.</p>
-              {pendingStock && <p className="text-sm">Référence : {pendingStock.idempotencyKey}. Une réponse interrompue ne prouve pas que la réception a échoué. Réessayez uniquement avec cette référence.</p>}
-              {!stockWritesEnabled && <p>Enregistrement non activé.</p>}
-              {stockWritesEnabled && <button type="button" data-testid="pati-stock-confirm" disabled={creditBusy || !isOnline} className="pg-button mt-2" onClick={() => { const target = pendingStock ?? stockPreview; if (target) void confirmStock(target); }}>{pendingStock ? "Vérifier / réessayer" : "Confirmer la réception"}</button>}
-              {!pendingStock && <button type="button" className="pg-button mt-2" onClick={() => setStockPreview(null)}>Annuler</button>}
-            </div>}
-            {creditError && <p role="alert" className="mt-3">{creditError}</p>}
-            {(pendingCredit || creditPreview) && <div data-testid="pati-credit-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
-              <strong>{pendingCredit ? "Règlement à vérifier" : (ar ? "معاينة التسجيل" : "Aperçu du règlement")}</strong>
-              <p className="my-2">{(pendingCredit ?? creditPreview)?.customer} · {dinars((pendingCredit ?? creditPreview)?.amountDa ?? 0)} · {ar ? "الرصيد قبل العملية" : "Solde avant opération"} : {dinars((pendingCredit ?? creditPreview)?.balanceDa ?? 0)}</p>
-              {pendingCredit && <p className="text-sm">Référence : {pendingCredit.idempotencyKey}. Une réponse interrompue ne prouve pas que l’opération a échoué. Réessayez uniquement avec cette référence.</p>}
-              {!(pendingCredit ? creditWritesEnabled : v68WritesEnabled) && <p>{ar ? "التسجيل غير مفعّل بعد." : "L’enregistrement n’est pas encore activé."}</p>}
-              {(pendingCredit ? creditWritesEnabled : v68WritesEnabled) && <button type="button" data-testid="pati-credit-confirm" disabled={creditBusy || !isOnline} className="pg-button mt-2" onClick={() => { const target = pendingCredit ?? creditPreview; if (target) void confirmCredit(target, !!pendingCredit); }}>{pendingCredit ? "Vérifier / réessayer" : "Confirmer le règlement"}</button>}
-              {!pendingCredit && <button type="button" className="pg-button mt-2" onClick={() => { setCreditPreview(null); saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: ar ? "تم إغلاق المعاينة دون تسجيل." : "Aperçu fermé sans enregistrement." }]); }}>{ar ? "إغلاق" : "Annuler"}</button>}
-            </div>}
-            {v68Pending && <div data-testid="pati-credit-v68-pending" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}>
-              <strong>Règlement à vérifier</strong><p>{v68Pending.nom} · {dinars(v68Pending.montantDa)} · Référence : {v68Pending.cle}</p>
-              <p>Une réponse interrompue ne prouve pas que le règlement a échoué. Vérifiez le carnet et réessayez uniquement avec cette référence.</p>
-              {v68WritesEnabled && <button type="button" className="pg-button mt-2" disabled={creditBusy || !isOnline} onClick={() => void confirmCredit(v68Pending, false)}>Vérifier / réessayer</button>}
-              <button type="button" className="pg-button mt-2" disabled={creditBusy} onClick={() => setClosingV68(true)}>Fermer cet aperçu</button>
-              {closingV68 && <div role="alert"><p>{v68Pending.attempted ? "Vérifiez d’abord le carnet : le règlement a peut-être déjà été effectué. Fermer cet aperçu ?" : "Fermer cet aperçu sans effectuer de règlement ?"}</p>
-                <button type="button" className="pg-button" disabled={creditBusy} onClick={() => { if (!navigator.locks) { setCreditError("Verrouillage navigateur indisponible."); return; } void navigator.locks.request(`${CREDIT_PENDING_PREFIX}${scopeKey}`, async () => {
-                  const key = `${V68_PENDING_PREFIX}${scopeKey}`;
-                  const saved = parseCreditPreview(localStorage.getItem(key));
-                  if (!saved || saved.cle !== v68Pending.cle || saved.attempted !== v68Pending.attempted) { setCreditError("L’aperçu a changé. Rouvrez l’assistant et vérifiez le carnet."); return; }
-                  localStorage.removeItem(key); setV68Pending(null); setClosingV68(false); setCreditError(null);
-                }).catch(() => setCreditError("Impossible de fermer cet aperçu en sécurité.")); }}>Oui, fermer</button>{" "}
-                <button type="button" className="pg-button" onClick={() => setClosingV68(false)}>Conserver l’aperçu</button>
-              </div>}
-            </div>}
-            {cloudPreview && <div data-testid="pati-action-preview" className="mt-4 rounded-lg border p-3"><strong>{cloudPreview.title}</strong><p className="my-2">{cloudPreview.summary}</p>{cloudPreview.details.map(d=><p key={d.label} className="text-sm"><b>{d.label}</b> : {d.value}</p>)}{cloudPreview.warnings.map(w=><p key={w} role="status">{w}</p>)}{cloudPending && <p className="mt-2 text-sm">Référence : {cloudPending.idempotencyKey}. Vérifiez le module avant de réessayer.</p>}<button type="button" data-testid="pati-action-confirm" className="pg-button" disabled={creditBusy || !isOnline} onClick={()=>void confirmCloudPreview()}>{creditBusy ? "Confirmation…" : cloudPending ? "Vérifier / réessayer" : "Confirmer l’opération"}</button>{" "}<button type="button" data-testid="pati-action-cancel" className="pg-button" disabled={creditBusy} onClick={()=>{if(cloudPending)setClosingCloud(true);else setCloudPreview(null);}}>{cloudPending ? "Fermer cet aperçu" : "Annuler"}</button>{closingCloud && cloudPending && <div role="alert" className="mt-2"><p>Vérifiez d’abord le module : l’opération a peut-être déjà été effectuée. Fermer cet aperçu ?</p><button type="button" className="pg-button" disabled={creditBusy} onClick={()=>void closeCloudPending()}>Oui, fermer</button>{" "}<button type="button" className="pg-button" onClick={()=>setClosingCloud(false)}>Conserver l’aperçu</button></div>}</div>}
-            {preview && <div data-testid="pati-action-preview" className="mt-4 rounded-lg border p-3" style={{ borderColor: "var(--pg-line)" }}><strong>Aperçu avant exécution</strong><p className="my-2">{preview.description}</p><p className="my-2">Exécution indisponible : la protection contre les modifications concurrentes reste à compléter.</p><button type="button" data-testid="pati-action-cancel" className="pg-button" onClick={() => { setPreview(null); saveMessages([...messagesRef.current, { id: crypto.randomUUID(), role: "assistant", text: "Aperçu fermé. Aucune écriture effectuée." }]); }}>Fermer</button></div>}
-            <form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); void submit(input); }}><input ref={inputRef} className="min-w-0 flex-1 border p-2" aria-label={ar ? "سؤال" : "Question"} data-testid="pati-assistant-input" maxLength={400} value={input} onChange={event => setInput(event.target.value)} />{speechSupported && <button type="button" className="pg-button" data-testid="pati-assistant-mic" aria-label={ar ? "تسجيل صوتي" : "Reconnaissance vocale"} aria-pressed={listening} onClick={toggleVoice}>{listening ? "■" : "🎙"}</button>}<button className="pg-button" data-testid="pati-assistant-send" type="submit" disabled={loading || creditBusy || !!pendingCredit || !!v68Pending || !!pendingStock || !!pendingLoss || !!cloudPending || !input.trim()}>{ar ? "إرسال" : "Envoyer"}</button></form>
-            {messages.length > 0 && <button type="button" className="pg-button mt-3" onClick={() => saveMessages([])}>{ar ? "مسح المحادثة" : "Effacer la conversation"}</button>}
-          </>}
-        </div>
-      </aside>
-    </>}
-  </div>;
+
+            {mode === "supabase" && !isOnline && (
+              <div
+                role="status"
+                className="border-b px-4 py-2 text-[12px] font-medium"
+                style={{ background: "var(--pg-warn-bg)", borderColor: "var(--pg-warn-line)", color: "var(--pg-warn-ink)" }}
+              >
+                {pick(
+                  "Mode hors ligne détecté : la lecture Cloud et les validations nécessitent le retour de la connexion.",
+                  "أنت غير متصل بالشبكة. البيانات السحابية والأوامر تتطلب اتصالاً بالإنترنت.",
+                  "Offline mode detected: Cloud data reads and action confirmations require an active connection.",
+                )}
+              </div>
+            )}
+
+            {activeTab === "cockpit" && (
+              <PatiCockpitTab
+                cockpit={cockpit}
+                isLoading={isLoadingCockpit}
+                error={cockpitError}
+                isAr={isAr}
+                isEn={isEn}
+                onClose={() => setOpen(false)}
+                onSubmitQuery={submitQuery}
+              />
+            )}
+
+            {activeTab === "assistant" && (
+              <>
+                <div
+                  className="flex flex-nowrap gap-1.5 overflow-x-auto border-b px-4 py-2"
+                  style={{ background: "var(--pg-surface)", borderColor: "var(--pg-line)" }}
+                >
+                  {quickChips.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => submitQuery(chip.query)}
+                      className="shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition-opacity hover:opacity-85"
+                      style={{ background: "var(--pg-subtle)", borderColor: "var(--pg-line)", color: "var(--pg-ink)" }}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
+                  {messages.length === 0 && (
+                    <div
+                      className="rounded-xl border p-4"
+                      style={{ background: "var(--pg-surface)", borderColor: "var(--pg-line)" }}
+                    >
+                      <h3 className="text-[14px] font-extrabold">
+                        {pick(
+                          "Posez une question ou lancez une action guidée",
+                          "اسأل عن محلك بالعربية أو الدارجة أو الفرنسية",
+                          "Ask a question or run a guided action",
+                        )}
+                      </h3>
+                      <p className="mt-1 text-[12.5px] leading-relaxed" style={{ color: "var(--pg-muted)" }}>
+                        {pick(
+                          "Chaque chiffre provient directement des données réelles de votre boutique. Aucune écriture n'est effectuée sans votre confirmation.",
+                          "كل الأرقام مستخرجة مباشرة من بيانات محلك الحقيقية. كل عملية كتابة تمر عبر معاينة وتأكيد يدوي.",
+                          "Every figure comes directly from your shop’s live data. No change is ever saved without your explicit confirmation.",
+                        )}
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {(isAr
+                          ? ["شحال بعنا البارح؟", "وشحال بقالنا زبدة؟", "إلى طلعت الزبدة لـ 1200 دج", "غدوة حضر 20 إكلير"]
+                          : isEn
+                            ? [
+                                { label: "Yesterday’s sales?", query: "C'était comment hier ?" },
+                                { label: "Butter left in stock?", query: "Il reste du beurre ?" },
+                                { label: "If butter rises to 1200 DA", query: "Si le beurre passe à 1200 DA" },
+                                { label: "Tomorrow 20 éclairs", query: "Demain 20 éclairs" },
+                              ]
+                            : ["C'était comment hier ?", "Il reste du beurre ?", "Si le beurre passe à 1200 DA", "Demain 20 éclairs"]
+                        ).map((item) => {
+                          const label = typeof item === "string" ? item : item.label;
+                          const query = typeof item === "string" ? item : item.query;
+                          return (
+                            <button
+                              key={label}
+                              type="button"
+                              onClick={() => submitQuery(query)}
+                              className="rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition-opacity hover:opacity-85"
+                              style={{ background: "var(--pg-tint)", borderColor: "var(--pg-tint-border)", color: "var(--pg-accent)" }}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {messages.map((msg) => {
+                    if (msg.role === "user") {
+                      return (
+                        <div key={msg.id} className="flex justify-end">
+                          <div
+                            className="max-w-[85%] rounded-2xl rounded-ee-sm px-3.5 py-2 text-[13px] font-medium"
+                            style={{ background: "var(--pg-accent)", color: "var(--pg-on-accent)" }}
+                          >
+                            {msg.text}
+                          </div>
+                        </div>
+                      );
+                    }
+                    return (
+                      <PatiMessageCard
+                        key={msg.id}
+                        msg={msg}
+                        isAr={isAr}
+                        isEn={isEn}
+                        isConfirming={confirmingMsgId === msg.id}
+                        onClose={() => setOpen(false)}
+                        onSubmitQuery={submitQuery}
+                        onConfirmAction={(id, preview) => void handleConfirmAction(id, preview)}
+                        onCancelAction={handleCancelAction}
+                        onFeedback={handleFeedback}
+                      />
+                    );
+                  })}
+
+                  {isPending && (
+                    <div
+                      className="rounded-xl border px-3.5 py-2.5 text-[12.5px]"
+                      style={{ background: "var(--pg-surface)", borderColor: "var(--pg-line)", color: "var(--pg-muted)" }}
+                    >
+                      {pick("Lecture des données réelles...", "جاري الحساب من بيانات المحل...", "Reading live shop data...")}
+                    </div>
+                  )}
+
+                  <div ref={feedEndRef} />
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitQuery(input);
+                  }}
+                  className="border-t px-3.5 py-3"
+                  style={{ background: "var(--pg-surface)", borderColor: "var(--pg-line)" }}
+                >
+                  {autocompleteItems.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {autocompleteItems.map((item) => (
+                        <button
+                          key={`${item.kind}-${item.label}`}
+                          type="button"
+                          onClick={() => applyAutocomplete(item.label)}
+                          className="rounded-md border px-2 py-0.5 text-[11px] font-semibold"
+                          style={{ background: "var(--pg-tint)", borderColor: "var(--pg-tint-border)", color: "var(--pg-accent)" }}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      placeholder={pick(
+                        "Ex : Bilan d'hier, Il reste du beurre ?, Demain 20 éclairs...",
+                        "مثال: شحال بعنا البارح؟ أو 20 إكلير غدوة",
+                        "e.g. Yesterday’s sales, Butter stock, Tomorrow 20 éclairs...",
+                      )}
+                      aria-label={pick("Commande ou question pour PâtiAssistant", "سؤال أو أمر للمساعد", "Command or question for PâtiAssistant")}
+                      data-testid="pati-assistant-input"
+                      maxLength={400}
+                      className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-[13px] outline-none"
+                      style={{ background: "var(--pg-bg)", borderColor: "var(--pg-line)", color: "var(--pg-ink)" }}
+                    />
+
+                    {speechSupported && (
+                      <button
+                        type="button"
+                        onClick={toggleVoice}
+                        aria-label={
+                          listening
+                            ? pick("Arrêter la dictée vocale", "إيقاف التسجيل الصوتي", "Stop voice dictation")
+                            : pick("Dicter une question", "إملاء صوتي", "Dictate a question")
+                        }
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors"
+                        style={
+                          listening
+                            ? { background: "var(--pg-bad-bg)", borderColor: "var(--pg-bad-line)", color: "var(--pg-bad-ink)" }
+                            : { background: "var(--pg-subtle)", borderColor: "var(--pg-line)", color: "var(--pg-ink)" }
+                        }
+                      >
+                        <MicIcon size={16} />
+                      </button>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={!input.trim() || isPending}
+                      aria-label={pick("Envoyer", "إرسال", "Send")}
+                      data-testid="pati-assistant-send"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-opacity hover:opacity-90 disabled:opacity-40"
+                      style={{ background: "var(--pg-accent)", color: "var(--pg-on-accent)" }}
+                    >
+                      <SendIcon size={15} />
+                    </button>
+                  </div>
+                </form>
+              </>
+            )}
+          </aside>
+        </>
+      )}
+    </div>
+  );
 }

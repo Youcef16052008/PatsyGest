@@ -274,7 +274,7 @@ export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }:
                   <button type="button" onClick={() => setQty(spec.id, q + 1)} className="pg-icon-button" aria-label={`Augmenter ${spec.nom}`}>+</button>
                   <span className="text-xs font-bold pg-muted">{spec.uniteVente}</span>
                   {spec.custom && (
-                    <button type="button" onClick={() => setASupprimer(spec.id)} className="pg-button pg-button-danger ml-auto text-xs" aria-label={`Supprimer ${spec.nom}`}>
+                    <button type="button" onClick={() => setASupprimer(spec.id)} className="pg-button pg-button-danger ms-auto text-xs" aria-label={`Supprimer ${spec.nom}`}>
                       Supprimer
                     </button>
                   )}
@@ -329,14 +329,14 @@ export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }:
             </div>
 
             <div className="overflow-auto">
-              <table className="w-full text-left text-sm">
+              <table className="w-full text-start text-sm">
                 <thead>
                   <tr>
                     <th className="border-b p-2 text-xs pg-muted">Ingrédient</th>
                     <th className="border-b p-2 text-xs pg-muted">Besoin total</th>
                     <th className="border-b p-2 text-xs pg-muted">En stock</th>
                     <th className="border-b p-2 text-xs pg-muted">Reste à acheter</th>
-                    <th className="border-b p-2 text-xs pg-muted text-right">Coût à acheter</th>
+                    <th className="border-b p-2 text-xs pg-muted text-end">Coût à acheter</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -348,7 +348,7 @@ export default function FetesPlanner({ stockSnapshot = {}, scopeKey = "fetes" }:
                       <td className="border-b p-2 font-bold" style={{ color: i.aAcheter > 0 ? "var(--pg-warn, #b45309)" : "var(--pg-ok, #047857)" }}>
                         {i.aAcheter} {i.unite}
                       </td>
-                      <td className="border-b p-2 text-right">{dinars(i.coutAchatDa, false)}</td>
+                      <td className="border-b p-2 text-end">{dinars(i.coutAchatDa, false)}</td>
                     </tr>
                   ))}
                 </tbody>

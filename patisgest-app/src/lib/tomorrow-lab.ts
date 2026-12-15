@@ -96,6 +96,8 @@ export type TomorrowConfirmedOrder = {
   notes?: string | null;
   /** Numéro d'OF déjà rattaché : empêche tout double comptage. */
   ofNumero?: string | null;
+  /** Allergies à afficher en bandeau rouge sur la fiche de fabrication. */
+  allergies?: string[];
 };
 
 export type TomorrowLot = {

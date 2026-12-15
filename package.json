@@ -3,16 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "postinstall": "test -d patisgest-app/node_modules/next || npm --prefix patisgest-app install --no-audit --no-fund",
-    "predev": "test -d patisgest-app/node_modules/next || npm --prefix patisgest-app install --no-audit --no-fund",
-    "dev": "npm --prefix patisgest-app run dev",
-    "prebuild": "test -d patisgest-app/node_modules/next || npm --prefix patisgest-app install --no-audit --no-fund",
+    "postinstall": "test -x patisgest-app/node_modules/.bin/next || (command -v bun >/dev/null && NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bun install --cwd patisgest-app --ignore-scripts --no-progress || NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix patisgest-app install --include=dev --ignore-scripts --no-audit --no-fund)",
+    "predev": "test -x patisgest-app/node_modules/.bin/next || (command -v bun >/dev/null && NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bun install --cwd patisgest-app --ignore-scripts --no-progress || NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix patisgest-app install --include=dev --ignore-scripts --no-audit --no-fund)",
+    "dev": "rm -f patisgest-app/.next/dev/lock && cd patisgest-app && exec env NODE_ENV=development ./node_modules/.bin/next dev -p 3000 -H 0.0.0.0",
+    "prebuild": "test -x patisgest-app/node_modules/.bin/next || (command -v bun >/dev/null && NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bun install --cwd patisgest-app --ignore-scripts --no-progress || NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix patisgest-app install --include=dev --ignore-scripts --no-audit --no-fund)",
     "build": "npm --prefix patisgest-app run build",
+    "postbuild": "rm -rf patisgest-app/.next/dev",
     "start": "npm --prefix patisgest-app run start",
-    "prelint": "test -d patisgest-app/node_modules/eslint || npm --prefix patisgest-app install --no-audit --no-fund",
+    "prelint": "test -x patisgest-app/node_modules/.bin/eslint || (command -v bun >/dev/null && NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bun install --cwd patisgest-app --ignore-scripts --no-progress || NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix patisgest-app install --include=dev --ignore-scripts --no-audit --no-fund)",
     "lint": "npm --prefix patisgest-app run lint",
     "typecheck": "npm --prefix patisgest-app run typecheck",
     "test": "npm --prefix patisgest-app run test",
-    "pretypecheck": "test -d patisgest-app/node_modules/typescript || npm --prefix patisgest-app install --no-audit --no-fund"
+    "pretypecheck": "test -x patisgest-app/node_modules/.bin/tsc || (command -v bun >/dev/null && NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 bun install --cwd patisgest-app --ignore-scripts --no-progress || NODE_ENV=development PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix patisgest-app install --include=dev --ignore-scripts --no-audit --no-fund)"
   }
 }

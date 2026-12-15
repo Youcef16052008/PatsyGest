@@ -684,7 +684,7 @@ export default function MultiBoutiqueHub({
 
         {/* Interactive Boutique Selector */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold pg-muted mr-1">
+          <span className="text-xs font-semibold pg-muted me-1">
             {mode === "compare"
               ? "Sélectionnez 2, 3 ou plus :"
               : mode === "single"
@@ -734,7 +734,7 @@ export default function MultiBoutiqueHub({
           })}
 
           {mode === "compare" && analytics.boutiques.length >= 2 && (
-            <div className="flex items-center gap-2 ml-auto text-xs">
+            <div className="flex items-center gap-2 ms-auto text-xs">
               <button
                 type="button"
                 onClick={() =>
@@ -985,7 +985,7 @@ export default function MultiBoutiqueHub({
                     {singleShop.topProducts.map((p, idx) => (
                       <li key={p.id} className="flex items-center justify-between gap-2 tabular-nums">
                         <span>
-                          <span className="pg-muted mr-1.5">#{idx + 1}</span>
+                          <span className="pg-muted me-1.5">#{idx + 1}</span>
                           <strong>{p.nom}</strong>
                         </span>
                         <span>
@@ -1106,7 +1106,7 @@ export default function MultiBoutiqueHub({
             className="overflow-x-auto rounded-xl border"
             style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
           >
-            <table className="w-full border-collapse text-left text-xs tabular-nums">
+            <table className="w-full border-collapse text-start text-xs tabular-nums">
               <thead>
                 <tr className="border-b" style={{ borderColor: "var(--pg-line)", background: "var(--pg-subtle)" }}>
                   <th className="py-2.5 px-3 font-semibold">
@@ -1115,33 +1115,33 @@ export default function MultiBoutiqueHub({
                     </button>
                   </th>
                   <th className="py-2.5 px-3 font-semibold">Boutique</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">
+                  <th className="py-2.5 px-3 font-semibold text-end">
                     <button type="button" onClick={() => toggleSort("revenueTodayDa")} className="hover:underline">
                       CA Jour {sortKey === "revenueTodayDa" ? (sortAsc ? "↑" : "↓") : ""}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3 font-semibold text-right">
+                  <th className="py-2.5 px-3 font-semibold text-end">
                     <button type="button" onClick={() => toggleSort("revenuePeriodDa")} className="hover:underline">
                       CA {periodDays} j {sortKey === "revenuePeriodDa" ? (sortAsc ? "↑" : "↓") : ""}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Part réseau</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">
+                  <th className="py-2.5 px-3 font-semibold text-end">Part réseau</th>
+                  <th className="py-2.5 px-3 font-semibold text-end">
                     <button type="button" onClick={() => toggleSort("growthPct")} className="hover:underline">
                       Évolution {sortKey === "growthPct" ? (sortAsc ? "↑" : "↓") : ""}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3 font-semibold text-right">
+                  <th className="py-2.5 px-3 font-semibold text-end">
                     <button type="button" onClick={() => toggleSort("avgBasketDa")} className="hover:underline">
                       Panier moy. {sortKey === "avgBasketDa" ? (sortAsc ? "↑" : "↓") : ""}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3 font-semibold text-right">
+                  <th className="py-2.5 px-3 font-semibold text-end">
                     <button type="button" onClick={() => toggleSort("wasteRatePct")} className="hover:underline">
                       Pertes {sortKey === "wasteRatePct" ? (sortAsc ? "↑" : "↓") : ""}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3 font-semibold text-right">
+                  <th className="py-2.5 px-3 font-semibold text-end">
                     <button
                       type="button"
                       onClick={() => toggleSort("cashVariancePeriodDa")}
@@ -1150,7 +1150,7 @@ export default function MultiBoutiqueHub({
                       Écart caisse {sortKey === "cashVariancePeriodDa" ? (sortAsc ? "↑" : "↓") : ""}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Clôture</th>
+                  <th className="py-2.5 px-3 font-semibold text-end">Clôture</th>
                 </tr>
               </thead>
               <tbody>
@@ -1170,7 +1170,7 @@ export default function MultiBoutiqueHub({
                             setMode("single");
                             setSelectedSiteIds([s.siteId]);
                           }}
-                          className="inline-flex items-center gap-2 font-semibold hover:underline text-left"
+                          className="inline-flex items-center gap-2 font-semibold hover:underline text-start"
                         >
                           <span
                             className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
@@ -1180,13 +1180,13 @@ export default function MultiBoutiqueHub({
                           <span>{s.label}</span>
                         </button>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-semibold">{dinars(s.revenueTodayDa, false)}</td>
-                      <td className="py-2.5 px-3 text-right font-bold">{dinars(s.revenuePeriodDa, false)}</td>
-                      <td className="py-2.5 px-3 text-right pg-muted">
+                      <td className="py-2.5 px-3 text-end font-semibold">{dinars(s.revenueTodayDa, false)}</td>
+                      <td className="py-2.5 px-3 text-end font-bold">{dinars(s.revenuePeriodDa, false)}</td>
+                      <td className="py-2.5 px-3 text-end pg-muted">
                         {s.networkSharePct.toFixed(1).replace(".", ",")} %
                       </td>
                       <td
-                        className="py-2.5 px-3 text-right font-semibold"
+                        className="py-2.5 px-3 text-end font-semibold"
                         style={{
                           color:
                             s.growthPct === null
@@ -1198,9 +1198,9 @@ export default function MultiBoutiqueHub({
                       >
                         {formatSignedPct(s.growthPct)}
                       </td>
-                      <td className="py-2.5 px-3 text-right">{dinars(s.avgBasketDa, false)}</td>
+                      <td className="py-2.5 px-3 text-end">{dinars(s.avgBasketDa, false)}</td>
                       <td
-                        className="py-2.5 px-3 text-right font-semibold"
+                        className="py-2.5 px-3 text-end font-semibold"
                         style={{
                           color:
                             s.wasteRatePct === null
@@ -1213,7 +1213,7 @@ export default function MultiBoutiqueHub({
                         {s.wasteRatePct !== null ? `${s.wasteRatePct.toFixed(1).replace(".", ",")} %` : "—"}
                       </td>
                       <td
-                        className="py-2.5 px-3 text-right font-semibold"
+                        className="py-2.5 px-3 text-end font-semibold"
                         style={{
                           color:
                             s.cashVariancePeriodDa < -100
@@ -1226,7 +1226,7 @@ export default function MultiBoutiqueHub({
                         {formatSignedDa(s.cashVariancePeriodDa)}
                       </td>
                       <td
-                        className="py-2.5 px-3 text-right font-semibold"
+                        className="py-2.5 px-3 text-end font-semibold"
                         style={{ color: s.closedToday ? "var(--pg-ok-ink)" : "var(--pg-warn-ink)" }}
                       >
                         {s.closedToday ? "Validée" : "En attente"}
@@ -1404,13 +1404,13 @@ export default function MultiBoutiqueHub({
                 Pas assez d’historique de ventes sur 7 jours pour recommander une répartition matinale.
               </p>
             ) : (
-              <table className="w-full border-collapse text-left text-xs tabular-nums">
+              <table className="w-full border-collapse text-start text-xs tabular-nums">
                 <thead>
                   <tr className="border-b" style={{ borderColor: "var(--pg-line)", background: "var(--pg-subtle)" }}>
                     <th className="py-2.5 px-3 font-semibold">Produit à répartir</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Besoin total matin</th>
+                    <th className="py-2.5 px-3 font-semibold text-end">Besoin total matin</th>
                     {analytics.selectedSnapshots.map((s) => (
-                      <th key={s.siteId} className="py-2.5 px-3 font-semibold text-right">
+                      <th key={s.siteId} className="py-2.5 px-3 font-semibold text-end">
                         {s.label}
                       </th>
                     ))}
@@ -1424,11 +1424,11 @@ export default function MultiBoutiqueHub({
                       style={{ borderColor: "var(--pg-line)" }}
                     >
                       <td className="py-2.5 px-3 font-semibold">{row.articleNom}</td>
-                      <td className="py-2.5 px-3 text-right font-bold">
+                      <td className="py-2.5 px-3 text-end font-bold">
                         {quantite(row.totalRecommendedQty, row.unite)}
                       </td>
                       {row.byBoutique.map((cell) => (
-                        <td key={cell.siteId} className="py-2.5 px-3 text-right">
+                        <td key={cell.siteId} className="py-2.5 px-3 text-end">
                           <strong>{quantite(cell.recommendedQty, row.unite)}</strong>{" "}
                           <span className="pg-muted">({cell.sharePct} %)</span>
                           <span className="block text-[11px] pg-muted">
@@ -1452,17 +1452,17 @@ export default function MultiBoutiqueHub({
             {analytics.productMatrix.length === 0 ? (
               <p className="p-4 text-xs pg-muted">Aucune vente produit enregistrée sur la période sélectionnée.</p>
             ) : (
-              <table className="w-full border-collapse text-left text-xs tabular-nums">
+              <table className="w-full border-collapse text-start text-xs tabular-nums">
                 <thead>
                   <tr className="border-b" style={{ borderColor: "var(--pg-line)", background: "var(--pg-subtle)" }}>
                     <th className="py-2.5 px-3 font-semibold">Produit</th>
                     {analytics.selectedSnapshots.map((s) => (
-                      <th key={s.siteId} className="py-2.5 px-3 font-semibold text-right">
+                      <th key={s.siteId} className="py-2.5 px-3 font-semibold text-end">
                         {s.label}
                       </th>
                     ))}
-                    <th className="py-2.5 px-3 font-semibold text-right">Total ({periodDays} j)</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Leader</th>
+                    <th className="py-2.5 px-3 font-semibold text-end">Total ({periodDays} j)</th>
+                    <th className="py-2.5 px-3 font-semibold text-end">Leader</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1479,7 +1479,7 @@ export default function MultiBoutiqueHub({
                         return (
                           <td
                             key={s.siteId}
-                            className="py-2.5 px-3 text-right"
+                            className="py-2.5 px-3 text-end"
                             style={isLeader ? { background: "var(--pg-subtle)", fontWeight: 700 } : undefined}
                           >
                             <span>{dinars(cell.revenueDa, false)}</span>
@@ -1489,8 +1489,8 @@ export default function MultiBoutiqueHub({
                           </td>
                         );
                       })}
-                      <td className="py-2.5 px-3 text-right font-bold">{dinars(row.totalRevenueDa, false)}</td>
-                      <td className="py-2.5 px-3 text-right font-semibold" style={{ color: "var(--pg-accent)" }}>
+                      <td className="py-2.5 px-3 text-end font-bold">{dinars(row.totalRevenueDa, false)}</td>
+                      <td className="py-2.5 px-3 text-end font-semibold" style={{ color: "var(--pg-accent)" }}>
                         {row.leaderSiteLabel ?? "—"}
                       </td>
                     </tr>

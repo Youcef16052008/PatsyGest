@@ -175,7 +175,7 @@ export function CreateOfForm({ versions, sites, guide = false, guideTermine = fa
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold text-amber-800">État synchro — {queued.length} OF en attente</h3>
             <button type="button" onClick={syncAll} disabled={pending}
-              className="ml-auto rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+              className="ms-auto rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
               Synchroniser maintenant
             </button>
           </div>
@@ -185,7 +185,7 @@ export function CreateOfForm({ versions, sites, guide = false, guideTermine = fa
                 <span className="font-bold">{o.versionLabel}</span>
                 <span>× {o.qte}</span>
                 <span className="opacity-70">{o.siteLabel} · {o.datePrevue}</span>
-                <span className="ml-auto font-mono opacity-70">{o.opId.slice(0, 8)}</span>
+                <span className="ms-auto font-mono opacity-70">{o.opId.slice(0, 8)}</span>
               </li>
             ))}
           </ul>

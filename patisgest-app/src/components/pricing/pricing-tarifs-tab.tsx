@@ -125,15 +125,15 @@ export function PricingTarifsTab({
 
         {showClassicsShock && (
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm">
+            <table className="w-full text-start text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-[var(--pg-border)] text-[11px] text-[var(--pg-text-muted)]">
-                  <th className="py-2 pr-2">Classique DZ</th>
-                  <th className="py-2 px-2 text-right">Matières + Boîte</th>
-                  <th className="py-2 px-2 text-right">Coût complet réel</th>
-                  <th className="py-2 px-2 text-right">Votre prix (DA)</th>
-                  <th className="py-2 px-2 text-right">Marge nette</th>
-                  <th className="py-2 pl-2 text-right">Prix conseillé</th>
+                  <th className="py-2 pe-2">Classique DZ</th>
+                  <th className="py-2 px-2 text-end">Matières + Boîte</th>
+                  <th className="py-2 px-2 text-end">Coût complet réel</th>
+                  <th className="py-2 px-2 text-end">Votre prix (DA)</th>
+                  <th className="py-2 px-2 text-end">Marge nette</th>
+                  <th className="py-2 ps-2 text-end">Prix conseillé</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--pg-border)] tabular-nums">
@@ -148,17 +148,17 @@ export function PricingTarifsTab({
                         : "text-emerald-700 dark:text-emerald-300";
                   return (
                     <tr key={classic.id}>
-                      <td className="py-2 pr-2">
+                      <td className="py-2 pe-2">
                         <span className="font-semibold text-[var(--pg-text)] block">{classic.name}</span>
                         <span className="text-[11px] text-[var(--pg-text-muted)]">{classic.note}</span>
                       </td>
-                      <td className="py-2 px-2 text-right text-[var(--pg-text-muted)]">
+                      <td className="py-2 px-2 text-end text-[var(--pg-text-muted)]">
                         {formatDa(classic.typicalRawCostDa + res.packagingDa)}
                       </td>
-                      <td className="py-2 px-2 text-right font-semibold text-[var(--pg-text)]">
+                      <td className="py-2 px-2 text-end font-semibold text-[var(--pg-text)]">
                         {formatDa(res.fullCostDa)}
                       </td>
-                      <td className="py-2 px-2 text-right">
+                      <td className="py-2 px-2 text-end">
                         <input
                           type="number"
                           min={0}
@@ -171,14 +171,14 @@ export function PricingTarifsTab({
                               [classic.id]: Math.max(0, Number(e.target.value) || 0),
                             }))
                           }
-                          className="w-24 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-soft)] px-2 py-1 text-right text-xs font-semibold tabular-nums text-[var(--pg-text)]"
+                          className="w-24 rounded-md border border-[var(--pg-border)] bg-[var(--pg-bg-soft)] px-2 py-1 text-end text-xs font-semibold tabular-nums text-[var(--pg-text)]"
                         />
                       </td>
-                      <td className={`py-2 px-2 text-right font-semibold ${tone}`}>
+                      <td className={`py-2 px-2 text-end font-semibold ${tone}`}>
                         {res.netMarginDa >= 0 ? "+" : ""}
                         {formatDa(res.netMarginDa)} ({res.netMarginPct}%)
                       </td>
-                      <td className="py-2 pl-2 text-right font-bold text-[var(--pg-text)]">
+                      <td className="py-2 ps-2 text-end font-bold text-[var(--pg-text)]">
                         {formatDa(res.recommendedPriceDa)}
                       </td>
                     </tr>

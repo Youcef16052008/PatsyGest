@@ -285,7 +285,7 @@ export default function DrawerCashOutsBar({
               : "Sorties tiroir rapides (2 clics)"}
           </h3>
         </div>
-        <div className="text-right tabular-nums">
+        <div className="text-end tabular-nums">
           <span className="text-xs pg-muted block">Total sorties du jour</span>
           <strong className="text-lg">
             {dinars(daySummary.totalDa, false)}

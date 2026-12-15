@@ -61,7 +61,7 @@ export function RecipeCard({
                               {r.portions} {unitsLabel(r.unitePortion)} · {r.ingredients.length} ingrédient{r.ingredients.length > 1 ? "s" : ""}
                             </p>
                           </div>
-                          <div className="text-right">
+                          <div className="text-end">
                             {canReadCosts ? (
                               <span className="pg-badge" data-tone="success">
                                 {money(s.coutParPart)} / {unitsLabel(r.unitePortion)}

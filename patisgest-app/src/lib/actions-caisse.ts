@@ -97,7 +97,6 @@ function readTicketLines(raw: unknown): SaleReceiptLine[] {
 export async function sellCart(_prev: SaleState, formData: FormData): Promise<SaleState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session expirée ou requise. Reconnectez-vous pour synchroniser.", reessayer: true, authExpired: true };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
   if (!canSellAtPos(ctx.role)) {
     return { erreur: "La caisse est réservée au comptoir (propriétaire et vendeur)." };
   }
@@ -108,12 +107,16 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
     return { erreur: "La session a changé. Reconnectez-vous avec le compte d'origine pour reprendre ce ticket." };
   }
 
+  // La lecture du panier précède le garde-fou de mode : une saisie malformée
+  // doit être signalée même en mode local, sans jamais atteindre la base.
   let input;
   try {
     input = parseCartSaleInput(formData);
   } catch (e) {
     return { erreur: e instanceof Error ? e.message : "Panier invalide." };
   }
+
+  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
 
   try {
     const supabase = await createClient();

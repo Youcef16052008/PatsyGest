@@ -501,7 +501,7 @@ export default function CakeZeroPaperTools({
             <div
               key={cell.isoDate}
               role="gridcell"
-              className={`min-h-16 rounded-lg border p-1 text-left text-xs ${
+              className={`min-h-16 rounded-lg border p-1 text-start text-xs ${
                 !cell.inCurrentMonth
                   ? "opacity-40 border-[var(--pg-line)]"
                   : cell.isFull

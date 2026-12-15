@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error.ts";
+import { logIgnoredError } from "../lib/safe-error";
 import {
   Children,
   cloneElement,
@@ -14,13 +14,13 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LOCALE_COOKIE,
   UI_DICT,
   isArabicTranslatorReady,
   loadArabicTranslator,
-  translateUIClient,
+  translateUIClient as translateUI,
   type Locale,
 } from "@/lib/i18n-client";
 import { enregistrerLangueUtilisateur } from "@/lib/actions-locale";
@@ -54,14 +54,16 @@ type EntreeTexte = { fr: string; ar: string; en: string };
  * français d'origine pour les bascules FR ↔ AR ↔ EN. Les nœuds déjà en arabe
  * (rendus par React via `Tr`/`t`) sont laissés au rendu React.
  */
-function useDomTranslation(locale: Locale, arReady: boolean) {
+function useDomTranslation(locale: Locale, arReady: boolean, pathname: string) {
   const textes = useRef(new WeakMap<Text, EntreeTexte>());
   const attributs = useRef(new WeakMap<Element, Record<string, EntreeTexte>>());
   const aTraduitHorsFr = useRef(false);
 
   useEffect(() => {
+    // Sprint 3 (Lot D.2) : 0 MutationObserver et 0 TreeWalker en français par défaut (zéro CPU sur Android entrée de gamme).
     if (locale === "fr" && !aTraduitHorsFr.current) return;
     if (locale === "ar" && !arReady) return;
+
     function cible(entree: EntreeTexte) {
       if (locale === "ar") return entree.ar;
       if (locale === "en") return entree.en;
@@ -74,25 +76,27 @@ function useDomTranslation(locale: Locale, arReady: boolean) {
       const courant = noeud.nodeValue ?? "";
       const connu = textes.current.get(noeud);
       if (!connu) {
-        if (estDejaArabe(courant)) return; // déjà traduit par React, ne pas mémoriser comme FR
+        if (estDejaArabe(courant)) return;
         const entree: EntreeTexte = {
           fr: courant,
-          ar: translateUIClient(courant, "ar"),
-          en: translateUIClient(courant, "en"),
+          ar: arReady ? translateUI(courant, "ar") : courant,
+          en: translateUI(courant, "en"),
         };
         textes.current.set(noeud, entree);
         const attendu = cible(entree);
         if (attendu !== courant) noeud.nodeValue = attendu;
         return;
       }
+      if (locale === "ar" && arReady && connu.ar === connu.fr) {
+        connu.ar = translateUI(connu.fr, "ar");
+      }
       if (courant === connu.fr || courant === connu.ar || courant === connu.en) {
         const attendu = cible(connu);
         if (courant !== attendu) noeud.nodeValue = attendu;
       } else if (!estDejaArabe(courant)) {
-        // Mise à jour naturelle d'un libellé français par l'application.
         connu.fr = courant;
-        connu.ar = translateUIClient(courant, "ar");
-        connu.en = translateUIClient(courant, "en");
+        connu.ar = arReady ? translateUI(courant, "ar") : courant;
+        connu.en = translateUI(courant, "en");
         noeud.nodeValue = cible(connu);
       }
     }
@@ -112,10 +116,12 @@ function useDomTranslation(locale: Locale, arReady: boolean) {
           if (estDejaArabe(courant)) continue;
           entree = {
             fr: courant,
-            ar: translateUIClient(courant, "ar"),
-            en: translateUIClient(courant, "en"),
+            ar: arReady ? translateUI(courant, "ar") : courant,
+            en: translateUI(courant, "en"),
           };
           memoire[attr] = entree;
+        } else if (locale === "ar" && arReady && entree.ar === entree.fr) {
+          entree.ar = translateUI(entree.fr, "ar");
         }
         const attendu = cible(entree);
         if (courant !== attendu) element.setAttribute(attr, attendu);
@@ -138,18 +144,32 @@ function useDomTranslation(locale: Locale, arReady: boolean) {
       }
     }
 
-    const racinePrincipale = document.querySelector("main") ?? document.body;
-    parcourir(racinePrincipale);
-    document.querySelectorAll('[role="dialog"]').forEach(d => parcourir(d));
-    if (locale === "fr") { aTraduitHorsFr.current = false; return; }
+    const racinePrincipale: Element = document.querySelector("main") ?? document.body;
+
+    // Retour en FR après une bascule AR/EN : on restaure une seule fois puis aucun observer n'est attaché.
+    if (locale === "fr") {
+      parcourir(racinePrincipale);
+      document.querySelectorAll('[role="dialog"]').forEach((d) => parcourir(d));
+      aTraduitHorsFr.current = false;
+      return;
+    }
+
     aTraduitHorsFr.current = true;
+    parcourir(racinePrincipale);
+    document.querySelectorAll('[role="dialog"]').forEach((d) => parcourir(d));
+
+    // Debounce 100 ms + portée limitée au conteneur principal et modales (évite le freeze sur Android rush)
     const pendingNodes = new Set<Node>();
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const flush = () => {
       debounceTimer = null;
-      const batch = [...pendingNodes]; pendingNodes.clear();
-      for (const node of batch) if (node.isConnected) parcourir(node);
+      const batch = [...pendingNodes];
+      pendingNodes.clear();
+      for (const n of batch) {
+        if (n.isConnected) parcourir(n);
+      }
     };
+
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         if (mutation.type === "characterData") pendingNodes.add(mutation.target);
@@ -158,7 +178,9 @@ function useDomTranslation(locale: Locale, arReady: boolean) {
           for (const ajoute of mutation.addedNodes) pendingNodes.add(ajoute);
         }
       }
-      if (pendingNodes.size > 0 && debounceTimer === null) debounceTimer = setTimeout(flush, 100);
+      if (pendingNodes.size > 0 && debounceTimer === null) {
+        debounceTimer = setTimeout(flush, 100);
+      }
     });
     observer.observe(racinePrincipale, {
       subtree: true,
@@ -167,8 +189,18 @@ function useDomTranslation(locale: Locale, arReady: boolean) {
       attributes: true,
       attributeFilter: [...ATTRS_TRADUISIBLES],
     });
-    return () => { if (debounceTimer !== null) clearTimeout(debounceTimer); pendingNodes.clear(); observer.disconnect(); };
-  }, [locale, arReady]);
+    const postNavTimer = setTimeout(() => {
+      const activeMain = document.querySelector("main") ?? document.body;
+      parcourir(activeMain);
+      document.querySelectorAll('[role="dialog"]').forEach((d) => parcourir(d));
+    }, 120);
+    return () => {
+      clearTimeout(postNavTimer);
+      if (debounceTimer !== null) clearTimeout(debounceTimer);
+      pendingNodes.clear();
+      observer.disconnect();
+    };
+  }, [locale, arReady, pathname]);
 }
 
 export function LocaleProvider({
@@ -182,27 +214,29 @@ export function LocaleProvider({
   const [arReady, setArReady] = useState<boolean>(() => isArabicTranslatorReady());
   const [, startTransition] = useTransition();
   const router = useRouter();
+  const pathname = usePathname() ?? "";
 
   useEffect(() => {
-    if (locale === "ar" && !arReady) {
-      loadArabicTranslator().then(() => {
-        setArReady(true);
-      });
-    }
+    if (locale !== "ar" || arReady) return;
+    let active = true;
+    void loadArabicTranslator().then(() => {
+      if (active) setArReady(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [locale, arReady]);
 
-  useDomTranslation(locale, arReady);
+  useDomTranslation(locale, arReady, pathname);
 
   function setLocale(next: Locale) {
-    if (next === "ar" && !isArabicTranslatorReady()) {
-      loadArabicTranslator().then(() => {
-        setArReady(true);
-      });
-    }
     setLocaleState(next);
     document.cookie = `${LOCALE_COOKIE}=${next}; Path=/; Max-Age=31536000; SameSite=Lax`;
     document.documentElement.lang = next;
     document.documentElement.dir = next === "ar" ? "rtl" : "ltr";
+    if (next === "ar" && !arReady) {
+      void loadArabicTranslator().then(() => setArReady(true));
+    }
     startTransition(async () => {
       try {
         await enregistrerLangueUtilisateur(next);
@@ -225,16 +259,16 @@ export function useLocale() {
   return useContext(LocaleContext);
 }
 
-/** Traduit un libellé français exact (ou un fragment dynamique) en langue active. */
+/** Traduit un libellé français exact (ou un fragment dynamique) en arabe. */
 export function useTranslator() {
   const { locale } = useLocale();
-  return (fr: string) => translateUIClient(fr, locale);
+  return (fr: string) => translateUI(fr, locale);
 }
 
 export function Tr({ fr, ar, en }: { fr: string; ar?: string; en?: string }) {
   const { locale } = useLocale();
-  if (locale === "ar") return <>{ar ?? translateUIClient(fr, "ar")}</>;
-  if (locale === "en") return <>{en ?? translateUIClient(fr, "en")}</>;
+  if (locale === "ar") return <>{ar ?? translateUI(fr, "ar")}</>;
+  if (locale === "en") return <>{en ?? translateUI(fr, "en")}</>;
   return <>{fr}</>;
 }
 
@@ -257,7 +291,7 @@ const PROPS_TRADUISIBLES = new Set([
 ]);
 
 function traduireNoeud(noeud: ReactNode, locale: Locale): ReactNode {
-  if (typeof noeud === "string") return translateUIClient(noeud, locale);
+  if (typeof noeud === "string") return translateUI(noeud, locale);
   if (typeof noeud === "number" || typeof noeud === "boolean" || noeud == null) return noeud;
   if (Array.isArray(noeud)) return Children.map(noeud, (enfant) => traduireNoeud(enfant, locale));
   if (!isValidElement(noeud)) return noeud;
@@ -268,7 +302,7 @@ function traduireNoeud(noeud: ReactNode, locale: Locale): ReactNode {
   const suivant: Record<string, unknown> = { ...element.props };
   for (const prop of PROPS_TRADUISIBLES) {
     const valeur = element.props[prop];
-    if (typeof valeur === "string") suivant[prop] = translateUIClient(valeur, locale);
+    if (typeof valeur === "string") suivant[prop] = translateUI(valeur, locale);
   }
   if ("children" in element.props && typeof element.props.children !== "function") {
     suivant.children = traduireNoeud(element.props.children as ReactNode, locale);
@@ -276,17 +310,11 @@ function traduireNoeud(noeud: ReactNode, locale: Locale): ReactNode {
   return cloneElement(element, suivant);
 }
 
-/** Alias historique pour translateUIClient */
-const translateUI = translateUIClient;
-
 /** Traduction récursive des éléments passés en enfants (complète le filet DOM). */
 export function AutoTr({ children }: { children: ReactNode }) {
   const { locale } = useLocale();
-  if (locale === "fr") return <>{children}</>;
   return <>{traduireNoeud(children, locale)}</>;
 }
-
-export const TrScope = AutoTr;
 
 export function LanguageSelector() {
   const { locale, setLocale } = useLocale();
@@ -321,18 +349,52 @@ export function LanguageSelector() {
   );
 }
 
-export function LanguageToggle() {
+export function LanguageToggle({ compact = false }: { compact?: boolean }) {
   const { locale, setLocale } = useLocale();
+  const options: { value: Locale; short: string; label: string }[] = [
+    { value: "fr", short: "FR", label: "Français" },
+    { value: "ar", short: "عربي", label: "العربية" },
+    { value: "en", short: "EN", label: "English" },
+  ];
+  const groupLabel =
+    locale === "ar"
+      ? "لغة الواجهة"
+      : locale === "en"
+        ? "Interface language"
+        : "Langue de l’interface";
+
   return (
-    <button
-      type="button"
-      onClick={() => setLocale(locale === "fr" ? "ar" : "fr")}
-      className="pg-icon-button"
-      title={locale === "fr" ? "Passer en arabe (العربية)" : "Passer en français"}
-      aria-label={locale === "fr" ? "Langue : Français — basculer en arabe" : "اللغة: العربية — التبديل للفرنسية"}
-      style={{ width: "auto", paddingInline: "10px", fontWeight: 800, fontSize: "0.78rem" }}
+    <div
+      role="radiogroup"
+      aria-label={groupLabel}
+      data-i18n-skip=""
+      className={`inline-flex items-center rounded-lg border border-[var(--pg-control)] bg-[var(--pg-subtle)] p-0.5 ${
+        compact ? "gap-0.5" : "gap-0.5"
+      }`}
     >
-      {locale === "fr" ? "عربي" : "FR"}
-    </button>
+      {options.map((opt) => {
+        const active = locale === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            aria-label={opt.label}
+            title={opt.label}
+            onClick={() => setLocale(opt.value)}
+            className={`inline-flex items-center justify-center rounded-md px-2 text-xs font-bold leading-none transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              compact ? "min-h-7 min-w-8" : "min-h-8 min-w-9"
+            } ${
+              active
+                ? "bg-[var(--pg-accent)] text-white shadow-xs"
+                : "text-[var(--pg-muted)] hover:text-[var(--pg-ink)] hover:bg-[var(--pg-surface)]/70"
+            }`}
+          >
+            {opt.short}
+          </button>
+        );
+      })}
+    </div>
   );
 }

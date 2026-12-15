@@ -1,77 +1,404 @@
-/* Responsive discipline: phones to desktop; breakpoint boundaries are inclusive. */
-html, body { max-width:100%; overflow-x:clip; }
-.pg-shell,.pg-public-shell,.pg-content,.pg-public-main { max-width:100%; min-width:0; }
-.pg-table-wrap,.pg-pilot-table { width:100%; max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
-.pg-more-links { inset-inline-end:0; right:auto; max-width:calc(100vw - 24px); }
+/* ==========================================================================
+   07-responsive-devices.css
+   App-wide Responsive Discipline for Phone (<= 639px), Tablet (640px - 1023px),
+   and Desktop PC (>= 1024px) across all PâtisGest routes & workspaces.
+   ========================================================================== */
 
-@media(min-width:640px) and (max-width:1039px) {
-  .pg-nav { gap:6px; }
-  .pg-nav-primary { flex:1 1 auto; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
-  .pg-nav-primary::-webkit-scrollbar { display:none; }
-  .pg-nav-link,.pg-more summary { flex-shrink:0; padding-inline:10px; font-size:.84rem; }
-  .pg-more { flex:none; }
-  .pg-content { padding:20px 20px 30px; }
-  .pg-home-kpis,.pg-pilot-home .pg-home-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-  .pg-owner-overview,.pg-home-panels,.pg-pilot-home .pg-home-panels { grid-template-columns:minmax(0,1fr); gap:14px; }
-  .pg-pos { grid-template-columns:minmax(0,1.25fr) minmax(268px,.95fr); gap:14px; }
-  .pg-product-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .pg-lanes { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-  .pg-kitchen-grid,.pg-recipe-essentiel { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .pg-recipe-essentiel > :first-child { grid-column:1/-1; }
-  .pg-tour-fab { inset-inline-end:16px; bottom:16px; }
+/* 1. Universal Overflow Containment & Safe-Area Support */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
 }
-@media(min-width:640px) and (max-width:960px) {
-  .pg-nav-primary .pg-nav-full { display:none; }
-  .pg-nav-primary .pg-nav-short { display:inline; max-width:none; overflow:visible; text-overflow:clip; white-space:nowrap; }
-  .pg-nav-link,.pg-more summary { padding-inline:11px; gap:6px; font-size:.84rem; }
-}
-@media(max-width:860px) {
-  .pg-pos { grid-template-columns:minmax(0,1fr); }
-  .pg-sale-draft { position:static; }
-  .pg-owner-heading { grid-template-columns:minmax(0,1fr); }
-  .pg-owner-hero-art { min-height:180px; }
-}
-@media(max-width:639px) {
-  .pg-topbar { padding:8px 12px; gap:6px 10px; }
-  .pg-nav { padding:4px; gap:0; }
-  .pg-nav-primary .pg-nav-link,.pg-more summary { padding:6px 3px; gap:3px; }
-  .pg-nav-primary .pg-nav-short,.pg-more summary > span { font-size:.65rem; line-height:1.15; letter-spacing:-.02em; white-space:normal; overflow:visible; text-overflow:clip; }
-  .pg-content { padding:14px 12px 28px; }
-  .pg-input,select.pg-input,textarea.pg-input { min-height:44px; font-size:16px; }
-  .pg-button,.pg-btn,.pg-icon-button,.pg-appearance-trigger { min-height:44px; }
-  .pg-page-intro { gap:10px; margin-bottom:14px; }
-  .pg-page-intro h1,.pg-dashboard-lead h1 { font-size:clamp(1.45rem,6vw,1.85rem); }
-  .pg-intro-actions { width:100%; }
-  .pg-intro-actions > .pg-button,.pg-intro-actions > a.pg-button { flex:1 1 auto; }
-  .pg-home-kpis,.pg-pilot-home .pg-home-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-  .pg-home-kpis > :last-child:nth-child(odd) { grid-column:1/-1; }
-  .pg-owner-hero-copy { padding:16px 14px; }
-  .pg-owner-priorities,.pg-owner-tomorrow { padding:14px; }
-  .pg-owner-section-heading { flex-direction:column; align-items:stretch; }
-  .pg-owner-sales { width:100%; }
-  .pg-lanes { grid-template-columns:minmax(0,1fr); gap:10px; }
-  .pg-pos-toolbar { gap:6px; }
-  .pg-pos-toolbar .pg-search,.pg-pos-site,.pg-pos-only-site { flex:1 1 100%; width:100%; }
-  .pg-product-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-  .pg-cake-money { grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
-  .pg-cake-money > div { padding:6px 7px; }
-  .pg-cake-money b { font-size:.88rem; }
-  .pg-cake-actions .pg-button { flex:1 1 auto; }
-  .pg-recipe-figs,.pg-recipe-essentiel,.pg-recipe-line-fields { grid-template-columns:minmax(0,1fr); gap:6px; }
-  .pg-lang-segmented,.pg-segment { max-width:100%; overflow-x:auto; scrollbar-width:none; }
-  .pg-est-line { grid-template-columns:minmax(0,1fr); }
-  .pg-tour-fab { bottom:max(10px,env(safe-area-inset-bottom)); inset-inline-end:10px; height:38px; padding:0 11px; font-size:.74rem; }
-  .pg-footer { padding-bottom:max(68px,calc(60px + env(safe-area-inset-bottom))); }
-}
-@media(max-width:360px) {
-  .pg-product-grid,.pg-home-kpis,.pg-pilot-home .pg-home-kpis { grid-template-columns:minmax(0,1fr); }
-}
-@media(min-width:1040px) { .pg-tour-fab { inset-inline-end:24px; bottom:20px; } }
 
-/* Encaissement rapide mobile, sans recouvrir le ticket ni l'impression. */
-.pg-pos-sticky-bar { display:none; }
-@media(max-width:860px) {
-  .pg-pos { padding-bottom:84px; }
-  .pg-pos-sticky-bar { position:fixed; inset-inline:10px; bottom:max(10px,env(safe-area-inset-bottom)); z-index:35; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border-radius:16px; border:1px solid var(--pg-line); background:var(--pg-surface); box-shadow:0 10px 28px rgba(15,23,42,.18); }
+.pg-shell,
+.pg-public-shell,
+.pg-content,
+.pg-public-main {
+  max-width: 100%;
+  overflow-x: clip;
 }
-@media print { .pg-pos-sticky-bar { display:none !important; } }
+
+.pg-topbar,
+.pg-nav,
+.pg-public-header {
+  padding-inline-start: max(14px, env(safe-area-inset-left));
+  padding-inline-end: max(14px, env(safe-area-inset-right));
+}
+
+.pg-footer,
+.pg-public-footer {
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+/* Prevent long strings, tables, and dropdowns from breaking narrow viewports */
+.pg-more-links {
+  inset-inline-end: 0;
+  right: auto;
+  max-width: calc(100vw - 24px);
+}
+
+.pg-table-wrap,
+.pg-pilot-table {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ==========================================================================
+   2. TABLET RANGE (640px – 1039px: iPad Mini, iPad Air, Portrait & Landscape)
+   ========================================================================== */
+@media (min-width: 640px) and (max-width: 1039px) {
+  /* Smooth scrollable primary nav while keeping "Plus" dropdown unclipped */
+  .pg-nav {
+    padding-inline: 16px;
+    gap: 6px;
+  }
+
+  .pg-nav-primary {
+    flex: 1 1 auto;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 2px;
+  }
+
+  .pg-nav-primary::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pg-nav-link,
+  .pg-more summary {
+    padding: 0 10px;
+    font-size: 0.84rem;
+    flex-shrink: 0;
+  }
+
+  .pg-more {
+    flex: none;
+  }
+}
+
+/* Portrait & mid Tablet (640px - 960px): switch to crisp short labels so all 5 tabs + Plus fit with zero clipping */
+@media (min-width: 640px) and (max-width: 960px) {
+  .pg-nav-primary .pg-nav-full {
+    display: none;
+  }
+
+  .pg-nav-primary .pg-nav-short {
+    display: inline;
+  }
+
+  .pg-nav-link,
+  .pg-more summary {
+    padding: 0 11px;
+    gap: 6px;
+    font-size: 0.84rem;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1039px) {
+
+  .pg-content {
+    padding: 20px 20px 30px;
+  }
+
+  /* Dashboard: clean 2-column KPIs & balanced stacked/split sections on Tablet */
+  .pg-home-kpis,
+  .pg-pilot-home .pg-home-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .pg-owner-overview,
+  .pg-home-panels,
+  .pg-pilot-home .pg-home-panels {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  /* POS / Caisse: spacious catalog + comfortable checkout on portrait vs landscape tablet */
+  .pg-pos {
+    grid-template-columns: minmax(0, 1.25fr) minmax(268px, 0.95fr);
+    gap: 14px;
+  }
+
+  .pg-product-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Production Kanban: 2 balanced columns on Tablet instead of cramped 3 or huge 1 */
+  .pg-lanes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  /* Kitchen & Recipe editors */
+  .pg-kitchen-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pg-recipe-essentiel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pg-recipe-essentiel > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  /* Guided spotlight FAB sits neatly beside PâtiAssistant with zero overlap on Tablet */
+  .pg-tour-fab {
+    inset-inline-end: 204px;
+    bottom: 16px;
+  }
+}
+
+/* Sticky POS checkout bar: hidden on wide screens, pinned at bottom on portrait tablet/phone */
+.pg-pos-sticky-bar {
+  display: none;
+}
+
+/* Portrait Tablet specifically (<= 860px): stack POS catalog above ticket for thumb comfort */
+@media (max-width: 860px) {
+  .pg-pos {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: 84px;
+  }
+
+  .pg-sale-draft {
+    position: static;
+  }
+
+  .pg-pos-sticky-bar {
+    position: fixed;
+    inset-inline: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 16px;
+    border: 1px solid var(--pg-border);
+    background: var(--pg-surface);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  }
+
+  /* Lift floating launchers cleanly above the POS sticky bar on <= 860px */
+  body:has(.pg-pos-sticky-bar) .pg-tour-fab,
+  body:has(.pg-pos-sticky-bar) [data-testid="pati-assistant-launcher"] {
+    bottom: max(76px, calc(68px + env(safe-area-inset-bottom)));
+  }
+
+  .pg-owner-heading {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pg-owner-hero-art {
+    min-height: 180px;
+  }
+}
+
+/* ==========================================================================
+   3. PHONE RANGE (<= 639px: 360px – 430px Smartphones)
+   ========================================================================== */
+@media (max-width: 639px) {
+  .pg-topbar {
+    padding: 8px 12px;
+    gap: 6px 10px;
+  }
+
+  .pg-nav {
+    padding: 4px 4px;
+    gap: 0;
+  }
+
+  .pg-nav-primary .pg-nav-link,
+  .pg-more summary {
+    padding: 6px 2px;
+    gap: 3px;
+  }
+
+  .pg-nav-primary .pg-nav-short,
+  .pg-more summary > span {
+    font-size: 0.69rem;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
+  }
+
+  .pg-content {
+    padding: 14px 12px 28px;
+  }
+
+  /* Prevent iOS Safari auto-zoom and guarantee 44px touch targets on phones */
+  .pg-input,
+  select.pg-input,
+  textarea.pg-input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .pg-button,
+  .pg-btn,
+  .pg-icon-button,
+  .pg-appearance-trigger {
+    min-height: 44px;
+  }
+
+  .pg-page-intro {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .pg-page-intro h1,
+  .pg-dashboard-lead h1 {
+    font-size: clamp(1.45rem, 6vw, 1.85rem);
+  }
+
+  .pg-intro-actions {
+    width: 100%;
+  }
+
+  .pg-intro-actions > .pg-button,
+  .pg-intro-actions > a.pg-button {
+    flex: 1 1 auto;
+  }
+
+  /* Dashboard KPIs: 2 crisp readable columns on Phone (never squished 3-column) */
+  .pg-home-kpis,
+  .pg-pilot-home .pg-home-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  /* If 3 KPI cards exist, let the last odd card span full width nicely */
+  .pg-home-kpis > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .pg-owner-hero-copy {
+    padding: 16px 14px;
+  }
+
+  .pg-owner-priorities,
+  .pg-owner-tomorrow {
+    padding: 14px;
+  }
+
+  .pg-owner-section-heading {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pg-owner-sales {
+    width: 100%;
+  }
+
+  /* Production Kanban: single clean vertical column on Phone */
+  .pg-lanes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  /* POS / Caisse on Phone: crisp 2-col catalog + full-width touch ticket */
+  .pg-pos-toolbar {
+    gap: 6px;
+  }
+
+  .pg-pos-toolbar .pg-search,
+  .pg-pos-site,
+  .pg-pos-only-site {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .pg-product-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  /* Orders & Cakes money strip: keep compact and readable without overflow */
+  .pg-cake-money {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .pg-cake-money > div {
+    padding: 6px 7px;
+  }
+
+  .pg-cake-money b {
+    font-size: 0.88rem;
+  }
+
+  .pg-cake-actions .pg-button {
+    flex: 1 1 auto;
+  }
+
+  /* Recipes figs & forms on Phone */
+  .pg-recipe-figs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .pg-recipe-essentiel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pg-recipe-line-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Language segmented bar & filter tabs: scrollable without overflow */
+  .pg-lang-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .pg-lang-segmented::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pg-est-line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Guided spotlight FAB sits cleanly above PâtiAssistant on narrow phones */
+  .pg-tour-fab {
+    bottom: max(66px, calc(58px + env(safe-area-inset-bottom)));
+    inset-inline-end: 12px;
+    height: 38px;
+    padding: 0 11px;
+    font-size: 0.75rem;
+  }
+
+  body:has(.pg-pos-sticky-bar) .pg-tour-fab {
+    bottom: max(124px, calc(116px + env(safe-area-inset-bottom)));
+  }
+
+  .pg-footer {
+    padding-bottom: max(72px, calc(64px + env(safe-area-inset-bottom)));
+  }
+}
+
+/* Very narrow phones (<= 360px): switch POS product grid & KPIs cleanly */
+@media (max-width: 360px) {
+  .pg-product-grid,
+  .pg-home-kpis,
+  .pg-pilot-home .pg-home-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ==========================================================================
+   4. DESKTOP PC (>= 1040px): Generous executive spacing & crisp alignment
+   ========================================================================== */
+@media (min-width: 1040px) {
+  .pg-tour-fab {
+    inset-inline-end: 204px;
+    bottom: 16px;
+  }
+}

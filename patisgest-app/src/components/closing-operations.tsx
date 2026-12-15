@@ -42,31 +42,31 @@ function Detail({ entry }: { entry: DailyClosing }) {
   const stats = closingStats(entry);
   return (
     <>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <div className="rounded-lg bg-slate-50 p-3">
-          <span className="text-xs text-slate-500">CA déclaré estimé</span>
-          <p className="font-bold">{money(stats.caHT)}</p>
+      <div className="grid gap-2 sm:grid-cols-3 tabular-nums">
+        <div className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-3">
+          <span className="text-xs text-[var(--pg-muted)]">CA déclaré estimé</span>
+          <p className="font-bold text-[var(--pg-ink)]">{money(stats.caHT)}</p>
         </div>
-        <div className="rounded-lg bg-slate-50 p-3">
-          <span className="text-xs text-slate-500">Manque à gagner estimé</span>
-          <p className="font-bold">{money(stats.manque)}</p>
+        <div className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-3">
+          <span className="text-xs text-[var(--pg-muted)]">Manque à gagner estimé</span>
+          <p className="font-bold text-[var(--pg-ink)]">{money(stats.manque)}</p>
         </div>
-        <div className="rounded-lg bg-slate-50 p-3">
-          <span className="text-xs text-slate-500">Taux de perte</span>
-          <p className="font-bold">
+        <div className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-3">
+          <span className="text-xs text-[var(--pg-muted)]">Taux de perte</span>
+          <p className="font-bold text-[var(--pg-ink)]">
             {stats.lossRate === null ? "Non calculable" : `${format(stats.lossRate)} %`}
           </p>
         </div>
       </div>
       {!stats.unit && (
-        <p className="mt-2 text-xs text-amber-800">
+        <p className="mt-2 text-xs text-[var(--pg-warn-ink)]">
           Unités différentes : pas de taux global. Consultez les taux par produit.
         </p>
       )}
       <div className="mt-3 overflow-x-auto">
-        <table className="w-full text-left text-sm">
+        <table className="w-full text-start text-sm tabular-nums">
           <thead>
-            <tr className="text-xs text-slate-500">
+            <tr className="text-xs text-[var(--pg-muted)]">
               <th className="p-2">Produit</th>
               {flux.map(([key, label]) => (
                 <th className="p-2" key={key}>
@@ -78,11 +78,11 @@ function Detail({ entry }: { entry: DailyClosing }) {
           </thead>
           <tbody>
             {entry.lines.map((l) => (
-              <tr className="border-t" key={l.articleId}>
+              <tr className="border-t border-[var(--pg-line)]" key={l.articleId}>
                 <td className="p-2">
                   <b>{l.name}</b>
                   <br />
-                  <span className="text-xs text-slate-500">
+                  <span className="text-xs text-[var(--pg-muted)]">
                     {l.unit} · PV {money(l.priceHT)}
                   </span>
                 </td>
@@ -100,8 +100,8 @@ function Detail({ entry }: { entry: DailyClosing }) {
         </table>
       </div>
       {entry.caisseBilan && (
-        <p className="mt-2 text-xs text-slate-600">
-          <strong>Tiroir déclaré :</strong> fond {money(entry.caisseBilan.fondInitial)} · sorties{" "}
+        <p className="mt-2 text-xs text-[var(--pg-muted)] tabular-nums">
+          <strong className="text-[var(--pg-ink)]">Tiroir déclaré :</strong> fond {money(entry.caisseBilan.fondInitial)} · sorties{" "}
           {money(entry.caisseBilan.sortiesEspeces)} · espèces comptées{" "}
           {money(entry.caisseBilan.especesComptees)}
           {entry.caisseBilan.motifSortie ? ` · ${entry.caisseBilan.motifSortie}` : ""}
@@ -117,9 +117,6 @@ export function ClosingOperations(props: Props) {
   const products = data.articles.filter((a) => a.niveau === "produit");
   const [rows, setRows] = useState([0]);
   const [nextKey, setNextKey] = useState(1);
-  const [closingDate, setClosingDate] = useState(jourLocal);
-  const [closingSite, setClosingSite] = useState("Boutique");
-  const advances = computeAdvancesDeductionForSiteDay(suite.attendance, closingSite, closingDate);
 
   const { productRecon, cashRecon } = useMemo(() => {
     const byId = new Map(data.articles.map((a) => [a.id, a]));
@@ -185,12 +182,7 @@ export function ClosingOperations(props: Props) {
         especesComptees: f.get("especesComptees"),
         motifSortie: f.get("motifSortie"),
       });
-      let caisseBilan = declaration ? { ...declaration, avances_salariales_da: computeAdvancesDeductionForSiteDay(suite.attendance, String(f.get("site")), String(f.get("date"))) } : null;
-      if (caisseBilan) {
-        const sales: SaleRecord[] = data.sales.filter(s => (s.site ?? "Boutique") === String(f.get("site")) && s.date.slice(0, 10) === String(f.get("date"))).map(s => ({ date: s.date.slice(0, 10), siteId: s.site ?? "Boutique", lignes: [], totalTTC: s.totalTTC, modePaiement: s.modePaiement, venteACredit: s.venteACredit, source: s.source }));
-        const recon = computeCashReconciliation([{ id: "new", date: String(f.get("date")), siteId: String(f.get("site")), revision: 1, lignes: [], caisseBilan }], sales)[0];
-        if (recon) caisseBilan = { ...caisseBilan, especes_attendues: Math.round((recon.attenduTiroir - recon.fondInitial) * 100) / 100, attendu_tiroir_da: recon.attenduTiroir, ecart: recon.ecartEspeces };
-      }
+      const caisseBilan = declaration ? {...declaration,avances_salariales_da:computeAdvancesDeductionForSiteDay(suite.attendance,String(f.get("site")),String(f.get("date")))} : null;
       const next = addDailyClosing(
         data,
         String(f.get("date")),
@@ -231,29 +223,28 @@ export function ClosingOperations(props: Props) {
     <>
       <section className={box}>
         <h2 className="font-bold">Saisir une clôture · produits &amp; tiroir-caisse</h2>
-        <p className="mt-2 text-sm text-slate-600">
+        <p className="mt-2 text-sm text-[var(--pg-muted)]">
           1) Quantités produits (fabriqué, vendu, reporté, jeté, casse, offert) · 2) Comptage facultatif du
           tiroir-caisse en DA. Saisie déclarative : ne modifie ni les stocks ni les ventes.
         </p>
         <div className="mt-3">
-          <DrawerCashOutsBar scopeKey="demo" date={closingDate} siteId={closingSite} mode="demo" compact reconcileMode />
+          <DrawerCashOutsBar scopeKey="demo" date={todayDate} mode="demo" compact reconcileMode />
         </div>
         <form onSubmit={submit} className="mt-4 space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-xs font-semibold text-slate-600">
+            <label className="text-xs font-semibold text-[var(--pg-muted)]">
               Date
               <input
                 name="date"
                 type="date"
                 required
-                value={closingDate}
-                onChange={e => setClosingDate(e.target.value)}
+                defaultValue={jourLocal()}
                 className={field}
               />
             </label>
-            <label className="text-xs font-semibold text-slate-600">
+            <label className="text-xs font-semibold text-[var(--pg-muted)]">
               Site
-              <select name="site" value={closingSite} onChange={e => setClosingSite(e.target.value)} className={field}>
+              <select name="site" className={field}>
                 <option>Boutique</option>
                 <option>Labo</option>
               </select>
@@ -261,10 +252,10 @@ export function ClosingOperations(props: Props) {
           </div>
           <div className="space-y-4">
             {rows.map((row, index) => (
-              <fieldset key={row} className="rounded-xl border p-3">
-                <legend className="px-1 text-sm font-bold">Produit {index + 1}</legend>
+              <fieldset key={row} className="rounded-xl border border-[var(--pg-line)] bg-[var(--pg-subtle)]/40 p-3">
+                <legend className="px-1 text-sm font-bold text-[var(--pg-ink)]">Produit {index + 1}</legend>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="text-xs font-semibold text-slate-600">
+                  <label className="text-xs font-semibold text-[var(--pg-muted)]">
                     Produit
                     <select name="article" required className={field}>
                       {products.map((a) => (
@@ -275,7 +266,7 @@ export function ClosingOperations(props: Props) {
                     </select>
                   </label>
                   {flux.map(([key, label]) => (
-                    <label className="text-xs font-semibold text-slate-600" key={key}>
+                    <label className="text-xs font-semibold text-[var(--pg-muted)]" key={key}>
                       {label}
                       <input
                         name={key}
@@ -285,7 +276,7 @@ export function ClosingOperations(props: Props) {
                         step="0.0001"
                         defaultValue="0"
                         required
-                        className={field}
+                        className={`${field} tabular-nums`}
                       />
                     </label>
                   ))}
@@ -294,7 +285,7 @@ export function ClosingOperations(props: Props) {
                   type="button"
                   disabled={rows.length === 1}
                   onClick={() => setRows(rows.filter((k) => k !== row))}
-                  className="mt-2 text-sm font-semibold text-red-700 disabled:opacity-30"
+                  className="mt-2 text-sm font-semibold text-[var(--pg-bad-ink)] disabled:opacity-30"
                 >
                   Retirer ce produit
                 </button>
@@ -307,44 +298,43 @@ export function ClosingOperations(props: Props) {
               setRows([...rows, nextKey]);
               setNextKey(nextKey + 1);
             }}
-            className="block text-sm font-bold text-violet-700"
+            className="pg-button pg-button-secondary text-sm"
           >
             + Ajouter un produit
           </button>
 
-          <fieldset className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <legend className="px-1 text-xs font-bold uppercase tracking-wide text-slate-600">
+          <fieldset className="rounded-xl border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-3">
+            <legend className="px-1 text-xs font-bold uppercase tracking-wide text-[var(--pg-muted)]">
               Comptage tiroir-caisse (en DA · facultatif, séparé des produits)
             </legend>
-            <p className="mt-2 text-xs text-slate-600">dont avances de salaire : {money(advances)} (déduites du tiroir si prises en espèces).</p>
             <div className="mt-2 grid gap-3 sm:grid-cols-4">
-              <label className="text-xs font-semibold text-slate-600">
+              <label className="text-xs font-semibold text-[var(--pg-muted)]">
                 Fond de caisse initial (DA)
-                <input name="fondInitial" type="number" min="0" step="0.01" placeholder="Ex. 5000" className={field} />
+                <input name="fondInitial" type="number" min="0" step="0.01" placeholder="Ex. 5000" className={`${field} tabular-nums`} />
               </label>
-              <label className="text-xs font-semibold text-slate-600">
+              <label className="text-xs font-semibold text-[var(--pg-muted)]">
                 Sorties d&apos;espèces (DA)
-                <input name="sortiesEspeces" type="number" min="0" step="0.01" placeholder="Ex. 0" className={field} />
+                <input name="sortiesEspeces" type="number" min="0" step="0.01" placeholder="Ex. 0" className={`${field} tabular-nums`} />
               </label>
-              <label className="text-xs font-semibold text-slate-600">
+              <label className="text-xs font-semibold text-[var(--pg-muted)]">
                 Espèces comptées (DA)
-                <input name="especesComptees" type="number" min="0" step="0.01" placeholder="Ex. 12500" className={field} />
+                <input name="especesComptees" type="number" min="0" step="0.01" placeholder="Ex. 12500" className={`${field} tabular-nums`} />
               </label>
-              <label className="text-xs font-semibold text-slate-600">
+              <label className="text-xs font-semibold text-[var(--pg-muted)]">
                 Motif de sortie / note
                 <input name="motifSortie" maxLength={200} placeholder="Monnaie, petit achat…" className={field} />
               </label>
             </div>
           </fieldset>
 
-          <label className="flex items-start gap-2 text-sm text-slate-600">
+          <label className="flex items-start gap-2 text-sm text-[var(--pg-muted)]">
             <input name="revise" type="checkbox" className="mt-1" /> Corriger une clôture existante pour cette
             date et ce site (une nouvelle révision est conservée).
           </label>
           <button disabled={!products.length} className={`${btn} disabled:opacity-50`}>
             Enregistrer la clôture
           </button>
-          {!products.length && <p className="text-sm text-red-700">Créez d’abord un produit fini.</p>}
+          {!products.length && <p className="text-sm text-[var(--pg-bad-ink)]">Créez d’abord un produit fini.</p>}
         </form>
         <div className="mt-5">
           <EveningZTicketPanel
@@ -368,21 +358,21 @@ export function ClosingOperations(props: Props) {
 
       <section className={box}>
         <h2 className="mb-3 font-bold">Historique des clôtures</h2>
-        {!grouped.length && <p className="text-sm text-slate-500">Aucune clôture enregistrée.</p>}
+        {!grouped.length && <p className="text-sm text-[var(--pg-muted)]">Aucune clôture enregistrée.</p>}
         <div className="space-y-4">
           {grouped.map((group) => (
-            <div key={`${group[0].date}-${group[0].site}`} className="rounded-xl border p-4">
-              <h3 className="mb-3 font-bold">
+            <div key={`${group[0].date}-${group[0].site}`} className="rounded-xl border border-[var(--pg-line)] p-4">
+              <h3 className="mb-3 font-bold tabular-nums">
                 {group[0].date} · {group[0].site} · Révision {group[0].revision}
               </h3>
               <Detail entry={group[0]} />
               {group.length > 1 && (
                 <details className="mt-4">
-                  <summary className="cursor-pointer text-sm font-bold text-violet-700">
+                  <summary className="cursor-pointer text-sm font-bold text-[var(--pg-link)]">
                     Anciennes révisions ({group.length - 1})
                   </summary>
                   {group.slice(1).map((c) => (
-                    <div className="mt-3 border-t pt-3" key={c.id}>
+                    <div className="mt-3 border-t border-[var(--pg-line)] pt-3" key={c.id}>
                       <h4 className="mb-2 text-sm font-bold">Révision {c.revision}</h4>
                       <Detail entry={c} />
                     </div>
