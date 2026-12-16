@@ -150,7 +150,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep: _gui
     }
   }
   function addLot(e:FormEvent<HTMLFormElement>) {e.preventDefault(); const f=new FormData(e.currentTarget); try {const next=receive(db,{articleId:String(f.get('article')),numero:String(f.get('numero')).trim(),site:String(f.get('site')),qte:Number(f.get('qte')),pu:isOwner?Number(f.get('pu')):0,dlc:String(f.get('dlc'))});if (save(next)) {e.currentTarget.reset();setMessage('Lot réceptionné localement.');}} catch(err){setMessage(err instanceof Error?err.message:'Erreur');}}
-  const title={stocks:isSeller?'Stock produits boutique':'Mes stocks',achats:'Achats & fournisseurs',recettes:'Mes recettes',caisse:'Caisse rapide',production:'Production du jour',transferts:'Transferts',cloture:isSeller?'Comptage de caisse':'Clôture & pertes',qualite:'HACCP & qualité','cake-design':'Commandes & Gâteaux',tracabilite:'Traçabilité des lots',planning:'Planning de production',simulation:'Calcul & Prix'}[module];
+  const title={stocks:isSeller?'Produits en boutique':'Mes stocks',achats:'Achats',recettes:'Mes recettes',caisse:'Vendre',production:'À préparer',transferts:'Transferts',cloture:isSeller?'Compter ma caisse':'Fermer la caisse du soir',qualite:'Hygiène & Frigos','cake-design':'Commandes & Gâteaux',tracabilite:'Historique stock',planning:'Planning demain',simulation:'Prix & Bénéfices'}[module];
   const descriptions: Partial<Record<Module, string>> = {
     stocks: isSeller
       ? "Produits finis disponibles en boutique pour la caisse (lecture seule)."
@@ -158,7 +158,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep: _gui
     caisse: "Grosses tuiles visuelles avec quantité en stock en direct pour encaisser vite au comptoir.",
     production: "Gâteaux, tartes et viennoiseries du jour — renouvelé chaque matin et envoyé aussitôt en caisse.",
     recettes: isOwner
-      ? "Écrivez vos recettes, grammages et étapes de préparation. Les prix se fixent dans Calcul & Prix."
+      ? "Écrivez vos recettes, grammages et étapes de préparation. Les prix se fixent dans Prix & Bénéfices."
       : "Notez vos recettes et leurs quantités (sans les coûts).",
     "cake-design": "Mariages, anniversaires, acomptes payés, reste à encaisser et WhatsApp client.",
     cloture: isSeller ? "Comptez les espèces de votre tiroir en fin de journée." : undefined,
@@ -206,7 +206,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep: _gui
                   <label className="pg-field">Où ?<select name="site" className="pg-input"><option>Labo</option><option>Boutique</option></select></label>
                 </div>
                 <details className="pg-recipe-more">
-                  <summary className="pg-stock-plus"><Icon name="plus" size={14}/> Plus d’options (n° de bon, DLC)</summary>
+                  <summary className="pg-stock-plus"><Icon name="plus" size={14}/> Plus d’options (n° de bon, date limite)</summary>
                   <div className="pg-stock-form-row">
                     <label className="pg-field">N° de bon / facture<input name="numero" placeholder={`BON-${today.slice(0, 4)}`} className="pg-input" /></label>
                     <label className="pg-field">À consommer avant <span className="pg-hint">facultatif</span><input name="dlc" type="date" className="pg-input" /></label>
@@ -402,7 +402,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep: _gui
                         <div className="space-y-2">
                           {db.lots.filter((l) => l.articleId === a.id).map((l)=>(
                             <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
-                              <span>{l.numero} · {l.site} · {l.qte} {a.unite} · DLC {l.dlc || "—"}{l.bloque ? " · bloqué" : ""}</span>
+                              <span>{l.numero} · {l.site} · {l.qte} {a.unite} · limite {l.dlc || "—"}{l.bloque ? " · bloqué" : ""}</span>
                               <div className="flex flex-wrap items-center gap-2">
                                 <EditPanel title="Lot" onDelete={() => { try { save(deleteLot(db, l.id)); setMessage(`Lot ${l.numero} supprimé.`); } catch (err) { setMessage(err instanceof Error ? err.message : 'Suppression impossible.'); } }}>
                                   {(close) => (
@@ -410,7 +410,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep: _gui
                                       <label className="pg-field">N° lot<input name="numero" defaultValue={l.numero} maxLength={40} required className="pg-input"/></label>
                                       <label className="pg-field">Quantité<input name="qte" type="number" min="0" step="any" defaultValue={l.qte} required className="pg-input"/></label>
 
-                                      <label className="pg-field">DLC<input name="dlc" type="date" defaultValue={l.dlc} className="pg-input"/></label>
+                                      <label className="pg-field">Date limite<input name="dlc" type="date" defaultValue={l.dlc} className="pg-input"/></label>
                                       <label className="pg-field">Site<select name="site" defaultValue={l.site} className="pg-input">{(db.sites ?? []).map((s)=><option key={s.id} value={s.id}>{s.nom}</option>)}</select></label>
                                       <label className="pg-field">Bloqué<select name="bloque" defaultValue={l.bloque ? "oui" : "non"} className="pg-input"><option value="non">Non</option><option value="oui">Oui</option></select></label>
                                       <button className="pg-button">Enregistrer</button>
@@ -481,7 +481,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep: _gui
           </div>)}
         </div>
       </section>
-      {canEdit && <section className={box}><h2 className="mb-3 font-bold">Réceptionner un lot</h2><form onSubmit={addLot} className="grid gap-3 sm:grid-cols-3"><select name="article" aria-label="Article" className={field}>{db.articles.map(a=><option value={a.id} key={a.id}>{a.nom}</option>)}</select><input name="numero" placeholder="Numéro de lot" required className={field}/><select name="site" aria-label="Site" className={field}><option>Labo</option><option>Boutique</option></select><input name="qte" type="number" min="0.0001" step="any" placeholder="Quantité" required className={field}/><input type="hidden" name="pu" value="0" /><label className="text-xs text-slate-500">DLC (facultative)<input name="dlc" type="date" className={field}/></label><button className={btn}>Réceptionner</button></form></section>}
+      {canEdit && <section className={box}><h2 className="mb-3 font-bold">Réceptionner un lot</h2><form onSubmit={addLot} className="grid gap-3 sm:grid-cols-3"><select name="article" aria-label="Article" className={field}>{db.articles.map(a=><option value={a.id} key={a.id}>{a.nom}</option>)}</select><input name="numero" placeholder="Numéro de lot" required className={field}/><select name="site" aria-label="Site" className={field}><option>Labo</option><option>Boutique</option></select><input name="qte" type="number" min="0.0001" step="any" placeholder="Quantité" required className={field}/><input type="hidden" name="pu" value="0" /><label className="text-xs text-slate-500">Date limite (facultative)<input name="dlc" type="date" className={field}/></label><button className={btn}>Réceptionner</button></form></section>}
     </>}
     {module==='production' && (
       <div className="pg-stack">
@@ -557,7 +557,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep: _gui
             }))}
           />
         </Disclosure>
-        <Disclosure title="Ordres de fabrication détaillés (avancé)" description="Création d’OF avec déduction de matières premières." icon="list">
+        <Disclosure title="Préparations détaillées (avancé)" description="Créer un bon de préparation et déduire les ingrédients du stock." icon="list">
           <ProductionOperations data={db} canEdit={canEdit} canReadCosts={isOwner} save={save} notify={setMessage}/>
         </Disclosure>
       </div>
@@ -567,12 +567,12 @@ export default function DemoModule({ module, role, filtre, shop, guideStep: _gui
         articles={db.articles.map(a => ({id:a.id,label:a.nom,unite:a.unite}))}
         sites={(db.sites ?? []).map(s => ({id:s.id,label:s.nom}))}
       />
-      <Disclosure title="Journal historique des transferts" description="Lots déplacés et provenance FEFO, sans seconde saisie." icon="list">
+      <Disclosure title="Journal historique des transferts" description="Lots déplacés et leur provenance, sans seconde saisie." icon="list">
         <TransferOperations data={db} canEdit={false} save={save} notify={setMessage}/>
       </Disclosure>
     </>}
     {module==='simulation' && <PricingHubWorkspace mode="demo" scopeKey="demo" sites={DEMO_SITES}
- products={db.articles.filter(a=>a.niveau==='produit').map(a=>{const r=db.recipes.find(r=>r.productId===a.id);let cost=0;try{cost=r?recipeCost(db,r.id).perUnit:db.lots.filter(l=>l.articleId===a.id&&l.qte>0&&!l.bloque).at(-1)?.pu??0;}catch (ignoredErr) { logIgnoredError("demo-module", ignoredErr); }return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:a.prix,tva:a.tva,directCostDa:cost,costSource:r?'Recette FEFO':'Lot actif'};})}
+ products={db.articles.filter(a=>a.niveau==='produit').map(a=>{const r=db.recipes.find(r=>r.productId===a.id);let cost=0;try{cost=r?recipeCost(db,r.id).perUnit:db.lots.filter(l=>l.articleId===a.id&&l.qte>0&&!l.bloque).at(-1)?.pu??0;}catch (ignoredErr) { logIgnoredError("demo-module", ignoredErr); }return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:a.prix,tva:a.tva,directCostDa:cost,costSource:r?'Recette':'Prix du lot'};})}
  materials={db.articles.filter(a=>a.niveau!=='produit').map(a=>{const ls=db.lots.filter(l=>l.articleId===a.id);return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,niveau:a.niveau==='sous_recette'?'sous_recette':'matiere',unitCostDa:ls.filter(l=>l.qte>0).at(-1)?.pu??0,stockQty:ls.filter(l=>!l.bloque).reduce((n,l)=>n+l.qte,0),previousCostDa:ls.at(-2)?.pu};})}
  liveMonthlyRevenueDa={db.sales.filter(v=>v.date>=plusJours(today,-29)&&v.date<=today).reduce((n,v)=>n+v.totalTTC,0)}
  stockSuggestions={stockSuggestions} demoExpenses={db.expenses??[]}

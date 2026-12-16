@@ -3,7 +3,7 @@
 import { useAppearance } from "@/components/appearance";
 import { useLocale } from "@/components/locale-provider";
 
-export default function MaisonPistacheThemeToggle() {
+export default function PatisgestThemeToggle() {
   const { mode, selectMode } = useAppearance();
   const { locale } = useLocale();
   const isAr = locale === "ar";

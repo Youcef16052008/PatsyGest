@@ -63,8 +63,8 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
     stock.push({ id: article.id, name: article.nom, code: article.code, unit: article.unite, quantity: Math.round(qty * 10000) / 10000 });
     const expired = lots.some(l => !l.bloque && l.qte > 0 && l.dlc && l.dlc < snapshot.today);
     const soon = valid.some(l => l.dlc && l.dlc <= plusJours(snapshot.today, 2));
-    if (expired) alerts.push({ articleId: article.id, name: article.nom, text: "DLC dépassée" });
-    if (soon) alerts.push({ articleId: article.id, name: article.nom, text: "DLC proche (48 h)" });
+    if (expired) alerts.push({ articleId: article.id, name: article.nom, text: "Date limite dépassée" });
+    if (soon) alerts.push({ articleId: article.id, name: article.nom, text: "Date limite proche (48 h)" });
     if (qty <= 0) alerts.push({ articleId: article.id, name: article.nom, text: "Rupture" });
     else if (article.seuil > 0 && qty <= article.seuil) alerts.push({ articleId: article.id, name: article.nom, text: "Stock bas" });
   }

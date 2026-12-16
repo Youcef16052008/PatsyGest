@@ -1019,7 +1019,7 @@ export default function SaleComposer({
         {parkedTickets.length > 0 && (
           <div className="mb-3 rounded-lg border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-2.5 space-y-1.5" data-testid="pos-parked-list">
             <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--pg-muted)]">
-              {locale === "ar" ? "تذاكر في الانتظار" : locale === "en" ? "Held Tickets" : `En attente (${parkedTickets.length})`}
+              {locale === "ar" ? "وصولات في الانتظار" : locale === "en" ? "Held Tickets" : `En attente (${parkedTickets.length})`}
             </div>
             <div className="flex flex-col gap-1.5">
               {parkedTickets.map((pk) => (
@@ -1169,7 +1169,12 @@ export default function SaleComposer({
               </FeedbackBanner>
             ))}
 
-            {/* Packaging / Box Tare & Surcharge */}
+            {/* Options secondaires repliées : la caisse reste simple, tout est là. */}
+            <details className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-surface)] px-3 py-2.5">
+              <summary className="cursor-pointer text-sm font-semibold text-[var(--pg-ink)]">
+                + Options (boîte, remise, fidélité)
+              </summary>
+              <div className="mt-3 space-y-3">
             <label className="pg-field text-xs">
               <span>{locale === "ar" ? "العلبة / التغليف" : locale === "en" ? "Box / Packaging" : "Boîte / Emballage (tare & supplément)"}</span>
               <select
@@ -1240,7 +1245,10 @@ export default function SaleComposer({
                   onChangePin={setOwnerPin}
                 />
               )}
-            </div>
+              </div>
+              <label className="pg-field mt-3">Fidélité · téléphone (facultatif)<input name="loyaltyTelephone" className="pg-input" type="tel" maxLength={24} value={loyaltyPhone} onChange={e => setLoyaltyPhone(e.target.value)} placeholder="0550 00 00 00" autoComplete="tel" /><small className="pg-help">Points ajoutés après confirmation de la vente, même après reprise hors ligne.</small></label>
+              </div>
+            </details>
 
             <fieldset className="pg-pay-modes" disabled={busy}>
               <legend className="pg-label">Mode de paiement</legend>
@@ -1363,7 +1371,6 @@ export default function SaleComposer({
               )}
             </fieldset>
 
-            <label className="pg-field">Fidélité · téléphone (facultatif)<input name="loyaltyTelephone" className="pg-input" type="tel" maxLength={24} value={loyaltyPhone} onChange={e => setLoyaltyPhone(e.target.value)} placeholder="0550 00 00 00" autoComplete="tel" /><small className="pg-help">Points après confirmation de la vente, même après reprise hors ligne.</small></label>
             {!isCredit && !splitMode && modePaiement === "especes" && (
               <div className="rounded-xl border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-3 space-y-2">
                 <label className="pg-field">
@@ -1390,7 +1397,7 @@ export default function SaleComposer({
                     className="px-3 text-sm"
                     onClick={() => setCashTendered(String(totalWithTimbreDa))}
                   >
-                    Appoint
+                    Montant exact
                   </Button>
                 </div>
                 {change !== null && (
@@ -1488,7 +1495,7 @@ export default function SaleComposer({
                     ? "Local demo: no real payment is processed."
                     : "Démonstration : aucun paiement réel."
                 : locale === "ar"
-                  ? "تُطبع التذكرة فور التحصيل."
+                  ? "يُطبع الوصل فور التحصيل."
                   : locale === "en"
                     ? "Receipt prints immediately after checkout."
                     : "Le ticket s’imprime dès l’encaissement."}
@@ -1523,7 +1530,7 @@ export default function SaleComposer({
               className="px-3.5 text-sm"
               onClick={() => ticket.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
             >
-              {locale === "ar" ? "التذكرة" : locale === "en" ? "Receipt" : "Ticket"}
+              {locale === "ar" ? "الوصل" : locale === "en" ? "Receipt" : "Reçu"}
             </Button>
             <Button
               type="button"

@@ -71,7 +71,7 @@ function ImpactReportView({ rapport }: { rapport: IngredientImpactReport }) {
                 <th scope="col">Recette active &amp; usage</th>
                 <th scope="col" className="pg-num">Qté / série</th>
                 <th scope="col" className="pg-num">Écart achat</th>
-                <th scope="col">1. Aux lots utilisables (FEFO)</th>
+                <th scope="col">1. Aux lots utilisables (les plus anciens d’abord)</th>
                 <th scope="col">2. Au prochain achat</th>
                 <th scope="col">Marge &amp; prix maintien</th>
               </tr>

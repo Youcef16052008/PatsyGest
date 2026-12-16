@@ -17,8 +17,8 @@ test('RawBT : la largeur du ticket est transmise et le statut ne prétend pas co
   const [controls, ticket] = await Promise.all([
     source('components/thermal-print-controls.tsx'), source('components/sale-ticket.tsx'),
   ]);
-  assert.match(controls, /buildRawBtPrintHref\(buildBytes\(width\)\)/);
-  assert.match(controls, /Vérifiez l.application et la sortie papier/);
+  assert.match(controls, /buildRawBtPrintHref\(raster\) : buildRawBtPrintHref\(buildBytes\(width\)\)/);
+  assert.match(controls, /Vérifiez le papier qui sort/);
   assert.match(ticket, /defaultWidthMm=\{widthMm\}/);
 });
 

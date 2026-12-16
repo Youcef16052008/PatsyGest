@@ -403,7 +403,7 @@ export default function FreeRecipesWorkspace({
         );
       });
     } else if (sessionMode === "supabase") {
-      setEditing(null); setFeedback("Recette enregistrée sur cet appareil seulement. Migration 62 / connexion requise pour synchroniser le catalogue.");
+      setEditing(null); setFeedback("Recette enregistrée sur cet appareil. Connectez-vous pour la retrouver sur tous vos appareils.");
     } else {
       setFeedback(
         linkedAcrossModules
@@ -524,7 +524,7 @@ export default function FreeRecipesWorkspace({
         return;
       }
       setFeedback(
-        `Fournée lancée : ${count} ${count > 1 ? "lots" : "lot"} de « ${editing.nom.trim() || "Recette libre"} » en stock Boutique · ${result.consumed} ingrédient${result.consumed > 1 ? "s" : ""} déduits du stock Labo en FEFO.`,
+        `Fournée lancée : ${count} ${count > 1 ? "lots" : "lot"} de « ${editing.nom.trim() || "Recette libre"} » en stock Boutique · ${result.consumed} ingrédient${result.consumed > 1 ? "s" : ""} déduits du stock labo, en partant des lots les plus anciens.`,
       );
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : "Fournée impossible.");
@@ -656,7 +656,7 @@ export default function FreeRecipesWorkspace({
                 <>
                   <div className="space-y-0.5 tabular-nums">
                     <div className="font-bold text-[var(--pg-ink)]">
-                      Passerelle Rentabilité &amp; SIG · Charges de structure :{" "}
+                      Passerelle Bilan du mois · Charges de structure :{" "}
                       <span style={{ color: "var(--pg-accent)" }}>
                         {sigBridge.overheadRatePct.toFixed(1).replace(".", ",")} % du CA
                       </span>
@@ -687,7 +687,7 @@ export default function FreeRecipesWorkspace({
               ) : (
                 <>
                   <div>
-                    <strong className="block text-[var(--pg-ink)]">Passerelle Rentabilité &amp; SIG</strong>
+                    <strong className="block text-[var(--pg-ink)]">Passerelle Bilan du mois</strong>
                     <span className="text-[var(--pg-muted)]">
                       Renseignez vos charges mensuelles (loyer, Sonelgaz, salaires) pour calculer automatiquement votre
                       coût complet réel par part et vos paliers de prix en DA.

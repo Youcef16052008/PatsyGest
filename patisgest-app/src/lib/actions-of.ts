@@ -72,7 +72,7 @@ export async function createOf(_prev: OfState, formData: FormData): Promise<OfSt
     }
     return { succes: `OF ${numero} planifié avec les besoins figés de la recette.`, numero, duplicate: false };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur.", reessayer: true };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant.", reessayer: true };
   }
 }
 
@@ -97,7 +97,7 @@ export async function startOf(_prev: OfState, formData: FormData): Promise<OfSta
         (Number(r?.manquants ?? 0) > 0 ? ` ${r?.manquants} manquant(s) journalisé(s).` : ""),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -168,6 +168,6 @@ export async function finishOf(_prev: OfState, formData: FormData): Promise<OfSt
         (r?.lot_bloque ? " Lot bloqué automatiquement (lot consommé bloqué)." : ""),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

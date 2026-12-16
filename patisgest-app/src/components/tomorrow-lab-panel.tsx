@@ -471,7 +471,7 @@ export function TomorrowLabDemo({
             Demain au labo {plan ? `— ${plan.jourSemaineLabel} ${dateLisible(plan.targetDate, "long")}` : ""}
           </h2>
           <p className="pg-help">
-            Ventes comptoir attendues ou demande boutique + commandes confirmées − stock utilisable (hors lots bloqués et hors DLC dépassées) = quantités à transférer du labo et fournées à valider.
+            Ventes comptoir attendues ou demande boutique + commandes confirmées − stock utilisable (sans les lots bloqués ni les lots dépassés) = quantités à transférer du labo et fournées à valider.
           </p>
         </div>
         <label className="pg-field" style={{ minWidth: 165 }}>

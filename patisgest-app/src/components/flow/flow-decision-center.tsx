@@ -682,7 +682,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                     <th className="p-2">Matière</th>
                     <th className="p-2 text-end">Stock</th>
                     <th className="p-2 text-end">Projection</th>
-                    <th className="p-2">Colisage</th>
+                    <th className="p-2">Conditionnement</th>
                     <th className="p-2 text-end">Budget</th>
                   </tr>
                 </thead>

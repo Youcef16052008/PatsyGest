@@ -22,8 +22,8 @@ function indexLots(data: CostAnalysisData): Map<string, FefoLot[]> {
 }
 
 export function answerMarginAnalysis(data: CostAnalysisData | undefined): string {
-  if (!data) return "Analyse des marges indisponible : les coûts et recettes ne sont pas chargés. Consultez Recettes & prix.";
-  if (data.versions.some(v => !v.ingredients.length)) return "Marge indisponible : une recette est incomplète. Consultez Recettes & prix.";
+  if (!data) return "Je ne peux pas encore parler de vos gains : les recettes et les coûts ne sont pas chargés. Ouvrez Recettes & prix.";
+  if (data.versions.some(v => !v.ingredients.length)) return "Gain indisponible : une recette est incomplète (il manque un ingrédient ou une quantité). Ouvrez Recettes & prix.";
   const costs = computeConnectedRecipeUnitCosts({
     today: data.today, articles: data.articles,
     families: data.versions.map(v => ({ id: v.familleId, produit_id: v.produitId })),
@@ -41,22 +41,22 @@ export function answerMarginAnalysis(data: CostAnalysisData | undefined): string
     return [{ name: v.produitNom ?? v.familleNom, cost, price: v.pvHt, margin }];
   }).sort((a, b) => a.margin - b.margin);
   const incomplete = rows.length - complete.length;
-  if (!complete.length) return "Aucune marge calculable : coûts complets et prix HT non disponibles. Consultez Recettes & prix.";
-  return `Marges unitaires HT (coûts FEFO des recettes, ${complete.length} calculable(s), ${incomplete} non calculable(s)) : ${complete.slice(0, 6).map(r => `${r.name} : ${dinars(r.margin, false)}/u (prix HT ${dinars(r.price, false)}, coût ${dinars(r.cost, false)})`).join(" · ")}.`;
+  if (!complete.length) return "Aucun gain calculable : il manque le coût complet ou le prix de vente. Ouvrez Recettes & prix.";
+  return `Gain par pièce, prix hors taxe (${complete.length} recette(s) calculable(s), ${incomplete} à compléter) : ${complete.slice(0, 6).map(r => `${r.name} : ${dinars(r.margin, false)} par pièce (vente ${dinars(r.price, false)}, coût ${dinars(r.cost, false)})`).join(" · ")}.`;
 }
 
 export function answerPriceImpact(input: string, data: CostAnalysisData | undefined): string {
-  if (!data) return "Simulation indisponible : les coûts et recettes ne sont pas chargés. Consultez Simulation.";
+  if (!data) return "Je ne peux pas simuler : les recettes et les coûts ne sont pas chargés. Ouvrez Prix & Bénéfices.";
   const article = uniqueCatalogMatch(input, data.articles.filter(a => a.niveau === "matiere").map(a => ({ ...a, name: a.nom })));
   const amount = extractAmountDa(input);
-  if (!article || amount == null) return "Indiquez une matière première unique et un prix unitaire explicite en DA.";
+  if (!article || amount == null) return "Dites-moi un ingrédient unique et son nouveau prix au kilo, au litre ou à la pièce, en DA.";
   const lotsByArticle = indexLots(data);
   const candidates = sortFefo((lotsByArticle.get(article.id) ?? []).filter(l => isFefoLotEligible(l, data.today) && l.pu > 0));
   const old = candidates[0]?.pu;
-  if (old == null) return `Prix actuel FEFO de ${article.nom} indisponible : simulation impossible sans prix de référence.`;
-  const report = computeIngredientImpact({ article, ancienPu: old, sourceAncien: "Lot FEFO", nouveauPu: amount, sourceNouveau: "Simulation", versions: data.versions, articles: data.articles, lotsByArticle, conversions: data.conversions, asOf: data.today });
-  if (report.conversionsManquantes.length) return "Simulation incomplète : conversions d’unités manquantes. Consultez Simulation.";
+  if (old == null) return `Le prix actuel de ${article.nom} est indisponible : sans prix de départ, je ne peux pas simuler.`;
+  const report = computeIngredientImpact({ article, ancienPu: old, sourceAncien: "Lot le plus ancien", nouveauPu: amount, sourceNouveau: "Simulation", versions: data.versions, articles: data.articles, lotsByArticle, conversions: data.conversions, asOf: data.today });
+  if (report.conversionsManquantes.length) return "Simulation incomplète : il manque une correspondance d’unités (kilo ↔ gramme par exemple). Ouvrez Prix & Bénéfices.";
   const rows = report.recettes.filter(r => r.produitId);
-  if (!rows.length) return `Aucune recette active liée à ${article.nom}. Aucun prix n’a été modifié.`;
-  return `Simulation ${article.nom} : ${dinars(old, false)} → ${dinars(amount, false)} par ${article.unite}, sans modification. Variation matière par unité : ${rows.slice(0, 6).map(r => `${r.familleNom} ${r.deltaParPart >= 0 ? "+" : ""}${dinars(r.deltaParPart, false)}`).join(" · ")}.`;
+  if (!rows.length) return `Aucune recette en cours n’utilise ${article.nom}. Rien n’a été modifié.`;
+  return `Si ${article.nom} passe de ${dinars(old, false)} à ${dinars(amount, false)} le ${article.unite}, sans rien changer : le coût bougerait de ${rows.slice(0, 6).map(r => `${r.familleNom} ${r.deltaParPart >= 0 ? "+" : ""}${dinars(r.deltaParPart, false)}`).join(" · ")} par part.`;
 }

@@ -10,8 +10,8 @@ const fixture: CostAnalysisData = {
 };
 describe("analyses de coûts déterministes", () => {
   it("calcule la marge HT seulement si le coût FEFO est complet", () => {
-    assert.match(answerMarginAnalysis(fixture), /10 DA\/u/);
-    assert.match(answerMarginAnalysis({ ...fixture, lots: [] }), /Aucune marge calculable/);
+    assert.match(answerMarginAnalysis(fixture), /10 DA par pièce/);
+    assert.match(answerMarginAnalysis({ ...fixture, lots: [] }), /Aucun gain calculable/);
   });
   it("simule la hausse sans écrire ni inventer un ancien prix", () => {
     assert.match(answerPriceImpact("Si le beurre passe à 200 DA", fixture), /\+10 DA/);

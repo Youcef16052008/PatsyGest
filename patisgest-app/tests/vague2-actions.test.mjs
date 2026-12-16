@@ -38,14 +38,15 @@ test('H05-11 : un prix de recette négatif est refusé, 0 reste le sentinelle', 
   assert.ok(zero.appels.some((a) => a.op === 'insert'));
 });
 
-test('H07-04 : aucune vente non atomique si la migration 68 est absente', async () => {
+test('H07-04 : aucune vente non atomique si la fonction serveur est absente (message sans jargon)', async () => {
   const absent = { code: 'PGRST202', message: 'fonction absente' };
   for (const mode of ['cheque_virement', 'especes']) {
     const client = fauxClient({ rpc: () => ({ data: null, error: absent, status: 404 }) });
     installer({ session: session(), client });
     const fd = forme({ expectedClientId: '11111111-1111-4111-8111-111111111111', expectedAuthUserId: 'auth-1', siteId: UUID, ticket: UUID2, modePaiement: mode, lignesJson: JSON.stringify([{ articleId: UUID, qte: 1 }]) });
     const r = await sellCart({}, fd);
-    assert.match(r.erreur, /Migration SQL 68 requise/);
+    assert.match(r.erreur, /mis à jour pour enregistrer/);
+    assert.doesNotMatch(r.erreur ?? '', /migration|SQL/i);
     const rpcs = client.appels.filter(a => a.op === 'rpc');
     assert.equal(rpcs.length, 1);
     assert.equal(rpcs[0].nom, 'vendre_panier_complet');

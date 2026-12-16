@@ -326,7 +326,7 @@ export default function SaleTicket({ data, scopeKey }: { data: SaleTicketData; s
 
         <div className="mt-2.5 text-center text-[11px]">
           <div>
-            {isAr ? "تذكرة رقم" : isEn ? "Receipt #" : "Ticket Num."} {ticketNumber} · {data.siteLabel || (isAr ? "الصندوق 01" : isEn ? "POS #01" : "Caisse N° 01")}
+            {isAr ? "وصل رقم" : isEn ? "Receipt #" : "Reçu n°"} {ticketNumber} · {data.siteLabel || (isAr ? "الكاسة 01" : isEn ? "POS #01" : "Caisse N° 01")}
           </div>
           <div>
             {isAr ? "التاريخ:" : "Date:"} {dateStr} {timeStr ? `${isAr ? "الساعة:" : isEn ? "Time:" : "Heure:"} ${timeStr}` : ""}

@@ -76,7 +76,7 @@ export default function SellerBlindClosing({
         kind: "error",
         text: pick(
           "Synchronisez les tickets ou faites vérifier la file avant de compter.",
-          "زامن التذاكر أولاً قبل إرسال جرد الصندوق.",
+          "أرسل الوصولات أولاً قبل إرسال حساب الكاسة.",
           "Sync queued receipts before submitting the cash count.",
         ),
       });
@@ -105,7 +105,7 @@ export default function SellerBlindClosing({
               )
             : mode === "demo"
               ? pick("Comptage enregistré localement (démo).", "تم حفظ الجرد محلياً (تجريبي).", "Cash count saved locally (demo).")
-              : pick("Comptage transmis au propriétaire ✓", "تم إرسال الجرد إلى المالك ✓", "Cash count submitted to owner ✓"),
+              : pick("Caisse envoyée au patron ✓", "تم إرسال الكاسة إلى المالك ✓", "Register sent to owner ✓"),
         });
       } else {
         setNotice({ kind: "error", text: res.erreur ?? pick("Comptage non enregistré.", "تعذر حفظ الجرد.", "Could not save count.") });
@@ -117,7 +117,7 @@ export default function SellerBlindClosing({
     <section className="pg-card pg-card-pad pg-stack text-start">
       <div className="pg-card-head">
         <div>
-          <h2>{pick("Compter ma caisse en fin de journée", "جرد الصندوق في نهاية اليوم", "End-of-day cash drawer count")}</h2>
+          <h2>{pick("Compter ma caisse en fin de journée", "جرد الكاسة في نهاية اليوم", "End-of-day cash drawer count")}</h2>
           <p>
             {pick(
               "Comptez les billets et pièces présents dans votre tiroir. Le rapprochement complet reste réservé au propriétaire.",
@@ -127,7 +127,7 @@ export default function SellerBlindClosing({
           </p>
         </div>
         <Badge tone={done ? "success" : "accent"} size="md">
-          {done ? pick("Comptage envoyé ✓", "تم إرسال الجرد ✓", "Count sent ✓") : `${pick("Date", "التاريخ", "Date")} : ${today}`}
+          {done ? pick("Caisse envoyée ✓", "تم إرسال الكاسة ✓", "Register sent ✓") : `${pick("Date", "التاريخ", "Date")} : ${today}`}
         </Badge>
       </div>
 
@@ -144,7 +144,7 @@ export default function SellerBlindClosing({
         <FeedbackBanner tone="warning">
           {pick(
             "Tickets non synchronisés : vérifiez la caisse avant de clôturer.",
-            "توجد تذاكر غير متزامنة: راجع الصندوق قبل الإغلاق.",
+            "توجد وصولات لم تُرسل بعد: راجع الكاسة قبل الإغلاق.",
             "Unsynced receipts found: verify the drawer before closing.",
           )}
         </FeedbackBanner>
@@ -206,7 +206,7 @@ export default function SellerBlindClosing({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-bold uppercase tracking-wide text-[var(--pg-muted)]">
-              {pick("2. Comptage des espèces du tiroir", "2. عدّ النقود في الدرج", "2. Count drawer cash")}
+              {pick("2. Je compte l’argent du tiroir", "2. أعدّ نقود الدرج", "2. I count the drawer money")}
             </p>
             <Tabs
               variant="segmented"

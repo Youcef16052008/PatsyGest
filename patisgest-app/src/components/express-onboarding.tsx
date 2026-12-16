@@ -60,7 +60,7 @@ export default function ExpressOnboarding({
       kind: "success",
       text: next
         ? isAr
-          ? "تم تفعيل الوضع الأساسي: لوحة القيادة، الصندوق، طلبيات الكيك وحساب الأسعار."
+          ? "تم تفعيل الوضع الأساسي: لوحة القيادة، الكاسة، طلبيات الكيك وحساب الأسعار."
           : "Mode Essentiel activé : le menu reste focalisé sur Tableau de bord, Caisse, Commandes gâteaux et Calcul & Prix."
         : isAr
           ? "تم عرض كل وحدات الورشة المفعّلة."
@@ -152,7 +152,7 @@ export default function ExpressOnboarding({
             {isAr ? (
               <>
                 لا داعي لإدخال كل شيء اليوم: محلك يبدأ بالأساسيات (<strong>لوحة القيادة</strong>،{" "}
-                <strong>الصندوق</strong>، <strong>طلبيات الكيك</strong> و<strong>حساب الأسعار</strong>).
+                <strong>الكاسة</strong>، <strong>طلبيات الكيك</strong> و<strong>حساب الأسعار</strong>).
               </>
             ) : (
               <>
@@ -370,13 +370,13 @@ export default function ExpressOnboarding({
             </strong>
             <span className="text-sm text-[var(--pg-ink)]">
               {isAr
-                ? "ابدأ البيع في الصندوق، استقبل طلبية كيك عبر واتساب أو راجع هوامشك في حساب الأسعار."
+                ? "ابدأ البيع في الكاسة، استقبل طلبية كيك عبر واتساب أو راجع هوامشك في حساب الأسعار."
                 : "Encaissez au comptoir, prenez une commande WhatsApp ou vérifiez vos marges réelles dans Calcul & Prix."}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link href="/caisse" className={buttonClasses({ variant: "primary", size: "lg", className: "gap-1.5" })}>
-              <span>{isAr ? "فتح الصندوق" : "Ouvrir la caisse"}</span>
+              <span>{isAr ? "فتح الكاسة" : "Ouvrir la caisse"}</span>
               <Icon name="arrow" size={15} />
             </Link>
             <Link href="/cake-design" className={buttonClasses({ variant: "secondary", size: "lg" })}>

@@ -30,7 +30,7 @@ export async function createFournisseur(_prev: AchatsState, formData: FormData):
     revalidatePath("/tableau-de-bord");
     return { succes: `Fournisseur « ${nom} » ajouté.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -57,6 +57,6 @@ export async function createCommandeReal(_prev: AchatsState, formData: FormData)
     revalidatePath("/achats");
     return { succes: `BC ${r?.numero} créé — ${r?.lignes} ligne(s).` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

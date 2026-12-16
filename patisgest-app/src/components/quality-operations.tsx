@@ -265,7 +265,7 @@ export function QualityOperations(props: Props) {
         {canEdit && (
           <form onSubmit={incident} className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="text-xs font-semibold text-[var(--pg-muted)]">Date<input name="date" type="date" required defaultValue={today} className={field} /></label>
-            <label className="text-xs font-semibold text-[var(--pg-muted)]">Type<select name="type" className={field}>{['Température', 'DLC dépassée', 'Corps étranger', 'Hygiène', 'Étiquetage', 'Autre'].map((t) => <option key={t}>{t}</option>)}</select></label>
+            <label className="text-xs font-semibold text-[var(--pg-muted)]">Type<select name="type" className={field}>{['Température', 'DLC dépassée', 'Corps étranger', 'Hygiène', 'Étiquetage', 'Autre'].map((t) => <option key={t} value={t}>{t === 'DLC dépassée' ? 'Date limite dépassée' : t}</option>)}</select></label>
             <label className="text-xs font-semibold text-[var(--pg-muted)]">Description<input name="description" maxLength={500} required className={field} /></label>
             <label className="text-xs font-semibold text-[var(--pg-muted)]">Lot concerné (facultatif)<select name="lot" className={field}><option value="">Aucun</option>{data.lots.map((l) => <option key={l.id} value={l.id}>{l.numero} · {data.articles.find((a) => a.id === l.articleId)?.nom} · {l.site}</option>)}</select></label>
             <label className="text-xs font-semibold text-[var(--pg-muted)]">Action corrective (facultative à l’ouverture)<input name="action" maxLength={500} className={field} /></label>

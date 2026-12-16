@@ -80,7 +80,7 @@ export async function GET() {
 
     etape = "serialisation";
     const hmacSecret = resoudreSecretHmacSauvegarde();
-    if (!hmacSecret) return NextResponse.json({ erreur: "Sauvegarde indisponible : BACKUP_HMAC_SECRET non configuré côté serveur." }, { status: 503 });
+    if (!hmacSecret) return NextResponse.json({ erreur: "La copie de sauvegarde est momentanément indisponible. Réessayez plus tard ou contactez le support PâtisGest." }, { status: 503 });
     const rawDump = construireSauvegarde(ctx.clientId, ctx.clientNom, tables);
     const dump = signerSauvegardeHmac(rawDump, hmacSecret, VERSION_SCHEMA_REQUISE);
     const json = JSON.stringify(dump);
@@ -96,6 +96,6 @@ export async function GET() {
     });
   } catch (erreur) {
     journalErreurRoute("api/sauvegarde", etape, erreur);
-    return NextResponse.json({ erreur: "Supabase est inaccessible depuis ce serveur." }, { status: 503 });
+    return NextResponse.json({ erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." }, { status: 503 });
   }
 }

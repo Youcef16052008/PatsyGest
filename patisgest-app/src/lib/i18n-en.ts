@@ -5,19 +5,19 @@
 
 export const NAV_LABELS_EN: Record<string, string> = {
   "/tableau-de-bord": "Home",
-  "/caisse": "POS / Cash",
+  "/caisse": "Sell",
   "/cake-design": "Orders",
   "/recettes": "Recipes",
   "/stocks": "Stock",
   "/parametres": "Settings",
-  "/production": "Production",
+  "/production": "To prepare",
   "/achats": "Purchases",
   "/planning": "Tomorrow Plan",
-  "/simulation": "Pricing & Costs",
+  "/simulation": "Pricing & Profit",
   "/transferts": "Transfers",
-  "/cloture": "Evening Close",
-  "/qualite": "HACCP & Quality",
-  "/tracabilite": "Traceability",
+  "/cloture": "Close register",
+  "/qualite": "Hygiene & Fridges",
+  "/tracabilite": "Stock history",
 };
 
 export const MOIS_EN: Record<string, string> = {
@@ -413,7 +413,7 @@ export const UI_TEXT_EN: Record<string, string> = {
   "Clair": "Light",
   "Sombre": "Dark",
   "Bienvenue à l’atelier": "Welcome to the workshop",
-  "Connectez-vous ou créez votre compte Maison Pistache pour piloter vos recettes, commandes et boutiques.": "Sign in or create your Maison Pistache account to manage recipes, orders, and shops.",
+  "Connectez-vous ou créez votre compte PâtisGest pour piloter vos recettes, commandes et boutiques.": "Sign in or create your PâtisGest account to manage recipes, orders, and shops.",
   "Accès démo instantané": "Instant demo access",
   "DONNÉES PRIVÉES · COMPTOIR HORS-LIGNE": "PRIVATE DATA · OFFLINE-READY POS",
   "L’artisanat pâtissier, piloté avec précision.": "Artisan patisserie, managed with precision.",
@@ -423,7 +423,7 @@ export const UI_TEXT_EN: Record<string, string> = {
   "Adresse e-mail": "Email address",
   "Mot de passe": "Password",
   "Accéder à mon atelier": "Enter my workshop",
-  "Créer mon espace Maison Pistache": "Create my Maison Pistache workspace",
+  "Créer mon espace PâtisGest": "Create my PâtisGest workspace",
   "Nom de la pâtisserie": "Bakery name",
   "Chef / Propriétaire": "Chef / Owner",
   "Téléphone (SMS / WhatsApp)": "Phone (SMS / WhatsApp)",
@@ -513,12 +513,62 @@ export const REGLES_DYNAMIQUES_EN: readonly (readonly [RegExp, string])[] = [
   [/^Produit (\d+)$/u, "Product $1"],
 ];
 
+/**
+ * Vague 1A/1B — vocabulaire de boutique (pas d’ERP, pas de technique).
+ * Ajouts ciblés : la couverture historique reste dans UI_TEXT_EN ci-dessus.
+ */
+const UI_TEXT_EN_BOUTIQUE: Record<string, string> = {
+  "Accueil": "Home",
+  "Vendre": "Sell",
+  "À préparer": "To prepare",
+  "Commandes": "Orders",
+  "Mes recettes": "My recipes",
+  "Mes stocks": "My stock",
+  "Prix & Bénéfices": "Pricing & Profit",
+  "Fermer la caisse": "Close register",
+  "Compter ma caisse": "Count register",
+  "Plus d’outils atelier": "More shop tools",
+  "Menu simplifié": "Simple menu",
+  "Outils supplémentaires": "Extra tools",
+  "Bilan du mois": "Monthly profit",
+  "Minimum de ventes / jour": "Minimum sales / day",
+  "Bénéfice net / mois": "Net profit / month",
+  "Monnaie du matin": "Opening change",
+  "Montant exact": "Exact amount",
+  "Date d’expiration": "Expiry date",
+  "Boîtes / Cartons": "Boxes / Cartons",
+  "Fournée": "Batch",
+  "Utiliser les plus anciens d’abord": "Use oldest expiry first",
+  "Clients pro / Cafés": "Pro clients / Cafés",
+  "Fêtes & Ramadan": "Holidays & Ramadan",
+  "Dossier impôts (DGI)": "Tax file (DGI)",
+  "Sauvegarde de vos données": "Back up your data",
+  "Sauvegarde en ligne active": "Online backup active",
+  "Imprimante directe": "Direct printer",
+  "Imprimante Bluetooth": "Bluetooth printer",
+  "Impression arabe nette ✓": "Clear Arabic print ✓",
+  "Lire la photo": "Read photo",
+  "Retour / Remboursement": "Refund / Return",
+  "Bon cuisine": "Kitchen slip",
+  "Imprimer le reçu": "Print receipt",
+  "Votre session a expiré. Reconnectez-vous.": "Your session expired. Please sign in again.",
+  "Pas de connexion internet pour le moment. Réessayez dans un instant.":
+    "No internet connection right now. Please try again in a moment.",
+  "Cette option est en cours d’activation sur votre compte. Contactez le support PâtisGest.":
+    "This option is being activated on your account. Please contact PâtisGest support.",
+  "Seul le patron peut faire cette action.": "Only the owner can do this action.",
+  "C’est déjà enregistré ! Actualisez la page si vous ne le voyez pas.":
+    "Already saved! Refresh the page if you don’t see it.",
+  "Pas assez de stock pour cette quantité. Vérifiez votre stock avant de continuer.":
+    "Not enough stock for this quantity. Check your stock before continuing.",
+};
+
 export function translateToEn(fr: string): string {
   const raw = fr.trim();
   if (!raw) return fr;
   const cle = normalizeApostrophes(raw);
 
-  let out = UI_TEXT_EN[cle] ?? UI_TEXT_EN[raw] ?? cle;
+  let out = UI_TEXT_EN_BOUTIQUE[cle] ?? UI_TEXT_EN[cle] ?? UI_TEXT_EN[raw] ?? cle;
 
   if (out === cle) {
     for (const [pattern, replacement] of REGLES_DYNAMIQUES_EN) {

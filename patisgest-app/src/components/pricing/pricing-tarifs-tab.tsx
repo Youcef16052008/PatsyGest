@@ -236,7 +236,7 @@ export function PricingTarifsTab({
               onClick={() => setShowFefoTools((v) => !v)}
               className="min-h-[40px] rounded-lg border border-[var(--pg-border)] bg-[var(--pg-bg-soft)] px-3.5 text-xs font-semibold text-[var(--pg-text)] hover:border-[var(--pg-accent)]"
             >
-              {showFefoTools ? "Masquer la fiche FEFO" : "Ouvrir la fiche FEFO"}
+              {showFefoTools ? "Masquer la fiche des lots" : "Ouvrir la fiche des lots"}
             </button>
           </div>
           {showFefoTools && (

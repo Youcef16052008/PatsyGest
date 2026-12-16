@@ -87,20 +87,20 @@ export default function StorageModeSettings({
     if (mode === "local") {
       setFeedback(
         appMode === "supabase"
-          ? "Préférence locale activée : copie quotidienne sur ce PC en complément de votre base Supabase active."
-          : "Mode Manuel (PC) activé : sauvegarde automatique chaque jour sur cet ordinateur (gratuit).",
+          ? "Copie locale activée : une copie est enregistrée chaque jour sur cet ordinateur, en plus de votre sauvegarde en ligne."
+          : "Mode manuel activé : une copie est enregistrée chaque jour sur cet ordinateur (gratuit).",
       );
     } else if (mode === "cloud") {
       setFeedback(
         paiementOuvert
-          ? `Mode En ligne (Supabase) sélectionné : ${CLOUD_MONTHLY_PRICE_DA.toLocaleString("fr-FR")} DA / mois.`
-          : "Mode En ligne (Supabase) actif : vos données sont synchronisées en ligne (inclus gratuitement).",
+          ? `Sauvegarde en ligne sélectionnée : ${CLOUD_MONTHLY_PRICE_DA.toLocaleString("fr-FR")} DA / mois.`
+          : "Sauvegarde en ligne active : vos données sont enregistrées en ligne (inclus gratuitement).",
       );
     } else {
       setFeedback(
         paiementOuvert
-          ? `Mode Hybride activé : copie quotidienne sur ce PC + en ligne sur Supabase (${CLOUD_MONTHLY_PRICE_DA.toLocaleString("fr-FR")} DA / mois).`
-          : "Mode Hybride activé : sauvegarde sur ce PC + synchronisation en ligne sur Supabase (inclus gratuitement).",
+          ? `Mode complet activé : copie quotidienne sur cet ordinateur + sauvegarde en ligne (${CLOUD_MONTHLY_PRICE_DA.toLocaleString("fr-FR")} DA / mois).`
+          : "Mode complet activé : copie sur cet ordinateur + sauvegarde en ligne (inclus gratuitement).",
       );
     }
   }
@@ -111,7 +111,7 @@ export default function StorageModeSettings({
       if (appMode === "supabase") {
         const res = await fetch("/api/sauvegarde", { cache: "no-store" });
         if (!res.ok) {
-          let errMsg = "Impossible de télécharger la sauvegarde Supabase.";
+          let errMsg = "Impossible de télécharger la copie de vos données pour le moment.";
           try {
             const body = (await res.json()) as { erreur?: string };
             if (body.erreur) errMsg = body.erreur;
@@ -143,7 +143,7 @@ export default function StorageModeSettings({
         saveStorageModeConfig(scopeKey, updated);
         setConfig(updated);
         setHistory(nextRecords);
-        setFeedback(`Sauvegarde complète de la base Supabase téléchargée (${filename}).`);
+        setFeedback(`Copie complète de vos données téléchargée (${filename}).`);
         return;
       }
 
@@ -166,7 +166,7 @@ export default function StorageModeSettings({
       saveStorageModeConfig(scopeKey, updated);
       setConfig(updated);
       setHistory(nextRecords);
-      setFeedback(`Sauvegarde locale téléchargée sur ce PC (patisgest-sauvegarde-${today}.json).`);
+      setFeedback(`Copie de vos données téléchargée sur cet ordinateur.`);
     } catch {
       setFeedback("Erreur réseau lors du téléchargement de la sauvegarde.");
     } finally {
@@ -181,19 +181,19 @@ export default function StorageModeSettings({
     <section className="pg-card pg-card-pad pg-stack" aria-label="Mode de stockage et sauvegarde des données">
       <div className="pg-card-head">
         <div>
-          <h2>Stockage actif &amp; copie de sauvegarde</h2>
+          <h2>Sauvegarde de vos données</h2>
           <p>
             {appMode === "supabase"
-              ? "Votre boutique enregistre automatiquement ses données en ligne sur Supabase. Les options ci-dessous règlent uniquement votre préférence de copie locale (.json) sur cet appareil."
-              : "En mode démonstration, vos données sont enregistrées localement dans ce navigateur. Téléchargez une copie JSON à tout moment ou connectez Supabase pour synchroniser plusieurs appareils."}
+              ? "Vos ventes, stocks et comptes sont sauvegardés automatiquement en ligne, même si internet coupe. Les options ci-dessous règlent la copie de secours sur cet appareil."
+              : "En mode essai, vos données restent sur cet appareil. Vous pouvez télécharger une copie à tout moment, ou connecter votre vrai compte boutique pour retrouver vos données sur plusieurs appareils."}
           </p>
         </div>
         <span className="pg-badge" data-tone={appMode === "supabase" ? "success" : "warning"}>
           {appMode === "supabase"
             ? price === 0
-              ? "Stockage actif : Supabase (en ligne)"
-              : `Supabase actif · ${price.toLocaleString("fr-FR")} DA / mois`
-            : "Mode démo : stockage navigateur"}
+              ? "Sauvegarde en ligne active"
+              : `Sauvegarde en ligne · ${price.toLocaleString("fr-FR")} DA / mois`
+            : "Mode essai : sur cet appareil"}
         </span>
       </div>
 
@@ -213,8 +213,8 @@ export default function StorageModeSettings({
           </div>
           <p className="mt-2 text-xs pg-muted">
             {appMode === "supabase"
-              ? "Garde un suivi quotidien des téléchargements de sauvegarde JSON sur cet ordinateur (votre base Supabase reste active)."
-              : "Sauvegarde locale dans ce navigateur avec rappel de téléchargement JSON chaque jour."}
+              ? "Rappelle chaque jour de télécharger une copie de vos données sur cet ordinateur (votre sauvegarde en ligne reste active)."
+              : "Copie locale sur cet appareil avec rappel de téléchargement chaque jour."}
           </p>
         </button>
 
@@ -226,13 +226,13 @@ export default function StorageModeSettings({
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <b className="text-sm">En ligne uniquement (Supabase)</b>
+            <b className="text-sm">Sauvegarde en ligne uniquement</b>
             <span className="pg-badge" data-tone={paiementOuvert ? "warning" : "success"}>{cloudBadge}</span>
           </div>
           <p className="mt-2 text-xs pg-muted">
             {appMode === "supabase"
               ? "Synchronisation en ligne active sans rappel de copie locale quotidienne."
-              : "Requiert un projet Supabase configuré (.env) pour synchroniser téléphone, labo et boutiques."}
+              : "Permet de retrouver vos données sur le téléphone, au labo et dans vos boutiques."}
           </p>
         </button>
 
@@ -248,7 +248,7 @@ export default function StorageModeSettings({
             <span className="pg-badge" data-tone={paiementOuvert ? "warning" : "success"}>{cloudBadge}</span>
           </div>
           <p className="mt-2 text-xs pg-muted">
-            Base en ligne Supabase pour le travail multi-appareils + copie JSON régulière téléchargée sur ce PC.
+            Sauvegarde en ligne pour travailler sur plusieurs appareils + copie régulière téléchargée sur cet ordinateur.
           </p>
         </button>
       </div>
@@ -257,7 +257,7 @@ export default function StorageModeSettings({
         <div className="rounded-xl border p-4 space-y-3" style={{ background: "var(--pg-subtle)" }}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-sm">
-              <b>{appMode === "supabase" ? "Copie locale de la base Supabase (PC)" : "Sauvegarde automatique quotidienne (PC)"}</b>
+              <b>{appMode === "supabase" ? "Copie de secours sur cet ordinateur" : "Copie automatique chaque jour"}</b>
               <div className="text-xs pg-muted">
                 {config.lastManualBackupAt
                   ? `Dernier téléchargement manuel : ${config.lastManualBackupAt.slice(0, 10)}`
@@ -275,8 +275,8 @@ export default function StorageModeSettings({
               {downloading
                 ? "Préparation…"
                 : appMode === "supabase"
-                  ? "Télécharger la sauvegarde Supabase (.json)"
-                  : "Sauvegarder maintenant sur ce PC (.json)"}
+                  ? "Télécharger une copie de mes données"
+                  : "Télécharger la copie d’essai"}
             </button>
           </div>
 
@@ -291,7 +291,7 @@ export default function StorageModeSettings({
 
       {paiementOuvert && (config.mode === "cloud" || config.mode === "hybrid") && (
         <div className="rounded-xl border p-3 text-xs pg-muted">
-          <b>Abonnement sauvegarde en ligne Supabase :</b> {CLOUD_MONTHLY_PRICE_DA.toLocaleString("fr-FR")} DA / mois pour conserver et synchroniser vos données sur Internet en toute sécurité.
+          <b>Abonnement sauvegarde en ligne :</b> {CLOUD_MONTHLY_PRICE_DA.toLocaleString("fr-FR")} DA / mois pour conserver et synchroniser vos données sur Internet en toute sécurité.
         </div>
       )}
     </section>

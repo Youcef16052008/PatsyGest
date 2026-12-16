@@ -19,6 +19,7 @@ import DrawerCashOutsBar from "./drawer-cashouts-bar";
 import EveningZTicketPanel from "./evening-zticket-panel";
 import { useLocale } from "./locale-provider";
 import { Button, FeedbackBanner, buttonClasses } from "./ui";
+import { MoneyText } from "./money-text";
 
 type Option = { id: string; label: string };
 type Row = {
@@ -183,15 +184,20 @@ export default function ClotureForm({
   return (
     <section className="mb-6 rounded-2xl border border-[var(--pg-line)] bg-[var(--pg-surface)] p-5 text-start">
       <h2 className="mb-1 text-lg font-bold text-[var(--pg-ink)]">
-        {pick("Clôture du jour · produits & tiroir", "إغلاق اليوم · المنتجات ودرج الصندوق", "Daily closing · products & cash drawer")}
+        {pick("Fermer la caisse du soir", "إغلاق الكاسة مساءً", "Close the register (evening)")}
       </h2>
-      <p className="mb-3 text-xs text-[var(--pg-muted)]">
-        {pick(
-          "Déclaratif : ne modifie ni stocks ni ventes. Les corrections passent par une nouvelle révision (case « correction »). Les sorties tiroir, règlements crédits espèces, avoirs et timbre fiscal sont consolidés automatiquement une seule fois côté serveur.",
-          "تصريحي: لا يعدّل المخزون ولا المبيعات. التصحيحات تتم بمراجعة جديدة. سحوبات الدرج، تسديدات الديون النقدية، المسترجعات والطابع الجبائي تُحسب تلقائياً مرة واحدة على الخادم.",
-          "Declarative log: does not alter stock or sales. Corrections create a new revision. Drawer cash-outs, cash credit settlements, refunds, and fiscal stamp are consolidated once on the server.",
-        )}
-      </p>
+      <details className="mb-3 text-xs text-[var(--pg-muted)]">
+        <summary className="cursor-pointer font-semibold">
+          {pick("Comment ça marche ?", "كيف تعمل العملية؟", "How does it work?")}
+        </summary>
+        <p className="mt-2">
+          {pick(
+            "Vous notez ce qui s’est vendu et vous comptez l’argent du tiroir. Rien n’est modifié dans le stock ni dans les ventes : les sorties de caisse, les crédits payés et les retours sont déjà pris en compte par PâtisGest. Une erreur ? Refaites la clôture avec la case « correction ».",
+            "تسجّل ما بِيع وتعدّ نقود الدرج. لا يتغيّر المخزون ولا المبيعات: سحوبات الكاسة والديون المدفوعة والمسترجعات محتسبة في PâtisGest. أخطأت؟ أعد الإغلاق مع خيار «تصحيح».",
+            "You note what was sold and count the drawer money. Nothing changes in stock or sales: cash-outs, paid credits and refunds are already handled by PâtisGest. A mistake? Redo the closing with the “correction” box.",
+          )}
+        </p>
+      </details>
       <div className="mb-4">
         <DrawerCashOutsBar scopeKey={suite.identity.clientId} siteId={siteId} date={date} mode="supabase" compact reconcileMode />
       </div>
@@ -200,39 +206,39 @@ export default function ClotureForm({
       <div className="mb-4 rounded-xl border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-4 text-xs">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <strong className="uppercase tracking-wide text-[var(--pg-muted)]">
-            {pick("Synthèse caisse serveur", "ملخص الخادم للصندوق", "Server drawer summary")} · {sites.find((s) => s.id === siteId)?.label ?? pick("Boutique", "المحل", "Shop")} ({date})
+            {pick("Résumé de la journée", "ملخص الكاسة لليوم", "Today’s summary")} · {sites.find((s) => s.id === siteId)?.label ?? pick("Boutique", "المحل", "Shop")} ({date})
           </strong>
           <span className="text-[var(--pg-muted)] tabular-nums">
-            {activeSynthese.ticketsCount} {pick(activeSynthese.ticketsCount > 1 ? "tickets" : "ticket", "تذكرة", activeSynthese.ticketsCount > 1 ? "receipts" : "receipt")} · {pick("CA Net TTC", "صافي المبيعات", "Net Revenue")}{" "}
-            <strong className="text-[var(--pg-ink)]">{dinars(activeSynthese.caNetTtcDa, false)}</strong>
+            {activeSynthese.ticketsCount} {pick(activeSynthese.ticketsCount > 1 ? "reçus" : "reçu", activeSynthese.ticketsCount > 1 ? "وصولات" : "وصل", activeSynthese.ticketsCount > 1 ? "receipts" : "receipt")} · {pick("Ventes nettes", "صافي المبيعات", "Net sales")}{" "}
+            <strong className="text-[var(--pg-ink)]"><MoneyText value={dinars(activeSynthese.caNetTtcDa, false)} /></strong>
           </span>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-3 lg:grid-cols-6 tabular-nums">
           <div className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-surface)] p-2.5">
             <span className="text-[var(--pg-muted)] block">{pick("Ventes espèces", "مبيعات نقدية", "Cash sales")}</span>
-            <strong className="text-sm text-[var(--pg-ink)]">+{dinars(activeSynthese.ventesEspecesDa, false)}</strong>
+            <strong className="text-sm text-[var(--pg-ink)]">+<MoneyText value={dinars(activeSynthese.ventesEspecesDa, false)} /></strong>
           </div>
           <div className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-surface)] p-2.5">
             <span className="text-[var(--pg-muted)] block">BaridiMob / CIB</span>
-            <strong className="text-sm text-[var(--pg-ink)]">{dinars(activeSynthese.ventesMobileDa + activeSynthese.ventesCarteDa + activeSynthese.ventesChequeVirementDa, false)}</strong>
+            <strong className="text-sm text-[var(--pg-ink)]"><MoneyText value={dinars(activeSynthese.ventesMobileDa + activeSynthese.ventesCarteDa + activeSynthese.ventesChequeVirementDa, false)} /></strong>
             {activeSynthese.ventesMobileDa > 0 && (
               <small className="block text-[var(--pg-muted)]">BaridiMob {dinars(activeSynthese.ventesMobileDa, false)}</small>
             )}
           </div>
           <div className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-surface)] p-2.5">
             <span className="text-[var(--pg-muted)] block">{pick("Crédits", "الديون", "Credits")}</span>
-            <strong className="text-sm text-[var(--pg-ink)]">{dinars(activeSynthese.ventesCreditDa, false)}</strong>
+            <strong className="text-sm text-[var(--pg-ink)]"><MoneyText value={dinars(activeSynthese.ventesCreditDa, false)} /></strong>
             {activeSynthese.reglementsCreditsEspecesDa > 0 && (
               <small className="block text-[var(--pg-ok-ink)]">{pick("Réglés espèces", "مدفوعة نقداً", "Cash settled")} +{dinars(activeSynthese.reglementsCreditsEspecesDa, false)}</small>
             )}
           </div>
           <div className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-surface)] p-2.5">
-            <span className="text-[var(--pg-muted)] block">{pick("Avoirs espèces", "مسترجعات نقدية", "Cash refunds")}</span>
-            <strong className="text-sm text-[var(--pg-warn-ink)]">−{dinars(activeSynthese.avoirsEspecesDa, false)}</strong>
+            <span className="text-[var(--pg-muted)] block">{pick("Retours remboursés", "مسترجعات نقدية", "Cash refunds")}</span>
+            <strong className="text-sm text-[var(--pg-warn-ink)]">−<MoneyText value={dinars(activeSynthese.avoirsEspecesDa, false)} /></strong>
           </div>
           <div className="rounded-lg border border-[var(--pg-line)] bg-[var(--pg-surface)] p-2.5">
-            <span className="text-[var(--pg-muted)] block">{pick("Sorties tiroir (auto)", "سحوبات الدرج", "Drawer cash-outs")}</span>
-            <strong className="text-sm text-[var(--pg-warn-ink)]">−{dinars(activeSynthese.sortiesTiroirDa + activeSynthese.avancesSalarialesDa, false)}</strong>
+            <span className="text-[var(--pg-muted)] block">{pick("Argent sorti du tiroir", "سحوبات الدرج", "Drawer cash-outs")}</span>
+            <strong className="text-sm text-[var(--pg-warn-ink)]">−<MoneyText value={dinars(activeSynthese.sortiesTiroirDa + activeSynthese.avancesSalarialesDa, false)} /></strong>
             {activeSynthese.timbreFiscalDa > 0 && (
               <small className="block text-[var(--pg-muted)]">{pick("Timbre", "الطابع", "Stamp")} +{dinars(activeSynthese.timbreFiscalDa, false)}</small>
             )}
@@ -244,8 +250,8 @@ export default function ClotureForm({
             )}
           </div>
           <div className="rounded-lg border border-[var(--pg-ok-line)] bg-[var(--pg-ok-bg)] p-2.5">
-            <span className="text-[var(--pg-ok-ink)] block font-semibold">{pick("Attendu tiroir", "المتوقع في الدرج", "Expected cash")}</span>
-            <strong className="text-base font-extrabold text-[var(--pg-ok-ink)]">{dinars(activeSynthese.attenduTiroirDa, false)}</strong>
+            <span className="text-[var(--pg-ok-ink)] block font-semibold">{pick("Argent qui doit être là", "المتوقع في الدرج", "Expected cash")}</span>
+            <strong className="text-base font-extrabold text-[var(--pg-ok-ink)]"><MoneyText value={dinars(activeSynthese.attenduTiroirDa, false)} /></strong>
           </div>
         </div>
       </div>
@@ -355,7 +361,7 @@ export default function ClotureForm({
 
         <fieldset className="rounded-xl border border-[var(--pg-line)] bg-[var(--pg-subtle)] p-3">
           <legend className="px-1 text-xs font-bold uppercase tracking-wide text-[var(--pg-muted)]">
-            {pick("2. Comptage tiroir-caisse (en DA · facultatif, séparé des produits)", "2. جرد درج الصندوق (بالدينار · اختياري)", "2. Cash drawer count (DA · optional, separate from products)")}
+            {pick("2. Je compte l’argent du tiroir (facultatif)", "2. أعدّ نقود الدرج (اختياري)", "2. I count the drawer money (optional)")}
           </legend>
           <p className="mb-3 text-xs text-[var(--pg-muted)]">
             {pick(
@@ -366,7 +372,7 @@ export default function ClotureForm({
           </p>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className={label}>
-              {pick("Fond de caisse initial (DA)", "رصيد الافتتاح (دج)", "Opening float (DA)")}
+              {pick("Monnaie du matin (DA)", "صرف الصباح (دج)", "Opening change (DA)")}
               <input
                 name="fondInitial"
                 type="number"
@@ -379,7 +385,7 @@ export default function ClotureForm({
               />
             </label>
             <label className={label}>
-              {pick("Espèces comptées (DA)", "النقود المعدودة (دج)", "Counted cash (DA)")}
+              {pick("Argent compté dans le tiroir (DA)", "النقود المعدودة (دج)", "Counted cash (DA)")}
               <input
                 name="especesComptees"
                 type="number"
@@ -392,7 +398,7 @@ export default function ClotureForm({
               />
             </label>
             <label className={label}>
-              {pick("Note / justification d'écart", "ملاحظة / تبرير الفارق", "Variance note / justification")}
+              {pick("Expliquer un écart (facultatif)", "تبرير الفارق (اختياري)", "Explain a difference (optional)")}
               <input
                 name="motifSortie"
                 type="text"
@@ -418,8 +424,8 @@ export default function ClotureForm({
                   {liveVarianceDa === 0
                     ? pick("Réconciliation parfaite · 0 DA d’écart ✓", "مطابقة تامة · فارق 0 دج ✓", "Perfect reconciliation · 0 DA variance ✓")
                     : liveVarianceDa < 0
-                      ? pick("Manquant en caisse détecté", "عجز في الصندوق", "Cash shortage detected")
-                      : pick("Excédent en caisse détecté", "فائض في الصندوق", "Cash overage detected")}
+                      ? pick("Manquant en caisse détecté", "عجز في الكاسة", "Cash shortage detected")
+                      : pick("Excédent en caisse détecté", "فائض في الكاسة", "Cash overage detected")}
                 </span>
                 <span className="text-xs opacity-90">
                   {pick("Attendu", "المتوقع", "Expected")} : {dinars(activeSynthese.attenduTiroirDa)} · {pick("Compté", "المعدود", "Counted")} : {dinars(countedNum ?? 0)}

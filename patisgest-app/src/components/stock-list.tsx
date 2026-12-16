@@ -203,7 +203,7 @@ export default function StockList({
       saveAlertDaysLocal(scopeKey, article.id, normalized.alerteJours);
       setAlertFeedback({
         kind: "success",
-        text: `Alerte enregistrée pour ${article.nom} : minimum ${quantite(normalized.seuil, article.unite)}, DLC J-${normalized.alerteJours}.`,
+        text: `Alerte enregistrée pour ${article.nom} : minimum ${quantite(normalized.seuil, article.unite)}, alerte ${normalized.alerteJours} jours avant la date limite.`,
       });
       return;
     }
@@ -226,14 +226,14 @@ export default function StockList({
         });
         setAlertFeedback({
           kind: "success",
-          text: `Alerte enregistrée pour ${article.nom} : minimum ${quantite(normalized.seuil, article.unite)}, DLC J-${normalized.alerteJours}.`,
+          text: `Alerte enregistrée pour ${article.nom} : minimum ${quantite(normalized.seuil, article.unite)}, alerte ${normalized.alerteJours} jours avant la date limite.`,
         });
       }
     });
   }
 
   return <section className="pg-stock pg-card pg-card-pad" aria-labelledby={id} data-tour="stock-list">
-    <div className="pg-card-head"><div><h2 id={id}>{sellerMode ? "Produits disponibles en boutique" : "Ce qui reste"}</h2><p>{sellerMode ? "Quantités prêtes à vendre à la caisse (lecture seule)." : "Touchez une ligne pour voir les lots et régler le seuil d’alerte (minimum et délai DLC)."}</p></div>
+    <div className="pg-card-head"><div><h2 id={id}>{sellerMode ? "Produits disponibles en boutique" : "Ce qui reste"}</h2><p>{sellerMode ? "Quantités prêtes à vendre à la caisse (lecture seule)." : "Touchez une ligne pour voir les lots et régler le seuil d’alerte (minimum et délai avant péremption)."}</p></div>
       {!sellerMode && !!effectiveSites?.length && <label className="pg-field pg-site-filter">Site
         <select className="pg-input" value={site} onChange={(event) => { setSite(event.target.value); setLimit(LIMIT); }}>
           <option value="">Tous les sites</option>{effectiveSites.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -261,7 +261,7 @@ export default function StockList({
             <span className="pg-kpi-sub">Sous le seuil minimum</span>
           </div>
           <div className="pg-kpi-tile" data-tone={summary.dates > 0 ? "danger" : undefined}>
-            <span className="pg-kpi-label">Dates DLC</span>
+            <span className="pg-kpi-label">Dates limites</span>
             <strong className="pg-kpi-value">{summary.dates}</strong>
             <span className="pg-kpi-sub">À contrôler (J−{defaultDlcAlertDays})</span>
           </div>
@@ -290,7 +290,7 @@ export default function StockList({
             <span className="pg-emblem" data-type={a.niveau}><Icon name={a.niveau === "produit" ? "cake" : "grain"} size={20}/></span>
             <span className="pg-stock-name">
               {a.nom}
-              {!sellerMode && <small className="block text-xs font-normal pg-muted">Min : {a.seuil > 0 ? quantite(a.seuil, a.unite) : "aucun"} · DLC J-{a.alerteJours ?? 7}</small>}
+              {!sellerMode && <small className="block text-xs font-normal pg-muted">Min : {a.seuil > 0 ? quantite(a.seuil, a.unite) : "aucun"} · alerte J-{a.alerteJours ?? 7}</small>}
             </span>
             <span className="pg-stock-qty"><strong>{stock ? quantite(stock.quantity, a.unite) : "—"}</strong><small>{stock ? "en stock" : "indisponible"}</small></span>
             <span className="pg-stock-signal">{stock?.signals.slice(0, 2).map(s => <span key={s.label} className="pg-badge" data-tone={s.tone}>{s.label}</span>)}</span>
@@ -301,7 +301,7 @@ export default function StockList({
               <div><dt>Type</dt><dd>{a.origine === "revente" ? "Achat-revente" : nomType(a.niveau)}</dd></div>
               <div><dt>Code</dt><dd>{a.code}</dd></div>
               <div><dt>Alerter sous</dt><dd>{a.seuil > 0 ? quantite(a.seuil, a.unite) : "Désactivé"}</dd></div>
-              <div><dt>Alerte DLC</dt><dd>{(a.alerteJours ?? 7) > 0 ? `${a.alerteJours ?? 7} jours avant` : "Désactivée"}</dd></div>
+              <div><dt>Alerte date limite</dt><dd>{(a.alerteJours ?? 7) > 0 ? `${a.alerteJours ?? 7} jours avant` : "Désactivée"}</dd></div>
             </dl>
             {canEditAlerts && !sellerMode && (
               <div className="mt-3 space-y-3">
@@ -434,7 +434,7 @@ export default function StockList({
                       />
                     </label>
                     <label className="pg-field">
-                      Alerter avant DLC (jours)
+                      Alerter avant la date limite (jours)
                       <input
                         type="number"
                         min={0}
@@ -466,7 +466,7 @@ export default function StockList({
                     <div className="grid w-full gap-2 sm:grid-cols-5 items-end">
                       <label className="pg-field">N° lot<input className="pg-input" value={lotDraft.numero} onChange={(e) => setLotDraft((p) => ({ ...p, numero: e.target.value }))} /></label>
                       <label className="pg-field">Quantité ({a.unite})<input className="pg-input tabular-nums" type="number" min={0} step="any" value={lotDraft.qte} onChange={(e) => setLotDraft((p) => ({ ...p, qte: e.target.value }))} /></label>
-                      <label className="pg-field">DLC<input className="pg-input" type="date" value={lotDraft.dlc} onChange={(e) => setLotDraft((p) => ({ ...p, dlc: e.target.value }))} /></label>
+                      <label className="pg-field">Date limite<input className="pg-input" type="date" value={lotDraft.dlc} onChange={(e) => setLotDraft((p) => ({ ...p, dlc: e.target.value }))} /></label>
                       <label className="pg-field">Site
                         <select className="pg-input" value={lotDraft.site} onChange={(e) => setLotDraft((p) => ({ ...p, site: e.target.value }))}>
                           {(sites ?? []).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -501,7 +501,7 @@ export default function StockList({
                     <>
                       <span><b>{lot.numero}</b><small>{nomsSites.get(lot.siteId) ?? "Site non renseigné"}{lot.congele ? " · Congelé" : ""}</small></span>
                       <b className="tabular-nums">{quantite(lot.qte, a.unite)}</b>
-                      <span>{lot.dlc ? `DLC ${dateLisible(lot.dlc)}` : "Sans DLC"}</span>
+                      <span>{lot.dlc ? `Limite ${dateLisible(lot.dlc)}` : "Sans date limite"}</span>
                       {lot.bloque && <span className="pg-badge" data-tone="danger">Bloqué</span>}
                       {canEditAlerts && !sellerMode && (onDemoUpdateLot || onDemoDeleteLot) && (
                         <span className="flex items-center gap-1.5">

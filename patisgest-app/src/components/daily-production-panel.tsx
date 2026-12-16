@@ -342,17 +342,17 @@ export default function DailyProductionPanel({
               </select>
             </label>
             <label className="pg-field">
-              Fraîcheur (DLC)
+              Combien de temps ça se garde ?
               <select
                 className="pg-input"
                 value={dlcDays}
                 onChange={(e) => setDlcDays(Number(e.target.value))}
               >
-                <option value={0}>Jour même / Pain chaud (6 h)</option>
-                <option value={1}>1 jour (viennoiserie / lendemain)</option>
-                <option value={2}>2 jours (pâtisserie fraîche)</option>
-                <option value={3}>3 jours (tartes &amp; gâteaux)</option>
-                <option value={7}>7 jours (secs &amp; orientaux)</option>
+                <option value={0}>Jour même · pain chaud (6 h)</option>
+                <option value={1}>1 jour · viennoiserie</option>
+                <option value={2}>2 jours · pâtisserie fraîche</option>
+                <option value={3}>3 jours · tartes &amp; gâteaux</option>
+                <option value={7}>7 jours · gâteaux secs &amp; orientaux</option>
               </select>
             </label>
             <label className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[var(--pg-line)] bg-[var(--pg-subtle)] px-3 text-xs font-semibold text-[var(--pg-ink)] cursor-pointer">
@@ -361,7 +361,7 @@ export default function DailyProductionPanel({
                 checked={autoDeductRaw}
                 onChange={(e) => setAutoDeductRaw(e.target.checked)}
               />
-              <span>Déduire matières auto (FEFO)</span>
+              <span>Enlever les ingrédients du stock automatiquement</span>
             </label>
           </div>
           <div className="flex flex-wrap items-center gap-2">

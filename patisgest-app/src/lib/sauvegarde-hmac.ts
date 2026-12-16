@@ -84,14 +84,14 @@ export function verifierSignatureHmacSauvegarde(
   if (!secret || secret.trim().length < longueurMinimaleSecret()) {
     return {
       ok: false,
-      erreur: "Clé serveur BACKUP_HMAC_SECRET non configurée : restauration bloquée par sécurité.",
+      erreur: "La restauration est momentanément indisponible. Réessayez plus tard ou contactez le support PâtisGest.",
     };
   }
   const provided = typeof dump.signature_hmac === "string" ? dump.signature_hmac.trim() : "";
   if (!provided.startsWith(PREFIXE_SIGNATURE_HMAC)) {
     return {
       ok: false,
-      erreur: "Signature cryptographique HMAC absente ou invalide : fichier refusé.",
+      erreur: "Ce fichier n’a pas été créé par PâtisGest : restauration refusée.",
     };
   }
   const expected = calculerSignatureHmacSauvegarde(dump, secret, dump.schema_version);
@@ -100,7 +100,7 @@ export function verifierSignatureHmacSauvegarde(
   if (a.length !== b.length || !timingSafeEqual(a, b)) {
     return {
       ok: false,
-      erreur: "Signature HMAC invalide : la sauvegarde a été modifiée ou clonée. Restauration refusée.",
+      erreur: "Ce fichier a été modifié depuis sa création : restauration refusée.",
     };
   }
   return { ok: true };

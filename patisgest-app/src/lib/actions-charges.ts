@@ -59,7 +59,7 @@ function validerChargeInput(fd: FormData) {
 
 function erreurCharge(error: { code?: string | null; message: string }, contexte: string): string {
   if (error.code === "42P01" || error.code === "PGRST205") {
-    return "Table charges_factures absente en base : appliquez la migration 64 pour enregistrer les factures de charges.";
+    return "Les factures de charges ne sont pas encore disponibles sur cet espace.";
   }
   if (error.code === "42501") {
     return "Votre rôle n'autorise pas cette opération sur les factures de charges.";

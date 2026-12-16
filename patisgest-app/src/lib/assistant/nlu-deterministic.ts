@@ -751,7 +751,7 @@ export function parseAssistantCommand(
 
   // 3. Contrôle coulage & écarts caisse / clôture
   if (
-    /(ecart|ecarts|coulage|manquant\s+caisse|tiroir|cloture|vol|fuite|فارق|فوارق|عجز\s+الصندوق|الاغلاق|حساب\s+الصندوق)/.test(
+    /(ecart|ecarts|coulage|manquant\s+caisse|tiroir|cloture|vol|fuite|فارق|فوارق|عجز\s+(?:الصندوق|الكاسة)|الاغلاق|حساب\s+(?:الصندوق|الكاسة))/.test(
       normalizedText,
     )
   ) {
@@ -999,7 +999,7 @@ export function parseIntent(text: string): ParsedIntent {
   add("credits_impayes", !actionCredit && !relance && /(?:qui (?:nous )?doit|credits? impayes?|kredi|kridi|كريدي|الديون)/.test(s));
   add("alertes_urgentes", /(?:alerte|rupture|dlc|تنبيهات|نواقص)/.test(s));
   add("rentabilite_marges", !loss && /(?:rentabilite|marges?|produits?.*a perte|ربحيه|هامش)/.test(s));
-  add("controle_ecarts", /(?:ecarts?|coulage|tiroir|فوارق|الصندوق)/.test(s));
+  add("controle_ecarts", /(?:ecarts?|coulage|tiroir|فوارق|(?:الصندوق|الكاسة))/.test(s));
   add("etat_stock", !receipt && !priceImpact && !/(?:alerte|rupture|dlc|تنبيهات|نواقص)/.test(s) && /(?:il reste|reste combien|combien.*stock|stock de|stock |bqa|baqi|مخزون|بقالنا|شحال.*(?:زبده|فرينه))/.test(s));
   if (candidates.length !== 1) return { intent: "inconnu", confidence: 0 };
   return { intent: candidates[0], confidence: 0.9 };

@@ -92,7 +92,7 @@ test('H09-09 : la date de commande suit le jour d’Alger et le calendrier réel
 test('H09-07/H09-08/H09-10/H09-11 : gardes serveur et SQL déjà en place', () => {
   assert.match(lire('src/lib/actions-cakes.ts'), /Number\.isInteger\(nbParts\)/);
   assert.match(lire('supabase/46-credits-clients.sql'), /nom_debiteur text not null check \(char_length\(trim\(nom_debiteur\)\) between 1 and 140\)/);
-  assert.match(lire('src/lib/erreurs-db.ts'), /opération impossible pour le moment/);
+  assert.match(lire('src/lib/erreurs-db.ts'), /impossible d’enregistrer pour le moment/);
   const stock = lire('src/lib/stock-input.ts');
   assert.match(stock, /uuid\(formData\.get\("fromSiteId"\)/);
   assert.match(stock, /fromSiteId === toSiteId/);

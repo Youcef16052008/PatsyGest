@@ -62,7 +62,7 @@ export async function GET(request: Request) {
       return NextResponse.json(
         {
           erreur: absente
-            ? "Migration 70 (scellement fiscal SHA-256) requise avant de produire une archive DGI."
+            ? "Votre espace doit être mis à jour avant de produire une archive fiscale."
             : messageUtilisateur(verifRes.error, "Vérification fiscale impossible"),
         },
         { status: absente ? 409 : 500, headers: ENTETE_NO_STORE },

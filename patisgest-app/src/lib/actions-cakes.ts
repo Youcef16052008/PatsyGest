@@ -53,7 +53,7 @@ export async function editerCakeReal(_prev: JournalState, formData: FormData): P
     revalidatePath("/cake-design");
     return { succes: "Devis modifié." };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -73,7 +73,7 @@ export async function accepterCgvReal(_prev: JournalState, formData: FormData): 
     revalidatePath("/cake-design");
     return { succes: `CGV acceptées (${version}) — horodatage enregistré.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -113,7 +113,7 @@ export async function createCakeReal(_prev: JournalState, formData: FormData): P
     revalidatePath("/cake-design");
     return { succes: `Devis ${numero} créé (rétroplanning J-3/J-1/J généré).` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -178,7 +178,7 @@ export async function evolveCakeReal(_prev: JournalState, formData: FormData): P
     revalidatePath("/tableau-de-bord");
     return { succes: `OK — statut ${r?.statut}${ctx.role !== "labo" && r?.balance !== undefined ? `, solde ${r.balance} DA` : ""}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -220,7 +220,7 @@ export async function saveKitchenStageCloudAction(input: {
     revalidatePath("/cake-design");
     return { ok: true };
   } catch {
-    return { ok: false, erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { ok: false, erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -244,5 +244,5 @@ export async function assignCakeProductionReal(_prev: JournalState, formData: Fo
     if (error) return {erreur:mapError(error)};
     revalidatePath("/cake-design");
     return {succes:"Production associée au devis."};
-  } catch { return {erreur:"Supabase est inaccessible depuis ce serveur."}; }
+  } catch { return {erreur:"Impossible de joindre votre espace pour le moment. Réessayez dans un instant."}; }
 }

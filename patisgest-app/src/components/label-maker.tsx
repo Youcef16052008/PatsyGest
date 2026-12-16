@@ -106,7 +106,7 @@ export default function LabelMaker({ produits, recipes, lots, allergenes }: Prop
           </p>
         )}
         <p className="text-sm">
-          Lot : <b>{model.lot ?? "—"}</b> · DLC : <b>{model.dlc ?? "—"}</b>
+          Lot : <b>{model.lot ?? "—"}</b> · À consommer avant : <b>{model.dlc ?? "—"}</b>
           <br />
           Conservation : selon produit (voir fiche) · À consommer de préférence avant la DLC.
         </p>

@@ -45,7 +45,7 @@ export async function addTemperature(_prev: JournalState, formData: FormData): P
     revalidatePath("/qualite");
     return { succes: `Relevé enregistré — ${input.temperature} °C (seuil ${input.seuilMax} °C).` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -71,7 +71,7 @@ export async function addCleaning(_prev: JournalState, formData: FormData): Prom
     revalidatePath("/qualite");
     return { succes: `Nettoyage enregistré — ${input.zone}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -100,7 +100,7 @@ export async function addNc(_prev: JournalState, formData: FormData): Promise<Jo
     revalidatePath("/qualite");
     return { succes: "Non-conformité ouverte." };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -129,6 +129,6 @@ export async function updateNc(_prev: JournalState, formData: FormData): Promise
     revalidatePath("/qualite");
     return { succes: input.statut === "cloturee" ? "Non-conformité clôturée (historique conservé)." : "Non-conformité rouverte." };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

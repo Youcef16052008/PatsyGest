@@ -124,7 +124,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
     }
     return { succes: `Article « ${input.nom} » créé${!isOwner ? " (sans prix tant que le propriétaire ne l’a pas validé)" : ""}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -161,7 +161,7 @@ export async function receiveLot(_prev: StockState, formData: FormData): Promise
     });
     if (error) return { erreur: message(error) };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 
   revalidatePath("/stocks");
@@ -270,7 +270,7 @@ export async function transferReal(_prev: TransferState, formData: FormData): Pr
         (responsableRaw ? ` · responsable : ${responsableRaw}.` : "."),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -324,7 +324,7 @@ export async function updateArticleAlertAction(
       }
     }
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
   revalidatePath("/stocks");
   revalidatePath("/achats");
@@ -411,7 +411,7 @@ export async function recordDailyProductionAction(
         : `Fournée ${waveSlot || "du jour"} : ${qty} ajouté(s) en boutique (lot ${res?.numero ?? "créé"}).`,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -462,7 +462,7 @@ export async function discardBoutiqueStockAction(
       }
     }
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
   revalidatePath("/production");
   revalidatePath("/caisse");
@@ -674,7 +674,7 @@ export async function autoStockFromDocumentAction(
       succes: `${okCount} matière(s) ajoutée(s) automatiquement au stock${createdCount > 0 ? ` (dont ${createdCount} nouvel article créé dans le catalogue)` : ""} !`,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -758,7 +758,7 @@ export async function receptionnerColisageAction(
     });
     if (error) return { erreur: message(error) };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 
   revalidatePath("/stocks");

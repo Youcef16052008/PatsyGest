@@ -18,7 +18,7 @@ describe("cockpit de lecture", () => {
     assert.equal(result.cashVarianceDa, -450);
     assert.equal(result.todayRevenueDa, 200);
     assert.equal(result.suggestedProduction[0].quantity, 8);
-    assert.ok(result.alerts.some(a => a.text.includes("DLC")));
+    assert.ok(result.alerts.some(a => a.text.includes("Date limite")));
   });
   it("prépare les brouillons WhatsApp sans envoi et filtre les gâteaux de la période", () => {
     const result = buildCockpitSummary({ ...snapshot, shopName: "Boutique", cakes: [
