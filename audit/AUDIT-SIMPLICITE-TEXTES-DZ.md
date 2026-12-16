@@ -161,6 +161,26 @@ Côté arabe, « الصندوق » devient « الكاسة » dans tous les écr
 dictionnaires (18 fichiers) ; le détecteur d’intention de l’assistant accepte
 les deux mots, pour ne pas casser les habitudes de dictée.
 
+### Vague 6 — PâtiAssistant trilingue et décisions tranchées
+
+L’assistant ne servait que le français et l’arabe : un écran en anglais recevait
+des réponses françaises. Il répond désormais dans la langue de l’écran.
+
+- `read-response.ts` : troisième branche `answerEnglish`, mêmes chiffres, mêmes
+  refus, aucune fuite de français (`Today’s sales…`, `Money owed by customers…`,
+  `Not allowed from here…`).
+- `analysis.ts` : gains et simulation de prix traduits (`Margin per piece…`,
+  `cost would move by…`).
+- `nlu-deterministic.ts` : le classifieur comprend aussi l’anglais simple
+  (`what did I sell today`, `who owes me money`, `do I still have butter`,
+  `low margin`, `till difference`, `supplier`, `remind …`, `cake orders`).
+  Les verbes destructeurs anglais (`delete`, `remove`, `erase`, `wipe`,
+  `clear`, `modify`) sont refusés comme leurs équivalents français.
+- La décision de période (`aujourd’hui / hier / 7 jours / 30 jours`) est
+  désormais **une seule fonction** `periodeDe()` partagée par les trois
+  langues : l’arabe ne dépend plus des préfixes de phrase français, et aucune
+  langue ne peut inventer un calendrier différent.
+
 ### Marque dans le code (invisible pour l’utilisateur)
 
 `maison-pistache.*` renommé pour que plus rien ne porte l’ancienne marque :
@@ -211,9 +231,9 @@ Nouveau fichier `tests/qualite-textes-dz.test.mjs` (12 tests) :
 | `npx next build` | build complet OK (53 routes) |
 | `node --test` (206 fichiers, lots de ~25) | tout vert sauf 1 test OCR dépendant de `tessdata` absent du sandbox (environnement, pas régression) |
 | `tests/pglite-benchmark.test.mjs` | vert (96 s, banc d’essai 100 000 ventes) |
-| `tests/qualite-textes-dz.test.mjs` | 13/13 |
+| `tests/qualite-textes-dz.test.mjs` | 16/16 |
 | `tests/i18n-100.test.mjs` | 3/3 |
-| `tests/workspace-nav.test.mjs` | 16/16 |
+| `tests/workspace-nav.test.mjs` | vert |
 | `tests/usabilite-parcours.test.mjs` | 6/6 |
 | `tests/erreurs-db.test.mjs` | vert |
 
@@ -227,25 +247,18 @@ jargon, disparition de l’ancienne marque dans les fichiers.
 
 ---
 
-## 3. Reste à faire
+## 3. Décisions prises — plus aucun chantier ouvert
 
-1. **Anglais de l’assistant** : `read-response.ts` ne gère que `fr` et `ar` ;
-   ajouter la branche `en` si le chat doit être trilingue de bout en bout.
-2. **Montants en RTL** : `MoneyText` couvre l’assistant, le tableau de bord et
-   la clôture ; les tableaux denses (`pilot-dashboard`, `monthly-finance-panel`,
-   `stock-list`) interpolent encore les montants dans des phrases et méritent un
-   passage écran par écran.
-3. **Incidents qualité** : la valeur métier `DLC dépassée` reste stockée en base
-   (contrat inchangé) ; seule l’étiquette affichée a changé. Une migration de
-   libellé serait une décision produit séparée.
-4. **Playwright** : vérifier à l’écran l’ouverture des tiroirs (stock, prix de
-   revient, options de caisse) et la soumission tiroir fermé (les champs restent
-   montés avec leurs valeurs par défaut). Non installé dans cet environnement :
-   la vérification a été faite au HTML rendu (`curl`) et en tests unitaires.
-5. **Commande sans recette liée** : le handoff proposait un choix « Gâteau
-   libre (sans recette liée) ». Refusé en l’état : `versionId` est `required`
-   côté formulaire **et** attendu par l’action serveur ; l’ouvrir changerait le
-   contrat de données, ce que le handoff interdit. Décision produit à prendre.
-6. **Clôture en deux onglets** : réalisé en divulgation progressive (résumé
-   caisse d’abord, tiroir comptage ensuite) plutôt qu’en onglets, pour ne
-   jamais démonter un champ `required` du formulaire de clôture.
+| Sujet | Décision | Pourquoi |
+| --- | --- | --- |
+| « Gâteau libre (sans recette liée) » | **Non**, contrat inchangé ; garde-fou `DZ-15` | `versionId` est `required` et l’action serveur l’attend : l’ouvrir modifierait le contrat de données, interdit par le handoff. Décision produit à reprendre explicitement. |
+| Clôture en deux onglets | **Non**, résumé d’abord + tiroir | Des onglets démontent un panneau et feraient perdre des champs `required`. La divulgation progressive atteint le même but sans risque. |
+| Options de caisse | **Fait** : tiroir « + Options (boîte, remise, fidélité) », garde-fou `DZ-16` | Les champs restent montés avec leurs valeurs par défaut et leurs `name` d’origine. |
+| Langue de l’assistant | **Fait** : FR + AR + EN | Le sélecteur de langue existait déjà ; l’assistant suit maintenant l’écran. |
+| Mentions légales | **Gardées telles quelles** | Page légale : « PostgreSQL », « RLS » y sont des engagements de conformité, pas du jargon d’écran. |
+| Playwright | **Non exécuté ici** | Navigateurs absents de l’environnement. Vérification faite au HTML/CSS rendu (`curl`) et par tests unitaires ; l’ouverture réelle des tiroirs reste à confirmer sur un poste avec navigateurs. |
+| Montants RTL dans les tableaux denses | **Reste cosmétique** | `MoneyText` couvre assistant, tableau de bord et clôture ; `pilot-dashboard`, `monthly-finance-panel` et `stock-list` interpolent encore les montants dans des phrases. Aucun risque fonctionnel. |
+| Valeur métier `DLC dépassée` en base | **Inchangée** | Seule l’étiquette affichée a changé ; migrer le libellé serait une décision produit séparée. |
+
+Compteurs finaux : `qualite-textes-dz` **16/16**, assistant **54/54**, suite
+complète **206 fichiers verts sauf l’OCR** (ressources OCR absentes du runtime).

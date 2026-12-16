@@ -180,3 +180,35 @@ test('DZ-13 : aucune migration ni clé serveur ne s’affiche dans l’interface
     assert.ok(!interdits.test(visible), `jargon technique visible dans ${fichier}`);
   }
 });
+
+test('DZ-14 : l’assistant répond en anglais simple et refuse toujours les actions destructrices', async () => {
+  const { answerReadQuestion } = await import('../src/lib/assistant/read-response.ts');
+  const resume = {
+    todayRevenueDa: 1200, yesterdayRevenueDa: 725, weekRevenueDa: 1925, monthRevenueDa: 1925,
+    openCreditsDa: 0, debtors: [], allDebtors: [], alerts: [], cakes: [], stock: [],
+    supplierItems: [], cashVarianceDa: null, analysis: undefined,
+  };
+  const t = (q) => answerReadQuestion(q, resume, 'en');
+  assert.match(t('what did I sell today'), /Today’s sales/);
+  assert.match(t('who owes me money'), /Money owed by customers|Nobody owes/);
+  assert.match(t('do I still have butter'), /Name one product only/);
+  assert.doesNotMatch(t('what did I sell today'), /Ventes|Argent chez/);
+  assert.match(t('delete all sales'), /Not allowed from here/);
+  assert.match(t('wipe the stock'), /Not allowed from here/);
+});
+
+test('DZ-15 : ouvrir une commande exige toujours une recette liée (contrat intact)', () => {
+  const commandes = lireVisible('src/components/cake-forms.tsx');
+  const champ = commandes.slice(commandes.indexOf('name="versionId"'), commandes.indexOf('name="versionId"') + 120);
+  assert.match(champ, /required/, 'versionId reste obligatoire : le serveur l’attend');
+  assert.ok(!/value="libre"|sans recette liée/.test(commandes), 'aucune option « gâteau libre » sans décision de contrat');
+});
+
+test('DZ-16 : les options de caisse restent montées, jamais démontées', () => {
+  const caisse = lireVisible('src/components/sale-composer.tsx');
+  assert.match(caisse, /<details/, 'les options secondaires vivent dans un tiroir');
+  assert.match(caisse, /<summary[^>]*>[\s\S]{0,120}Options/, 'le tiroir est nommé « + Options »');
+  for (const champ of ['name: "packagingId"', 'name: "packagingDa"', 'loyaltyTelephone']) {
+    assert.ok(caisse.includes(champ), `${champ} doit rester dans le formulaire`);
+  }
+});
