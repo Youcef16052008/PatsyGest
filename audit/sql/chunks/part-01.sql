@@ -2502,3 +2502,27 @@ begin
 end;
 $fn$;
 revoke execute on function public.creer_version(uuid, numeric, text, jsonb, text, numeric, numeric, numeric, numeric, numeric, boolean) from public, anon;
+grant execute on function public.creer_version(uuid, numeric, text, jsonb, text, numeric, numeric, numeric, numeric, numeric, boolean) to authenticated, service_role;
+
+-- ------------------------------------------------------------ activer_version
+create or replace function public.activer_version(p_version_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_rec record;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
+  if p_version_id is null then raise exception 'Version obligatoire.'; end if;
+  select rv.id, rv.client_id, rv.famille_id, rv.version into v_rec
+    from public.recette_versions rv where rv.id = p_version_id;
+  if not found then raise exception 'Version introuvable.'; end if;

@@ -9,6 +9,7 @@ import {
   type StarterVatRegime,
 } from "./pack-patisserie-dz";
 import { createClient } from "./supabase/server";
+import { buildMasterCatalogueImportPayload, PACK_ORDER, type CatalogueLocale, type MasterCatalogueTvaRegime, type PackCode } from "./catalogue-maitre-dz";
 import { estProprietaireSeul } from "./permissions";
 
 export type OnboardingActionState = {
@@ -87,4 +88,27 @@ export async function importerPackPatisserieDz(
   } catch {
     return { erreur: "Supabase inaccessible." };
   }
+}
+
+/** Import idempotent du Catalogue Maître DZ. */
+export async function importerCatalogueMaitreDzAction(input: {
+  selectedPacks: PackCode[]; selectedFamilies?: string[]; tvaRegime?: MasterCatalogueTvaRegime; stockDepart?: boolean; locale?: CatalogueLocale;
+}): Promise<OnboardingActionState> {
+  const ctx = await getSessionContext();
+  if (!ctx) return { erreur: "Votre session a expiré. Reconnectez-vous." };
+  if (!estProprietaireSeul(ctx.role)) return { erreur: "Réservé au propriétaire." };
+  const packs = Array.isArray(input?.selectedPacks) ? input.selectedPacks.filter((p): p is PackCode => PACK_ORDER.includes(p)) : [];
+  if (!packs.length) return { erreur: "Sélectionnez au moins un pack métier." };
+  const locale: CatalogueLocale = input.locale === "ar" || input.locale === "en" ? input.locale : "fr";
+  const tvaRegime: MasterCatalogueTvaRegime = input.tvaRegime === "reel_dz" ? "reel_dz" : "ifu_0";
+  const { resolved, payload } = buildMasterCatalogueImportPayload(packs, input.selectedFamilies, { locale, tvaRegime });
+  if (ctx.mode !== "supabase") return { ok: true, imported: resolved.stats.totalUniqueCount, succes: `${resolved.stats.materialsCount} ingrédients et ${resolved.stats.recipesTotalCount} recettes prêts à l’emploi !` };
+  try {
+    const db = await createClient();
+    const { data, error } = await db.rpc("importer_catalogue_maitre_dz", { p_payload: payload, p_init_stock: Boolean(input.stockDepart) });
+    if (error) return { erreur: error.code === "PGRST202" || error.code === "42883" ? "Le catalogue n’est pas encore disponible sur cet espace. Contactez votre administrateur." : messageUtilisateur(error, "Import refusé") };
+    const result = data as { insertedMaterials?: number; insertedRecipes?: number; insertedBases?: number; insertedProducts?: number } | null;
+    for (const path of ["/stocks", "/recettes", "/simulation", "/caisse", "/tableau-de-bord", "/parametres"]) revalidatePath(path);
+    return { ok: true, imported: Number(result?.insertedMaterials ?? 0) + Number(result?.insertedBases ?? 0) + Number(result?.insertedProducts ?? 0), succes: `${Number(result?.insertedMaterials ?? 0)} ingrédients et ${Number(result?.insertedRecipes ?? 0)} recettes importés.` };
+  } catch { return { erreur: "Connexion indisponible. Réessayez dans un instant." }; }
 }

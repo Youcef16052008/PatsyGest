@@ -150,6 +150,7 @@
       "startOf"
     ],
     "src/lib/actions-onboarding.ts": [
+      "importerCatalogueMaitreDzAction",
       "importerPackPatisserieDz",
       "sauverBoutiqueExpress"
     ],

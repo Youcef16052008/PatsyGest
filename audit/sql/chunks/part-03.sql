@@ -1,35 +1,3 @@
-    alter table public.cakes add constraint cakes_of_tenant_fk foreign key(client_id,of_id) references public.ordres_fabrication(client_id,id);
-  end if;
-end $$;
-create unique index if not exists cakes_of_id_unique on public.cakes(of_id) where of_id is not null;
-
--- Liste minimale sans ingrédients ni coûts, accessible également au vendeur.
-create or replace function public.cake_options_production()
-returns table(version_id uuid, nom text, version integer, rendement_qte numeric, rendement_unite text)
-language plpgsql security definer set search_path = '' as $$
-declare v_client uuid; v_role text;
-begin
-  select u.client_id, u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
-  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  return query select rv.id, rf.nom::text, rv.version, rv.rendement_qte::numeric, rv.rendement_unite::text
-    from public.recette_versions rv join public.recette_familles rf on rf.id=rv.famille_id and rf.client_id=v_client
-    where rv.client_id=v_client and rv.active and rf.produit_id is not null
-      and case when jsonb_typeof(rv.ingredients)='array' then jsonb_array_length(rv.ingredients)>0 else false end
-    order by rf.nom, rv.version desc;
-end; $$;
-revoke all on function public.cake_options_production() from public, anon;
-grant execute on function public.cake_options_production() to authenticated, service_role;
-
--- Peut aussi compléter un ancien devis avant confirmation ; jamais après.
-create or replace function public.affecter_production_cake(p_id uuid, p_version_id uuid, p_site_id uuid, p_qte numeric)
-returns void language plpgsql security definer set search_path = '' as $$
-declare v_client uuid; v_role text; c record;
-begin
-  select u.client_id,u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
-  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  select * into c from public.cakes where id=p_id and client_id=v_client for update;
-  if not found then raise exception 'Devis introuvable.'; end if;
-  if c.statut not in ('devis','acompte') or c.of_id is not null then raise exception 'Production deja confirmee.'; end if;
   if p_qte is null or p_qte <= 0 or p_qte > 100000000 or p_qte <> round(p_qte,3) then raise exception 'Quantite invalide (3 decimales maximum).'; end if;
   if not exists(select 1 from public.sites where id=p_site_id and client_id=v_client) then raise exception 'Site invalide.'; end if;
   if not exists(select 1 from public.cake_options_production() x where x.version_id=p_version_id) then raise exception 'Version de recette active invalide.'; end if;
@@ -2247,3 +2215,84 @@ begin
              f.client_id,
              f.cle_nom,
              coalesce(nullif(trim(f.nom_vitrine), ''), f.nom) as nom,
+             f.description_vitrine as description,
+             f.photo_vitrine,
+             f.ordre_vitrine,
+             f.produit_id
+        from public.recette_familles f
+       where f.visible_vitrine
+         and f.cle_nom is not null
+       order by f.client_id, f.cle_nom, f.ordre_vitrine, f.nom, f.id
+    )
+    select p.cle_nom,
+           p.nom,
+           p.description,
+           p.photo_vitrine,
+           p.ordre_vitrine,
+           c.nom as etablissement,
+           s.nom as boutique,
+           s.subdomain,
+           s.custom_domain,
+           nullif(a.pv_ht, 0) as prix_ht,
+           a.tva,
+           a.unite
+      from premiere p
+      join public.clients c on c.id = p.client_id
+      join public.sites s on s.client_id = p.client_id
+       and s.publication = 'publiee'
+      left join public.articles a on a.id = p.produit_id
+  $view$;
+  comment on view public.vitrine_catalogue is
+    'Catalogue public des vitrines publiées. Aucun coût ni identifiant interne de tenant.';
+  revoke all on public.vitrine_catalogue from public, anon, authenticated;
+  grant select on public.vitrine_catalogue to anon, authenticated;
+end
+$migration$;
+
+-- D4: les colonnes sensibles ne sont modifiables qu'au travers des RPC
+-- SECURITY DEFINER validées. L'écran d'administration n'écrit que nom/type/adresse.
+revoke insert, update on public.sites from public, anon, authenticated;
+grant insert (client_id, nom, type, adresse) on public.sites to authenticated;
+grant update (nom, type, adresse) on public.sites to authenticated;
+
+-- D9: l'offre est un état de facturation, pas une préférence du tenant.
+--
+-- Correction du 23/11/2026, après application réelle au pilote : la première
+-- version révoquait UPDATE sur TOUTE la table `clients`. C'était trop large —
+-- `actions-etablissement.ts` met à jour nom/adresse/téléphone/NIF/NIS/RC depuis
+-- l'écran Paramètres, et c'est ce qui alimente les mentions légales des tickets
+-- (NF-06). Révoquer en bloc cassait une fonctionnalité vendue pour protéger un
+-- champ qui n'y tenait pas.
+--
+-- On révoque donc la table entière puis on re-accorde, **colonne par colonne**,
+-- les seules colonnes que l'écran d'administration écrit réellement. `offre`
+-- n'y est pas : c'est un état de facturation, il ne se change pas depuis
+-- l'interface. Toute autre colonne future sera, par défaut, non modifiable —
+-- le défaut sûr est de refuser, pas d'ouvrir.
+revoke update on public.clients from public, anon, authenticated;
+grant update (nom, adresse, telephone, nif, nis, rc) on public.clients to authenticated;
+
+-- D7: valider toutes les FK mono-colonne entre tables restaurées qui portent
+-- client_id, avant la première insertion. Les références peuvent cibler une
+-- ligne déjà présente (même tenant) ou une ligne de ce même dump. Une ID déjà
+-- détenue par un autre tenant est rejetée même si le dump contient une ligne
+-- conflictuelle de même ID. La liste fermée est la même que celle de la routine
+-- de restauration; noms SQL viennent uniquement du catalogue système.
+create or replace function public.patisgest_verifier_references_tenant_dump(
+  p_dump jsonb,
+  p_client uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_fk record;
+  v_foreign boolean;
+begin
+  for v_fk in
+    select child.relname as child_table,
+           child_col.attname as child_column,
+           parent.relname as parent_table
+      from pg_catalog.pg_constraint fk

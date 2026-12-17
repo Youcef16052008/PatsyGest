@@ -33,6 +33,9 @@ export type FreeRecipe = {
   /** Lien automatique vers l'article et la recette active du catalogue (Production, Caisse, Commandes). */
   linkedArticleId?: string | null;
   linkedRecipeId?: string | null;
+  sourceType?: "free" | "catalogue";
+  catalogueCode?: string;
+  linkedVersionId?: string | null;
   updatedAt: string;
 };
 

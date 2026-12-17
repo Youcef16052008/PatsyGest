@@ -1,27 +1,3 @@
-grant execute on function public.creer_version(uuid, numeric, text, jsonb, text, numeric, numeric, numeric, numeric, numeric, boolean) to authenticated, service_role;
-
--- ------------------------------------------------------------ activer_version
-create or replace function public.activer_version(p_version_id uuid)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_rec record;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo') then raise exception 'Role non autorise.'; end if;
-  if p_version_id is null then raise exception 'Version obligatoire.'; end if;
-  select rv.id, rv.client_id, rv.famille_id, rv.version into v_rec
-    from public.recette_versions rv where rv.id = p_version_id;
-  if not found then raise exception 'Version introuvable.'; end if;
   if v_rec.client_id <> v_client then raise exception 'Version hors perimetre.'; end if;
   update public.recette_versions rv set active = false
    where rv.famille_id = v_rec.famille_id and rv.active = true and rv.id <> v_rec.id;
@@ -2308,3 +2284,35 @@ do $$ begin
   if not exists(select 1 from pg_constraint where conname='cakes_version_tenant_fk' and conrelid='public.cakes'::regclass) then
     alter table public.cakes add constraint cakes_version_tenant_fk foreign key(client_id,version_id) references public.recette_versions(client_id,id);
     alter table public.cakes add constraint cakes_site_tenant_fk foreign key(client_id,site_id) references public.sites(client_id,id);
+    alter table public.cakes add constraint cakes_of_tenant_fk foreign key(client_id,of_id) references public.ordres_fabrication(client_id,id);
+  end if;
+end $$;
+create unique index if not exists cakes_of_id_unique on public.cakes(of_id) where of_id is not null;
+
+-- Liste minimale sans ingrédients ni coûts, accessible également au vendeur.
+create or replace function public.cake_options_production()
+returns table(version_id uuid, nom text, version integer, rendement_qte numeric, rendement_unite text)
+language plpgsql security definer set search_path = '' as $$
+declare v_client uuid; v_role text;
+begin
+  select u.client_id, u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
+  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
+  return query select rv.id, rf.nom::text, rv.version, rv.rendement_qte::numeric, rv.rendement_unite::text
+    from public.recette_versions rv join public.recette_familles rf on rf.id=rv.famille_id and rf.client_id=v_client
+    where rv.client_id=v_client and rv.active and rf.produit_id is not null
+      and case when jsonb_typeof(rv.ingredients)='array' then jsonb_array_length(rv.ingredients)>0 else false end
+    order by rf.nom, rv.version desc;
+end; $$;
+revoke all on function public.cake_options_production() from public, anon;
+grant execute on function public.cake_options_production() to authenticated, service_role;
+
+-- Peut aussi compléter un ancien devis avant confirmation ; jamais après.
+create or replace function public.affecter_production_cake(p_id uuid, p_version_id uuid, p_site_id uuid, p_qte numeric)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_client uuid; v_role text; c record;
+begin
+  select u.client_id,u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
+  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
+  select * into c from public.cakes where id=p_id and client_id=v_client for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if c.statut not in ('devis','acompte') or c.of_id is not null then raise exception 'Production deja confirmee.'; end if;

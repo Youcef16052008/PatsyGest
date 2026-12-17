@@ -1,84 +1,3 @@
-             f.description_vitrine as description,
-             f.photo_vitrine,
-             f.ordre_vitrine,
-             f.produit_id
-        from public.recette_familles f
-       where f.visible_vitrine
-         and f.cle_nom is not null
-       order by f.client_id, f.cle_nom, f.ordre_vitrine, f.nom, f.id
-    )
-    select p.cle_nom,
-           p.nom,
-           p.description,
-           p.photo_vitrine,
-           p.ordre_vitrine,
-           c.nom as etablissement,
-           s.nom as boutique,
-           s.subdomain,
-           s.custom_domain,
-           nullif(a.pv_ht, 0) as prix_ht,
-           a.tva,
-           a.unite
-      from premiere p
-      join public.clients c on c.id = p.client_id
-      join public.sites s on s.client_id = p.client_id
-       and s.publication = 'publiee'
-      left join public.articles a on a.id = p.produit_id
-  $view$;
-  comment on view public.vitrine_catalogue is
-    'Catalogue public des vitrines publiées. Aucun coût ni identifiant interne de tenant.';
-  revoke all on public.vitrine_catalogue from public, anon, authenticated;
-  grant select on public.vitrine_catalogue to anon, authenticated;
-end
-$migration$;
-
--- D4: les colonnes sensibles ne sont modifiables qu'au travers des RPC
--- SECURITY DEFINER validées. L'écran d'administration n'écrit que nom/type/adresse.
-revoke insert, update on public.sites from public, anon, authenticated;
-grant insert (client_id, nom, type, adresse) on public.sites to authenticated;
-grant update (nom, type, adresse) on public.sites to authenticated;
-
--- D9: l'offre est un état de facturation, pas une préférence du tenant.
---
--- Correction du 23/11/2026, après application réelle au pilote : la première
--- version révoquait UPDATE sur TOUTE la table `clients`. C'était trop large —
--- `actions-etablissement.ts` met à jour nom/adresse/téléphone/NIF/NIS/RC depuis
--- l'écran Paramètres, et c'est ce qui alimente les mentions légales des tickets
--- (NF-06). Révoquer en bloc cassait une fonctionnalité vendue pour protéger un
--- champ qui n'y tenait pas.
---
--- On révoque donc la table entière puis on re-accorde, **colonne par colonne**,
--- les seules colonnes que l'écran d'administration écrit réellement. `offre`
--- n'y est pas : c'est un état de facturation, il ne se change pas depuis
--- l'interface. Toute autre colonne future sera, par défaut, non modifiable —
--- le défaut sûr est de refuser, pas d'ouvrir.
-revoke update on public.clients from public, anon, authenticated;
-grant update (nom, adresse, telephone, nif, nis, rc) on public.clients to authenticated;
-
--- D7: valider toutes les FK mono-colonne entre tables restaurées qui portent
--- client_id, avant la première insertion. Les références peuvent cibler une
--- ligne déjà présente (même tenant) ou une ligne de ce même dump. Une ID déjà
--- détenue par un autre tenant est rejetée même si le dump contient une ligne
--- conflictuelle de même ID. La liste fermée est la même que celle de la routine
--- de restauration; noms SQL viennent uniquement du catalogue système.
-create or replace function public.patisgest_verifier_references_tenant_dump(
-  p_dump jsonb,
-  p_client uuid
-)
-returns void
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_fk record;
-  v_foreign boolean;
-begin
-  for v_fk in
-    select child.relname as child_table,
-           child_col.attname as child_column,
-           parent.relname as parent_table
-      from pg_catalog.pg_constraint fk
       join pg_catalog.pg_class child on child.oid = fk.conrelid
       join pg_catalog.pg_namespace child_ns on child_ns.oid = child.relnamespace
       join pg_catalog.pg_class parent on parent.oid = fk.confrelid
@@ -2358,3 +2277,156 @@ create table if not exists public.connectivite_alertes (
   statut text not null default 'envoye' check (statut in ('envoye', 'partiel', 'echec', 'simulation')),
   details jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
+);
+
+create index if not exists idx_connectivite_alertes_client_created
+  on public.connectivite_alertes (client_id, created_at desc);
+
+alter table public.connectivite_alertes enable row level security;
+revoke all on public.connectivite_alertes from public, anon, authenticated;
+
+drop policy if exists connectivite_alertes_select_owner on public.connectivite_alertes;
+create policy connectivite_alertes_select_owner on public.connectivite_alertes
+  for select using (
+    exists (
+      select 1 from public.utilisateurs u
+       where u.auth_user_id = auth.uid()
+         and u.client_id = connectivite_alertes.client_id
+         and u.role = 'proprietaire'
+    )
+  );
+
+grant select on public.connectivite_alertes to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 4. RPCs essai, présence et création d'espace
+-- ---------------------------------------------------------------------------
+create or replace function public.lire_statut_essai_client()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_rec record;
+  v_verrouille boolean;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+
+  select
+    c.id as client_id,
+    c.nom as client_nom,
+    c.statut_abonnement,
+    c.essai_duree_jours,
+    c.essai_debut_at,
+    c.essai_fin_at,
+    c.paye_at,
+    c.license_version,
+    u.id as utilisateur_id,
+    u.role::text as role,
+    u.telephone as utilisateur_telephone
+  into v_rec
+  from public.utilisateurs u
+  join public.clients c on c.id = u.client_id
+  where u.auth_user_id = v_auth
+  limit 1;
+
+  if not found then
+    raise exception 'Compte introuvable.' using errcode = '42501';
+  end if;
+
+  v_verrouille := (
+    v_rec.statut_abonnement = 'suspendu'
+    or (v_rec.statut_abonnement = 'essai' and now() >= v_rec.essai_fin_at)
+  );
+
+  return jsonb_build_object(
+    'client_id', v_rec.client_id,
+    'client_nom', v_rec.client_nom,
+    'statut_abonnement', v_rec.statut_abonnement,
+    'essai_duree_jours', v_rec.essai_duree_jours,
+    'essai_debut_at', v_rec.essai_debut_at,
+    'essai_fin_at', v_rec.essai_fin_at,
+    'paye_at', v_rec.paye_at,
+    'license_version', v_rec.license_version,
+    'server_now', now(),
+    'verrouille', v_verrouille,
+    'utilisateur_id', v_rec.utilisateur_id,
+    'role', v_rec.role,
+    'utilisateur_telephone', v_rec.utilisateur_telephone
+  );
+end;
+$$;
+revoke all on function public.lire_statut_essai_client() from public, anon;
+grant execute on function public.lire_statut_essai_client() to authenticated, service_role;
+
+create or replace function public.enregistrer_presence_utilisateur(p_telephone text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_tel text;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+
+  if p_telephone is not null then
+    v_tel := nullif(left(trim(p_telephone), 40), '');
+    update public.utilisateurs
+       set last_seen_at = now(),
+           offline_alert_sent_at = null,
+           telephone = v_tel
+     where auth_user_id = v_auth;
+  else
+    update public.utilisateurs
+       set last_seen_at = now(),
+           offline_alert_sent_at = null
+     where auth_user_id = v_auth;
+  end if;
+
+  return public.lire_statut_essai_client();
+end;
+$$;
+revoke all on function public.enregistrer_presence_utilisateur(text) from public, anon;
+grant execute on function public.enregistrer_presence_utilisateur(text) to authenticated, service_role;
+
+create or replace function public.definir_telephone_utilisateur(p_telephone text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  update public.utilisateurs
+     set telephone = v_tel
+   where auth_user_id = v_auth;
+  if not found then
+    raise exception 'Compte introuvable.' using errcode = '42501';
+  end if;
+  return jsonb_build_object('ok', true, 'telephone', v_tel);
+end;
+$$;
+revoke all on function public.definir_telephone_utilisateur(text) from public, anon;
+grant execute on function public.definir_telephone_utilisateur(text) to authenticated, service_role;
+
+create or replace function public.creer_espace_patisserie(
+  p_nom_etablissement text,
+  p_nom_proprietaire text,
+  p_telephone text default null,
+  p_duree_essai integer default 90
+)
+returns jsonb
+language plpgsql

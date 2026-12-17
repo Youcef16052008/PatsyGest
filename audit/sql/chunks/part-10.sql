@@ -1,254 +1,3 @@
-         and l.client_id = v_client
-         and l.article_id = v_article.id
-         and l.site_id = v_vente.site_id;
-      if not found then v_lot_id := null; end if;
-    end if;
-
-    if v_lot_id is null then
-      select l.id into v_lot_id
-        from public.lots l
-       where l.client_id = v_client
-         and l.article_id = v_article.id
-         and l.site_id = v_vente.site_id
-         and not l.bloque
-       order by l.date_reception desc, l.id desc
-       limit 1
-         for update;
-      if v_lot_id is not null then
-        update public.lots set qte_rest = qte_rest + v_qte where id = v_lot_id;
-      end if;
-    end if;
-
-    if v_lot_id is null then
-      insert into public.lots (client_id, article_id, site_id, numero, qte_init, qte_rest, pu, date_reception)
-      values (v_client, v_article.id, v_vente.site_id, 'RET-' || v_numero, v_qte, v_qte, 0,
-              (now() at time zone 'Africa/Algiers')::date)
-      returning id into v_lot_id;
-      v_lot_cree := true;
-    end if;
-
-    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-    values (v_client, v_article.id, v_lot_id, v_vente.site_id, 'avoir_retour', v_qte, 0,
-            v_numero, 'Retour ' || v_vente.numero || ' — ' || v_motif);
-  elsif p_mode = 'destruction' then
-    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-    values (v_client, v_article.id, null, v_vente.site_id, 'avoir_destruction', -v_qte, 0,
-            v_numero, 'Destruction ' || v_vente.numero || ' — ' || v_motif);
-  else
-    -- echange : trace sans mouvement de caisse (montant rembourse = 0 DA)
-    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-    values (v_client, v_article.id, null, v_vente.site_id, 'avoir_echange', 0, 0,
-            v_numero, 'Echange ' || v_vente.numero || ' — ' || v_motif);
-  end if;
-
-  insert into public.avoirs (
-    client_id, vente_id, site_id, article_id, lot_id, lot_retour_cree, numero, mode, motif,
-    qte, pu_ht, tva_pct, total_ht, total_ttc, acteur_id, acteur_email
-  )
-  values (
-    v_client, v_vente.id, v_vente.site_id, v_article.id, v_lot_id, v_lot_cree, v_numero, p_mode, v_motif,
-    v_qte, v_pu_ht, v_tva, v_ht, v_ttc, v_auth, v_email
-  )
-  returning id into v_avoir_id;
-
-  return jsonb_build_object(
-    'avoir_id', v_avoir_id, 'id', v_avoir_id, 'numero', v_numero, 'mode', p_mode, 'qte', v_qte,
-    'article', v_article.nom, 'article_id', v_article.id, 'total_ht', v_ht, 'total_ttc', v_ttc,
-    'prorata_remise', round(v_prorata, 6), 'lot_id', v_lot_id, 'lot_retour_cree', v_lot_cree
-  );
-end
-$function$;
-revoke all on function public.enregistrer_avoir_article(uuid, text, text, numeric, uuid) from public, anon, authenticated;
-grant execute on function public.enregistrer_avoir_article(uuid, text, text, numeric, uuid) to authenticated, service_role;
-
-create or replace function public.enregistrer_avoir(
-  p_vente_id uuid,
-  p_mode text,
-  p_motif text,
-  p_qte numeric
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $function$
-begin
-  perform (now() at time zone 'Africa/Algiers')::date;
-  return public.enregistrer_avoir_article(p_vente_id, p_mode, p_motif, p_qte, null);
-end
-$function$;
-revoke all on function public.enregistrer_avoir(uuid, text, text, numeric) from public, anon, authenticated;
-grant execute on function public.enregistrer_avoir(uuid, text, text, numeric) to authenticated, service_role;
-
--- Ignorer les échanges (mode = 'echange') dans les avoirs espèces du jour
-create or replace function public.patisgest_avoirs_especes_jour(
-  p_client uuid,
-  p_site_id uuid,
-  p_date date
-)
-returns numeric
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  with par_vente as (
-    select
-      a.vente_id,
-      sum(coalesce(a.total_ttc, 0)) as sum_avoirs,
-      public.patisgest_part_especes_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail) as cash_paye
-    from public.avoirs a
-    join public.ventes v on v.id = a.vente_id and v.client_id = a.client_id
-   where a.client_id = p_client
-     and (p_site_id is null or a.site_id = p_site_id)
-     and a.mode <> 'echange'
-     and (a.cree_le at time zone 'Africa/Algiers')::date = p_date
-   group by a.vente_id, v.vente_a_credit, v.paiements_detail, v.mode_paiement, v.total_ttc
-  )
-  select coalesce(sum(least(sum_avoirs, cash_paye)), 0)
-    from par_vente
-   where cash_paye > 0;
-$$;
-revoke all on function public.patisgest_avoirs_especes_jour(uuid, uuid, date) from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 4. ML-09 : site_id obligatoire sur enregistrer_reglement_credit
--- ---------------------------------------------------------------------------
-create or replace function public.enregistrer_reglement_credit(
-  p_credit_id uuid,
-  p_montant_da numeric,
-  p_note text default '',
-  p_mode text default 'especes',
-  p_site_id uuid default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_row public.credits_clients%rowtype;
-  v_new_regle numeric;
-  v_new_statut text;
-  v_entry jsonb;
-  v_mode text := lower(btrim(coalesce(p_mode, 'especes')));
-  v_site_client uuid;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire', 'vendeur') then
-    raise exception 'Reglement de credit reserve au comptoir ou au proprietaire.' using errcode = '42501';
-  end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  perform public.patisgest_exiger_modules(array['caisse']);
-
-  if p_credit_id is null then raise exception 'Credit obligatoire.'; end if;
-  if p_montant_da is null or p_montant_da <= 0 or p_montant_da > 100000000 then
-    raise exception 'Montant invalide.';
-  end if;
-  if v_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') then
-    raise exception 'Mode de reglement invalide.';
-  end if;
-
-  -- ML-09 : site_id strictement obligatoire pour rattacher l'encaissement au tiroir de la boutique active
-  if p_site_id is null then
-    raise exception 'Site obligatoire pour enregistrer un reglement de credit.' using errcode = '22023';
-  end if;
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
-  end if;
-
-  select * into v_row
-    from public.credits_clients
-   where id = p_credit_id and client_id = v_client
-   for update;
-
-  if not found then raise exception 'Credit introuvable.' using errcode = 'P0001'; end if;
-  if v_row.statut <> 'ouvert' then raise exception 'Ce credit est deja solde ou annule.' using errcode = 'P0001'; end if;
-
-  v_new_regle := round((v_row.montant_regle_da + p_montant_da)::numeric, 2);
-  if v_new_regle > v_row.montant_total_da then
-    raise exception 'Le montant depasse le reste a payer.' using errcode = 'P0001';
-  end if;
-
-  v_new_statut := case when v_new_regle >= v_row.montant_total_da then 'solde' else 'ouvert' end;
-  v_entry := jsonb_strip_nulls(jsonb_build_object(
-    'montant_da', round(p_montant_da::numeric, 2),
-    'mode', v_mode,
-    'site_id', p_site_id::text,
-    'note', left(trim(coalesce(p_note, '')), 200),
-    'at', now(),
-    'par', v_auth
-  ));
-
-  update public.credits_clients
-     set montant_regle_da = v_new_regle,
-         statut = v_new_statut,
-         reglements = reglements || jsonb_build_array(v_entry),
-         updated_at = now()
-   where id = v_row.id;
-
-  return jsonb_build_object(
-    'id', v_row.id,
-    'montant_regle_da', v_new_regle,
-    'reste_da', round((v_row.montant_total_da - v_new_regle)::numeric, 2),
-    'statut', v_new_statut,
-    'mode', v_mode,
-    'site_id', p_site_id
-  );
-end
-$fn$;
-revoke all on function public.enregistrer_reglement_credit(uuid, numeric, text, text, uuid) from public, anon, authenticated;
-grant execute on function public.enregistrer_reglement_credit(uuid, numeric, text, text, uuid) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 5. UNE SEULE SOURCE DE VÉRITÉ : Synthèse journalière canonique (ML-10, ML-13, ML-15)
---    Lit strictement paiements_detail JSONB, sépare especes / carte / mobile /
---    cheque_virement / credit, déduit avoirs et sorties_tiroir UNE SEULE FOIS,
---    et expose timbre_fiscal_da + attendu_tiroir_hors_timbre_da + attendu_tiroir_da.
--- ---------------------------------------------------------------------------
-create or replace function public.patisgest_part_mode_vente(
-  p_total_ttc numeric,
-  p_mode text,
-  p_vente_a_credit boolean,
-  p_paiements_detail jsonb,
-  p_cible text
-)
-returns numeric
-language sql
-immutable
-set search_path = ''
-as $$
-  select case
-    when p_cible = 'credit' then
-      case when coalesce(p_vente_a_credit, false) then greatest(0::numeric, coalesce(p_total_ttc, 0::numeric)) else 0::numeric end
-    when coalesce(p_vente_a_credit, false) then 0::numeric
-    when jsonb_typeof(p_paiements_detail) = 'array' and jsonb_array_length(p_paiements_detail) > 0 then
-      coalesce((
-        select sum(coalesce((p->>'amountDa')::numeric, 0))
-          from jsonb_array_elements(p_paiements_detail) p
-         where lower(coalesce(p->>'mode', '')) = p_cible
-            or (p_cible = 'especes' and lower(coalesce(p->>'mode', '')) in ('espèces', 'cash', 'liquide'))
-            or (p_cible = 'mobile' and lower(coalesce(p->>'mode', '')) in ('baridimob'))
-      ), 0::numeric)
-    when (
-      lower(coalesce(p_mode, 'especes')) = p_cible
-      or (p_cible = 'especes' and lower(coalesce(p_mode, 'especes')) in ('espèces', 'cash', 'liquide'))
-      or (p_cible = 'mobile' and lower(coalesce(p_mode, '')) in ('baridimob'))
-    ) then greatest(0::numeric, coalesce(p_total_ttc, 0::numeric))
-    else 0::numeric
-  end;
-$$;
-revoke all on function public.patisgest_part_mode_vente(numeric, text, boolean, jsonb, text) from public, anon, authenticated;
 
 create or replace function public.patisgest_synthese_jour_caisse(
   p_client uuid,
@@ -2384,3 +2133,284 @@ begin
   end if;
   if p_date_event is null or p_date_event < v_today then
     raise exception 'La date souhaitée doit être aujourd''hui ou plus tard.';
+  end if;
+  if p_date_event > v_today + 365 then
+    raise exception 'Les commandes se prennent au plus un an à l''avance.';
+  end if;
+  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
+    raise exception 'Nombre de parts invalide (1 à 10000).';
+  end if;
+  if p_note is not null and length(p_note) > 500 then
+    raise exception 'Précisions trop longues (500 caractères maximum).';
+  end if;
+
+  v_cle := nullif(trim(coalesce(p_cle_navigateur, '')), '');
+  if v_cle is null or length(v_cle) < 8 or length(v_cle) > 64 then
+    raise exception 'Référence de demande invalide.';
+  end if;
+
+  select k.id, k.numero, k.code_suivi into v_existant
+    from public.cakes k
+   where k.client_id = v_client
+     and k.cle_vitrine = v_cle
+   limit 1;
+  if v_existant.id is not null then
+    return jsonb_build_object(
+      'id', v_existant.id,
+      'numero', v_existant.numero,
+      'code_suivi', v_existant.code_suivi,
+      'deja_enregistree', true
+    );
+  end if;
+
+  select count(*) into v_flux
+    from public.cakes k
+   where k.client_id = v_client
+     and k.origine = 'vitrine'
+     and k.created_at > now() - interval '1 hour';
+  if v_flux >= 300 then
+    raise exception 'Trop de demandes en peu de temps. Merci de réessayer plus tard ou d''appeler la boutique.';
+  end if;
+
+  v_numero := 'VIT-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+
+  insert into public.cakes (
+    client_id, numero, client_nom, telephone, date_event, nb_parts,
+    options, prix_ht, acompte, statut, cgv, notes, retro, paiements,
+    site_id, origine, cle_vitrine, statut_note
+  ) values (
+    v_client, v_numero, trim(p_client_nom), trim(p_telephone), p_date_event, p_nb_parts,
+    jsonb_build_array(jsonb_build_object('name', v_famille, 'cout', 0, 'minutes', 0)),
+    0, 0, 'demande', false,
+    nullif(trim(coalesce(p_note, '')), ''),
+    '[]'::jsonb, '[]'::jsonb,
+    v_site.id, 'vitrine', v_cle,
+    'Demande déposée depuis la vitrine en ligne.'
+  )
+  returning id, code_suivi into v_id, v_code_suivi;
+
+  return jsonb_build_object(
+    'id', v_id,
+    'numero', v_numero,
+    'code_suivi', v_code_suivi,
+    'deja_enregistree', false
+  );
+end
+$fn$;
+revoke all on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
+  from public, anon, authenticated;
+grant execute on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
+  to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 8. LOT A — Synthèse journalière canonique enrichie des encaissements gâteaux
+--    (J1 = acompte seul, J5 = solde seul -> ZÉRO double comptage)
+-- ---------------------------------------------------------------------------
+create or replace function public.patisgest_synthese_jour_caisse(
+  p_client uuid,
+  p_site_id uuid,
+  p_date date,
+  p_fond_initial numeric default 0,
+  p_inclure_timbre boolean default null
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_fond numeric := round(greatest(0::numeric, coalesce(p_fond_initial, 0::numeric)), 2);
+  v_inclure_timbre boolean;
+  v_ventes_brut numeric := 0;
+  v_ventes_especes numeric := 0;
+  v_ventes_carte numeric := 0;
+  v_ventes_mobile numeric := 0;
+  v_ventes_cheque numeric := 0;
+  v_ventes_credit numeric := 0;
+  v_timbre_fiscal numeric := 0;
+  v_tickets int := 0;
+  v_avoirs_ttc numeric := 0;
+  v_avoirs_especes numeric := 0;
+  v_credits_especes numeric := 0;
+  v_cakes_acomptes_especes numeric := 0;
+  v_cakes_soldes_especes numeric := 0;
+  v_cakes_especes numeric := 0;
+  v_cakes_carte numeric := 0;
+  v_cakes_mobile numeric := 0;
+  v_cakes_cheque numeric := 0;
+  v_cakes_remb_especes numeric := 0;
+  v_cakes_encaissements_ttc numeric := 0;
+  v_sorties_marche numeric := 0;
+  v_sorties_avances numeric := 0;
+  v_sorties_patron numeric := 0;
+  v_sorties_total numeric := 0;
+  v_avances_sal numeric := 0;
+  v_ca_net numeric := 0;
+  v_especes_hors_timbre numeric := 0;
+  v_especes_attendues numeric := 0;
+  v_attendu_tiroir_hors_timbre numeric := 0;
+  v_attendu_tiroir numeric := 0;
+begin
+  if p_inclure_timbre is not null then
+    v_inclure_timbre := p_inclure_timbre;
+  else
+    select coalesce(c.encaisser_timbre_fiscal, true)
+      into v_inclure_timbre
+      from public.clients c
+     where c.id = p_client;
+    v_inclure_timbre := coalesce(v_inclure_timbre, true);
+  end if;
+
+  select
+    count(*)::int,
+    coalesce(sum(coalesce(v.total_ttc, 0)), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'especes')), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'carte')), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'mobile')), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'cheque_virement')), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'credit')), 0),
+    coalesce(sum(coalesce(v.timbre_fiscal_da, 0)), 0)
+  into
+    v_tickets, v_ventes_brut, v_ventes_especes, v_ventes_carte,
+    v_ventes_mobile, v_ventes_cheque, v_ventes_credit, v_timbre_fiscal
+  from public.ventes v
+  where v.client_id = p_client
+    and (p_site_id is null or v.site_id = p_site_id)
+    and v.date_vente = p_date;
+
+  select coalesce(sum(coalesce(a.total_ttc, 0)), 0)
+    into v_avoirs_ttc
+    from public.avoirs a
+   where a.client_id = p_client
+     and (p_site_id is null or a.site_id = p_site_id)
+     and a.mode <> 'echange'
+     and (a.cree_le at time zone 'Africa/Algiers')::date = p_date;
+
+  v_avoirs_especes := public.patisgest_avoirs_especes_jour(p_client, p_site_id, p_date);
+
+  select coalesce(sum(coalesce((r->>'montant_da')::numeric, 0)), 0)
+    into v_credits_especes
+    from public.credits_clients cc
+    cross join lateral jsonb_array_elements(
+      case when jsonb_typeof(cc.reglements) = 'array' then cc.reglements else '[]'::jsonb end
+    ) r
+   where cc.client_id = p_client
+     and coalesce(r->>'mode', '') = 'especes'
+     and (p_site_id is null or r->>'site_id' = p_site_id::text)
+     and nullif(r->>'at', '') is not null
+     and ((r->>'at')::timestamptz at time zone 'Africa/Algiers')::date = p_date;
+
+  -- ML-17 : encaissements & remboursements gâteaux filtrés par date exacte du mouvement
+  -- (acompte à J1 compté UNIQUEMENT à J1, solde à J5 compté UNIQUEMENT à J5 -> zéro double comptage)
+  with cake_pays as (
+    select
+      coalesce((p->>'montant')::numeric, 0) as montant,
+      lower(coalesce(p->>'type', 'acompte')) as ptype,
+      case
+        when lower(coalesce(p->>'mode', 'especes')) in ('especes', 'espèces', 'espece', 'cash', 'liquide', '') then 'especes'
+        when lower(coalesce(p->>'mode', '')) in ('mobile', 'baridimob', 'baridi_mob', 'ccp') then 'mobile'
+        when lower(coalesce(p->>'mode', '')) in ('carte', 'cb', 'cib', 'edahabia', 'tpe') then 'carte'
+        when lower(coalesce(p->>'mode', '')) in ('cheque', 'virement', 'cheque_virement') then 'cheque_virement'
+        else 'especes'
+      end as pmode,
+      coalesce(
+        case when coalesce(p->>'site_id', '') ~* '^[0-9a-f-]{36}$' then (p->>'site_id')::uuid else null end,
+        k.site_id
+      ) as pay_site_id,
+      case
+        when coalesce(p->>'date_dz', '') ~ '^\d{4}-\d{2}-\d{2}$' then (p->>'date_dz')::date
+        when nullif(p->>'at', '') is not null then ((p->>'at')::timestamptz at time zone 'Africa/Algiers')::date
+        else null
+      end as pay_date
+    from public.cakes k
+    cross join lateral jsonb_array_elements(
+      case when jsonb_typeof(k.paiements) = 'array' then k.paiements else '[]'::jsonb end
+    ) p
+    where k.client_id = p_client
+  )
+  select
+    coalesce(sum(case when montant > 0 and ptype = 'acompte' and pmode = 'especes' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and ptype <> 'acompte' and pmode = 'especes' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and pmode = 'especes' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and pmode = 'carte' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and pmode = 'mobile' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and pmode = 'cheque_virement' then montant else 0 end), 0),
+    coalesce(sum(case when montant < 0 and pmode = 'especes' then abs(montant) else 0 end), 0),
+    coalesce(sum(montant), 0)
+  into
+    v_cakes_acomptes_especes,
+    v_cakes_soldes_especes,
+    v_cakes_especes,
+    v_cakes_carte,
+    v_cakes_mobile,
+    v_cakes_cheque,
+    v_cakes_remb_especes,
+    v_cakes_encaissements_ttc
+  from cake_pays
+  where pay_date = p_date
+    and (p_site_id is null or pay_site_id = p_site_id or pay_site_id is null);
+
+  if to_regclass('public.sorties_tiroir') is not null then
+    select
+      coalesce(sum(case when s.categorie = 'achat_marche' then s.montant_da else 0 end), 0),
+      coalesce(sum(case when s.categorie = 'avance_ouvrier' then s.montant_da else 0 end), 0),
+      coalesce(sum(case when s.categorie = 'retrait_patron' then s.montant_da else 0 end), 0),
+      coalesce(sum(s.montant_da), 0)
+    into v_sorties_marche, v_sorties_avances, v_sorties_patron, v_sorties_total
+    from public.sorties_tiroir s
+    where s.client_id = p_client
+      and (p_site_id is null or s.site_id = p_site_id::text)
+      and s.date_sortie = p_date;
+  end if;
+
+  if to_regclass('public.pointages_avances') is not null then
+    select coalesce(sum(pa.avance_da), 0)
+      into v_avances_sal
+      from public.pointages_avances pa
+     where pa.client_id = p_client
+       and (p_site_id is null or pa.site_id = p_site_id)
+       and pa.date_pointage = p_date
+       and pa.pris_au_tiroir;
+  end if;
+
+  v_ca_net := round(v_ventes_brut - v_avoirs_ttc + v_cakes_encaissements_ttc, 2);
+  v_especes_hors_timbre := round(
+    v_ventes_especes
+    - v_avoirs_especes
+    + v_credits_especes
+    + v_cakes_especes
+    - v_cakes_remb_especes
+    - v_sorties_total
+    - v_avances_sal,
+    2
+  );
+  v_especes_attendues := round(
+    v_especes_hors_timbre + (case when v_inclure_timbre then v_timbre_fiscal else 0::numeric end),
+    2
+  );
+  v_attendu_tiroir_hors_timbre := round(v_fond + v_especes_hors_timbre, 2);
+  v_attendu_tiroir := round(v_fond + v_especes_attendues, 2);
+
+  return jsonb_build_object(
+    'date', p_date,
+    'site_id', p_site_id,
+    'fond_ouverture', v_fond,
+    'tickets_count', v_tickets,
+    'ventes_brut_ttc_da', round(v_ventes_brut, 2),
+    'avoirs_ttc_da', round(v_avoirs_ttc, 2),
+    'cakes_acomptes_especes_da', round(v_cakes_acomptes_especes, 2),
+    'cakes_soldes_especes_da', round(v_cakes_soldes_especes, 2),
+    'cakes_encaissements_especes_da', round(v_cakes_especes, 2),
+    'cakes_encaissements_carte_da', round(v_cakes_carte, 2),
+    'cakes_encaissements_mobile_da', round(v_cakes_mobile, 2),
+    'cakes_encaissements_cheque_da', round(v_cakes_cheque, 2),
+    'cakes_remboursements_especes_da', round(v_cakes_remb_especes, 2),
+    'cakes_encaissements_ttc_da', round(v_cakes_encaissements_ttc, 2),
+    'ca_net_ttc_da', v_ca_net,
+    'ventes_especes_da', round(v_ventes_especes, 2),
+    'ventes_carte_da', round(v_ventes_carte, 2),
+    'ventes_mobile_da', round(v_ventes_mobile, 2),
+    'ventes_cheque_virement_da', round(v_ventes_cheque, 2),
+    'ventes_credit_da', round(v_ventes_credit, 2),
+    'timbre_fiscal_da', round(v_timbre_fiscal, 2),

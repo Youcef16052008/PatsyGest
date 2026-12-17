@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 76;
-/** La migration 76 ferme les failles Red-Team pré-pilote (RT-01..RT-07) et régressions caisse/gâteaux/stock (ML-04, ML-05, ML-10). */
-export const VERSION_SCHEMA_MINIMALE = 76;
+export const VERSION_SCHEMA_REQUISE = 77;
+/** La migration 77 ajoute le catalogue maître modulaire DZ sur le socle sécurisé 76. */
+export const VERSION_SCHEMA_MINIMALE = 77;
 
 export type VerificationSchema =
   | { ok: true; version: number }
