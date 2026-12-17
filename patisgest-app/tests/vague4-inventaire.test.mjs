@@ -37,7 +37,7 @@ test('H20-07 : surface() reste comparée au JSON, mais le parseur est plus compl
   // Les actions Flow sont des points d’entrée serveur à inventorier.
   assert.equal(Object.keys(reel.actions).length, 36);
   const total = Object.values(reel.actions).reduce((n, a) => n + a.length, 0);
-  assert.equal(total, 136, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
+  assert.equal(total, 137, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
 });
 
 test('H20-11 : les commentaires exécutables ne figent plus « 87 actions »', async () => {
@@ -61,7 +61,7 @@ test('H18-01/H20-02 : le manifeste 01→76 a un test actif, sans todo 01→43', 
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
   // La chaîne comprend les migrations 01 à 76, sans le seed.
-  assert.equal(chaine.length, 75);
+  assert.equal(chaine.length, 76);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '76-patch-pre-pilote.sql');
+  assert.equal(chaine.at(-1), '77-catalogue-maitre-dz-2026.sql');
 });

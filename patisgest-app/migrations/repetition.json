@@ -567,6 +567,12 @@
    "hors_fixture_pilote": true,
    "source_sha256": "28aa60205af7c35fd877f41a495f4c6e6d6dc8f7ba0fd10a8d981a8887fca68c",
    "note": "Patch pré-pilote chirurgical 75 : fermeture backdoor prixTtcFige vendeur (RT-01), révocation PostgREST restaurer_sauvegarde + protection tables fiscales (RT-04), plafonds sorties_tiroir et crédit POS vendeur 0 DA + PIN patron (RT-02/RT-03), révocation écriture labo pointages_express (RT-06), cautions présentoir non-CA dans synthese_jour_caisse (ML-10), stock départ pack DZ PF 50 % PV HT (ML-04), coût standard OF sur qte_prevue (ML-05), version 76. Renumérotation : 71-qodra-flow-roi-audit.sql est conservée."
+  },
+  {
+   "file": "77-catalogue-maitre-dz-2026.sql",
+   "sha256": "655c2757e4b345d1a88200feb6dfa2d1d16d44ff2b88e67bfb67d5682eb3ed82",
+   "hors_fixture_pilote": true,
+   "note": "Catalogue Maître DZ 2026 : métadonnées, import atomique idempotent matières / bases / produits finis, fiches actives, valorisation de stock initial au coût estimé, version 77."
   }
  ],
  "exclus": [

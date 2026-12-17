@@ -37,6 +37,7 @@ import { lireAccesEquipeServeur } from "@/lib/staff-access-server";
 import ParametresShellTabs, { type ParametresTab } from "@/components/parametres-shell-tabs";
 import SoftwareSettingsPanel from "@/components/software-settings-panel";
 import CashSecuritySettings, { type CashSecuritySettings as CashSecurityInitial } from "@/components/cash-security-settings";
+import ModularPackImporter from "@/components/modular-pack-importer";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Paramètres — PâtisGest" };
@@ -451,6 +452,24 @@ export default async function Parametres() {
   );
 
   const ownerTabs: ParametresTab[] = [
+    {
+      id: "catalogue",
+      label: "Catalogue métier",
+      icon: "box",
+      content: (
+        <div className="pg-stack">
+          <section className="pg-card pg-card-pad">
+            <h2>Catalogue Maître DZ 2026</h2>
+            <p className="pg-muted">Ajoutez les matières, recettes et produits correspondant à votre activité. Les éléments déjà présents et vos prix ne seront pas remplacés.</p>
+          </section>
+          {ctx.mode === "supabase" ? (
+            <ModularPackImporter mode="supabase" variant="settings" />
+          ) : (
+            <section className="pg-card pg-card-pad"><p>Le catalogue modulaire est disponible pour les établissements connectés.</p></section>
+          )}
+        </div>
+      ),
+    },
     {
       id: "commerce",
       label: "Mon commerce",
