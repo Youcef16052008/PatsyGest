@@ -62,7 +62,8 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
       data.closings=data.closings.filter(c=>!(c.site==='Boutique'&&c.date===today));
       localStorage.setItem('patisgest-demo-v1',JSON.stringify(data));window.dispatchEvent(new Event('patisgest-demo-workspace-updated'));
     });
-    // Tous les espaces du tableau de bord sont visibles : plus de bouton « afficher tout ».
+    // Le mode « essentiel » est actif par défaut : on repasse en vue atelier complète.
+    await page.evaluate(()=>{localStorage.setItem('patisgest-starter-focus-v2','0');window.dispatchEvent(new Event('patisgest-starter-focus-updated'));});
     await page.locator('#pg-tab-reseau').click();
     await page.getByRole('tab',{name:'Rentabilité & SIG',exact:true}).first().click();
     await page.getByRole('button',{name:'Injecter achats + CA des 30 jours (réseau)',exact:true}).click();
@@ -293,7 +294,7 @@ test('Caisse mobile : sticky, timbre, appoint, paiement mixte et remise persist�
     await product().click();await product().click();
     assert.equal(await sticky.evaluate(el=>getComputedStyle(el).position),'fixed');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
-    await sticky.getByRole('button',{name:'Ticket',exact:true}).click();
+    await sticky.getByRole('button',{name:'Reçu',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('.pg-sale-draft').getBoundingClientRect().top<150);
     await page.getByRole('button',{name:'Montant exact',exact:true}).click();
     assert.equal(await page.getByLabel('Espèces reçues (aide au rendu)',{exact:true}).inputValue(),'601');
@@ -355,7 +356,7 @@ test('Ticket RawBT navigateur : ASCII français puis bitmap GS v 0 avec nom arab
     await page.locator('form.pg-sale-draft-form').getByRole('button',{name:'Simuler la vente',exact:true}).click();
     await page.waitForFunction(length=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).sales.length===length,initial+2);
     assert.match(await page.locator('.sale-ticket').innerText(),/حلويات وهران/);
-    await page.getByText('Arabe natif · Bitmap ESC/POS (GS v 0)',{exact:true}).waitFor();
+    await page.getByText('Impression arabe nette ✓',{exact:true}).waitFor();
     await page.getByTestId('rawbt-print-button').click();
     const raster=await page.evaluate(()=>window.__rawbtHref);
     assert.match(raster,/^rawbt:base64,/);
