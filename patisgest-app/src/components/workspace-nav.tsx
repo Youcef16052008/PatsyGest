@@ -33,11 +33,14 @@ export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "
   const split = splitWorkspaceLinks(links, advancedMode);
   const isOwnerNav = links.some((link) => link.href === "/simulation");
   const applyEssential = starterFocus && isOwnerNav;
+  // Geste quotidien non négociable : compter la caisse reste dans le menu
+  // principal, quel que soit le mode de navigation ou le rôle.
+  const ALWAYS_CORE = new Set(["/tableau-de-bord", "/caisse", "/cloture"]);
   const core = applyEssential
-    ? split.core.filter((link) => presets.essentialHrefs.has(link.href))
+    ? split.core.filter((link) => presets.essentialHrefs.has(link.href) || ALWAYS_CORE.has(link.href))
     : split.core;
   const extra = applyEssential
-    ? [...split.core.filter((link) => !presets.essentialHrefs.has(link.href)), ...split.extra]
+    ? [...split.core.filter((link) => !presets.essentialHrefs.has(link.href) && !ALWAYS_CORE.has(link.href)), ...split.extra]
     : split.extra;
   const secondaryActive = extra.find((link) => link.href === path);
 
@@ -85,12 +88,7 @@ export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "
     );
   }
 
-  const caption =
-    locale === "ar"
-      ? applyEssential ? "الوضع الأساسي" : "القائمة الرئيسية"
-      : locale === "en"
-        ? applyEssential ? "Essential mode" : "Main menu"
-        : applyEssential ? "Mode Essentiel" : "Menu principal";
+  const caption = locale === "ar" ? "القائمة الرئيسية" : locale === "en" ? "Main menu" : "Menu principal";
   const moreLabel = locale === "ar" ? "المزيد" : locale === "en" ? "More" : "Plus";
   const navAriaLabel = locale === "ar" ? "التنقل الرئيسي" : locale === "en" ? "Main navigation" : "Navigation principale";
 
@@ -129,8 +127,8 @@ export default function WorkspaceNav({ links, advancedMode = false, scopeKey = "
                 <Icon name="layers" size={16} />
                 <span>
                   {starterFocus
-                    ? locale === "ar" ? "عرض كل الورشة" : locale === "en" ? "Show full workshop" : "Afficher tout l’atelier"
-                    : locale === "ar" ? "الوضع الأساسي (4 أدوات)" : locale === "en" ? "Back to Essential Mode" : "Revenir au Mode Essentiel"}
+                    ? locale === "ar" ? "أدوات إضافية للورشة" : locale === "en" ? "More shop tools" : "Plus d’outils atelier"
+                    : locale === "ar" ? "القائمة المبسّطة" : locale === "en" ? "Simple menu" : "Menu simplifié"}
                 </span>
               </button>
             )}

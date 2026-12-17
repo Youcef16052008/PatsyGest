@@ -33,7 +33,7 @@ function getAmbientVideoSnapshot(): boolean {
 
 const getAmbientVideoServerSnapshot = () => false;
 
-export default function MaisonPistacheShowcase() {
+export default function PatisgestShowcase() {
   const { locale } = useLocale();
   const isAr = locale === "ar";
   const isEn = locale === "en";
@@ -59,7 +59,7 @@ export default function MaisonPistacheShowcase() {
   return (
     <aside
       className="mp-showcase"
-      aria-label={isAr ? "تقديم دار الفستق" : isEn ? "Maison Pistache Showcase" : "Présentation Maison Pistache"}
+      aria-label={isAr ? "تقديم PâtisGest" : isEn ? "PâtisGest showcase" : "Présentation PâtisGest"}
     >
       <div className="mp-video-layer" aria-hidden="true">
         {enableVideo ? (
@@ -71,15 +71,15 @@ export default function MaisonPistacheShowcase() {
             muted
             playsInline
             preload="metadata"
-            poster="/maison-pistache/atelier-bakes-poster.webp"
+            poster="/patisgest-media/atelier-bakes-poster.webp"
           >
-            <source src="/maison-pistache/atelier-bakes-10s.webm" type="video/webm" />
-            <source src="/maison-pistache/atelier-bakes-10s.mp4" type="video/mp4" />
+            <source src="/patisgest-media/atelier-bakes-10s.webm" type="video/webm" />
+            <source src="/patisgest-media/atelier-bakes-10s.mp4" type="video/mp4" />
           </video>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src="/maison-pistache/atelier-bakes-poster.webp"
+            src="/patisgest-media/atelier-bakes-poster.webp"
             alt=""
             className="mp-hero-video"
             decoding="async"

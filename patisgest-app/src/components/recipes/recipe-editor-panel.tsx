@@ -236,7 +236,7 @@ export function RecipeEditorPanel({
                       >
                         <strong>Point de vigilance :</strong> « Cuisson / Gaz / Main-d’œuvre » est à 0 DA.
                         {netAnalysis
-                          ? ` La quote-part globale SIG (${netAnalysis.overheadRatePct.toFixed(1).replace(".", ",")} %) est appliquée ci-dessous pour estimer le coût complet réel.`
+                          ? ` La part des charges fixes (${netAnalysis.overheadRatePct.toFixed(1).replace(".", ",")} %) est appliquée ci-dessous pour estimer le coût complet réel.`
                           : " Pensez à estimer le temps et la cuisson ou à activer vos charges fixes depuis Rentabilité & SIG."}
                       </p>
                     )}

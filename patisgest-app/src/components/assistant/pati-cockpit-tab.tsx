@@ -75,7 +75,7 @@ export function PatiCockpitTab({
               style={toneBoxStyle(cockpit.kpis.overdueCreditsCount > 0 ? "warning" : "neutral")}
             >
               <div className="text-[11px] font-semibold opacity-80">
-                {pick("Crédits ouverts", "الديون المفتوحة", "Open credits")}
+                {pick("Le crédit des clients", "الكريدي عند الزبائن", "Customer credit")}
               </div>
               <div className="mt-1 text-[16px] font-extrabold">
                 <MoneyText value={dinars(cockpit.kpis.openCreditsDa, false)} />
@@ -96,7 +96,7 @@ export function PatiCockpitTab({
                 {cockpit.kpis.urgentAlertsCount}
               </div>
               <div className="mt-0.5 text-[11px] opacity-80">
-                {pick("Stocks & DLC", "مخزون وصلاحية", "Stock & expiry")}
+                {pick("Stock & dates limites", "المخزون وتواريخ الصلاحية", "Stock & expiry dates")}
               </div>
             </div>
 
@@ -113,7 +113,7 @@ export function PatiCockpitTab({
               )}
             >
               <div className="text-[11px] font-semibold opacity-80">
-                {pick("Écart tiroir", "فارق الصندوق", "Drawer variance")}
+                {pick("Écart tiroir", "فارق الكاسة", "Drawer variance")}
               </div>
               <div className="mt-1 text-[16px] font-extrabold">
                 {cockpit.kpis.cashVarianceDa == null ? (
@@ -180,15 +180,15 @@ export function PatiCockpitTab({
                 query: isAr ? "شحال بعنا البارح" : "C'était comment hier ?",
               },
               {
-                label: pick("Liste grossiste", "قائمة الجملة", "Supplier list"),
+                label: pick("Liste de courses", "قائمة المشتريات", "Shopping list"),
                 query: isAr ? "قائمة المشتريات للجملة" : "Liste de courses grossiste",
               },
               {
-                label: pick("Écarts & coulage", "فوارق الصندوق", "Cash variance"),
-                query: isAr ? "مراقبة فوارق الصندوق" : "Contrôle écarts de caisse",
+                label: pick("Écarts de caisse", "فوارق الكاسة", "Cash variance"),
+                query: isAr ? "مراقبة فوارق الكاسة" : "Contrôle écarts de caisse",
               },
               {
-                label: pick("Produits à perte", "المنتجات الخاسرة", "Loss products"),
+                label: pick("Produits peu rentables", "منتجات قليلة الفائدة", "Low-profit products"),
                 query: isAr ? "ما هي المنتجات الأقل ربحية" : "Quels produits sont à perte ?",
               },
             ].map((item) => (
@@ -229,7 +229,7 @@ export function PatiCockpitTab({
             {cockpit.urgencies.length === 0 ? (
               <p className="text-[12.5px]" style={{ color: "var(--pg-ok-ink)" }}>
                 {pick(
-                  "Aucune alerte urgente : stocks et DLC sous contrôle.",
+                  "Rien d’urgent : stock et dates limites sous contrôle.",
                   "لا توجد تنبيهات عاجلة حالياً.",
                   "No urgent alerts: inventory and expiry dates are under control.",
                 )}

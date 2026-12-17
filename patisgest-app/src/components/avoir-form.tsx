@@ -146,7 +146,7 @@ export default function AvoirForm({
       if (onDemoSave(next)) {
         setFeedback({
           kind: "success",
-          message: `Avoir enregistré : ${mode === "remise_stock" ? "remis en stock" : "destruction consignée"} — ${dinars(montantEstime)}.`,
+          message: `Retour enregistré : ${mode === "remise_stock" ? "remis en vente" : "perte notée"} — ${dinars(montantEstime)}.`,
         });
         setMode("");
         setQte("1");
@@ -156,7 +156,7 @@ export default function AvoirForm({
         setFeedback({ kind: "error", message: "Enregistrement local impossible." });
       }
     } catch (error) {
-      setFeedback({ kind: "error", message: error instanceof Error ? error.message : "Avoir refusé." });
+      setFeedback({ kind: "error", message: error instanceof Error ? error.message : "Retour refusé." });
     }
   }
 
@@ -200,7 +200,7 @@ export default function AvoirForm({
           <option value="">— Choisir le ticket —</option>
           {ventes.map((v) => (
             <option key={v.id} value={v.id}>
-              {v.numero ?? "Ticket"} · {(v.items[0]?.name ?? "Vente")} · {dinars(v.totalTTC)}
+              {v.numero ?? "Reçu"} · {(v.items[0]?.name ?? "Vente")} · {dinars(v.totalTTC)}
             </option>
           ))}
         </select>
@@ -305,7 +305,7 @@ export default function AvoirForm({
         </button>
       ) : (
         <button type="submit" className="pg-button pg-button-primary" disabled={pending}>
-          {pending ? "Enregistrement…" : "Enregistrer l'avoir"}
+          {pending ? "Enregistrement…" : "Enregistrer le retour"}
         </button>
       )}
 
@@ -392,9 +392,9 @@ export default function AvoirForm({
       <ConfirmDialog
         open={avoirASupprimer !== null}
         destructif
-        titre="Supprimer cet avoir local ?"
-        message="L’avoir disparaîtra de l’historique de démonstration de cet appareil. En mode connecté, un avoir enregistré au serveur ne se supprime jamais : il se corrige par un nouvel avoir tracé."
-        libelleConfirmer="Supprimer l’avoir"
+        titre="Supprimer ce retour local ?"
+        message="Ce retour disparaîtra de l’historique d’essai de cet appareil. En mode connecté, un retour déjà enregistré ne s’efface jamais : il se corrige par un nouveau retour tracé."
+        libelleConfirmer="Supprimer le retour"
         libelleAnnuler="Conserver"
         onConfirm={() => {
           const cible = avoirASupprimer;

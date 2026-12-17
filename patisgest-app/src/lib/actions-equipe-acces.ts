@@ -68,7 +68,7 @@ export async function enregistrerAccesEquipe(
       });
       if (phoneErr) {
         if (phoneErr.code === "42883" || phoneErr.code === "PGRST202") {
-          avertissement = "Migration 63 non encore appliquée : le numéro reste enregistré localement sur cet appareil.";
+          avertissement = "Le numéro reste enregistré sur cet appareil pour le moment.";
         } else {
           console.error("[acces-equipe] téléphone échec", detailTechnique(phoneErr));
           return { ok: false, erreur: messageUtilisateur(phoneErr, "Enregistrement du téléphone") };

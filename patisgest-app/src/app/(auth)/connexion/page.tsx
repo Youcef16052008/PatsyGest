@@ -2,8 +2,10 @@ import Link from "next/link";
 import { demoEnabled } from "@/lib/auth";
 import { quickDemoLogin } from "@/lib/actions-auth";
 import { LanguageToggle, Tr } from "@/components/locale-provider";
-import MaisonPistacheShowcase from "./maison-pistache-showcase";
-import MaisonPistacheThemeToggle from "./theme-toggle";
+import PatisgestShowcase from "./patisgest-showcase";
+import "./patisgest-showcase.css";
+import "./connexion.css";
+import PatisgestThemeToggle from "./theme-toggle";
 import LoginForm from "./login-form";
 
 const DEMO_ROLES = [
@@ -25,7 +27,7 @@ export default async function ConnexionPage({
   return (
     <>
       {/* Left Panel (~48%): Midnight Fig Dark Showcase Stage */}
-      <MaisonPistacheShowcase />
+      <PatisgestShowcase />
 
       {/* Right Panel (~52%): Accessible SaaS Auth Panel (Light Porcelain / Dark Midnight Fig) */}
       <main className="mp-auth-panel">
@@ -37,20 +39,20 @@ export default async function ConnexionPage({
           </div>
           <div className="flex items-center gap-2">
             <LanguageToggle compact />
-            <MaisonPistacheThemeToggle />
+            <PatisgestThemeToggle />
           </div>
         </div>
 
         <section className="mp-auth-body" aria-labelledby="mp-auth-heading">
           <header className="mp-auth-header">
             <h1 id="mp-auth-heading" className="mp-auth-title">
-              <Tr fr="Bienvenue à l’atelier" ar="مرحباً بك في المخبر" en="Welcome to the atelier" />
+              <Tr fr="Bienvenue sur PâtisGest" ar="مرحباً بك في PâtisGest" en="Welcome to PâtisGest" />
             </h1>
             <p className="mp-auth-subtitle">
               <Tr
-                fr="Connectez-vous ou créez votre compte Maison Pistache pour piloter vos recettes, commandes et boutiques."
-                ar="سجّل دخولك أو أنشئ حسابك لإدارة الوصفات والطلبيات والمحلات بدقة."
-                en="Sign in or create your Maison Pistache account to run your recipes, custom orders, and shops."
+                fr="Connectez-vous pour gérer votre caisse, vos commandes et votre stock."
+                ar="سجّل دخولك لإدارة الكاسة والطلبيات والمخزون."
+                en="Sign in to manage your register, orders, and stock."
               />
             </p>
           </header>
@@ -86,7 +88,6 @@ export default async function ConnexionPage({
             ar="بيانات خاصة · كاشير يعمل بدون إنترنت"
             en="PRIVATE DATA · OFFLINE-READY POS"
           />
-          <LanguageToggle compact />
         </footer>
       </main>
     </>

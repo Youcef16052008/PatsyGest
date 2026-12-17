@@ -310,9 +310,7 @@ export default function EquipeComptesPanel({
             color: "var(--pg-warn-ink)",
           }}
         >
-          <strong>Configuration Supabase requise :</strong> ajoutez la variable serveur{" "}
-          <code className="font-mono font-bold">SUPABASE_SERVICE_ROLE_KEY</code> dans votre
-          environnement pour activer la création immédiate des comptes employés dans Supabase Auth.
+          <strong>Création immédiate indisponible :</strong> cette option demande une configuration côté serveur. Contactez le support PâtisGest pour l’activer.
         </div>
       )}
 

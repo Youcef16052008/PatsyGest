@@ -42,7 +42,7 @@ export async function purgerTablesTechniques(): Promise<ResultatPurge> {
     // sans faire échouer l'appelant (le déploiement peut précéder la migration).
     if (error) {
       if (error.code === "42883" || error.code === "PGRST202") {
-        return { ok: false, rateLimits: 0, idempotency: 0, error: "Migration 69 non appliquée : purge ignorée." };
+        return { ok: false, rateLimits: 0, idempotency: 0, error: "La purge n’est pas encore disponible sur cet espace." };
       }
       return { ok: false, rateLimits: 0, idempotency: 0, error: "Purge refusée par la base." };
     }

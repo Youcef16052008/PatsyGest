@@ -68,7 +68,7 @@ export async function importerPackPatisserieDz(
     });
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
-        return { erreur: "Migration SQL 57 requise pour importer le pack métier algérien." };
+        return { erreur: "Votre espace doit être mis à jour pour importer le pack métier algérien." };
       }
       return { erreur: messageUtilisateur(error, "Import refusé") };
     }

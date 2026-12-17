@@ -252,7 +252,7 @@ export default function StockAlertManager({
                 <th className="py-2 pe-3">Article</th>
                 <th className="py-2 pe-3">Stock actuel</th>
                 <th className="py-2 pe-3">Seuil minimum</th>
-                <th className="py-2 pe-3">Alerte DLC (jours)</th>
+                <th className="py-2 pe-3">Alerte avant date limite (jours)</th>
                 <th className="py-2 text-end">Action</th>
               </tr>
             </thead>

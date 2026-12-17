@@ -943,7 +943,7 @@ export function buildDzEveningZTicket(input: DzEveningZTicketInput): {
     const varianceLine =
       input.cashCountedDa === null
         ? "الجرد المسائي: لم يُسجل بعد"
-        : `المعدود بالصندوق: ${fmtDa(input.cashCountedDa)} (الفارق: ${input.cashVarianceDa != null && input.cashVarianceDa >= 0 ? "+" : ""}${fmtDa(input.cashVarianceDa ?? 0)})`;
+        : `المعدود بالكاسة: ${fmtDa(input.cashCountedDa)} (الفارق: ${input.cashVarianceDa != null && input.cashVarianceDa >= 0 ? "+" : ""}${fmtDa(input.cashVarianceDa ?? 0)})`;
     const attendanceLine =
       input.todayPresentCount + input.todayHalfCount + input.todayAbsentCount > 0
         ? `الحضور اليوم: ${input.todayPresentCount} حاضر · ${input.todayHalfCount} نصف يوم · ${input.todayAbsentCount} غائب`
@@ -951,8 +951,8 @@ export function buildDzEveningZTicket(input: DzEveningZTicketInput): {
     const text = [
       `ملخص نهاية اليوم — ${input.shopName} (${input.todayIso})`,
       `1) مبيعات اليوم الصافية: ${fmtDa(input.revenueTodayDa)} (نقداً ${fmtDa(input.cashSalesDa)} | بريدي موب/بطاقة ${fmtDa(input.cardOrBaridiSalesDa)}${cakesTtcPart !== 0 ? ` | طلبات الكيك ${fmtDa(cakesTtcPart)}` : ""}${creditPart > 0 ? ` | كريدي ${fmtDa(creditPart)}` : ""})`,
-      `2) مصاريف الصندوق: -${fmtDa(totalDrawerOutDa)} (سوق ${fmtDa(input.drawerMarketDa)} | تسبيق عمال ${fmtDa(input.drawerAdvancesDa)} | سحب المالك ${fmtDa(input.drawerOwnerDa)})`,
-      `3) الصندوق المتوقع: ${fmtDa(netCashAfterOutsDa)}${timbrePart > 0 ? ` (بما في ذلك الطابع ${fmtDa(timbrePart)})` : ""}${cautionsNetPart !== 0 ? ` · ضمان الحامل ${cautionsNetPart > 0 ? "+" : ""}${fmtDa(cautionsNetPart)}` : ""} · ${varianceLine}`,
+      `2) مصاريف الكاسة: -${fmtDa(totalDrawerOutDa)} (سوق ${fmtDa(input.drawerMarketDa)} | تسبيق عمال ${fmtDa(input.drawerAdvancesDa)} | سحب المالك ${fmtDa(input.drawerOwnerDa)})`,
+      `3) الكاسة المتوقع: ${fmtDa(netCashAfterOutsDa)}${timbrePart > 0 ? ` (بما في ذلك الطابع ${fmtDa(timbrePart)})` : ""}${cautionsNetPart !== 0 ? ` · ضمان الحامل ${cautionsNetPart > 0 ? "+" : ""}${fmtDa(cautionsNetPart)}` : ""} · ${varianceLine}`,
       `4) طلبات الغد: ${input.tomorrowCakesCount} طلب · الباقي للتحصيل: ${fmtDa(input.tomorrowCakesBalanceDa)}`,
       `5) الكريدي المفتوح: لنا ${fmtDa(input.openB2bCreditsDa)} | علينا للموردين ${fmtDa(input.openWholesalerDebtsDa)}`,
       `6) ${attendanceLine}`,
@@ -1014,7 +1014,7 @@ export function buildWhatsAppPayrollSlipMessage(params: {
       `الشهر: ${params.monthLabel}`,
       ...(params.workedDays !== null ? [`أيام العمل المسجلة: ${params.workedDays} يوم`] : []),
       `الأجر الإجمالي: ${fmtDa(params.grossDa)}`,
-      `التسبيقات المسحوبة من الصندوق: -${fmtDa(params.advancesDa)}`,
+      `التسبيقات المسحوبة من الكاسة: -${fmtDa(params.advancesDa)}`,
       `الصافي المستحق للدفع: ${fmtDa(params.netToPayDa)}`,
       `شكراً على مجهودك.`,
     ].join("\n");

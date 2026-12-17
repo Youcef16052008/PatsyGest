@@ -32,36 +32,36 @@ export interface FeedbackCounters {
 }
 
 export const QUICK_CHIPS_FR = [
-  { label: "Brief du matin", query: "Brief du matin" },
+  { label: "Ma journée", query: "Brief du matin" },
   { label: "Bilan d'hier", query: "C'était comment hier ?" },
-  { label: "Liste grossiste", query: "Liste de courses grossiste" },
-  { label: "Écarts & coulage", query: "Y a-t-il des écarts de caisse ?" },
-  { label: "Alertes & DLC", query: "Quelles sont les alertes urgentes ?" },
+  { label: "Liste de courses", query: "Liste de courses grossiste" },
+  { label: "Écarts de caisse", query: "Y a-t-il des écarts de caisse ?" },
+  { label: "Alertes stock", query: "Quelles sont les alertes urgentes ?" },
   { label: "Crédits", query: "Qui nous doit de l'argent ?" },
   { label: "Gâteaux", query: "Commandes de gâteaux" },
-  { label: "Produits à perte", query: "Quels produits sont à perte ?" },
+  { label: "Produits peu rentables", query: "Quels produits sont à perte ?" },
 ];
 
 export const QUICK_CHIPS_AR = [
   { label: "ملخص الصباح", query: "ملخص الصباح" },
   { label: "مبيعات الأمس", query: "شحال بعنا البارح" },
   { label: "قائمة المشتريات", query: "قائمة المشتريات للجملة" },
-  { label: "فوارق الصندوق", query: "مراقبة فوارق الصندوق" },
+  { label: "فوارق الكاسة", query: "مراقبة فوارق الكاسة" },
   { label: "تنبيهات المخزون", query: "تنبيهات المخزون والصلاحية" },
-  { label: "الديون", query: "شكون يسالنا الكريدي" },
+  { label: "الكريدي", query: "شكون يسالنا الكريدي" },
   { label: "طلبيات الكيك", query: "طلبيات الكيك القادمة" },
-  { label: "الربحية", query: "ما هي المنتجات الأقل ربحية" },
+  { label: "الفائدة", query: "ما هي المنتجات الأقل ربحية" },
 ];
 
 export const QUICK_CHIPS_EN = [
   { label: "Morning brief", query: "Brief du matin" },
   { label: "Yesterday recap", query: "C'était comment hier ?" },
-  { label: "Supplier list", query: "Liste de courses grossiste" },
+  { label: "Shopping list", query: "Liste de courses grossiste" },
   { label: "Cash variance", query: "Y a-t-il des écarts de caisse ?" },
-  { label: "Alerts & expiry", query: "Quelles sont les alertes urgentes ?" },
+  { label: "Stock alerts", query: "Quelles sont les alertes urgentes ?" },
   { label: "Open credits", query: "Qui nous doit de l'argent ?" },
   { label: "Cake orders", query: "Commandes de gâteaux" },
-  { label: "Loss products", query: "Quels produits sont à perte ?" },
+  { label: "Low-profit products", query: "Quels produits sont à perte ?" },
 ];
 
 export function toneColorStyle(tone?: AssistantKpiTone): { color: string } {
@@ -104,17 +104,11 @@ export function toneBoxStyle(tone?: AssistantKpiTone): {
   };
 }
 
-export function MoneyText({ value, className = "" }: { value: string; className?: string }) {
-  return (
-    <span
-      dir="ltr"
-      className={`tabular-nums inline-block ${className}`}
-      style={{ unicodeBidi: "isolate" }}
-    >
-      {value}
-    </span>
-  );
-}
+// Le composant vit désormais dans `components/money-text` : une seule
+// implémentation pour tous les écrans (caisse, clôture, tableau de bord, chat).
+import { MoneyText } from "../money-text";
+
+export { MoneyText };
 
 export function buildConfirmPayload(preview: AssistantActionPreview): AssistantConfirmPayload {
   return {

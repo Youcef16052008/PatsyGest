@@ -60,7 +60,7 @@ export async function applySuiteProOperation(op: OfflineQueuedOp): Promise<Offli
   try {
     const db = await createClient();
     const { data, error } = await db.rpc("suite_pro_appliquer_operation", { p_operation_id: op.id, p_kind: op.kind, p_payload: op.payload, p_expected_client: ctx.clientId, p_expected_user: ctx.authUserId });
-    if (error) return { ok: false, tableAvailable: !missing(error), permanent: error.code === "P0001" || error.code === "23505" || error.code === "23514" || error.code === "42501", transient: missing(error) || ["08006", "57014", "PGRST000", "PGRST001"].includes(error.code ?? ""), authExpired: error.code === "PGRST301", erreur: missing(error) ? "Migration 62 requise : opération conservée sur cet appareil, non synchronisée." : messageUtilisateur(error, "Opération refusée") };
+    if (error) return { ok: false, tableAvailable: !missing(error), permanent: error.code === "P0001" || error.code === "23505" || error.code === "23514" || error.code === "42501", transient: missing(error) || ["08006", "57014", "PGRST000", "PGRST001"].includes(error.code ?? ""), authExpired: error.code === "PGRST301", erreur: missing(error) ? "Opération conservée sur cet appareil : synchronisation impossible pour le moment." : messageUtilisateur(error, "Opération refusée") };
     const ack = data as OfflineOpAck | null;
     if (!ack?.ok || ack.operationId !== op.id) return { ok: false, transient: true, erreur: "Accusé serveur non confirmé. L’opération reste en attente." };
     for (const path of ["/tableau-de-bord", "/cloture", "/stocks", "/production", "/transferts", "/achats", "/caisse"]) revalidatePath(path);
@@ -119,7 +119,7 @@ export async function loadSuiteProCloud(expectedClientId: string, expectedAuthUs
     } };
   } catch (e) {
     const error = e as { code?: string; message?: string };
-    return { ok: false, tableAvailable: !missing(error), erreur: missing(error) ? "Suite Pro en stockage local — migration 62 à appliquer pour le cloud." : "Lecture cloud indisponible ; le cache local reste disponible." };
+    return { ok: false, tableAvailable: !missing(error), erreur: missing(error) ? "Suite Pro fonctionne sur cet appareil : la synchronisation cloud sera disponible après mise à jour de votre espace." : "Lecture cloud indisponible ; le cache local reste disponible." };
   }
 }
 
@@ -131,7 +131,7 @@ export async function loadActualPurchases30Days(today: string): Promise<{ ok: bo
   try {
     const db = await createClient();
     const { data, error } = await db.rpc("achats_reels_30_jours", { p_jusqua: today });
-    if (error) return { ok: false, bySite: {}, erreur: missing(error) ? "Migration 62 requise pour les achats réels." : messageUtilisateur(error, "Achats indisponibles") };
+    if (error) return { ok: false, bySite: {}, erreur: missing(error) ? "Achats réels indisponibles pour le moment." : messageUtilisateur(error, "Achats indisponibles") };
     if (!Array.isArray(data)) return { ok: false, bySite: {}, erreur: "Agrégat achats non confirmé." };
     return { ok: true, bySite: Object.fromEntries(data.map(r => [String(r.site_id), Number(r.montant_da)])) };
   } catch { return { ok: false, bySite: {}, erreur: "Lecture des achats indisponible." }; }
@@ -147,6 +147,6 @@ export async function getCakeTrackingCode(cakeId: string): Promise<{ code?: stri
   try {
     const db = await createClient();
     const { data, error } = await db.from("cakes").select("code_suivi").eq("client_id", ctx.clientId).eq("id", cakeId).maybeSingle();
-    return !error && /^[a-f0-9]{32}$/.test(data?.code_suivi ?? "") ? { code: data!.code_suivi } : { erreur: "Migration 62 requise ou commande introuvable." };
+    return !error && /^[a-f0-9]{32}$/.test(data?.code_suivi ?? "") ? { code: data!.code_suivi } : { erreur: "Commande introuvable ou suivi indisponible." };
   } catch { return { erreur: "Suivi inaccessible pour le moment." }; }
 }

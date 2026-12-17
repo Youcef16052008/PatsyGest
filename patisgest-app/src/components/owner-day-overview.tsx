@@ -28,13 +28,13 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
         <p className="pg-owner-date"><Icon name="calendar" size={14}/> <span>{shop} · {dateLisible(today, 'full')}</span></p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Link href="/caisse" className={buttonClasses({ variant: "primary", size: "md" })} data-tour="hero-primary-cta">
-            <Icon name="receipt" size={15}/> <Tr fr="Ouvrir la caisse" ar="فتح الصندوق" /> <Icon name="arrow" size={14}/>
+            <Icon name="receipt" size={15}/> <Tr fr="Ouvrir la caisse" ar="فتح الكاسة" /> <Icon name="arrow" size={14}/>
           </Link>
           <Link href="/cake-design" className={buttonClasses({ variant: "secondary", size: "md" })}>
             <Icon name="cake" size={15}/> <Tr fr="Nouvelle commande" ar="طلبية جديدة" />
           </Link>
           <a href="#cloture-du-soir" className={buttonClasses({ variant: "ghost", size: "md" })}>
-            <Icon name="check" size={15}/> <Tr fr="Fermer la caisse" ar="إغلاق الصندوق" />
+            <Icon name="check" size={15}/> <Tr fr="Fermer la caisse" ar="إغلاق الكاسة" />
           </a>
         </div>
       </div>
@@ -51,7 +51,7 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
         <strong>{salesToday ? dinars(salesToday.ttc, false) : series ? dinars(0, false) : '—'}</strong>
         <small>
           {salesToday
-            ? <>{salesToday.tickets} <Tr fr={salesToday.tickets > 1 ? 'tickets' : 'ticket'} ar={salesToday.tickets > 1 ? 'تذاكر' : 'تذكرة'} /></>
+            ? <>{salesToday.tickets} <Tr fr={salesToday.tickets > 1 ? 'reçus' : 'reçu'} ar={salesToday.tickets > 1 ? 'وصولات' : 'وصل'} /></>
             : <Tr fr="Aucune vente aujourd’hui" ar="لا مبيعات اليوم" />}
         </small>
       </Link>
@@ -93,7 +93,7 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
             <div className="pg-owner-sales">
               <span className="pg-owner-sales-label"><Tr fr="Ventes enregistrées" ar="المبيعات المسجلة" /> <Icon name="trend" size={15}/></span>
               <strong>{dinars(salesToday.ttc, false)}</strong>
-              <small>{salesToday.tickets} <Tr fr={salesToday.tickets > 1 ? 'tickets' : 'ticket'} ar={salesToday.tickets > 1 ? 'تذاكر' : 'تذكرة'} /></small>
+              <small>{salesToday.tickets} <Tr fr={salesToday.tickets > 1 ? 'reçus' : 'reçu'} ar={salesToday.tickets > 1 ? 'وصولات' : 'وصل'} /></small>
             </div>
           )}
         </div>

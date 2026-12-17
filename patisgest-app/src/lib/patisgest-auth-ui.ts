@@ -1,4 +1,4 @@
-/** Maison Pistache — Midnight Fig & Pistachio Crème tokens and deterministic UI math. */
+/** PâtisGest — connexion : tokens « Midnight Fig & Pistachio Crème tokens and deterministic UI math. */
 export const MAISON_PISTACHE_PALETTE = {
   showcase: {
     midnightFig: "#141019", velvetPlum: "#1F1828", velvetPlumBorder: "#342942",

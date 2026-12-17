@@ -751,7 +751,7 @@ export function parseAssistantCommand(
 
   // 3. Contrôle coulage & écarts caisse / clôture
   if (
-    /(ecart|ecarts|coulage|manquant\s+caisse|tiroir|cloture|vol|fuite|فارق|فوارق|عجز\s+الصندوق|الاغلاق|حساب\s+الصندوق)/.test(
+    /(ecart|ecarts|coulage|manquant\s+caisse|tiroir|cloture|vol|fuite|فارق|فوارق|عجز\s+(?:الصندوق|الكاسة)|الاغلاق|حساب\s+(?:الصندوق|الكاسة))/.test(
       normalizedText,
     )
   ) {
@@ -969,22 +969,22 @@ export type ReadIntent = AssistantIntent;
 /** Classifieur fermé : en cas de conflit, aucune intention opérationnelle n'est devinée. */
 export function parseIntent(text: string): ParsedIntent {
   const s = normalizeText(text);
-  if (/(supprim|effac|vider|detruir|حذف|مسح|افراغ|chang|modifi|تغيير|تعديل|export|تصدير)/.test(s) ||
+  if (/(supprim|effac|vider|detruir|حذف|مسح|افراغ|chang|modifi|تغيير|تعديل|export|تصدير|\bdelete\b|\bremove\b|\berase\b|\bwipe\b|\bclear\b|\bmodify\b)/.test(s) ||
       /(?:virement|paiement bancaire|تحويل بنكي|envoy(?:er|e).*automati|ارسل.*تلقائ)/.test(s)) return { intent: "action_interdite", confidence: 1 };
   if (!s || /(?:^| )(?:ne|pas|non|jamais|sans|لا|ما)(?: |$)/.test(s)) return { intent: "inconnu", confidence: 0 };
   const candidates: AssistantIntent[] = [];
   const add = (intent: AssistantIntent, yes: boolean) => { if (yes) candidates.push(intent); };
-  const supplier = /(?:grossiste|liste de courses|commande fournisseur|المشتريات|المورد)/.test(s);
+  const supplier = /(?:grossiste|liste de courses|commande fournisseur|shopping list|supplier|purchase order|المشتريات|المورد)/.test(s);
   const actionCredit = /(?:a paye|a regle|encaisser|versement|خلص|خلصت|دفع)/.test(s);
-  const relance = /(?:relanc|rappel.*(?:client|credit|dette)|واتساب.*كريدي|تذكير.*(?:زبون|كريدي))/.test(s);
-  const receipt = /(?:ajouter|ajoute|reception|recu|recevoir|اضف|اضافه|استلام|استلم)/.test(s);
-  const loss = /(?:invendu|declarer.*perte|perte.*\d|jeter|رمينا|طيشنا|تالف)/.test(s);
-  const future = /(?:demain|ghodwa|ghedwa|غدوه|غدا)/.test(s);
+  const relance = /(?:relanc|rappel.*(?:client|credit|dette)|remind|reminder|send.*whatsapp|واتساب.*كريدي|تذكير.*(?:زبون|كريدي))/.test(s);
+  const receipt = /(?:ajouter|ajoute|reception|recu|recevoir|delivery|delivered|received|اضف|اضافه|استلام|استلم)/.test(s);
+  const loss = /(?:invendu|declarer.*perte|perte.*\d|jeter|unsold|spoiled|spoilt|throw away|wasted|رمينا|طيشنا|تالف)/.test(s);
+  const future = /(?:demain|ghodwa|ghedwa|tomorrow|غدوه|غدا)/.test(s);
   const knownProduct = /(?:eclairs?|croissants?|baguettes?|brioches?|makrout|baklawa|mille.?feuille|اكلير|كرواسون|مقروط|خبز)/.test(s);
   const prodVerb = /(?:produire|produit|fournee|fabriqu|planifier|planifie|انتاج|حضر|تحضير)/.test(s);
   const quantity = /(?:^| )\d+(?: |$)/.test(s);
-  const cakes = /(?:commandes?.*(?:gateau|cake)|gateaux?.*(?:livrer|commande)|acompte|arbon|عربون|طلبيات|طلبيه)/.test(s) && !supplier;
-  const priceImpact = /(?:impact.*prix|simulation.*prix|hausse.*prix|si .* (?:passe|monte|augmente)|(?:لو|اذا|الي).*(?:طلع|طلعت|زاد|ارتفع))/.test(s);
+  const cakes = /(?:commandes?.*(?:gateau|cake)|gateaux?.*(?:livrer|commande)|acompte|arbon|orders?.*(?:cake|cakes|birthday)|(?:cake|cakes|birthday).*orders?|birthday cake|deposit|عربون|طلبيات|طلبيه)/.test(s) && !supplier;
+  const priceImpact = /(?:impact.*prix|simulation.*prix|hausse.*prix|si .* (?:passe|monte|augmente)|price impact|simulate.*price|if .* (?:goes|rises|increases|goes up)|(?:لو|اذا|الي).*(?:طلع|طلعت|زاد|ارتفع))/.test(s);
   add("impact_prix", priceImpact);
   add("commande_fournisseur", supplier);
   add("action_encaisser_credit", actionCredit);
@@ -993,14 +993,14 @@ export function parseIntent(text: string): ParsedIntent {
   add("action_entree_stock", receipt);
   add("action_production_plan", !cakes && (/(?:planifier|planifie|تخطيط)/.test(s) || (future && (prodVerb || (quantity && knownProduct)))));
   add("action_production_faite", prodVerb && !future && !/(?:planifier|planifie|تخطيط)/.test(s));
-  add("brief_matin", /(?:brief|matin|sbah|sabah|ملخص الصباح)/.test(s));
-  add("bilan_periode", /(?:bilan|chiffre d affaires|\bca\b|ventes?|ba3na|بعنا|مبيعات|c etait comment)/.test(s));
+  add("brief_matin", /(?:brief|matin|sbah|sabah|morning|ملخص الصباح)/.test(s));
+  add("bilan_periode", /(?:bilan|chiffre d affaires|\bca\b|ventes?|ba3na|sales?|revenue|turnover|how much did i sell|what did i sell|\bsold\b|بعنا|مبيعات|c etait comment)/.test(s));
   add("commandes_gateaux", cakes);
-  add("credits_impayes", !actionCredit && !relance && /(?:qui (?:nous )?doit|credits? impayes?|kredi|kridi|كريدي|الديون)/.test(s));
-  add("alertes_urgentes", /(?:alerte|rupture|dlc|تنبيهات|نواقص)/.test(s));
-  add("rentabilite_marges", !loss && /(?:rentabilite|marges?|produits?.*a perte|ربحيه|هامش)/.test(s));
-  add("controle_ecarts", /(?:ecarts?|coulage|tiroir|فوارق|الصندوق)/.test(s));
-  add("etat_stock", !receipt && !priceImpact && !/(?:alerte|rupture|dlc|تنبيهات|نواقص)/.test(s) && /(?:il reste|reste combien|combien.*stock|stock de|stock |bqa|baqi|مخزون|بقالنا|شحال.*(?:زبده|فرينه))/.test(s));
+  add("credits_impayes", !actionCredit && !relance && /(?:qui (?:nous )?doit|credits? impayes?|kredi|kridi|who owes|unpaid|outstanding|كريدي|الديون)/.test(s));
+  add("alertes_urgentes", /(?:alerte|rupture|dlc|alert|out of stock|low stock|expiring|expired|تنبيهات|نواقص)/.test(s));
+  add("rentabilite_marges", !loss && /(?:rentabilite|marges?|produits?.*a perte|margin|profitab|ربحيه|هامش)/.test(s));
+  add("controle_ecarts", /(?:ecarts?|coulage|tiroir|\btill\b|drawer|cash count|variance|فوارق|(?:الصندوق|الكاسة))/.test(s));
+  add("etat_stock", !receipt && !priceImpact && !/(?:alerte|rupture|dlc|alert|out of stock|low stock|expiring|expired|تنبيهات|نواقص)/.test(s) && /(?:il reste|reste combien|combien.*stock|stock de|stock |bqa|baqi|do i (?:still )?have|how much .* (?:left|remain)|stock of|مخزون|بقالنا|شحال.*(?:زبده|فرينه))/.test(s));
   if (candidates.length !== 1) return { intent: "inconnu", confidence: 0 };
   return { intent: candidates[0], confidence: 0.9 };
 }

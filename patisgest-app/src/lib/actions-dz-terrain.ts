@@ -129,7 +129,7 @@ export async function loadDzTerrainCloudAction(): Promise<DzTerrainCloudSnapshot
       isMissingTableError(r.error),
     );
     if (anyMissing) {
-      return { ...empty, ok: false, tableAvailable: false, erreur: "Migration 65 non encore appliquée — cache local actif." };
+      return { ...empty, ok: false, tableAvailable: false, erreur: "Vos données restent sur cet appareil : la mise à jour de votre espace n’est pas encore active." };
     }
 
     const drawerCashOuts: DrawerCashOutEntry[] = ((cashOutRes.data ?? []) as Record<string, unknown>[]).map((r) => ({
@@ -296,7 +296,7 @@ export async function upsertDrawerCashOutCloudAction(
         error.code === "P0001" || error.code === "42501"
           ? error.message
           : isMissingTableError(error)
-            ? "Migration 65 requise pour la synchro cloud."
+            ? "Mise à jour de votre espace nécessaire pour synchroniser avec le cloud."
             : messageUtilisateur(error, "Enregistrement refusé");
       return {
         ok: false,
@@ -604,7 +604,7 @@ export async function upsertWholesalerDebtCloudAction(entry: WholesalerDebtEntry
         return {
           ok: false,
           tableAvailable: false,
-          erreur: "Migration SQL 68 requise pour enregistrer une dette grossiste sans écraser les règlements.",
+          erreur: "Votre espace doit être mis à jour pour enregistrer cette dette fournisseur sans perdre les règlements.",
         };
       }
       if (error.code === "P0001") {

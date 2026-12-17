@@ -45,7 +45,7 @@ export async function GET(request: Request) {
   }
   if (ctx.mode !== "supabase") {
     return NextResponse.json(
-      { erreur: "Export comptable serveur indisponible en mode démonstration locale : connectez une base Supabase pour exporter les écritures certifiées." },
+      { erreur: "L’export comptable n’est pas disponible en démonstration locale. Connectez votre espace pour exporter les écritures certifiées." },
       { status: 400, headers: { "Cache-Control": "no-store" } },
     );
   }
@@ -123,7 +123,7 @@ export async function GET(request: Request) {
         return NextResponse.json(
           {
             erreur: absente
-              ? "L'export comptable sera exact une fois la migration 41 (avoirs) appliquée. Sans elle, le chiffre d'affaires exporté ignorerait les retours."
+              ? "L’export comptable sera complet une fois votre espace à jour : sans les retours, le chiffre d’affaires exporté serait inexact."
               : erreur ? messageUtilisateur(erreur, "Export impossible") : "Export impossible",
           },
           { status: absente ? 409 : 500 },
@@ -289,6 +289,6 @@ export async function GET(request: Request) {
       },
     });
   } catch {
-    return NextResponse.json({ erreur: "Supabase est inaccessible depuis ce serveur." }, { status: 503 });
+    return NextResponse.json({ erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." }, { status: 503 });
   }
 }

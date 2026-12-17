@@ -509,7 +509,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                         </button>
                       )}
                       {!isLabo && <button type="button" onClick={() => setTicketId(ticketId === c.id ? "" : c.id)} className="pg-button pg-button-secondary">
-                        <Icon name="receipt" size={16} /> <Tr fr="Ticket" ar="التذكرة" />
+                        <Icon name="receipt" size={16} /> <Tr fr="Reçu" ar="الوصل" />
                       </button>}
                       {c.telephone && <a href={`tel:${c.telephone}`} className="pg-button pg-button-secondary">{c.telephone}</a>}
                       {canCreateOrEditQuotes && (
@@ -527,7 +527,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                         </button>
                       )}
                       {c.notes && <p className="pg-help">{c.notes}</p>}
-                      {c.ofNumero && <p className="pg-help">OF {c.ofNumero} · {c.lots.map((l) => l.numero).join(", ") || "aucun lot"}</p>}
+                      {c.ofNumero && <p className="pg-help">Préparation n° {c.ofNumero} · {c.lots.map((l) => l.numero).join(", ") || "aucun lot"}</p>}
                       {!c.cgv && (
                         <form action={cgvAction} className="pg-cake-cgv">
                           <input type="hidden" name="id" value={c.id} />

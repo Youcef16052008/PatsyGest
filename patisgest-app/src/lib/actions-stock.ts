@@ -124,7 +124,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
     }
     return { succes: `Article « ${input.nom} » créé${!isOwner ? " (sans prix tant que le propriétaire ne l’a pas validé)" : ""}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -161,7 +161,7 @@ export async function receiveLot(_prev: StockState, formData: FormData): Promise
     });
     if (error) return { erreur: message(error) };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 
   revalidatePath("/stocks");
@@ -270,7 +270,7 @@ export async function transferReal(_prev: TransferState, formData: FormData): Pr
         (responsableRaw ? ` · responsable : ${responsableRaw}.` : "."),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -324,7 +324,7 @@ export async function updateArticleAlertAction(
       }
     }
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
   revalidatePath("/stocks");
   revalidatePath("/achats");
@@ -386,7 +386,7 @@ export async function recordDailyProductionAction(
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
         return {
-          erreur: "Migration SQL 68 requise pour enregistrer la production du jour de façon atomique.",
+          erreur: "Votre espace doit être mis à jour pour enregistrer la production du jour.",
         };
       }
       if (error.code === "P0001") return { erreur: error.message };
@@ -411,7 +411,7 @@ export async function recordDailyProductionAction(
         : `Fournée ${waveSlot || "du jour"} : ${qty} ajouté(s) en boutique (lot ${res?.numero ?? "créé"}).`,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -462,7 +462,7 @@ export async function discardBoutiqueStockAction(
       }
     }
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
   revalidatePath("/production");
   revalidatePath("/caisse");
@@ -649,7 +649,7 @@ export async function autoStockFromDocumentAction(
     if (rpcErr) {
       if (rpcErr.code === "PGRST202" || rpcErr.code === "42883") {
         return {
-          erreur: "Migration SQL 68 requise pour enregistrer les réceptions documentaires de façon atomique.",
+          erreur: "Votre espace doit être mis à jour pour enregistrer les réceptions.",
         };
       }
       if (rpcErr.code === "P0001") return { erreur: rpcErr.message };
@@ -674,7 +674,7 @@ export async function autoStockFromDocumentAction(
       succes: `${okCount} matière(s) ajoutée(s) automatiquement au stock${createdCount > 0 ? ` (dont ${createdCount} nouvel article créé dans le catalogue)` : ""} !`,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -758,7 +758,7 @@ export async function receptionnerColisageAction(
     });
     if (error) return { erreur: message(error) };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 
   revalidatePath("/stocks");
@@ -821,7 +821,7 @@ export async function appliquerInventairePhysiqueAction(
       p_motif: "Inventaire physique",
     });
     if (error) {
-      if (error.code === "42883" || error.code === "PGRST202") return { erreur: "Migration SQL 76 requise pour enregistrer l’inventaire en une seule transaction atomique." };
+      if (error.code === "42883" || error.code === "PGRST202") return { erreur: "Votre espace doit être mis à jour pour enregistrer l’inventaire en une seule fois." };
       if (error.code === "P0001" || error.code === "23505") return { erreur: error.message };
       return { erreur: message(error) };
     }

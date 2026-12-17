@@ -10,6 +10,7 @@ describe("assistant deterministic read-only foundation", () => {
   it("reconnaît les demandes de lecture explicites", () => {
     assert.equal(classifyReadIntent("Liste de courses grossiste"), "commande_fournisseur");
     assert.equal(classifyReadIntent("Qui nous doit de l'argent ?"), "credits_impayes");
+    assert.equal(classifyReadIntent("مراقبة فوارق الكاسة"), "controle_ecarts");
     assert.equal(classifyReadIntent("مراقبة فوارق الصندوق"), "controle_ecarts");
   });
   it("refuse les actions et ne devine pas une intention ambiguë", () => {

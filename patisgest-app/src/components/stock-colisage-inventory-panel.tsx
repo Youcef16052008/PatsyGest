@@ -95,11 +95,11 @@ export default function StockColisageInventoryPanel({
       return;
     }
     if (!Number.isFinite(count) || count <= 0) {
-      setColisageFeedback({ kind: "err", text: "Nombre de colisages invalide." });
+      setColisageFeedback({ kind: "err", text: "Nombre de cartons / paquets invalide." });
       return;
     }
     if (article.unite.trim().toLowerCase() !== preset.baseUnit.toLowerCase()) {
-      setColisageFeedback({ kind: "err", text: `Unité incompatible : ce colisage exige un article stocké en ${preset.baseUnit}.` });
+      setColisageFeedback({ kind: "err", text: `Unité incompatible : cette conversion exige un article stocké en ${preset.baseUnit}.` });
       return;
     }
     const qte = preview.totalBaseQty;
@@ -287,7 +287,7 @@ export default function StockColisageInventoryPanel({
   return (
     <section
       className="pg-card pg-card-pad pg-stack"
-      aria-label="Colisage vrac & inventaire physique"
+      aria-label="Vrac & inventaire physique"
       data-testid="stock-colisage-inventory-panel"
     >
       <div className="pg-card-head">

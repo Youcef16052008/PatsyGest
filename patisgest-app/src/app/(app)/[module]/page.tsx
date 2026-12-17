@@ -57,12 +57,12 @@ const modules = {
   recettes: { title:'Mes recettes', tables:[['recette_familles','Recettes']] },
   production: { title:'Production', tables:[['ordres_fabrication','Ordres de fabrication']] },
   transferts: { title:'Transferts', tables:[['transferts','Transferts']] },
-  simulation: { title:'Calcul & Prix', tables:[['recette_familles','Recettes'],['recette_versions','Versions'],['lots','Lots']] },
+  simulation: { title:'Prix & Bénéfices', tables:[['recette_familles','Recettes'],['recette_versions','Versions'],['lots','Lots']] },
   planning: { title:'Planning de production', tables:[['taches_planning','Tâches'],['ordres_fabrication','Ordres de fabrication']] },
   tracabilite: { title:'Traçabilité des lots', tables:[['lots','Lots'],['mouvements','Mouvements']] },
   'cake-design': { title:'Commandes & Gâteaux', tables:[['cakes','Devis et commandes']] },
   qualite: { title:'HACCP & qualité', tables:[['releve_temperatures','Températures'],['nettoyages','Nettoyages'],['non_conformites','Non-conformités']] },
-  cloture: { title:'Clôture & pertes', tables:[['clotures','Clôtures']] },
+  cloture: { title:'Fermer la caisse du soir', tables:[['clotures','Clôtures']] },
   caisse: { title:'Caisse', tables:[['ventes','Ventes']] },
 } as const;
 type Module = keyof typeof modules;

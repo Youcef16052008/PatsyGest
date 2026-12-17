@@ -70,7 +70,7 @@ export default function ChargesFacturesList({
   if (migrationMissing) {
     return (
       <div className="pg-notice" data-kind="info">
-        La table <code>charges_factures</code> sera active dès que la migration <code>64-charges-factures-et-cohesion.sql</code> sera appliquée sur votre base Supabase.
+        Les factures de charges seront disponibles dès que votre espace aura été mis à jour.
       </div>
     );
   }

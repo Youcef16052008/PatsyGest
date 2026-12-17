@@ -53,6 +53,6 @@ export async function sauverEtablissement(_prev: EtablissementState, formData: F
     revalidatePath("/caisse");
     return { succes: "Identité de l'établissement enregistrée — les tickets suivants portent les mentions légales." };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

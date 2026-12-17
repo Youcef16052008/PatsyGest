@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { contrastRatio } from "./design-tokens";
-import { MAISON_PISTACHE_PALETTE, PISTACHE_AURORA_LAYERS, computePistacheAuroraY, computeSegmentedThumb, createPistacheMotes, evaluatePasswordStrength, isValidEmailFormat, stepPistacheMote } from "./maison-pistache";
+import { MAISON_PISTACHE_PALETTE, PISTACHE_AURORA_LAYERS, computePistacheAuroraY, computeSegmentedThumb, createPistacheMotes, evaluatePasswordStrength, isValidEmailFormat, stepPistacheMote } from "./patisgest-auth-ui";
 
-test("Maison Pistache light and dark typography/action pairs meet WCAG AA", () => {
+test("Connexion PâtisGest : thèmes clair et sombre typography/action pairs meet WCAG AA", () => {
   const { showcase, light, dark } = MAISON_PISTACHE_PALETTE;
   const pairs: Array<[string, string, string]> = [
     ["light ink", light.ink, light.surface], ["light muted", light.muted, light.surface],

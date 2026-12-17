@@ -111,7 +111,7 @@ export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormDat
       heuresParJour: heures,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -289,7 +289,7 @@ export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Prom
     if (lignes.some((l) => (l.perimeExclu ?? 0) > 0)) {
       gardeFous.push({
         code: "RC-10-prix2x",
-        message: "Un ou plusieurs lots à DLC dépassée ont été exclus du calcul FEFO.",
+        message: "Des lots dépassés ont été écartés du calcul (les plus anciens d’abord).",
       });
     }
 
@@ -324,7 +324,7 @@ export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Prom
         : "Fiche de coût RC-01..RC-10 calculée (version et PV HT du produit vérifiés).",
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -538,7 +538,7 @@ export async function analyserHausseMatiereReal(
           : `Aucune recette active n’utilise ${target.nom} (ni directement ni via sous-recette).`,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -626,7 +626,7 @@ export async function updateArticleSellingPriceAction(
       tva: cleanTva,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -677,7 +677,7 @@ export async function updateRawMaterialPurchasePriceAction(
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
         return {
-          erreur: "Migration SQL 68 requise pour mettre à jour atomiquement le coût matière et la mercuriale.",
+          erreur: "Votre espace doit être mis à jour pour recalculer les coûts et les prix.",
         };
       }
       if (error.code === "P0001") return { erreur: error.message };
@@ -708,6 +708,6 @@ export async function updateRawMaterialPurchasePriceAction(
       pu: cleanPu,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

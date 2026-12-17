@@ -21,7 +21,7 @@ export default function ConformiteFiscalePanel({ mode, today }: Props) {
 
   const telechargerArchiveDgi = async () => {
     if (mode !== "supabase") {
-      setEtat("Disponible une fois connecté à votre base PostgreSQL hébergée chez Hostarts (Alger).");
+      setEtat("Disponible une fois connecté à votre compte boutique.");
       return;
     }
     setEnCours(true);
@@ -33,7 +33,7 @@ export default function ConformiteFiscalePanel({ mode, today }: Props) {
       const res = await fetch(`/api/export/dgi?${q.toString()}`, { cache: "no-store" });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { erreur?: string } | null;
-        setEtat(body?.erreur ?? "Impossible de générer l'archive DGI.");
+        setEtat(body?.erreur ?? "Impossible de préparer le dossier pour les impôts.");
         return;
       }
       const sha = res.headers.get("X-PatisGest-Archive-Sha256") ?? "";
@@ -48,11 +48,11 @@ export default function ConformiteFiscalePanel({ mode, today }: Props) {
       URL.revokeObjectURL(url);
       setEtat(
         sha
-          ? `Archive DGI vérifiée et téléchargée (SHA-256 : ${sha.slice(0, 16)}…).`
-          : "Archive DGI vérifiée et téléchargée.",
+          ? `Dossier des impôts téléchargé et vérifié. Référence de contrôle : ${sha.slice(0, 16)}…`
+          : "Dossier des impôts téléchargé et vérifié.",
       );
     } catch {
-      setEtat("Erreur réseau lors de la génération de l'archive DGI.");
+      setEtat("Pas de connexion : impossible de préparer le dossier des impôts maintenant.");
     } finally {
       setEnCours(false);
     }
@@ -62,11 +62,12 @@ export default function ConformiteFiscalePanel({ mode, today }: Props) {
     <section className="pg-card pg-card-pad" aria-labelledby="conformite-dz-titre">
       <div className="pg-card-head">
         <div>
-          <p className="pg-kicker">CTCA Art. 51 bis · LF 2027 · Loi 18-07</p>
-          <h2 id="conformite-dz-titre">Conformité fiscale &amp; archive DGI / DCP</h2>
+          <p className="pg-kicker">Dossier fiscal algérien · CTCA Art. 51 bis</p>
+          <h2 id="conformite-dz-titre">Dossier des impôts (DGI)</h2>
           <p className="mt-1 text-sm pg-muted">
-            Chaînage cryptographique SHA-256 actif sur ventes, avoirs et clôtures ; timbre fiscal
-            espèces plafonné à 10 000 DA ; hébergement souverain Hostarts Alger.
+            Chaque vente, retour et clôture est scellé numériquement : le dossier reste
+            vérifiable par le contrôleur. Timbre fiscal espèces plafonné à 10 000 DA,
+            données conservées en Algérie.
           </p>
         </div>
       </div>
@@ -99,7 +100,7 @@ export default function ConformiteFiscalePanel({ mode, today }: Props) {
           disabled={enCours}
           className="pg-btn pg-btn-primary"
         >
-          {enCours ? "Vérification SHA-256…" : "Télécharger l’archive DGI signée (JSON)"}
+          {enCours ? "Préparation du dossier…" : "Télécharger le dossier des impôts"}
         </button>
         <Link
           href="/mentions-legales"

@@ -56,7 +56,7 @@ const TAB_LABELS_EN: Record<DashboardWorkspaceTab, { label: string; short: strin
 
 const TAB_LABELS_AR: Record<DashboardWorkspaceTab, { label: string; short: string }> = {
   jour: { label: "نظرة اليوم", short: "اليوم" },
-  operations: { label: "الصندوق والديون والحضور", short: "العمليات" },
+  operations: { label: "الكاسة والديون والحضور", short: "العمليات" },
   reseau: { label: "الشبكة والمالية", short: "الشبكة" },
   conseils: { label: "المستشار", short: "المستشار" },
 };
@@ -222,15 +222,6 @@ export default function DashboardShellTabs({
           <span className="pg-dash-status-line" title={statusSummary}>
             {statusSummary}
           </span>
-          <button
-            type="button"
-            onClick={() => writeStarterFocusMode(!starterFocus)}
-            className="pg-dash-sig-trigger whitespace-nowrap shrink-0"
-          >
-            {starterFocus
-              ? isAr ? "عرض كل الورشة" : isEn ? "Show full workshop" : "Afficher tout l’atelier"
-              : isAr ? "الوضع الأساسي" : isEn ? "Essential Mode" : "Mode Essentiel"}
-          </button>
           {!starterFocus && hasNetwork && effectiveTab !== "reseau" && (
             <button
               type="button"
@@ -242,7 +233,7 @@ export default function DashboardShellTabs({
               }
               className="pg-dash-sig-trigger whitespace-nowrap shrink-0"
             >
-              {isAr ? "الربحية والمؤشرات" : isEn ? "Profitability & P&L" : "Rentabilité & SIG"}
+              {isAr ? "حصيلة الشهر" : isEn ? "Monthly profit" : "Bilan du mois"}
             </button>
           )}
         </div>

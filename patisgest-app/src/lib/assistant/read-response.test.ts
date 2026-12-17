@@ -36,4 +36,18 @@ describe("réponses partagées", () => {
     assert.match(answerReadQuestion("supprimer les ventes", summary), /non autorisée/);
     assert.match(answerReadQuestion("ventes hier", null), /indisponibles/);
   });
+  it("répond en anglais simple quand l’écran est en anglais, sans fuite de français", () => {
+    const t = (q: string) => answerReadQuestion(q, summary, "en");
+    assert.match(t("what did I sell today"), /Today’s sales/);
+    assert.match(t("what did I sell today"), /1[\s\u00a0\u202f]?200/);
+    assert.match(t("what did I sell yesterday"), /Yesterday’s sales/);
+    assert.match(t("sales for the last 7 days"), /last 7 days/);
+    assert.match(t("who owes me money"), /Money owed by customers/);
+    assert.match(t("delete all sales"), /Not allowed from here/);
+    for (const reponse of [t("what did I sell today"), t("who owes me money"), t("delete all sales")]) {
+      assert.doesNotMatch(reponse, /Ventes|Argent chez|non autorisée|indisponibles/);
+    }
+    assert.match(answerReadQuestion("what did I sell today", null, "en"), /aren’t loaded/);
+    assert.match(answerReadQuestion("say something odd entirely", summary, "en"), /didn’t get that/);
+  });
 });

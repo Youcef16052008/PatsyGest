@@ -62,9 +62,10 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
       data.closings=data.closings.filter(c=>!(c.site==='Boutique'&&c.date===today));
       localStorage.setItem('patisgest-demo-v1',JSON.stringify(data));window.dispatchEvent(new Event('patisgest-demo-workspace-updated'));
     });
-    await page.locator('.pg-dash-workspace-bar').getByRole('button',{name:'Afficher tout l’atelier',exact:true}).click();
+    // Le mode « essentiel » est actif par défaut : on repasse en vue atelier complète.
+    await page.evaluate(()=>{localStorage.setItem('patisgest-starter-focus-v2','0');window.dispatchEvent(new Event('patisgest-starter-focus-updated'));});
     await page.locator('#pg-tab-reseau').click();
-    await page.getByRole('tab',{name:'Rentabilité & SIG',exact:true}).first().click();
+    await page.getByRole('tab',{name:'Bilan du mois',exact:true}).first().click();
     await page.getByRole('button',{name:'Injecter achats + CA des 30 jours (réseau)',exact:true}).click();
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('patisgest-monthly-finance-v1-demo')??'null')?.bySite?.Labo?.manualMaterialsDa===2000);
     const config=await read(page,'patisgest-monthly-finance-v1-demo');
@@ -121,6 +122,8 @@ test('Suite Pro navigateur : Rush, F2/F9, fidélité, pesée tactile et minuteri
     const badge=product.locator('.pg-product-select');
     assert.equal(await badge.evaluate(el=>el.style.width),'auto');
     assert.equal(await badge.evaluate(el=>el.style.minWidth),'2.25rem');
+    // La fidélité vit dans le tiroir « + Options » : on l’ouvre avant de saisir.
+    await page.locator('details').filter({has:page.locator('summary').filter({hasText:'+ Options'})}).first().locator('summary').click();
     await page.getByLabel(/^Fidélité · téléphone/).fill('0550123456');
     await page.getByRole('button',{name:'+1000 DA',exact:true}).click();
     await page.keyboard.press('F9');
@@ -171,7 +174,7 @@ test('Suite Pro navigateur : file durable au rechargement, statut hors ligne et 
     const entry=(id,user,label)=>({id,kind:'cloture',label,payload:{id,siteId:'Boutique',date:now.slice(0,10),especesComptees:500},scopeKey:tenant,authUserId:user,createdAt:now,attempts:0});
     const rows=[entry('owner-pending','33333333-3333-4333-8333-333333333301','Comptage propriétaire en attente'),entry('seller-pending','33333333-3333-4333-8333-333333333303','Comptage vendeur en attente')];
     await page.evaluate(rows=>{localStorage.setItem('patisgest.offline_ops.v1',JSON.stringify(rows));window.dispatchEvent(new Event('patisgest-offline-ops-updated'));},rows);
-    await page.getByRole('button',{name:'Synchroniser 1 opération(s)',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Envoyer 1 opération(s) en attente',exact:true}).waitFor();
     assert.match(await page.locator('#operations-hors-ligne').innerText(),/Comptage propriétaire/);
     assert.doesNotMatch(await page.locator('#operations-hors-ligne').innerText(),/Comptage vendeur/);
     await context.setOffline(true);
@@ -182,7 +185,7 @@ test('Suite Pro navigateur : file durable au rechargement, statut hors ligne et 
     await page.getByRole('button',{name:'Déconnexion',exact:true}).click();await page.waitForURL('**/connexion');
     assert.deepEqual(await read(page,'patisgest.offline_ops.v1'),rows,'la déconnexion ne perd pas les opérations non confirmées');
     await login(page,'Vendeur');
-    await page.getByRole('button',{name:'Synchroniser 1 opération(s)',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Envoyer 1 opération(s) en attente',exact:true}).waitFor();
     assert.doesNotMatch(await page.locator('body').innerText(),/Comptage propriétaire en attente/);
     assert.equal((await read(page,'patisgest.offline_ops.v1')).length,2);
   } finally {await browser.close();}
@@ -266,7 +269,7 @@ test('Inventaire démo : comptage et rapport consultables, aucune écriture serv
   try {
     const page=await browser.newPage({viewport:{width:1200,height:900}});
     await login(page); await go(page,'stocks');
-    const panel=page.getByRole('region',{name:'Colisage vrac & inventaire physique'});
+    const panel=page.getByRole('region',{name:'Vrac & inventaire physique'});
     await panel.getByRole('tab',{name:'Inventaire physique',exact:true}).click();
     await panel.getByLabel('Quantité théorique Farine pâtissière',{exact:true}).fill('10');
     await panel.getByLabel('Quantité comptée Farine pâtissière',{exact:true}).fill('9.5');
@@ -291,9 +294,9 @@ test('Caisse mobile : sticky, timbre, appoint, paiement mixte et remise persist�
     await product().click();await product().click();
     assert.equal(await sticky.evaluate(el=>getComputedStyle(el).position),'fixed');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
-    await sticky.getByRole('button',{name:'Ticket',exact:true}).click();
+    await sticky.getByRole('button',{name:'Reçu',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('.pg-sale-draft').getBoundingClientRect().top<150);
-    await page.getByRole('button',{name:'Appoint',exact:true}).click();
+    await page.getByRole('button',{name:'Montant exact',exact:true}).click();
     assert.equal(await page.getByLabel('Espèces reçues (aide au rendu)',{exact:true}).inputValue(),'601');
     assert.match(await page.getByText(/À rendre :/).innerText(),/0,00 DA/);
     assert.match(await page.getByTestId('pos-fiscal-stamp').innerText(),/6 DA/);
@@ -319,6 +322,8 @@ test('Caisse mobile : sticky, timbre, appoint, paiement mixte et remise persist�
     assert.match(await page.locator('.sale-ticket').innerText(),/300 DA espèces/);
 
     await product().click();
+    // La remise vit dans le tiroir « + Options » : on l’ouvre avant de saisir.
+    await page.locator('details').filter({has:page.locator('summary').filter({hasText:'+ Options'})}).first().locator('summary').click();
     await page.getByLabel('Remise en DA',{exact:true}).fill('10');
     await page.getByRole('button',{name:'Remise DA',exact:true}).click();
     assert.match(await page.getByTestId('pos-discount-line').innerText(),/10 DA/);
@@ -353,7 +358,7 @@ test('Ticket RawBT navigateur : ASCII français puis bitmap GS v 0 avec nom arab
     await page.locator('form.pg-sale-draft-form').getByRole('button',{name:'Simuler la vente',exact:true}).click();
     await page.waitForFunction(length=>JSON.parse(localStorage.getItem('patisgest-demo-v1')).sales.length===length,initial+2);
     assert.match(await page.locator('.sale-ticket').innerText(),/حلويات وهران/);
-    await page.getByText('Arabe natif · Bitmap ESC/POS (GS v 0)',{exact:true}).waitFor();
+    await page.getByText('Impression arabe nette ✓',{exact:true}).waitFor();
     await page.getByTestId('rawbt-print-button').click();
     const raster=await page.evaluate(()=>window.__rawbtHref);
     assert.match(raster,/^rawbt:base64,/);

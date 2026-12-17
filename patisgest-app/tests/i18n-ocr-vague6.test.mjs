@@ -34,7 +34,7 @@ test('VAGUE 6 : les nouveaux libellés OCR sont traduits FR/AR et catalogués', 
 
 test('VAGUE 6 : le message dynamique de succès garde un gabarit sans latin côté AR', () => {
   assert.match(UI_DICT.fr.invoiceOcrSuccess, /\{n\}/u);
-  assert.match(UI_DICT.ar.invoiceOcrSuccess, /\{عدد\}/u);
+  assert.match(UI_DICT.ar.invoiceOcrSuccess, /\{n\}/u, 'gabarit AR aligné sur {n}');
   assert.match(UI_DICT.ar.invoiceOcrSuccess, ARABE);
-  assert.ok(!LATIN.test(UI_DICT.ar.invoiceOcrSuccess), 'gabarit AR avec lettre latine');
+  assert.ok(!LATIN.test(UI_DICT.ar.invoiceOcrSuccess.replace(/\{n\}/gu, '')), 'gabarit AR avec lettre latine hors emplacement {n}');
 });

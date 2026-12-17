@@ -1,6 +1,6 @@
-/* Maison Pistache — midnight fig, pistachio emerald and rosewater; intentionally no gold. */
-@font-face { font-family:"Plus Jakarta Sans"; src:url("/maison-pistache/fonts/plus-jakarta-sans.woff2") format("woff2"); font-weight:200 800; font-display:swap; }
-@font-face { font-family:"JetBrains Mono"; src:url("/maison-pistache/fonts/jetbrains-mono.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
+/* PâtisGest — midnight fig, pistachio emerald and rosewater; intentionally no gold. */
+@font-face { font-family:"Plus Jakarta Sans"; src:url("/patisgest-media/fonts/plus-jakarta-sans.woff2") format("woff2"); font-weight:200 800; font-display:swap; }
+@font-face { font-family:"JetBrains Mono"; src:url("/patisgest-media/fonts/jetbrains-mono.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
 .mp-root {
   --mp-fig:#141019; --mp-plum:#1f1828; --mp-panel-bg:#fff; --mp-surface-card:#fff; --mp-track-bg:#f6f8f9;
   --mp-tab-active-bg:#fff; --mp-tab-active-shadow:0 2px 8px rgba(18,21,28,.08),0 1px 2px rgba(18,21,28,.04);

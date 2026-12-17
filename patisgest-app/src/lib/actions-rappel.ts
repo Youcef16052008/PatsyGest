@@ -46,7 +46,7 @@ export async function rappelLotReal(_prev: RappelState, formData: FormData): Pro
     if (error) return { erreur: messageUtilisateur(error, "Rapport impossible") };
     return { report: data as RappelReport };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -72,7 +72,7 @@ export async function bloquerLotReal(_prev: RappelState, formData: FormData): Pr
     const r = data as { touches?: number };
     return { succes: `Lot bloqué${descendants ? ` (+ ${Math.max((r?.touches ?? 1) - 1, 0)} descendant(s))` : ""}.`, touches: r?.touches };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -90,6 +90,6 @@ export async function debloquerLotReal(_prev: RappelState, formData: FormData): 
     if (error) return { erreur: messageUtilisateur(error, "Déblocage refusé") };
     return { succes: "Lot débloqué (les descendants restent bloqués)." };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

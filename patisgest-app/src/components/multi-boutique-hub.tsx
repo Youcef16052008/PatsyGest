@@ -1264,7 +1264,7 @@ export default function MultiBoutiqueHub({
                   id: "radar",
                   label: `Radar & Rééquilibrage (${analytics.anomalies.length + analytics.rebalanceSuggestions.length})`,
                 },
-                { id: "finance", label: "Rentabilité & SIG" },
+                { id: "finance", label: "Bilan du mois" },
                 { id: "dispatch", label: "Répartition Labo Central" },
                 { id: "matrix", label: "Matrice Produits × Boutiques" },
               ] as const

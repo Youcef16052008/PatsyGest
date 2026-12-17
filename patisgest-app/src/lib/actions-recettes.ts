@@ -39,7 +39,7 @@ export async function createFamilleReal(_prev: RecettesState, formData: FormData
     const resultat = data as { famille_id?: string } | null;
     return { succes: `Famille ${code} créée.`, familleId: resultat?.famille_id };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -83,6 +83,6 @@ export async function createVersionReal(_prev: RecettesState, formData: FormData
     revalidatePath("/tableau-de-bord");
     return { succes: `Version ${r?.version} créée${r?.active ? " et activée" : ""}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

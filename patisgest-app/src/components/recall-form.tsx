@@ -65,7 +65,7 @@ export default function RecallForm({ lots }: { lots: Option[] }) {
         <section className="space-y-4 rounded-2xl border bg-white p-5">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="font-bold">{report.lot.code} · {report.lot.nom} — {report.lot.numero}</h2>
-            <span className="text-sm text-slate-500">DLC {report.lot.dlc ?? "—"} · {report.lot.site_id === "22222222-2222-4222-8222-222222222201" ? "Site1" : "Site2"}</span>
+            <span className="text-sm text-slate-500">À consommer avant {report.lot.dlc ?? "—"} · {report.lot.site_id === "22222222-2222-4222-8222-222222222201" ? "Site1" : "Site2"}</span>
             {report.lot.bloque
               ? <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">bloqué — {report.lot.bloque_motif}</span>
               : <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700">actif</span>}

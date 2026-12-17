@@ -24,7 +24,7 @@ test('PâtiAssistant : conversation propriétaire, rechargement et aucune écrit
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
     await drawer.getByText('ventes hier', { exact: true }).waitFor();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await drawer.getByTestId('pati-assistant-input').fill('Demain 20 éclairs');
     await drawer.getByTestId('pati-assistant-send').click();
     await drawer.getByTestId('pati-action-preview').waitFor();
@@ -82,7 +82,7 @@ test('PâtiAssistant : une référence incertaine survive au rechargement et blo
     await drawer.getByTestId('pati-tab-assistant').click();
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await page.evaluate(() => {
       const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
       if (!historyKey) throw new Error('scope absent');
@@ -108,7 +108,7 @@ test('PâtiAssistant : une réception incertaine reste visible après rechargeme
     await drawer.getByTestId('pati-tab-assistant').click();
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await page.evaluate(() => {
       const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
       if (!historyKey) throw new Error('scope absent');
@@ -134,7 +134,7 @@ test('PâtiAssistant : une perte incertaine reste visible et bloque toute nouvel
     await drawer.getByTestId('pati-tab-assistant').click();
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await page.evaluate(() => {
       const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
       if (!historyKey) throw new Error('scope absent');
@@ -160,7 +160,7 @@ test('PâtiAssistant : ancien aperçu 68 et sa référence restent récupérable
     await drawer.getByTestId('pati-tab-assistant').click();
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await page.evaluate(() => {
       const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
       if (!historyKey) throw new Error('scope absent');

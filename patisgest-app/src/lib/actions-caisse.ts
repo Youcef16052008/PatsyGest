@@ -180,7 +180,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
           p_date_vente_originale: input.dateVenteOriginale,
         });
         if (rpcRes.error && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
-          return { erreur: "Migration SQL 74 requise pour conserver la date de vente hors-ligne. Le ticket n’a pas été enregistré." };
+          return { erreur: "Votre espace doit être mis à jour pour conserver la date de cette vente hors-ligne. Le reçu n’a pas été enregistré." };
         }
       } else {
         rpcRes = await supabase.rpc("vendre_panier_complet", {
@@ -192,7 +192,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
       if (rpcRes.error && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
         return {
           erreur:
-            "Migration SQL 68 requise pour enregistrer les ventes atomiques ; migration 73 requise pour les ventes hors-ligne fidèles, remises sécurisées, boîtes, paiements mixtes ou modes CIB/BaridiMob.",
+            "Votre espace doit être mis à jour pour enregistrer ce type de vente (hors-ligne, remises, boîtes ou paiements mixtes).",
         };
       }
     } else {
@@ -224,7 +224,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
         return { erreur: "Votre rôle n'autorise pas cette vente." };
       }
       if (error.code === "23505") return { erreur: "Conflit lors de la vente. Vérifiez l’historique avant toute reprise." };
-      if (error.code === "PGRST202" || error.code === "42883") return { erreur: "Migration SQL 68 requise pour enregistrer les ventes atomiques." };
+      if (error.code === "PGRST202" || error.code === "42883") return { erreur: "Votre espace doit être mis à jour pour enregistrer cette vente." };
       return { erreur: messageUtilisateur(error, "Vente refusée"), reessayer: echecHttpReessayable(status) };
     }
 
@@ -347,7 +347,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
       manquant: missing,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur.", reessayer: true };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant.", reessayer: true };
   }
 }
 
@@ -419,7 +419,7 @@ export async function importZReal(_prev: SaleState, formData: FormData): Promise
         (Number(r?.missing ?? 0) > 0 ? ` Manquant : ${r?.missing} (signalé, stock jamais négatif).` : ""),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -528,7 +528,7 @@ export async function createAvoir(_prev: AvoirState, formData: FormData): Promis
       ...(Number.isFinite(Number(r.total_ttc)) ? { totalTtc: Number(r.total_ttc) } : {}),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur. L’avoir n’a pas été enregistré." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant. L’avoir n’a pas été enregistré." };
   }
 }
 
@@ -642,7 +642,7 @@ export async function configurerSecuriteCaisseAction(
 
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
-        return { erreur: "Migration SQL 71+ requise pour configurer la sécurité caisse." };
+        return { erreur: "Votre espace doit être mis à jour pour régler la sécurité de la caisse." };
       }
       if (error.code === "42501") {
         return { erreur: "Configuration sécurité caisse réservée au propriétaire." };
@@ -669,7 +669,7 @@ export async function configurerSecuriteCaisseAction(
       encaisserTimbreFiscal: Boolean(res?.encaisser_timbre_fiscal ?? encaisserTimbre),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -704,6 +704,6 @@ export async function chargerSyntheseJourCaisseAction(input: {
     }
     return { ok: true, synthese: parseSyntheseJourCaisse(data) };
   } catch {
-    return { ok: false, erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { ok: false, erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

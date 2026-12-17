@@ -837,7 +837,7 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    // elle doit refuser la vente plutôt que retomber sur une écriture non atomique.
    // Le parcours HTTP complet, son rejeu et les collisions sont testés sur une
    // pile séparée avec la chaîne principale réellement migrée (auth-caisse-68).
-   assert.match(await envoyerVente(authIds[0]),/Migration SQL 68 requise/);
+   assert.match(await envoyerVente(authIds[0]),/Votre espace doit être mis à jour/);
    assert.equal((await sql`select count(*)::int n from ventes where ticket=${saleTicket}`)[0].n,0,'RPC absente : aucune vente');
 
    // Deux requêtes réellement concurrentes par PostgREST : une seule vente,

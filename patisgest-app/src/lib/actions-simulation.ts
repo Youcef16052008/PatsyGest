@@ -98,9 +98,9 @@ export async function simulerReal(_prev: SimulationState, formData: FormData): P
         (manquant
           ? "Simulation calculée — stock FEFO éligible insuffisant pour certains besoins (coût partiel)."
           : "Simulation calculée (version active + coût FEFO éligible).") +
-        (perime ? " Lots à DLC dépassée exclus." : ""),
+        (perime ? " Des lots dépassés ont été écartés." : ""),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

@@ -47,7 +47,7 @@ export async function exporterDonnees(
     if (error) {
       if (error.code === "P0001") return { erreur: error.message };
       if (error.code === "42P01" || error.code === "PGRST205") {
-        return { erreur: "Migration 42 non appliquée : l’export n’est pas encore disponible sur cette base." };
+        return { erreur: "L’export n’est pas encore disponible sur cet espace." };
       }
       return { erreur: messageUtilisateur(error, "Export impossible") };
     }
@@ -58,7 +58,7 @@ export async function exporterDonnees(
       export: data,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -90,7 +90,7 @@ export async function anonymiserCommande(
     if (error) {
       if (error.code === "P0001") return { erreur: error.message };
       if (error.code === "42P01" || error.code === "PGRST205") {
-        return { erreur: "Migration 42 non appliquée : l’anonymisation n’est pas encore disponible sur cette base." };
+        return { erreur: "L’anonymisation n’est pas encore disponible sur cet espace." };
       }
       return { erreur: messageUtilisateur(error, "Anonymisation impossible") };
     }
@@ -108,6 +108,6 @@ export async function anonymiserCommande(
       reference: r.reference,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

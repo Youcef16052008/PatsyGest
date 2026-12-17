@@ -60,7 +60,7 @@ export default function CakeTicket({ data }: { data: TicketData }) {
           </a>
         )}
       </div>
-      <ThermalPrintControls label="Bon cuisine BLE ESC/POS" buildBytes={widthMm => { const params = { widthMm, shopName:data.shopName ?? "Pâtisserie", numero:data.numero, clientNom:data.clientNom, eventDate:data.dateEvent, nbParts:data.nbParts, statut:data.statut, notes:data.notes }; return renderThermalLinesToEscPosRaster(buildThermalKitchenLines(params), widthMm) ?? buildEscPosKitchenTicket(params); }} />
+      <ThermalPrintControls label="Bon cuisine" buildBytes={widthMm => { const params = { widthMm, shopName:data.shopName ?? "Pâtisserie", numero:data.numero, clientNom:data.clientNom, eventDate:data.dateEvent, nbParts:data.nbParts, statut:data.statut, notes:data.notes }; return renderThermalLinesToEscPosRaster(buildThermalKitchenLines(params), widthMm) ?? buildEscPosKitchenTicket(params); }} />
       {data.cakeId && <div className="no-print space-y-2"><button type="button" className="pg-button pg-button-secondary text-xs" onClick={() => void tracking()}>Lien de suivi client sécurisé</button>{trackingUrl && <a className="pg-text-link block text-xs break-all" target="_blank" rel="noopener noreferrer" href={trackingUrl}>{trackingUrl}</a>}{trackingNote && <p role="status" className="pg-help">{trackingNote}</p>}</div>}
       <div className="cake-ticket mx-auto w-[80mm] border border-dashed border-slate-400 bg-white p-3 font-mono text-[11px] leading-snug text-black">
         <div className="text-center text-[13px] font-extrabold uppercase">{data.shopName?.trim() || "Commande Gâteau"}</div>

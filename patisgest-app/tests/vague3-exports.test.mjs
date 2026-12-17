@@ -174,13 +174,14 @@ test('H12-11 : une page d’avoirs courte suivie de données donne 500, pas un C
   assert.equal(reponse.status, 500);
 });
 
-test('H12-11 : migration 41 absente garde le 409 explicite', async () => {
+test('H12-11 : retours absents gardent le 409 explicite (sans jargon technique)', async () => {
   initialiser();
   etat.sources.ventes = ventesEquilibrees();
   etat.erreurs.avoirs = { code: '42P01', message: 'relation public.avoirs does not exist' };
   const reponse = await exportComptable(url('/api/export/comptable'));
   assert.equal(reponse.status, 409);
-  assert.match((await reponse.json()).erreur, /migration 41/);
+  assert.match((await reponse.json()).erreur, /export comptable sera complet/i);
+  assert.doesNotMatch((await reponse.json()).erreur ?? '', /migration 41/);
 });
 
 test('H12-11 : erreur générique de lecture des avoirs donne 500, sans CSV', async () => {

@@ -141,11 +141,20 @@ export function resolveTradePresets(trades: readonly ShopTrade[]) {
   const cashBills: number[] =
     hasBoul || hasVien ? [50, 100, 200, 500, 1000, 2000] : [100, 200, 500, 1000, 2000];
 
-  const essentialHrefs = new Set<string>(["/tableau-de-bord", "/caisse", "/simulation"]);
+  // Gestes quotidiens toujours présents, même en mode essentiel :
+  // vendre, préparer, compter la caisse. La fermeture de caisse n'est jamais
+  // un « outil avancé » — le vendeur en a besoin chaque soir.
+  const essentialHrefs = new Set<string>([
+    "/tableau-de-bord",
+    "/caisse",
+    "/simulation",
+    "/cloture",
+    "/stocks",
+  ]);
   if (hasCake) essentialHrefs.add("/cake-design");
   if (hasBoul || hasVien) essentialHrefs.add("/production");
   if (hasPat && !hasCake && !hasBoul) essentialHrefs.add("/production");
-  if (essentialHrefs.size < 4) essentialHrefs.add("/stocks");
+  if (essentialHrefs.size < 5) essentialHrefs.add("/production");
 
   return {
     hasBoul,

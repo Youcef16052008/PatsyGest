@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   const ctx = await getSessionContext({ allowLocked: true });
   if (!ctx) return refus("Session requise.", 401);
   if (!estProprietaireSeul(ctx.role)) return refus("Restauration réservée au propriétaire.", 403);
-  if (ctx.mode !== "supabase") return refus("Restauration serveur indisponible en mode démonstration locale : la base n'existe pas sur ce serveur.", 400);
+  if (ctx.mode !== "supabase") return refus("La restauration n’est pas disponible en démonstration locale.", 400);
 
   const type = (request.headers.get("content-type") ?? "").toLowerCase();
   const multipart = type.includes("multipart/form-data");

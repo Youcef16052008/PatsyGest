@@ -12,7 +12,7 @@ import {
   evaluatePasswordStrength,
   isValidEmailFormat,
   type PasswordStrengthResult,
-} from "@/lib/maison-pistache";
+} from "@/lib/patisgest-auth-ui";
 
 type AuthMode = "signin" | "signup";
 
@@ -136,14 +136,6 @@ export default function LoginForm({
   const strengthText = STRENGTH_DISPLAY[strength.label][isAr ? "ar" : isEn ? "en" : "fr"];
   const activeBarColor =
     colorMode === "dark" ? strength.barColorDark : strength.barColorLight;
-
-  const isSignupReadyVerified =
-    isSignup &&
-    !signupState.succes &&
-    emailVerified &&
-    strength.score >= 3 &&
-    shopName.trim().length >= 2 &&
-    ownerName.trim().length >= 2;
 
   const isPending = isSignup ? signupPending : loginPending;
   const activeError = isSignup ? signupState.erreur : loginState.erreur;
@@ -274,7 +266,7 @@ export default function LoginForm({
                   required={isSignup}
                   tabIndex={isSignup ? 0 : -1}
                   maxLength={100}
-                  placeholder={pick("Ex. Maison Pistache", "مثال: دار الفستق", "e.g. Maison Pistache")}
+                  placeholder={pick("Ex. Pâtisserie El Bahdja", "مثال: حلويات البهجة", "e.g. El Bahdja Bakery")}
                   className="mp-input"
                 />
               </div>
@@ -494,30 +486,6 @@ export default function LoginForm({
           </div>
         )}
 
-        {isSignupReadyVerified && (
-          <div
-            role="status"
-            className="mp-verified-card"
-            data-testid="verified-confirmation"
-          >
-            <span className="mp-verified-badge" aria-hidden="true">
-              <CheckIcon size={15} />
-            </span>
-            <div className="mp-verified-body">
-              <span className="mp-verified-kicker">
-                {pick("VÉRIFIÉ · PRÊT POUR L’ATELIER", "تم التحقق · جاهز للمخبر", "VERIFIED · READY FOR ATELIER")}
-              </span>
-              <p className="mp-verified-text">
-                {pick(
-                  `Identifiants validés et mot de passe protégé (${strengthText}). Cliquez ci-dessous pour ouvrir votre espace.`,
-                  `تم التحقق من البيانات وكلمة المرور (${strengthText}). اضغط أدناه لفتح فضاء عملك.`,
-                  `Credentials verified with ${strengthText.toLowerCase()} password security. Click below to open your workspace.`,
-                )}
-              </p>
-            </div>
-          </div>
-        )}
-
         {/* Primary Pistachio Emerald CTA */}
         <button
           type="submit"
@@ -532,10 +500,10 @@ export default function LoginForm({
                 ? pick("Préparation de votre espace…", "جاري تجهيز فضاء عملك…", "Preparing your workspace…")
                 : abonnement
                   ? pick("Démarrer l’essai (90 jours)", "ابدأ التجربة المجانية (90 يوماً)", "Start 90-day free trial")
-                  : pick("Créer mon espace Maison Pistache", "إنشاء فضاء العمل الخاص بي", "Create my Maison Pistache workspace")
+                  : pick("Créer mon espace PâtisGest", "إنشاء مساحة PâtisGest", "Create my PâtisGest workspace")
               : loginPending
                 ? pick("Connexion à l’atelier…", "جاري الدخول إلى المخبر…", "Signing in to atelier…")
-                : pick("Accéder à mon atelier", "الدخول إلى المخبر", "Open my atelier")}
+                : pick("Se connecter", "تسجيل الدخول", "Sign in")}
           </span>
         </button>
       </form>

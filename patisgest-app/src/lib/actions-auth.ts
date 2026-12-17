@@ -152,7 +152,7 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
     }
     if (!demoStaffAuthenticated) {
       loginError =
-        "Supabase est inaccessible depuis ce serveur. Utilisez la démo locale si elle est activée.";
+        "Impossible de joindre votre espace pour le moment. Réessayez dans un instant. Utilisez la démo locale si elle est activée.";
     }
   }
 

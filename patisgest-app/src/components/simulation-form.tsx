@@ -56,7 +56,7 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
                 <tr className="text-xs uppercase text-slate-500">
                   <th className="border-b p-2">Article</th>
                   <th className="border-b p-2 text-end">Besoin</th>
-                  <th className="border-b p-2 text-end">Couvert FEFO</th>
+                  <th className="border-b p-2 text-end">Couvert par le stock</th>
                   <th className="border-b p-2 text-end">Coût (DA)</th>
                   <th className="border-b p-2">État</th>
                 </tr>
@@ -78,7 +78,7 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
               </tbody>
               <tfoot>
                 <tr className="font-bold">
-                  <td className="p-2" colSpan={3}>Total (coût connu FEFO)</td>
+                  <td className="p-2" colSpan={3}>Total (coût connu du stock)</td>
                   <td className="p-2 text-end">{state.total?.toFixed(2)} DA</td>
                   <td />
                 </tr>
