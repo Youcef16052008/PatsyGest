@@ -65,7 +65,7 @@ test('Suite Pro navigateur : réception réelle, SIG labo, avance et clôture pe
     // Le mode « essentiel » est actif par défaut : on repasse en vue atelier complète.
     await page.evaluate(()=>{localStorage.setItem('patisgest-starter-focus-v2','0');window.dispatchEvent(new Event('patisgest-starter-focus-updated'));});
     await page.locator('#pg-tab-reseau').click();
-    await page.getByRole('tab',{name:'Rentabilité & SIG',exact:true}).first().click();
+    await page.getByRole('tab',{name:'Bilan du mois',exact:true}).first().click();
     await page.getByRole('button',{name:'Injecter achats + CA des 30 jours (réseau)',exact:true}).click();
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('patisgest-monthly-finance-v1-demo')??'null')?.bySite?.Labo?.manualMaterialsDa===2000);
     const config=await read(page,'patisgest-monthly-finance-v1-demo');
@@ -322,6 +322,8 @@ test('Caisse mobile : sticky, timbre, appoint, paiement mixte et remise persist�
     assert.match(await page.locator('.sale-ticket').innerText(),/300 DA espèces/);
 
     await product().click();
+    // La remise vit dans le tiroir « + Options » : on l’ouvre avant de saisir.
+    await page.locator('details').filter({has:page.locator('summary').filter({hasText:'+ Options'})}).first().locator('summary').click();
     await page.getByLabel('Remise en DA',{exact:true}).fill('10');
     await page.getByRole('button',{name:'Remise DA',exact:true}).click();
     assert.match(await page.getByTestId('pos-discount-line').innerText(),/10 DA/);
