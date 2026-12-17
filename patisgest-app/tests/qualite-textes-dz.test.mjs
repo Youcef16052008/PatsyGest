@@ -171,7 +171,7 @@ test('DZ-13 : aucune migration ni clé serveur ne s’affiche dans l’interface
     ...fichiersSource(join(racine, 'src/lib')).filter((f) => /\/actions-[^/]+\.ts$/.test(f)),
     ...fichiersSource(join(racine, 'src/components')),
   ];
-  const interdits = /(?:Migration|migration)\s+\d+|signature HMAC|migration SQL/;
+  const interdits = /(?:Migration|migration)(?:\s+SQL)?\s+\d+|signature HMAC|migration SQL/;
   for (const fichier of fichiers) {
     const visible = readFileSync(fichier, 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')

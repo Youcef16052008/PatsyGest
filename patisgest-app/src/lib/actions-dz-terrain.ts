@@ -604,7 +604,7 @@ export async function upsertWholesalerDebtCloudAction(entry: WholesalerDebtEntry
         return {
           ok: false,
           tableAvailable: false,
-          erreur: "Migration SQL 68 requise pour enregistrer une dette grossiste sans écraser les règlements.",
+          erreur: "Votre espace doit être mis à jour pour enregistrer cette dette fournisseur sans perdre les règlements.",
         };
       }
       if (error.code === "P0001") {

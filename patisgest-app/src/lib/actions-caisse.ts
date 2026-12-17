@@ -180,7 +180,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
           p_date_vente_originale: input.dateVenteOriginale,
         });
         if (rpcRes.error && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
-          return { erreur: "Migration SQL 74 requise pour conserver la date de vente hors-ligne. Le ticket n’a pas été enregistré." };
+          return { erreur: "Votre espace doit être mis à jour pour conserver la date de cette vente hors-ligne. Le reçu n’a pas été enregistré." };
         }
       } else {
         rpcRes = await supabase.rpc("vendre_panier_complet", {
@@ -224,7 +224,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
         return { erreur: "Votre rôle n'autorise pas cette vente." };
       }
       if (error.code === "23505") return { erreur: "Conflit lors de la vente. Vérifiez l’historique avant toute reprise." };
-      if (error.code === "PGRST202" || error.code === "42883") return { erreur: "Migration SQL 68 requise pour enregistrer les ventes atomiques." };
+      if (error.code === "PGRST202" || error.code === "42883") return { erreur: "Votre espace doit être mis à jour pour enregistrer cette vente." };
       return { erreur: messageUtilisateur(error, "Vente refusée"), reessayer: echecHttpReessayable(status) };
     }
 
@@ -642,7 +642,7 @@ export async function configurerSecuriteCaisseAction(
 
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
-        return { erreur: "Migration SQL 71+ requise pour configurer la sécurité caisse." };
+        return { erreur: "Votre espace doit être mis à jour pour régler la sécurité de la caisse." };
       }
       if (error.code === "42501") {
         return { erreur: "Configuration sécurité caisse réservée au propriétaire." };

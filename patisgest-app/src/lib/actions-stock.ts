@@ -386,7 +386,7 @@ export async function recordDailyProductionAction(
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
         return {
-          erreur: "Migration SQL 68 requise pour enregistrer la production du jour de façon atomique.",
+          erreur: "Votre espace doit être mis à jour pour enregistrer la production du jour.",
         };
       }
       if (error.code === "P0001") return { erreur: error.message };
@@ -649,7 +649,7 @@ export async function autoStockFromDocumentAction(
     if (rpcErr) {
       if (rpcErr.code === "PGRST202" || rpcErr.code === "42883") {
         return {
-          erreur: "Migration SQL 68 requise pour enregistrer les réceptions documentaires de façon atomique.",
+          erreur: "Votre espace doit être mis à jour pour enregistrer les réceptions.",
         };
       }
       if (rpcErr.code === "P0001") return { erreur: rpcErr.message };
@@ -821,7 +821,7 @@ export async function appliquerInventairePhysiqueAction(
       p_motif: "Inventaire physique",
     });
     if (error) {
-      if (error.code === "42883" || error.code === "PGRST202") return { erreur: "Migration SQL 76 requise pour enregistrer l’inventaire en une seule transaction atomique." };
+      if (error.code === "42883" || error.code === "PGRST202") return { erreur: "Votre espace doit être mis à jour pour enregistrer l’inventaire en une seule fois." };
       if (error.code === "P0001" || error.code === "23505") return { erreur: error.message };
       return { erreur: message(error) };
     }

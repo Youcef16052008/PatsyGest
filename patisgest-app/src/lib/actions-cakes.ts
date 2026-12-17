@@ -162,7 +162,7 @@ export async function evolveCakeReal(_prev: JournalState, formData: FormData): P
       p_annulation_acompte_mode: annulationAcompteMode,
     });
     if (error && (error.code === "PGRST202" || error.code === "42883")) {
-      if (fraisLivraison !== null || caution !== null || (input.transition === "payer" && (siteId || modePaiement !== "especes"))) return { erreur: "Migration SQL 73 requise pour les paiements, livraison et caution des gâteaux." };
+      if (fraisLivraison !== null || caution !== null || (input.transition === "payer" && (siteId || modePaiement !== "especes"))) return { erreur: "Votre espace doit être mis à jour pour gérer les paiements, la livraison et la caution des gâteaux." };
       ({ data, error } = await supabase.rpc("evoluer_cake", {
         p_id: input.id,
         p_transition: input.transition,

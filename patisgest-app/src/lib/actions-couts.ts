@@ -677,7 +677,7 @@ export async function updateRawMaterialPurchasePriceAction(
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
         return {
-          erreur: "Migration SQL 68 requise pour mettre à jour atomiquement le coût matière et la mercuriale.",
+          erreur: "Votre espace doit être mis à jour pour recalculer les coûts et les prix.",
         };
       }
       if (error.code === "P0001") return { erreur: error.message };

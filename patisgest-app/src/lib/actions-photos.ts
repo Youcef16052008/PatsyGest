@@ -35,7 +35,7 @@ export async function sauverPhotoArticleCloud(
     });
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
-        return { ok: false, erreur: "Migration SQL 48 requise pour enregistrer les photos dans le cloud." };
+        return { ok: false, erreur: "Votre espace doit être mis à jour pour enregistrer les photos dans le cloud." };
       }
       return { ok: false, erreur: messageUtilisateur(error, "Enregistrement refusé") };
     }
