@@ -29,15 +29,15 @@ created=true
 # schémas de services gérés (realtime, graphql_public, storage…) sont fournis
 # par la pile neuve dans la répétition CLI distincte, sans les croire restaurés
 # par cette archive. Conserver les ACL applicatives et Auth.
-# supabase_admin est requis par certains paramètres de fonctions Supabase.
-# L'image officielle le réserve à SCRAM sur le socket et l'accepte sur le
-# loopback TCP du conteneur jetable ; le garde DB_URL exclut tout hébergement.
-# Les propriétaires ne sont pas restaurés : même une réussite ne suffirait pas
-# à certifier l'équivalence de tous les droits ou la restauration hébergée.
+# La connexion technique supabase_admin autorise session_replication_role sur
+# le loopback du conteneur ; --role=postgres restaure ensuite les objets et les
+# grantors ACL sous le même rôle que la source, sans masquer leurs différences.
+# Le garde DB_URL exclut tout hébergement. Les propriétaires de l'archive ne
+# sont pas restaurés : cela ne certifie ni tous les droits ni un hébergement.
 docker exec "$container" pg_dump -U postgres -d postgres --schema=public --schema=auth --format=custom --no-owner > "$archive"
 test -s "$archive"
 # template0 contient déjà le schéma public vide : --clean le remplace dans la
-# base jetable. Les triggers metier/Auth ne doivent pas rejouer l'onboarding
-# pendant la copie des utilisateurs et des données déjà provisionnées.
-docker exec -i "$container" pg_restore -h 127.0.0.1 -U supabase_admin -d patsy_restore_trial --no-owner --clean --if-exists --disable-triggers --exit-on-error --single-transaction < "$archive"
+# base jetable. replica évite de rejouer les triggers métier pendant la copie ;
+# SET ROLE postgres préserve les grantors au lieu de les réécrire en admin.
+docker exec -i -e PGOPTIONS='-c session_replication_role=replica' "$container" pg_restore -h 127.0.0.1 -U supabase_admin --role=postgres -d patsy_restore_trial --no-owner --clean --if-exists --exit-on-error --single-transaction < "$archive"
 node tests/integration/verifier-restauration.mjs
