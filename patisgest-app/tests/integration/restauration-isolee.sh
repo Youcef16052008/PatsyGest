@@ -25,14 +25,16 @@ exists=$(docker exec "$container" psql -U postgres -d postgres -Atc "select coun
 [ "$exists" = 0 ] || { echo 'Base de répétition déjà présente : arrêt' >&2; exit 1; }
 docker exec "$container" createdb -U postgres -T template0 patsy_restore_trial
 created=true
-# Conserver les ACL et restaurer aussi les objets internes Supabase : leurs
-# fonctions peuvent imposer des paramètres réservés à supabase_admin. L'image
-# officielle réserve ce rôle à SCRAM sur le socket et l'accepte sur le loopback
-# TCP du conteneur CLI jetable vérifié ci-dessus ; aucune connexion hébergée
-# n'est acceptée par le garde DB_URL.
+# Limiter ce dump brut aux schémas public et auth comparés ci-dessous. Les
+# schémas de services gérés (realtime, graphql_public, storage…) sont fournis
+# par la pile neuve dans la répétition CLI distincte, sans les croire restaurés
+# par cette archive. Conserver les ACL applicatives et Auth.
+# supabase_admin est requis par certains paramètres de fonctions Supabase.
+# L'image officielle le réserve à SCRAM sur le socket et l'accepte sur le
+# loopback TCP du conteneur jetable ; le garde DB_URL exclut tout hébergement.
 # Les propriétaires ne sont pas restaurés : même une réussite ne suffirait pas
 # à certifier l'équivalence de tous les droits ou la restauration hébergée.
-docker exec "$container" pg_dump -U postgres -d postgres --format=custom --no-owner > "$archive"
+docker exec "$container" pg_dump -U postgres -d postgres --schema=public --schema=auth --format=custom --no-owner > "$archive"
 test -s "$archive"
 docker exec -i "$container" pg_restore -h 127.0.0.1 -U supabase_admin -d patsy_restore_trial --no-owner --exit-on-error --single-transaction < "$archive"
 node tests/integration/verifier-restauration.mjs
