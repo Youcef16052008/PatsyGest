@@ -31,15 +31,14 @@ docker exec "$container" psql -U postgres -d patsy_restore_trial -v ON_ERROR_STO
 # Limiter ce dump brut aux schémas public et auth comparés ci-dessous. Les
 # schémas de services gérés (realtime, graphql_public, storage…) sont fournis
 # par la pile neuve dans la répétition CLI distincte, sans les croire restaurés
-# par cette archive. Conserver les ACL applicatives et Auth.
-# La connexion technique supabase_admin autorise session_replication_role sur
-# le loopback du conteneur ; --role=postgres restaure ensuite les objets et les
-# grantors ACL sous le même rôle que la source, sans masquer leurs différences.
-# Le garde DB_URL exclut tout hébergement. Les propriétaires de l'archive ne
-# sont pas restaurés : cela ne certifie ni tous les droits ni un hébergement.
-docker exec "$container" pg_dump -U postgres -d postgres --schema=public --schema=auth --format=custom --no-owner > "$archive"
+# par cette archive. Conserver les propriétaires, ACL et privilèges par défaut
+# applicatifs et Auth dans cette pile jetable où tous les rôles existent.
+# supabase_admin autorise session_replication_role et les changements de
+# propriétaires sur le loopback du conteneur ; le garde DB_URL exclut tout
+# hébergement. Cette réussite locale ne certifie pas le mapping des rôles hosted.
+docker exec "$container" pg_dump -U postgres -d postgres --schema=public --schema=auth --format=custom > "$archive"
 test -s "$archive"
-# replica évite de rejouer les triggers métier pendant la copie ; SET ROLE
-# postgres préserve les grantors au lieu de les réécrire en admin.
-docker exec -i -e PGOPTIONS='-c session_replication_role=replica' "$container" pg_restore -h 127.0.0.1 -U supabase_admin --role=postgres -d patsy_restore_trial --no-owner --exit-on-error --single-transaction < "$archive"
+# replica évite de rejouer les triggers métier pendant la copie. Sans --no-owner
+# ni SET ROLE, les propriétaires et grantors de l'archive sont conservés.
+docker exec -i -e PGOPTIONS='-c session_replication_role=replica' "$container" pg_restore -h 127.0.0.1 -U supabase_admin -d patsy_restore_trial --exit-on-error --single-transaction < "$archive"
 node tests/integration/verifier-restauration.mjs
