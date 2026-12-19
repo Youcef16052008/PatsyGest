@@ -31,6 +31,22 @@ class ReponseSimulee {
 }
 
 export class NextResponse extends Response {
+  static redirect(url, init = 307) {
+    const status = typeof init === 'number' ? init : init.status ?? 307;
+    const headers = new Headers(typeof init === 'object' ? init.headers : undefined);
+    headers.set('location', String(url));
+    return new NextResponse(null, { status, headers });
+  }
+
+  get cookies() {
+    const headers = this.headers;
+    return {
+      delete(name) {
+        headers.append('set-cookie', `${name}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; SameSite=Lax`);
+      },
+    };
+  }
+
   static json(corps, init) {
     const entetes = new Headers(init?.headers ?? {});
     if (!entetes.has('content-type')) entetes.set('content-type', 'application/json');

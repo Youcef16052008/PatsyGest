@@ -5,6 +5,14 @@ import { login } from "@/lib/actions-auth";
 import { creerComptePatisserie, type LicenceActionState } from "@/lib/actions-licence";
 import { paiementActif } from "@/lib/licence-mode";
 import { resolveNextTabId } from "@/lib/ui-tabs";
+import { createClient } from "@/lib/supabase/client";
+import type { Provider } from "@supabase/supabase-js";
+import {
+  OAUTH_ERROR_MESSAGES,
+  sanitizeNextRedirect,
+  type AuthErrorCode,
+} from "@/lib/onboarding-routing";
+import { logIgnoredError } from "@/lib/safe-error";
 import { useAppearance } from "@/components/appearance";
 import { useLocale } from "@/components/locale-provider";
 import {
@@ -15,6 +23,11 @@ import {
 } from "@/lib/patisgest-auth-ui";
 
 type AuthMode = "signin" | "signup";
+type SocialProvider = "google" | "facebook" | "instagram";
+
+// Instagram reste désactivé par défaut : son activation exige une configuration
+// Meta spécifique. Le flag ne change rien à Google / Facebook.
+const INSTAGRAM_AUTH_ENABLED = process.env.NEXT_PUBLIC_AUTH_INSTAGRAM_ENABLED === "1";
 
 const STRENGTH_DISPLAY: Record<PasswordStrengthResult["label"], { fr: string; ar: string; en: string }> = {
   Empty: { fr: "Vide", ar: "فارغ", en: "Empty" },
@@ -78,12 +91,46 @@ function CheckIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+function GoogleMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="mp-oauth-icon">
+      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82Z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24Z" />
+      <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09Z" />
+      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96Z" />
+    </svg>
+  );
+}
+
+function FacebookMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="mp-oauth-icon">
+      <circle cx="12" cy="12" r="11" fill="#1877F2" />
+      <path fill="#FFFFFF" d="M15.12 12.95h-2.18v7.63h-3.12v-7.63H8.3v-2.68h1.52V8.6c0-2.07 1.07-3.32 3.45-3.32h2.13v2.52h-1.38c-.97 0-1.08.38-1.08 1.06v1.41h2.46l-.28 2.68Z" />
+    </svg>
+  );
+}
+
+function InstagramMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true" className="mp-oauth-icon">
+      <rect x="3" y="3" width="18" height="18" rx="5" />
+      <circle cx="12" cy="12" r="4" />
+      <circle cx="17.3" cy="6.7" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export default function LoginForm({
   initialEmail = "",
   switchedAccount = false,
+  initialAuthError,
+  nextPath = "",
 }: {
   initialEmail?: string;
   switchedAccount?: boolean;
+  initialAuthError?: AuthErrorCode;
+  nextPath?: string;
 }) {
   const { mode: colorMode } = useAppearance();
   const { locale } = useLocale();
@@ -98,6 +145,8 @@ export default function LoginForm({
   const [ownerName, setOwnerName] = useState("");
   const [phone, setPhone] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [socialPending, setSocialPending] = useState<SocialProvider | null>(null);
+  const [socialError, setSocialError] = useState<AuthErrorCode | null>(initialAuthError ?? null);
 
   const [loginState, loginAction, loginPending] = useActionState(login, { erreur: "" });
   const [signupState, signupAction, signupPending] = useActionState(
@@ -131,6 +180,45 @@ export default function LoginForm({
     tabRefs.current[nextId]?.focus();
   }
 
+  async function handleSocialAuth(provider: SocialProvider) {
+    setSocialError(null);
+    const hasPublicAuthConfig = Boolean(
+      process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim(),
+    );
+    if (!hasPublicAuthConfig) {
+      setSocialError("oauth_failed");
+      return;
+    }
+
+    setSocialPending(provider);
+    try {
+      const supabase = createClient();
+      const callbackUrl = new URL("/auth/callback", window.location.origin);
+      const safeNext = sanitizeNextRedirect(window.location.origin, nextPath, "");
+      if (safeNext) callbackUrl.searchParams.set("next", safeNext);
+
+      const { error } = await supabase.auth.signInWithOAuth({
+        // Le type du SDK ne liste pas Instagram ; le flag opt-in suppose que
+        // le fournisseur correspondant a été configuré côté service Auth.
+        provider: provider as Provider,
+        options: {
+          redirectTo: callbackUrl.toString(),
+          ...(provider === "facebook" ? { scopes: "email,public_profile" } : {}),
+        },
+      });
+      if (error) {
+        logIgnoredError("connexion-sociale", error);
+        setSocialPending(null);
+        setSocialError("oauth_failed");
+      }
+    } catch (ignoredErr) {
+      logIgnoredError("connexion-sociale", ignoredErr);
+      setSocialPending(null);
+      setSocialError("oauth_failed");
+    }
+  }
+
   const emailVerified = isValidEmailFormat(email);
   const strength = evaluatePasswordStrength(password);
   const strengthText = STRENGTH_DISPLAY[strength.label][isAr ? "ar" : isEn ? "en" : "fr"];
@@ -139,6 +227,9 @@ export default function LoginForm({
 
   const isPending = isSignup ? signupPending : loginPending;
   const activeError = isSignup ? signupState.erreur : loginState.erreur;
+  const socialErrorMessage = socialError
+    ? OAUTH_ERROR_MESSAGES[socialError][isAr ? "ar" : isEn ? "en" : "fr"]
+    : null;
 
   const shopId = `${baseId}-shop`;
   const ownerId = `${baseId}-owner`;
@@ -203,6 +294,58 @@ export default function LoginForm({
             </button>
           );
         })}
+      </div>
+
+      {/* Connexion sociale rapide, disponible en connexion comme en inscription. */}
+      <div
+        className="mp-oauth-group"
+        aria-label={pick("Connexion rapide", "الدخول السريع", "Quick sign-in")}
+      >
+        <button
+          type="button"
+          className="mp-oauth-btn"
+          disabled={socialPending !== null || isPending}
+          aria-busy={socialPending === "google" || undefined}
+          onClick={() => handleSocialAuth("google")}
+        >
+          {socialPending === "google" ? <span className="mp-oauth-spinner" aria-hidden="true" /> : <GoogleMark />}
+          <span>{pick("Continuer avec Google", "المتابعة عبر Google", "Continue with Google")}</span>
+        </button>
+
+        <button
+          type="button"
+          className="mp-oauth-btn"
+          disabled={socialPending !== null || isPending}
+          aria-busy={socialPending === "facebook" || undefined}
+          onClick={() => handleSocialAuth("facebook")}
+        >
+          {socialPending === "facebook" ? <span className="mp-oauth-spinner" aria-hidden="true" /> : <FacebookMark />}
+          <span>{pick("Continuer avec Facebook", "المتابعة عبر Facebook", "Continue with Facebook")}</span>
+        </button>
+
+        {INSTAGRAM_AUTH_ENABLED && (
+          <button
+            type="button"
+            className="mp-oauth-btn"
+            disabled={socialPending !== null || isPending}
+            aria-busy={socialPending === "instagram" || undefined}
+            onClick={() => handleSocialAuth("instagram")}
+          >
+            {socialPending === "instagram" ? <span className="mp-oauth-spinner" aria-hidden="true" /> : <InstagramMark />}
+            <span>{pick("Continuer avec Instagram", "المتابعة عبر Instagram", "Continue with Instagram")}</span>
+          </button>
+        )}
+      </div>
+
+      {socialErrorMessage && (
+        <div role="alert" className="mp-feedback mp-feedback-error">
+          <span aria-hidden="true">!</span>
+          <span>{socialErrorMessage}</span>
+        </div>
+      )}
+
+      <div className="mp-divider">
+        {pick("ou avec votre e-mail", "أو عبر بريدك الإلكتروني", "or with your email")}
       </div>
 
       {/* Unified form with smooth CSS grid accordion transitions */}
@@ -333,7 +476,7 @@ export default function LoginForm({
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="atelier@maisonpistache.dz"
+              placeholder="contact@patisserie.dz"
               required
               className="mp-input mp-input-with-icon"
             />

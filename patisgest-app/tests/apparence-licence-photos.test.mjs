@@ -45,6 +45,11 @@ test('Licence : Next expose le défaut fermé et respecte la priorité publique 
       else process.env.PATISGEST_MODE_GRATUIT = serverValue;
       const { default: config } = await import(`../next.config.ts?licence-opt-in=${index}`);
       assert.equal(config.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT, expected);
+      assert.equal(
+        modeGratuit(),
+        expected === '1' || expected === 'true',
+        'modeGratuit() doit appliquer la même priorité publique puis alias serveur que Next',
+      );
     }
   } finally {
     if (savedPublic === undefined) delete process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT;

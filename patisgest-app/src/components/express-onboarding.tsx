@@ -108,7 +108,7 @@ export default function ExpressOnboarding({
       return;
     }
     startTransition(async () => {
-      const res = await importerPackPatisserieDz(activity, tvaRegime);
+      const res = await importerPackPatisserieDz(activity, tvaRegime, stockDepart);
       if (res.erreur) {
         setFeedback({ kind: "error", text: res.erreur });
       } else {

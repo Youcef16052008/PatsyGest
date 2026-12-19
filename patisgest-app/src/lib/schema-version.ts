@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 77;
-/** La migration 77 ajoute le catalogue maître modulaire DZ sur le socle sécurisé 76. */
-export const VERSION_SCHEMA_MINIMALE = 77;
+export const VERSION_SCHEMA_REQUISE = 78;
+/** La migration 78 ajoute l’onboarding guidé et le profil boutique sur le socle 77. */
+export const VERSION_SCHEMA_MINIMALE = 78;
 
 export type VerificationSchema =
   | { ok: true; version: number }

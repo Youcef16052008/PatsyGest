@@ -2526,3 +2526,30 @@ begin
   select rv.id, rv.client_id, rv.famille_id, rv.version into v_rec
     from public.recette_versions rv where rv.id = p_version_id;
   if not found then raise exception 'Version introuvable.'; end if;
+  if v_rec.client_id <> v_client then raise exception 'Version hors perimetre.'; end if;
+  update public.recette_versions rv set active = false
+   where rv.famille_id = v_rec.famille_id and rv.active = true and rv.id <> v_rec.id;
+  update public.recette_versions rv set active = true where rv.id = v_rec.id;
+  return jsonb_build_object('famille_id', v_rec.famille_id, 'version', v_rec.version);
+end;
+$fn$;
+revoke execute on function public.activer_version(uuid) from public, anon;
+grant execute on function public.activer_version(uuid) to authenticated, service_role;
+
+-- ------------------------------------------- patisgest_besoins_de_version
+-- Expansion des besoins d'une version : articles (parage + conversions
+-- d'unités) OU sous-recettes (récursion, profondeur max3), puis fusion
+-- des doublons. Interne uniquement (aucun grant).
+create or replace function public.patisgest_besoins_de_version(
+  p_client uuid, p_version_id uuid, p_scale numeric, p_depth int
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_rec record;
+  v_out jsonb := '[]'::jsonb;
+  l jsonb;

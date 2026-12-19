@@ -16,18 +16,37 @@ export type MasterCatalogueTvaRegime = "ifu_0" | "reel_dz";
 export type CatalogueVolatility = "STABLE" | "MODEREE" | "FORTE";
 
 export const PACK_DEFINITIONS = data.packs;
-export const FAMILY_DEFINITIONS: readonly (LocaleLabel & { code: string })[] = [
-  ["patisserie_individuelle", "Pâtisserie individuelle", "حلويات فردية", "Individual pastries"],
-  ["gateaux_entiers", "Gâteaux entiers", "كعكات كاملة", "Whole cakes"],
-  ["gateaux_traditionnels_dz", "Gâteaux traditionnels algériens", "حلويات تقليدية جزائرية", "Traditional Algerian cakes"],
-  ["viennoiserie_sucree", "Viennoiserie sucrée", "معجنات حلوة", "Sweet viennoiserie"],
-  ["sales_comptoir", "Salés comptoir", "مالح للمحل", "Savory counter"],
-  ["pains_quotidiens", "Pains quotidiens", "خبز يومي", "Daily breads"],
-  ["pains_traditionnels_dz", "Pains traditionnels algériens", "خبز تقليدي جزائري", "Traditional Algerian breads"],
-  ["pains_speciaux_snacking", "Pains spéciaux & snacking", "خبز خاص ووجبات خفيفة", "Specialty breads & snacks"],
-  ["cake_design_evenements", "Cake design & événements", "تصميم الكيك والمناسبات", "Cake design & events"],
-  ["sweet_table_coffee_shop", "Sweet table & coffee shop", "حلويات المقهى", "Sweet table & coffee shop"],
-].map(([code, fr, ar, en]) => ({ code, fr, ar, en }));
+
+/**
+ * Familles affichables et rattachement réel aux packs, dérivé des produits.
+ * `id` est l'alias stable utilisé par l'assistant ; `code` conserve le contrat
+ * historique du composant d'import modulaire.
+ */
+export const FAMILY_DEFINITIONS = (
+  [
+    ["patisserie_individuelle", "Pâtisserie individuelle", "حلويات فردية", "Individual pastries"],
+    ["patisserie_au_kg", "Pâtisserie au kg", "حلويات بالكيلو", "Pastries by weight"],
+    ["gateaux_entiers", "Gâteaux entiers", "كعكات كاملة", "Whole cakes"],
+    ["gateaux_traditionnels_dz", "Gâteaux traditionnels algériens", "حلويات تقليدية جزائرية", "Traditional Algerian cakes"],
+    ["viennoiserie_sucree", "Viennoiserie sucrée", "معجنات حلوة", "Sweet viennoiserie"],
+    ["sales_comptoir", "Salés comptoir", "مالح للمحل", "Savory counter"],
+    ["pains_quotidiens", "Pains quotidiens", "خبز يومي", "Daily breads"],
+    ["pains_traditionnels_dz", "Pains traditionnels algériens", "خبز تقليدي جزائري", "Traditional Algerian breads"],
+    ["pains_speciaux_snacking", "Pains spéciaux & snacking", "خبز خاص ووجبات خفيفة", "Specialty breads & snacks"],
+    ["cake_design_evenements", "Cake design & événements", "تصميم الكيك والمناسبات", "Cake design & events"],
+    ["sweet_table_coffee_shop", "Sweet table & coffee shop", "حلويات المقهى", "Sweet table & coffee shop"],
+  ] as const
+).map(([code, fr, ar, en]) => ({
+  id: code,
+  code,
+  fr,
+  ar,
+  en,
+  packs: PACK_ORDER.filter((pack) =>
+    data.products.some((product) => product.family === code && product.pack === pack),
+  ),
+}));
+export type FamilyDefinition = (typeof FAMILY_DEFINITIONS)[number];
 
 export function normalizeCatalogueNameKey(name: string): string {
   return String(name ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();

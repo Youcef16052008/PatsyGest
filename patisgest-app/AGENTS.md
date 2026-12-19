@@ -11,7 +11,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## PâtisGest — Live Architecture & Agent Guardrails
 
 - **Code & SQL beat historical docs:** Do **not** read `../docs/archive/handoffs/` or `../docs/archive/guides/` (historical snapshots up to ~1 MB each) before inspecting live source code and migrations.
-- **Database schema truth:** Latest migration is **76** (`supabase/01..76-*.sql`, flat directory), tracked in `migrations/repetition.json` and `src/lib/schema-version.ts`. Always verify the consolidated chain with `npm run build:chain -- --check`.
+- **Database schema truth:** Latest migration is **78** (`supabase/01..78-*.sql`, flat directory), tracked in `migrations/repetition.json` and `src/lib/schema-version.ts`. Always verify the consolidated chain with `npm run build:chain -- --check`.
 - **RBAC & cost isolation invariants:** Never weaken role/cost guards in `src/app/(app)/[module]/page.tsx` or `src/components/free-recipes-workspace.tsx` (verified by `tests/securite.test.mjs`, `tests/isolation-roles-sig.test.mjs`, `tests/matrice-app-schema.test.mjs`). The SIG bridge guard is `const isOwnerCosts = canReadCosts && !hidePricingUi && userRole === "proprietaire";`.
 - **Modular boundaries:**
   - Deterministic assistant engine: `src/lib/assistant/{engine,analysis,read-response,nlu-deterministic,catalog-match,cloud-analysis}.ts` (use relative imports for direct Node test compatibility).

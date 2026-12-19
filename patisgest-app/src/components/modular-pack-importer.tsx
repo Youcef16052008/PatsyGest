@@ -9,6 +9,7 @@ import { FAMILY_DEFINITIONS, PACK_DEFINITIONS, PACK_ORDER, resolvePacksSelection
 import { FREE_RECIPES_KEY_PREFIX, type FreeRecipe } from "@/lib/free-recipes";
 import { freeRecipesFromState } from "@/lib/recipe-linkage";
 import type { State } from "@/lib/patisgest-store";
+import { logIgnoredError } from "@/lib/safe-error";
 
 export type DemoMasterCatalogImportArgs = { selectedPacks: PackCode[]; selectedFamilies?: string[]; tvaRegime?: MasterCatalogueTvaRegime; stockDepart?: boolean; locale?: CatalogueLocale };
 
@@ -21,8 +22,8 @@ export function syncDemoFreeRecipesStorage(state: State, scopeKey = "demo"): voi
     const locals = Array.isArray(previous) ? previous.filter((r) => !r.linkedArticleId && !r.linkedRecipeId) : [];
     window.localStorage.setItem(key, JSON.stringify([...locals, ...linked]));
     window.dispatchEvent(new Event("patisgest-free-recipes-updated"));
-  } catch (error) {
-    console.warn("Impossible de synchroniser les recettes du catalogue dans le stockage local.", error);
+  } catch (ignoredErr) {
+    logIgnoredError("modular-pack-storage", ignoredErr);
   }
 }
 
@@ -37,17 +38,13 @@ export default function ModularPackImporter({ mode, variant, onDemoImportCatalog
   const [stockDepart, setStockDepart] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
-  const activeFamilies = useMemo(() => {
-    const belongsToSelectedPack = (code: string) =>
-      selected.some((pk) =>
-        (pk === "PM" && ["patisserie_individuelle", "gateaux_entiers"].includes(code)) ||
-        (pk === "PT" && code === "gateaux_traditionnels_dz") ||
-        (pk === "V" && ["viennoiserie_sucree", "sales_comptoir"].includes(code)) ||
-        (pk === "B" && ["pains_quotidiens", "pains_traditionnels_dz", "pains_speciaux_snacking"].includes(code)) ||
-        (pk === "C" && ["cake_design_evenements", "sweet_table_coffee_shop"].includes(code)),
-      );
-    return FAMILY_DEFINITIONS.filter((f) => belongsToSelectedPack(f.code)).map((f) => f.code);
-  }, [selected]);
+  const activeFamilies = useMemo(
+    () =>
+      FAMILY_DEFINITIONS.filter((family) =>
+        family.packs.some((pack) => selected.includes(pack)),
+      ).map((family) => family.code),
+    [selected],
+  );
   const selectedFamilies = families ?? undefined;
   const stats = resolvePacksSelection(selected, selectedFamilies, language).stats;
   const isAr = language === "ar";

@@ -1,131 +1,3 @@
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_email text;
-  v_nom_etab text := trim(coalesce(p_nom_etablissement, ''));
-  v_nom_prop text := trim(coalesce(p_nom_proprietaire, ''));
-  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
-  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
-  v_client uuid;
-  v_site_labo uuid;
-  v_site_boutique uuid;
-  v_user_id uuid;
-  v_fin timestamptz;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
-  end if;
-  if char_length(v_nom_etab) < 2 or char_length(v_nom_etab) > 100 then
-    raise exception 'Nom d’établissement invalide (2 à 100 caractères).';
-  end if;
-  if char_length(v_nom_prop) < 2 or char_length(v_nom_prop) > 100 then
-    raise exception 'Nom du propriétaire invalide (2 à 100 caractères).';
-  end if;
-
-  if exists(select 1 from public.utilisateurs where auth_user_id = v_auth) then
-    raise exception 'Un espace existe déjà pour ce compte.';
-  end if;
-
-  select lower(email) into v_email
-    from auth.users
-   where id = v_auth and deleted_at is null;
-  if v_email is null then
-    raise exception 'Utilisateur Auth introuvable.';
-  end if;
-
-  insert into public.clients (
-    nom, telephone, offre, statut_abonnement, essai_duree_jours, essai_debut_at, essai_fin_at
-  )
-  values (
-    v_nom_etab,
-    v_tel,
-    'solo',
-    'essai',
-    v_duree,
-    now(),
-    now() + make_interval(days => v_duree)
-  )
-  returning id, essai_fin_at into v_client, v_fin;
-
-  insert into public.sites (client_id, nom, type)
-  values (v_client, 'Laboratoire', 'laboratoire')
-  returning id into v_site_labo;
-
-  insert into public.sites (client_id, nom, type)
-  values (v_client, 'Boutique', 'boutique')
-  returning id into v_site_boutique;
-
-  insert into public.utilisateurs (
-    auth_user_id, client_id, email, nom, role, telephone, last_seen_at
-  )
-  values (
-    v_auth, v_client, v_email, v_nom_prop, 'proprietaire', v_tel, now()
-  )
-  returning id into v_user_id;
-
-  insert into public.equipe_sites (utilisateur_id, site_id)
-  values (v_user_id, v_site_labo), (v_user_id, v_site_boutique)
-  on conflict do nothing;
-
-  return jsonb_build_object(
-    'client_id', v_client,
-    'utilisateur_id', v_user_id,
-    'essai_duree_jours', v_duree,
-    'essai_fin_at', v_fin
-  );
-end;
-$$;
-revoke all on function public.creer_espace_patisserie(text, text, text, integer) from public, anon;
-grant execute on function public.creer_espace_patisserie(text, text, text, integer) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 5. Version du schéma
--- ---------------------------------------------------------------------------
-insert into public.app_schema_version (id, version) values (1, 51)
-on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
-
--- ===== 52-recettes-photos.sql =====
--- Migration 52 — Photo des recettes libres.
---
--- L'écran Recettes affiche une photo par recette (WebP compressé livré avec
--- l'application, ou photo prise au téléphone puis compressée dans le
--- navigateur). Additive only, idempotente, rejouable.
-
--- 1. Colonne photo : chemin livré (`/recettes/…`) ou data-URL JPEG bornée.
---    La borne de taille est volontairement basse (300 Ko) : une photo de
---    recette est lue à chaque affichage de l'écran Recettes, y compris en 3G.
-alter table public.recettes_libres
-  add column if not exists photo_url text;
-
-do $$ begin
-  alter table public.recettes_libres
-    drop constraint if exists recettes_libres_photo_url_check;
-  alter table public.recettes_libres
-    add constraint recettes_libres_photo_url_check
-    check (
-      photo_url is null
-      or char_length(photo_url) <= 300000
-    );
-exception
-  when duplicate_object then null;
-end $$;
-
-comment on column public.recettes_libres.photo_url is
-  'Photo de la recette : chemin local /recettes/<slug>.webp ou data:image/jpeg;base64 borné. Validé côté serveur par sanitizeRecipePhoto.';
-
--- 2. Version de schéma (jamais abaissée).
-do $$ begin
-  if to_regclass('public.app_schema_version') is null then
-    raise exception 'Migration 52 : table app_schema_version absente (migration 35 requise).';
-  end if;
-end $$;
-
-insert into public.app_schema_version (id, version) values (1, 52)
-on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
-
--- ===== 53-caisse-ticket-scope.sql =====
 -- =====================================================================
 -- 53 — Caisse : portée du ticket d'idempotence (site, source, contenu)
 --
@@ -2535,3 +2407,153 @@ begin
   foreach v_tbl in array v_ordre loop
     select t->'lignes' into v_lignes
       from jsonb_array_elements(p_dump->'tables') t
+     where t->>'table' = v_tbl;
+    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
+      continue;
+    end if;
+
+    -- Migration 59 : le client_id est OBLIGATOIRE sur toute table cloisonnee.
+    -- Avant, une ligne sans cle passait la garde et etait inseree telle quelle.
+    if v_tbl <> 'clients' and exists (
+      select 1 from jsonb_array_elements(v_lignes) l
+       where coalesce(l->>'client_id', '') <> v_client::text
+    ) then
+      raise exception 'Ligne sans client_id valide dans la table % : restauration refusee.', v_tbl;
+    end if;
+
+    v_lu := jsonb_array_length(v_lignes);
+    execute format(
+      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
+      v_tbl, v_tbl
+    ) using v_lignes;
+    get diagnostics v_n = row_count;
+
+    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
+    if v_lu - v_n > 0 then
+      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
+    end if;
+  end loop;
+
+  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
+end;
+$function$;
+revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 11. Loi 18-07 : export étendu et anonymisation normalisée.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.exporter_donnees_personnelles()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_out jsonb;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role <> 'proprietaire' then
+    raise exception 'Export reserve au proprietaire.';
+  end if;
+
+  select jsonb_build_object(
+    'genere_le', now(),
+    'commandes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'numero', c.numero,
+        'client_nom', c.client_nom,
+        'telephone', c.telephone,
+        'date_evenement', c.date_event,
+        'parts', c.nb_parts,
+        'montant_ht', c.prix_ht,
+        'statut', c.statut
+      ) order by c.date_event desc)
+        from public.cakes c where c.client_id = v_client
+    ), '[]'::jsonb),
+    'credits_clients', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', cc.id,
+        'nom_debiteur', cc.nom_debiteur,
+        'telephone', cc.telephone,
+        'type_compte', cc.type_compte,
+        'montant_total_da', cc.montant_total_da,
+        'montant_regle_da', cc.montant_regle_da,
+        'statut', cc.statut,
+        'cree_le', cc.created_at
+      ) order by cc.created_at desc)
+        from public.credits_clients cc where cc.client_id = v_client
+    ), '[]'::jsonb),
+    'comptes_utilisateurs', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'email', u.email,
+        'role', u.role,
+        'cree_le', u.created_at
+      ) order by u.created_at)
+        from public.utilisateurs u where u.client_id = v_client
+    ), '[]'::jsonb),
+    -- Migration 59 (Loi 18-07) : les alertes de connectivite et les
+    -- notifications du patron contiennent des noms et des numeros de
+    -- telephone ; elles manquaient au droit d'acces. (`credits_clients` y
+    -- est depuis la migration 58 : ce point du rapport etait deja corrige.)
+    'connectivite_alertes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', ca.id,
+        'utilisateur_nom', ca.utilisateur_nom,
+        'telephone_cible', ca.telephone_cible,
+        'statut', ca.statut,
+        'cree_le', ca.created_at
+      ) order by ca.created_at desc)
+        from public.connectivite_alertes ca where ca.client_id = v_client
+    ), '[]'::jsonb),
+    'notifications_patron', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', n.id,
+        'auteur_nom', n.auteur_nom,
+        'nom_produit', n.nom_produit,
+        'prix_saisi_da', n.prix_saisi_da,
+        'traite_statut', n.traite_statut,
+        'cree_le', n.created_at
+      ) order by n.created_at desc)
+        from public.notifications_patron n where n.client_id = v_client
+    ), '[]'::jsonb)
+  ) into v_out;
+
+  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client,
+          'EXP-' || to_char(now() at time zone 'Africa/Algiers', 'YYMMDDHH24MISS') || '-' || substr(md5(gen_random_uuid()::text), 1, 6),
+          'export',
+          'Export des donnees personnelles de l etablissement', 'etablissement',
+          jsonb_array_length(coalesce(v_out->'commandes', '[]'::jsonb))
+            + jsonb_array_length(coalesce(v_out->'credits_clients', '[]'::jsonb)),
+          v_auth)
+  on conflict (client_id, reference) do nothing;
+
+  return v_out;
+end;
+$function$;
+revoke all on function public.exporter_donnees_personnelles() from public, anon;
+grant execute on function public.exporter_donnees_personnelles() to authenticated;
+
+CREATE OR REPLACE FUNCTION public.anonymiser_client(p_numero_commande text, p_motif text, p_reference text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_ref text := btrim(coalesce(p_reference, ''));
+  v_numero text := btrim(coalesce(p_numero_commande, ''));

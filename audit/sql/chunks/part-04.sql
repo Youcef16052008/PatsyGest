@@ -1,67 +1,3 @@
-      join pg_catalog.pg_class child on child.oid = fk.conrelid
-      join pg_catalog.pg_namespace child_ns on child_ns.oid = child.relnamespace
-      join pg_catalog.pg_class parent on parent.oid = fk.confrelid
-      join pg_catalog.pg_namespace parent_ns on parent_ns.oid = parent.relnamespace
-      join pg_catalog.pg_attribute child_col
-        on child_col.attrelid = child.oid and child_col.attnum = fk.conkey[1]
-      join pg_catalog.pg_attribute parent_col
-        on parent_col.attrelid = parent.oid and parent_col.attnum = fk.confkey[1]
-     where fk.contype = 'f'
-       and child_ns.nspname = 'public'
-       and parent_ns.nspname = 'public'
-       and array_length(fk.conkey, 1) = 1
-       and array_length(fk.confkey, 1) = 1
-       and parent_col.attname = 'id'
-       and child.relname = any (array[
-         'sites','fournisseurs','articles','conversions','parametres_couts',
-         'recette_familles','recette_versions','lots','mouvements','historique_prix',
-         'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
-         'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
-         'non_conformites','taches_planning'
-       ])
-       and parent.relname = any (array[
-         'sites','fournisseurs','articles','conversions','parametres_couts',
-         'recette_familles','recette_versions','lots','mouvements','historique_prix',
-         'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
-         'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
-         'non_conformites','taches_planning'
-       ])
-       and exists (select 1 from pg_catalog.pg_attribute a
-                    where a.attrelid = child.oid and a.attname = 'client_id' and not a.attisdropped)
-       and exists (select 1 from pg_catalog.pg_attribute a
-                    where a.attrelid = parent.oid and a.attname = 'client_id' and not a.attisdropped)
-  loop
-    execute pg_catalog.format($sql$
-      select exists (
-        select 1
-          from jsonb_array_elements($1->'tables') as t(item)
-          cross join lateral jsonb_array_elements(
-            case when jsonb_typeof(t.item->'lignes') = 'array'
-                 then t.item->'lignes' else '[]'::jsonb end
-          ) as child_row(item)
-         where t.item->>'table' = %L
-           and child_row.item->>%L is not null
-           and (
-             exists (
-               select 1 from public.%I parent_row
-                where parent_row.id::text = child_row.item->>%L
-                  and parent_row.client_id is distinct from $2
-             )
-             or (
-               not exists (
-                 select 1 from public.%I parent_row
-                  where parent_row.id::text = child_row.item->>%L
-                    and parent_row.client_id = $2
-               )
-               and not exists (
-                 select 1
-                   from jsonb_array_elements($1->'tables') as target_table(item)
-                   cross join lateral jsonb_array_elements(
-                     case when jsonb_typeof(target_table.item->'lignes') = 'array'
-                          then target_table.item->'lignes' else '[]'::jsonb end
-                   ) as target_row(item)
-                  where target_table.item->>'table' = %L
-                    and target_row.item->>'id' = child_row.item->>%L
                     and target_row.item->>'client_id' = $2::text
                )
              )
@@ -2430,3 +2366,131 @@ create or replace function public.creer_espace_patisserie(
 )
 returns jsonb
 language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_email text;
+  v_nom_etab text := trim(coalesce(p_nom_etablissement, ''));
+  v_nom_prop text := trim(coalesce(p_nom_proprietaire, ''));
+  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
+  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
+  v_client uuid;
+  v_site_labo uuid;
+  v_site_boutique uuid;
+  v_user_id uuid;
+  v_fin timestamptz;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  if char_length(v_nom_etab) < 2 or char_length(v_nom_etab) > 100 then
+    raise exception 'Nom d’établissement invalide (2 à 100 caractères).';
+  end if;
+  if char_length(v_nom_prop) < 2 or char_length(v_nom_prop) > 100 then
+    raise exception 'Nom du propriétaire invalide (2 à 100 caractères).';
+  end if;
+
+  if exists(select 1 from public.utilisateurs where auth_user_id = v_auth) then
+    raise exception 'Un espace existe déjà pour ce compte.';
+  end if;
+
+  select lower(email) into v_email
+    from auth.users
+   where id = v_auth and deleted_at is null;
+  if v_email is null then
+    raise exception 'Utilisateur Auth introuvable.';
+  end if;
+
+  insert into public.clients (
+    nom, telephone, offre, statut_abonnement, essai_duree_jours, essai_debut_at, essai_fin_at
+  )
+  values (
+    v_nom_etab,
+    v_tel,
+    'solo',
+    'essai',
+    v_duree,
+    now(),
+    now() + make_interval(days => v_duree)
+  )
+  returning id, essai_fin_at into v_client, v_fin;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client, 'Laboratoire', 'laboratoire')
+  returning id into v_site_labo;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client, 'Boutique', 'boutique')
+  returning id into v_site_boutique;
+
+  insert into public.utilisateurs (
+    auth_user_id, client_id, email, nom, role, telephone, last_seen_at
+  )
+  values (
+    v_auth, v_client, v_email, v_nom_prop, 'proprietaire', v_tel, now()
+  )
+  returning id into v_user_id;
+
+  insert into public.equipe_sites (utilisateur_id, site_id)
+  values (v_user_id, v_site_labo), (v_user_id, v_site_boutique)
+  on conflict do nothing;
+
+  return jsonb_build_object(
+    'client_id', v_client,
+    'utilisateur_id', v_user_id,
+    'essai_duree_jours', v_duree,
+    'essai_fin_at', v_fin
+  );
+end;
+$$;
+revoke all on function public.creer_espace_patisserie(text, text, text, integer) from public, anon;
+grant execute on function public.creer_espace_patisserie(text, text, text, integer) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 5. Version du schéma
+-- ---------------------------------------------------------------------------
+insert into public.app_schema_version (id, version) values (1, 51)
+on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 52-recettes-photos.sql =====
+-- Migration 52 — Photo des recettes libres.
+--
+-- L'écran Recettes affiche une photo par recette (WebP compressé livré avec
+-- l'application, ou photo prise au téléphone puis compressée dans le
+-- navigateur). Additive only, idempotente, rejouable.
+
+-- 1. Colonne photo : chemin livré (`/recettes/…`) ou data-URL JPEG bornée.
+--    La borne de taille est volontairement basse (300 Ko) : une photo de
+--    recette est lue à chaque affichage de l'écran Recettes, y compris en 3G.
+alter table public.recettes_libres
+  add column if not exists photo_url text;
+
+do $$ begin
+  alter table public.recettes_libres
+    drop constraint if exists recettes_libres_photo_url_check;
+  alter table public.recettes_libres
+    add constraint recettes_libres_photo_url_check
+    check (
+      photo_url is null
+      or char_length(photo_url) <= 300000
+    );
+exception
+  when duplicate_object then null;
+end $$;
+
+comment on column public.recettes_libres.photo_url is
+  'Photo de la recette : chemin local /recettes/<slug>.webp ou data:image/jpeg;base64 borné. Validé côté serveur par sanitizeRecipePhoto.';
+
+-- 2. Version de schéma (jamais abaissée).
+do $$ begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 52 : table app_schema_version absente (migration 35 requise).';
+  end if;
+end $$;
+
+insert into public.app_schema_version (id, version) values (1, 52)
+on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 53-caisse-ticket-scope.sql =====

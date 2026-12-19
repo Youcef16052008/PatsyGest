@@ -54,7 +54,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run prepare:tessdata && npm run check:tessdata
-      - name: Vérifier l'intégrité de la chaîne SQL (01..76)
+      - name: Vérifier l'intégrité de la chaîne SQL (01..78)
         run: npm run build:chain -- --check
       - run: npm audit --omit=dev
       - run: npm run typecheck
@@ -209,7 +209,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        schema: [historique, vitrine, active-68]
+        schema: [historique, vitrine, active-68, onboarding-78]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -246,9 +246,12 @@ jobs:
           export PATSYGEST_DISPOSABLE=yes
           test_file=tests/integration/auth-postgrest.mjs
           if [ "$PATSYGEST_SCHEMA_TEST" = active-68 ]; then
-            # Une vraie chaîne principale jusqu’à 76 (RPC 68), dans une pile distincte.
+            # Une vraie chaîne principale jusqu’à 78 (dont la RPC 68), dans une pile distincte.
             node tests/e2e/bootstrap-ci.mjs
             test_file=tests/integration/auth-caisse-68.mjs
+          elif [ "$PATSYGEST_SCHEMA_TEST" = onboarding-78 ]; then
+            # Base vierge distincte : chaîne 01→78 et parcours onboarding complet.
+            test_file=tests/integration/onboarding-postgrest.mjs
           fi
           # Conserver le diagnostic dans les annotations même si les logs
           # détaillés du runner ne sont pas accessibles depuis le poste de revue.
@@ -434,5 +437,5 @@ jobs:
         env:
           APP_URL: https://patsy-gest.vercel.app
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CERT_EXPECTED_SCHEMA_VERSION: '65'
+          CERT_EXPECTED_SCHEMA_VERSION: '78'
         run: node scripts/observabilite-sondes.mjs

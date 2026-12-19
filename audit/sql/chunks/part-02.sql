@@ -1,30 +1,3 @@
-  if v_rec.client_id <> v_client then raise exception 'Version hors perimetre.'; end if;
-  update public.recette_versions rv set active = false
-   where rv.famille_id = v_rec.famille_id and rv.active = true and rv.id <> v_rec.id;
-  update public.recette_versions rv set active = true where rv.id = v_rec.id;
-  return jsonb_build_object('famille_id', v_rec.famille_id, 'version', v_rec.version);
-end;
-$fn$;
-revoke execute on function public.activer_version(uuid) from public, anon;
-grant execute on function public.activer_version(uuid) to authenticated, service_role;
-
--- ------------------------------------------- patisgest_besoins_de_version
--- Expansion des besoins d'une version : articles (parage + conversions
--- d'unités) OU sous-recettes (récursion, profondeur max3), puis fusion
--- des doublons. Interne uniquement (aucun grant).
-create or replace function public.patisgest_besoins_de_version(
-  p_client uuid, p_version_id uuid, p_scale numeric, p_depth int
-)
-returns jsonb
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_rec record;
-  v_out jsonb := '[]'::jsonb;
-  l jsonb;
   v_q numeric;
   v_u text;
   v_art record;
@@ -2316,3 +2289,31 @@ begin
   select * into c from public.cakes where id=p_id and client_id=v_client for update;
   if not found then raise exception 'Devis introuvable.'; end if;
   if c.statut not in ('devis','acompte') or c.of_id is not null then raise exception 'Production deja confirmee.'; end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 or p_qte <> round(p_qte,3) then raise exception 'Quantite invalide (3 decimales maximum).'; end if;
+  if not exists(select 1 from public.sites where id=p_site_id and client_id=v_client) then raise exception 'Site invalide.'; end if;
+  if not exists(select 1 from public.cake_options_production() x where x.version_id=p_version_id) then raise exception 'Version de recette active invalide.'; end if;
+  update public.cakes set version_id=p_version_id, site_id=p_site_id, qte_fabrication=p_qte where id=p_id;
+end; $$;
+revoke all on function public.affecter_production_cake(uuid,uuid,uuid,numeric) from public, anon;
+grant execute on function public.affecter_production_cake(uuid,uuid,uuid,numeric) to authenticated, service_role;
+
+create or replace function public.creer_cake_production(p_client_nom text,p_telephone text,p_date_event date,p_nb_parts int,p_prix_ht numeric,p_options jsonb,p_notes text,p_cgv boolean,p_version_id uuid,p_site_id uuid,p_qte numeric)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r jsonb;
+begin
+  r := public.creer_cake(p_client_nom,p_telephone,p_date_event,p_nb_parts,p_prix_ht,p_options,p_notes,p_cgv);
+  perform public.affecter_production_cake((r->>'cake_id')::uuid,p_version_id,p_site_id,p_qte);
+  return r;
+end; $$;
+revoke all on function public.creer_cake_production(text,text,date,integer,numeric,jsonb,text,boolean,uuid,uuid,numeric) from public, anon;
+grant execute on function public.creer_cake_production(text,text,date,integer,numeric,jsonb,text,boolean,uuid,uuid,numeric) to authenticated, service_role;
+
+-- Seulement les identifiants/numéros utiles à la traçabilité ; jamais les coûts.
+create or replace function public.cake_liens_production()
+returns table(cake_id uuid, of_id uuid, of_numero text, lots jsonb)
+language plpgsql security definer set search_path = '' as $$
+declare v_client uuid; v_role text;
+begin
+  select u.client_id,u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
+  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
+  return query select c.id,o.id,o.numero,coalesce((select jsonb_agg(jsonb_build_object('numero',l->>'numero','lotId',l->>'lotId')) from jsonb_array_elements(o.lots_produits) l),'[]'::jsonb)

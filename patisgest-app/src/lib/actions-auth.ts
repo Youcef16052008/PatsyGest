@@ -4,7 +4,8 @@ import { logIgnoredError } from "./safe-error";
 import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { demoEnabled, getRealSessionContext, getSessionContext, PILOT_ACCOUNTS, PILOT_COOKIE_NAME } from "./auth";
+import { demoEnabled, getAuthenticatedOnboardingState, getRealSessionContext, getSessionContext, getSessionContextDetaille, PILOT_ACCOUNTS, PILOT_COOKIE_NAME } from "./auth";
+import { resolveAuthCallbackDestination } from "./onboarding-routing";
 import { comptePilotePropre } from "./pilot-account";
 import { equipeExperimentaleActive } from "./equipe-experimental";
 import { createAdminClient } from "./supabase/admin";
@@ -117,6 +118,7 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
                 : null;
             const admin = createAdminClient();
             if (admin) {
+              // Migration 58 : p_mode_gratuit n'est exécutable qu'avec service_role.
               const prov = await admin.rpc("provisionner_espace_patisserie_admin", {
                 p_auth_user_id: signedUser.id,
                 p_nom_etab: pendingEtab.slice(0, 100),
@@ -128,6 +130,7 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
               });
               if (prov.error) logIgnoredError("actions-auth:auto-provision-admin", prov.error);
             } else {
+              // Repli migration 51 sans paramètre de mode : le compte reste en essai.
               const prov = await supabase.rpc("creer_espace_patisserie", {
                 p_nom_etablissement: pendingEtab.slice(0, 100),
                 p_nom_proprietaire: nomProp.slice(0, 100),
@@ -165,6 +168,20 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
   }
 
   if (equipeExperimentaleActive() && !(await getSessionContext())) redirect("/rejoindre");
+  const { raison: raisonSession } = await getSessionContextDetaille();
+  if (raisonSession === "essai-verrouille") redirect("/tableau-de-bord");
+  const onboarding = await getAuthenticatedOnboardingState();
+  if (onboarding.authenticated) {
+    redirect(
+      resolveAuthCallbackDestination({
+        authenticated: true,
+        role: onboarding.role,
+        hasClient: onboarding.hasClient,
+        onboardingCompleted: onboarding.onboardingCompleted,
+        lookupFailed: onboarding.lookupFailed,
+      }),
+    );
+  }
   redirect("/tableau-de-bord");
 }
 
