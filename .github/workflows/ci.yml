@@ -246,7 +246,7 @@ jobs:
           export PATSYGEST_DISPOSABLE=yes
           test_file=tests/integration/auth-postgrest.mjs
           if [ "$PATSYGEST_SCHEMA_TEST" = active-68 ]; then
-            # Une vraie chaîne principale jusqu’à 76 (RPC 68), dans une pile distincte.
+            # Une vraie chaîne principale jusqu’à 78 (dont la RPC 68), dans une pile distincte.
             node tests/e2e/bootstrap-ci.mjs
             test_file=tests/integration/auth-caisse-68.mjs
           fi
