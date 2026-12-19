@@ -29,7 +29,7 @@
     "test:roadmap:e2e": "node --test tests/e2e/roadmap-vague4.spec.mjs",
     "test:bench:pglite": "node --experimental-strip-types --test tests/pglite-benchmark.test.mjs",
     "build:chain": "node scripts/construire-chaine-sql.mjs",
-    "test:cert:ocr": "node --conditions=react-server --experimental-strip-types --test tests/ocr-production.test.mjs tests/i18n-ocr-vague6.test.mjs tests/certification-contrats.test.mjs",
+    "test:cert:ocr": "npm run prepare:tessdata && node --conditions=react-server --experimental-strip-types --test tests/ocr-production.test.mjs tests/i18n-ocr-vague6.test.mjs tests/certification-contrats.test.mjs",
     "test:cert:postgresql": "node --experimental-strip-types --test tests/concurrence-transfert-reel.test.mjs",
     "test:cert:concurrency": "node scripts/certification-concurrence-postgres.mjs",
     "test:cert:hosted": "node scripts/certification-production.mjs",
