@@ -25,6 +25,9 @@ exists=$(docker exec "$container" psql -U postgres -d postgres -Atc "select coun
 [ "$exists" = 0 ] || { echo 'Base de répétition déjà présente : arrêt' >&2; exit 1; }
 docker exec "$container" createdb -U postgres -T template0 patsy_restore_trial
 created=true
+# template0 contient le schéma public vide. Le retirer de cette base neuve
+# évite le conflit CREATE SCHEMA sans générer de DROP POLICY prématuré.
+docker exec "$container" psql -U postgres -d patsy_restore_trial -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE' >/dev/null
 # Limiter ce dump brut aux schémas public et auth comparés ci-dessous. Les
 # schémas de services gérés (realtime, graphql_public, storage…) sont fournis
 # par la pile neuve dans la répétition CLI distincte, sans les croire restaurés
@@ -36,8 +39,7 @@ created=true
 # sont pas restaurés : cela ne certifie ni tous les droits ni un hébergement.
 docker exec "$container" pg_dump -U postgres -d postgres --schema=public --schema=auth --format=custom --no-owner > "$archive"
 test -s "$archive"
-# template0 contient déjà le schéma public vide : --clean le remplace dans la
-# base jetable. replica évite de rejouer les triggers métier pendant la copie ;
-# SET ROLE postgres préserve les grantors au lieu de les réécrire en admin.
-docker exec -i -e PGOPTIONS='-c session_replication_role=replica' "$container" pg_restore -h 127.0.0.1 -U supabase_admin --role=postgres -d patsy_restore_trial --no-owner --clean --if-exists --exit-on-error --single-transaction < "$archive"
+# replica évite de rejouer les triggers métier pendant la copie ; SET ROLE
+# postgres préserve les grantors au lieu de les réécrire en admin.
+docker exec -i -e PGOPTIONS='-c session_replication_role=replica' "$container" pg_restore -h 127.0.0.1 -U supabase_admin --role=postgres -d patsy_restore_trial --no-owner --exit-on-error --single-transaction < "$archive"
 node tests/integration/verifier-restauration.mjs
