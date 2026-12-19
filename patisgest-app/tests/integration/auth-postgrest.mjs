@@ -159,8 +159,19 @@ test('Auth, PostgREST et onboarding 78 réels : isolation, confidentialité, mod
   assert.equal(createdOnboarding.created, true);
   assert.equal(createdOnboarding.already_completed, false);
   assert.ok(createdOnboarding.client_id && createdOnboarding.site_labo_id && createdOnboarding.site_boutique_id);
-  denied(await social.rpc('appliquer_mode_gratuit_onboarding_admin', { p_client_id: createdOnboarding.client_id }), 'Mode gratuit reserve au service_role');
+  // PostgREST applique le REVOKE avant le corps PL/pgSQL : le refus natif
+  // « permission denied » est donc le contrat attendu, sans affaiblir l'ACL.
+  const freeModeRefusal = 'Mode gratuit reserve au service_role|permission denied for function appliquer_mode_gratuit_onboarding_admin';
+  denied(await social.rpc('appliquer_mode_gratuit_onboarding_admin', { p_client_id: createdOnboarding.client_id }), freeModeRefusal);
+  denied(await client().rpc('appliquer_mode_gratuit_onboarding_admin', { p_client_id: createdOnboarding.client_id }), freeModeRefusal);
   assert.equal((await sql`select statut_abonnement from public.clients where id=${createdOnboarding.client_id}`)[0].statut_abonnement, 'essai');
+  const freeFirst = ok(await admin.rpc('appliquer_mode_gratuit_onboarding_admin', { p_client_id: createdOnboarding.client_id }), 'Mode gratuit via service_role');
+  assert.equal(freeFirst.changed, true);
+  const licensed = await sql`select statut_abonnement,license_version from public.clients where id=${createdOnboarding.client_id}`;
+  assert.equal(licensed[0].statut_abonnement, 'paye');
+  const freeReplay = ok(await admin.rpc('appliquer_mode_gratuit_onboarding_admin', { p_client_id: createdOnboarding.client_id }), 'Rejeu du mode gratuit via service_role');
+  assert.equal(freeReplay.changed, false);
+  assert.equal((await sql`select license_version from public.clients where id=${createdOnboarding.client_id}`)[0].license_version, licensed[0].license_version);
   const replayedOnboarding = ok(await social.rpc('provisionner_compte_onboarding_dz', onboardingArgs), 'Rejeu du provisionnement 78');
   assert.equal(replayedOnboarding.created, false);
   assert.equal(replayedOnboarding.client_id, createdOnboarding.client_id);

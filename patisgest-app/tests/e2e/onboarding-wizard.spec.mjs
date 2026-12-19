@@ -32,8 +32,15 @@ let browser;
 let serverLog = '';
 const serverErrors = [];
 
-function log(chunk) {
-  serverLog = (serverLog + chunk).slice(-5000);
+function inspectServerChunk(chunk) {
+  const text = String(chunk);
+  serverLog = (serverLog + text).slice(-5000);
+  // Next peut écrire ses erreurs sur stdout comme sur stderr : les deux flux
+  // doivent donc passer par le même garde, sans exiger un stdout vide (il
+  // contient normalement les messages « Ready » du serveur de développement).
+  if (/URL and Key are required|\[patisgest:auth:onboarding-state\] Error:|Unhandled Runtime Error|Failed to compile|⨯/u.test(text)) {
+    serverErrors.push(text);
+  }
 }
 
 function demoValue(email) {
@@ -86,14 +93,8 @@ before(async () => {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  server.stdout.on('data', log);
-  server.stderr.on('data', (chunk) => {
-    log(chunk);
-    const text = String(chunk);
-    if (/URL and Key are required|\[patisgest:auth:onboarding-state\] Error:/u.test(text)) {
-      serverErrors.push(text);
-    }
-  });
+  server.stdout.on('data', inspectServerChunk);
+  server.stderr.on('data', inspectServerChunk);
   await waitForServer();
   browser = await ouvrirNavigateur();
 });

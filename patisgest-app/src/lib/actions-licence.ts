@@ -72,6 +72,8 @@ async function provisionTenantWithRollback(
   };
 
   // Chemin atomique (migration 58) : une seule transaction SQL pour clients + sites + utilisateurs + equipe_sites.
+  // p_mode_gratuit est accepté uniquement par cette RPC réservée à service_role ;
+  // ce client admin est serveur et n'est jamais exposé au navigateur.
   const rpcRes = await admin.rpc("provisionner_espace_patisserie_admin", {
     p_auth_user_id: userId,
     p_nom_etab: nomEtab,
@@ -272,6 +274,8 @@ export async function creerComptePatisserie(
             : "Compte créé. Confirmez votre e-mail puis connectez-vous pour démarrer votre essai de 90 jours.",
       };
     }
+    // Repli historique de la migration 51 : quatre arguments, statut `essai`
+    // obligatoire. Aucun drapeau de licence n'est transmis par l'utilisateur.
     const { error: rpcErr } = await supabase.rpc("creer_espace_patisserie", {
       p_nom_etablissement: nomEtab,
       p_nom_proprietaire: nomProp,
