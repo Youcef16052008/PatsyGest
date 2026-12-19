@@ -1,8 +1,8 @@
 # Tests E2E (Phase 4) — Playwright
 
-Dix parcours navigateur, en Chromium headless. Quatre nécessitent l'application
-**en production** et une stack Supabase **locale jetable** ; les six parcours
-VAGUE 4 démarrent leur propre serveur de démonstration locale :
+Parcours navigateur en Chromium headless. Les parcours Supabase nécessitent
+l'application **en production** et une stack Supabase **locale jetable** ;
+`roadmap-vague4` et `onboarding-wizard` démarrent leur propre serveur de démo :
 
 | Spéc | Parcours |
 |---|---|
@@ -11,6 +11,7 @@ VAGUE 4 démarrent leur propre serveur de démonstration locale :
 | `transfert.spec.mjs` | déplacer des lots entre deux sites (RPC idempotente) |
 | `vitrine.spec.mjs` | commande publique sans compte sur une boutique publiée |
 | `roadmap-vague4.spec.mjs` | B.2/B.4 en démo locale, viewport **360 px**, dashboards propriétaire + vendeur en AR, RTL et absence de débordement horizontal |
+| `onboarding-wizard.spec.mjs` | `/bienvenue` en démo locale : quatre étapes, FR/AR/EN, RTL, mobile 390 px, gardes de session et cleanup OAuth |
 
 ## Prérequis
 
@@ -22,7 +23,7 @@ VAGUE 4 démarrent leur propre serveur de démonstration locale :
    supabase status -o env > supabase.env
    ```
 2. **Schéma & amorçage** : exécuter `bootstrap-ci.mjs` avec les variables
-   exportées par `supabase status -o env` (applique `01`, `03`→`57`, crée les
+   exportées par `supabase status -o env` (applique `01`, `03`→`78`, crée les
    comptes Auth pilotes et exécute `tests/e2e/seed.mjs`). En CI, le job
    `parcours-e2e` de `.github/workflows/ci.yml` (`workflow_dispatch`) automatise
    toute cette séquence sur une pile Supabase CLI jetable.
@@ -71,6 +72,19 @@ export PATISGEST_CHROMIUM_LIBS=/tmp/al2023/lib:/tmp/swiftshader
 export PATISGEST_CHROMIUM_FONTS=/tmp/fonts
 npm run test:roadmap:e2e
 ```
+
+Le parcours onboarding est autonome sur le port `3420` (`ONBOARDING_E2E_PORT`
+pour le changer). Il ne demande ni Supabase ni seed. Les captures sont désactivées
+par défaut ; pour les écrire hors Git :
+
+```bash
+ONBOARDING_E2E_ARTIFACTS=.cache/onboarding-e2e npm run test:onboarding:e2e
+```
+
+Il vérifie les quatre étapes et la validation du PIN, le compteur catalogue,
+la police arabe auto-hébergée, la traduction réactive du message de prévisualisation,
+le RTL, l’absence de débordement à 390 px en AR et EN, les gardes anonyme /
+propriétaire / employé et la purge des deux cookies du callback OAuth.
 
 `seed.mjs` est idempotent : il recrée l'article, le lot (quantité remise à 50)
 et la boutique publiée avant chaque parcours concerné.

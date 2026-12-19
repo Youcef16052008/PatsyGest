@@ -1,31 +1,3 @@
-  if p_qte is null or p_qte <= 0 or p_qte > 100000000 or p_qte <> round(p_qte,3) then raise exception 'Quantite invalide (3 decimales maximum).'; end if;
-  if not exists(select 1 from public.sites where id=p_site_id and client_id=v_client) then raise exception 'Site invalide.'; end if;
-  if not exists(select 1 from public.cake_options_production() x where x.version_id=p_version_id) then raise exception 'Version de recette active invalide.'; end if;
-  update public.cakes set version_id=p_version_id, site_id=p_site_id, qte_fabrication=p_qte where id=p_id;
-end; $$;
-revoke all on function public.affecter_production_cake(uuid,uuid,uuid,numeric) from public, anon;
-grant execute on function public.affecter_production_cake(uuid,uuid,uuid,numeric) to authenticated, service_role;
-
-create or replace function public.creer_cake_production(p_client_nom text,p_telephone text,p_date_event date,p_nb_parts int,p_prix_ht numeric,p_options jsonb,p_notes text,p_cgv boolean,p_version_id uuid,p_site_id uuid,p_qte numeric)
-returns jsonb language plpgsql security definer set search_path = '' as $$
-declare r jsonb;
-begin
-  r := public.creer_cake(p_client_nom,p_telephone,p_date_event,p_nb_parts,p_prix_ht,p_options,p_notes,p_cgv);
-  perform public.affecter_production_cake((r->>'cake_id')::uuid,p_version_id,p_site_id,p_qte);
-  return r;
-end; $$;
-revoke all on function public.creer_cake_production(text,text,date,integer,numeric,jsonb,text,boolean,uuid,uuid,numeric) from public, anon;
-grant execute on function public.creer_cake_production(text,text,date,integer,numeric,jsonb,text,boolean,uuid,uuid,numeric) to authenticated, service_role;
-
--- Seulement les identifiants/numéros utiles à la traçabilité ; jamais les coûts.
-create or replace function public.cake_liens_production()
-returns table(cake_id uuid, of_id uuid, of_numero text, lots jsonb)
-language plpgsql security definer set search_path = '' as $$
-declare v_client uuid; v_role text;
-begin
-  select u.client_id,u.role::text into v_client,v_role from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
-  if v_client is null or v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  return query select c.id,o.id,o.numero,coalesce((select jsonb_agg(jsonb_build_object('numero',l->>'numero','lotId',l->>'lotId')) from jsonb_array_elements(o.lots_produits) l),'[]'::jsonb)
     from public.cakes c join public.ordres_fabrication o on o.id=c.of_id and o.client_id=v_client where c.client_id=v_client;
 end; $$;
 revoke all on function public.cake_liens_production() from public, anon;
@@ -2296,3 +2268,67 @@ begin
            child_col.attname as child_column,
            parent.relname as parent_table
       from pg_catalog.pg_constraint fk
+      join pg_catalog.pg_class child on child.oid = fk.conrelid
+      join pg_catalog.pg_namespace child_ns on child_ns.oid = child.relnamespace
+      join pg_catalog.pg_class parent on parent.oid = fk.confrelid
+      join pg_catalog.pg_namespace parent_ns on parent_ns.oid = parent.relnamespace
+      join pg_catalog.pg_attribute child_col
+        on child_col.attrelid = child.oid and child_col.attnum = fk.conkey[1]
+      join pg_catalog.pg_attribute parent_col
+        on parent_col.attrelid = parent.oid and parent_col.attnum = fk.confkey[1]
+     where fk.contype = 'f'
+       and child_ns.nspname = 'public'
+       and parent_ns.nspname = 'public'
+       and array_length(fk.conkey, 1) = 1
+       and array_length(fk.confkey, 1) = 1
+       and parent_col.attname = 'id'
+       and child.relname = any (array[
+         'sites','fournisseurs','articles','conversions','parametres_couts',
+         'recette_familles','recette_versions','lots','mouvements','historique_prix',
+         'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
+         'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
+         'non_conformites','taches_planning'
+       ])
+       and parent.relname = any (array[
+         'sites','fournisseurs','articles','conversions','parametres_couts',
+         'recette_familles','recette_versions','lots','mouvements','historique_prix',
+         'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
+         'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
+         'non_conformites','taches_planning'
+       ])
+       and exists (select 1 from pg_catalog.pg_attribute a
+                    where a.attrelid = child.oid and a.attname = 'client_id' and not a.attisdropped)
+       and exists (select 1 from pg_catalog.pg_attribute a
+                    where a.attrelid = parent.oid and a.attname = 'client_id' and not a.attisdropped)
+  loop
+    execute pg_catalog.format($sql$
+      select exists (
+        select 1
+          from jsonb_array_elements($1->'tables') as t(item)
+          cross join lateral jsonb_array_elements(
+            case when jsonb_typeof(t.item->'lignes') = 'array'
+                 then t.item->'lignes' else '[]'::jsonb end
+          ) as child_row(item)
+         where t.item->>'table' = %L
+           and child_row.item->>%L is not null
+           and (
+             exists (
+               select 1 from public.%I parent_row
+                where parent_row.id::text = child_row.item->>%L
+                  and parent_row.client_id is distinct from $2
+             )
+             or (
+               not exists (
+                 select 1 from public.%I parent_row
+                  where parent_row.id::text = child_row.item->>%L
+                    and parent_row.client_id = $2
+               )
+               and not exists (
+                 select 1
+                   from jsonb_array_elements($1->'tables') as target_table(item)
+                   cross join lateral jsonb_array_elements(
+                     case when jsonb_typeof(target_table.item->'lignes') = 'array'
+                          then target_table.item->'lignes' else '[]'::jsonb end
+                   ) as target_row(item)
+                  where target_table.item->>'table' = %L
+                    and target_row.item->>'id' = child_row.item->>%L

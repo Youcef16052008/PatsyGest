@@ -573,6 +573,12 @@
    "sha256": "655c2757e4b345d1a88200feb6dfa2d1d16d44ff2b88e67bfb67d5682eb3ed82",
    "hors_fixture_pilote": true,
    "note": "Catalogue Maître DZ 2026 : métadonnées, import atomique idempotent matières / bases / produits finis, fiches actives, valorisation de stock initial au coût estimé, version 77."
+  },
+  {
+   "file": "78-onboarding-oauth-et-profil-shop.sql",
+   "sha256": "646f9e79343d8812c1cc7fe1fe47b9d27de7570884efb4567853aef516eaae05",
+   "hors_fixture_pilote": true,
+   "note": "Connexion sociale et assistant /bienvenue : profil boutique DZ, protection des comptes existants, provisionnement atomique idempotent réservé au propriétaire, mode mono/multi et clôture de l'onboarding, version 78."
   }
  ],
  "exclus": [

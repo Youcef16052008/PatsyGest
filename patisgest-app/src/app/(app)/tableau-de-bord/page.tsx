@@ -1,14 +1,12 @@
 import { cashVarianceFromDeclaration } from "@/lib/reconciliation";
 import {computeConnectedRecipeUnitCosts, type ConnectedCostVersion} from "@/lib/connected-recipe-costs";
 import {lireLotsPourArticles, type ClientLots} from "@/lib/lots-batch";
-import { canReadCosts, canWrite, requireSession } from "@/lib/auth";
+import { canReadCosts, requireSession } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { compterGuide } from "@/lib/onboarding-server";
 import { articleAffiche, lireArticles, lireArticlesQuantites, lireLots, lireProduction, lireSites, lireVentesDashboard } from "@/lib/workspace-read";
 import { plusJours, serieVentes } from "@/lib/workspace-data";
 import DashboardWorkspace from "@/components/dashboard-workspace";
 import DemoDashboard from "@/components/demo-dashboard";
-import OnboardingPanel from "@/components/onboarding-panel";
 import { CashPanel, lireIdentiteCaisse } from "@/components/cash-workspace";
 import { lireModulesDesactives } from "@/lib/modules-access";
 import PilotDashboard, { type DashboardUpcomingCake } from "@/components/pilot-dashboard";
@@ -65,7 +63,7 @@ export default async function Dashboard() {
     const stocksOn=!disabled.has('stocks'), productionOn=!disabled.has('production');
     const salesOn=owner&&!disabled.has('caisse'), closingOn=owner&&!disabled.has('cloture'), cakesOn=owner&&!disabled.has('cake-design');
     const sitesPromise=lireSites(db,clientId);
-    const [articles,lots,sites,orders,ventes,close,cakesRes,fullArticles,creditsRes,clientRes,alertsRes,ownerProgression,recipesRes,freeRecipesRes,resaleCostsRes,transfersRes] = await Promise.all([
+    const [articles,lots,sites,orders,ventes,close,cakesRes,fullArticles,creditsRes,clientRes,alertsRes,recipesRes,freeRecipesRes,resaleCostsRes,transfersRes] = await Promise.all([
       stocksOn ? lireArticlesQuantites(db,clientId,ctx.role === "labo") : null, stocksOn ? lireLots(db,clientId,ctx.role) : null, sitesPromise,
       productionOn ? sitesPromise.then(s=>lireProduction(db,clientId,s,today,ctx.role)) : null,
       salesOn ? lireVentesDashboard(db,clientId,plusJours(today,-59),today) : null,
@@ -87,7 +85,6 @@ export default async function Dashboard() {
       salesOn ? loadCreditsCloud() : Promise.resolve({ ok: false, tableAvailable: false, credits: [] }),
       owner ? db.from("clients").select("telephone").eq("id", clientId).maybeSingle() : Promise.resolve({ data: null }),
       owner ? loadOwnerPriceAlertsCloud() : Promise.resolve({ ok: false, tableAvailable: false, alerts: [] }),
-      owner && coutsAutorises && canWrite(ctx.role) ? compterGuide(ctx, db) : Promise.resolve(null),
       owner ? db.from("recette_familles").select("id, produit_id").eq("client_id", clientId).not("produit_id","is",null).limit(500) : Promise.resolve({ data: null, error: null }),
       owner ? loadFreeRecipesCloud() : Promise.resolve({ recipes: [] }),
       owner ? db.from("lots").select("article_id,pu,date_reception").eq("client_id",clientId).gt("pu",0).order("date_reception", {ascending:false}).limit(1000) : Promise.resolve({data:[]}),
@@ -245,16 +242,13 @@ export default async function Dashboard() {
     const actualPurchases = owner && !disabled.has("achats") ? await loadActualPurchases30Days(today) : null;
     const ownerPhoneDefault = String((clientRes.data as { telephone?: string | null } | null)?.telephone ?? "");
     const recipeCount = recipesRes && !recipesRes.error && Array.isArray(recipesRes.data) ? recipesRes.data.filter(r => articles?.some(a => a.id === r.produit_id && a.niveau === "produit")).length : undefined;
-    return <PilotDashboard transfertsEnabled={!disabled.has("transferts")} caisseEnabled={!disabled.has("caisse")} nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,ticketCount:r.ticketCount,totalTTC:r.totalTTC,modePaiement:r.modePaiement,paiementsDetail:r.paiementsDetail,venteACredit:r.venteACredit,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} materialUnitCostsByArticleId={materialUnitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} progression={ownerProgression} actualPurchasesBySite={actualPurchases?.ok ? actualPurchases.bySite : null} salesTruncated={ventes?.truncated ?? false} accountCreatedAtIso={accountCreatedAtIso}/>;
+    return <PilotDashboard transfertsEnabled={!disabled.has("transferts")} caisseEnabled={!disabled.has("caisse")} nom={nom} shop={ctx.clientNom} today={today} owner={owner} articles={enrichedArticles} lots={lots} orders={orders} series={ventes && !ventes.truncated ? serieVentes(ventes.rows,today,30):null} sales={ventes && !ventes.truncated ? ventes.rows.map(r=>({date:r.date,ticketCount:r.ticketCount,totalTTC:r.totalTTC,modePaiement:r.modePaiement,paiementsDetail:r.paiementsDetail,venteACredit:r.venteACredit,lignes:r.lignes})) : null} shopIds={boutiques?.map(s=>s.id)??null} sites={sites} multiShopSales={multiShopSales} multiShopClosings={multiShopClosings} multiShopTransfers={multiShopTransfers} closing={closing} unitCostsByArticleId={unitCostsByArticleId} materialUnitCostsByArticleId={materialUnitCostsByArticleId} recipeCount={recipeCount} upcomingCakes={upcomingCakes} cakesAvailable={Boolean(cakesRes && !cakesRes.error && (cakesRes.data?.length ?? 0) < 20)} mode="supabase" scopeKey={clientId} ownerPhoneDefault={ownerPhoneDefault} initialCredits={creditsRes.credits} creditsTableAvailable={creditsRes.ok && creditsRes.tableAvailable} initialOwnerAlerts={alertsRes.alerts} actualPurchasesBySite={actualPurchases?.ok ? actualPurchases.bySite : null} salesTruncated={ventes?.truncated ?? false} accountCreatedAtIso={accountCreatedAtIso}/>;
   }
-  const afficheOnboarding = ctx.mode === 'supabase' && coutsAutorises && canWrite(ctx.role);
-  const guide = afficheOnboarding ? compterGuide(ctx, db) : null;
   const sitesPromise = lireSites(db, clientId);
-  const [articles, lots, sites, progression, identite, security, creditsRes] = await Promise.all([
+  const [articles, lots, sites, identite, security, creditsRes] = await Promise.all([
     lireArticles(db, clientId, seller),
     lireLots(db, clientId, ctx.role),
     sitesPromise,
-    guide,
     lireIdentiteCaisse(db, ctx),
     seller ? db.from("clients").select("plafond_remise_vendeur_pct").eq("id", clientId).maybeSingle() : Promise.resolve({ data: null }),
     seller ? loadCreditsCloud() : Promise.resolve({ credits: [] }),
@@ -263,6 +257,5 @@ export default async function Dashboard() {
   const regularCustomers = creditsRes.credits.filter(c => c.statut !== "annule" && c.telephone.trim()).map(c => ({ nom: c.nomDebiteur, telephone: c.telephone, type: c.typeCompte }));
   return <DashboardWorkspace nom={nom} shop={ctx.clientNom} today={today} canReadRecipes={coutsAutorises} seller={seller} mode="supabase" accountCreatedAtIso={accountCreatedAtIso}
     articles={articles?.map(articleAffiche) ?? null} lots={lots} orders={null} series={null}
-    guide={progression ? <OnboardingPanel progression={progression}/> : afficheOnboarding ? <Notice kind="warning">Guide indisponible. Vérifiez votre connexion et rechargez la page.</Notice> : null}
     caisse={<CashPanel queueIdentity={{clientId:ctx.clientId,authUserId:ctx.authUserId}} articles={articles} sites={sites} lots={lots} identite={identite} clientId={ctx.clientId} role={ctx.role} maxVendorDiscountPct={maxVendorDiscountPct} regularCustomers={regularCustomers}/>}/>;
 }

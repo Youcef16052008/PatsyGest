@@ -1,9 +1,8 @@
-import { migrationsRepetition } from '../migrations-historique.mjs';
+import { chaineDeploiement, cheminMigration } from '../migrations-historique.mjs';
 // Uniquement dans une pile Supabase CLI jetable. Ne jamais viser un projet distant.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
-import { cheminMigration } from '../migrations-historique.mjs';
+import { readFile } from 'node:fs/promises';
 import postgres from 'postgres';
 import { createClient } from '@supabase/supabase-js';
 import { spawn } from 'node:child_process';
@@ -63,141 +62,45 @@ async function soumettreFormulaire(path,cookie,fields,values) {
   return fetch(`http://127.0.0.1:3414${path}`,{method:'POST',headers:{cookie,origin:'http://127.0.0.1:3414'},body,redirect:'manual'});
 }
 
-test('Auth et PostgREST réels : isolation, confidentialité et modules', { timeout: 240000 }, async () => {
+test('Auth, PostgREST et onboarding 78 réels : isolation, confidentialité, modules et provisionnement', { timeout: 240000 }, async () => {
  try {
   // Garde supplémentaire : base vierge, afin de ne jamais rejouer sur une base existante.
   const existing = await sql`select to_regclass('public.clients') as table_name`;
   assert.equal(existing[0].table_name, null, 'La base doit être vierge');
-  // Utilitaire DDL présent sur le pilote mais absent de la pile locale CLI.
-  await sql.unsafe('create function public.rls_auto_enable() returns event_trigger language plpgsql as $$begin end$$');
-  const files = migrationsRepetition();
+  // Utilitaires présents sur Supabase hébergé mais absents de certaines piles
+  // CLI locales. Les privilèges par défaut reproduisent ceux d'un projet réel.
+  await sql.unsafe(`
+    do $$ begin
+      if to_regprocedure('public.rls_auto_enable()') is null then
+        create function public.rls_auto_enable() returns event_trigger language plpgsql as $f$begin end$f$;
+      end if;
+    end $$;
+    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+    alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+  `);
+
+  // Contrat réel 01→78, et non une reconstitution historique à laquelle on
+  // attribuerait artificiellement le numéro de version courant.
+  const files = chaineDeploiement();
+  assert.equal(files.length, 77, '77 fichiers de schéma, seed exclu');
+  assert.equal(files.at(-1), '78-onboarding-oauth-et-profil-shop.sql');
   for (const file of files) {
-    // Les mêmes adaptations historiques que schema-complet.test.mjs ; ce n'est
-    // pas une preuve que l'historique des migrations est directement rejouable.
+    // Mêmes adaptateurs de rejeu historique que le bootstrap E2E et PGlite.
     if (file.startsWith('07-')) await sql.unsafe("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
     if (file.startsWith('09-')) await sql.unsafe('alter table public.clotures add column if not exists revision integer default 1');
-    if (file.startsWith('101-') && process.env.PATSYGEST_TEST_VITRINE === 'yes') {
-      const fixtures=new URL('../fixtures/pilote-vitrine/',import.meta.url);
-      for (const name of (await readdir(fixtures)).filter(n=>/^\d\d-.*\.sql$/.test(n)).sort()) {
-        try {await sql.unsafe(await readFile(new URL(name,fixtures),'utf8'));}
-        catch(e) {throw new Error(`Vitrine ${name}: ${e.message}`,{cause:e});}
-      }
-    }
     try { await sql.unsafe(await readFile(new URL(`../../supabase/${cheminMigration(file)}`, import.meta.url), 'utf8')); }
     catch (e) { throw new Error(`Migration ${file}: ${e.message}`, { cause: e }); }
   }
-  // F-19 : le layout (app) refuse de servir les pages si app_schema_version est
-  // inférieur à la version exigée par le build.
-  // La chaîne ci-dessus n'applique pas la série main 24–39 ; on applique donc
-  // explicitement le marqueur de version (35), son relèvement (36) puis la RPC
-  // de transfert idempotent (37).
-  for (const file of ['35-version-schema-app.sql', '36-dates-algiers.sql', '37-transfert-client-ref.sql']) {
-    try { await sql.unsafe(await readFile(new URL(`../../supabase/${file}`, import.meta.url), 'utf8')); }
-    catch (e) { throw new Error(`Migration ${file}: ${e.message}`, { cause: e }); }
-  }
-  // S02-F001 : le layout appelle `patisgest_verifier_acces_equipe()` et lit
-  // `acces_equipe`, ajoutées par la migration 59. La reconstruction historique
-  // s'arrête avant la série main 24–57 et ne peut donc pas rejouer la 59 ; on
-  // recrée ici le strict nécessaire pour que les pages de l'application soient
-  // servies. La chaîne réelle reste vérifiée par `schema-complet` et
-  // `migrations-repetition`, pas par ce test.
-  await sql.unsafe(`
-    create table if not exists public.acces_equipe (
-      id uuid primary key default gen_random_uuid(),
-      client_id uuid not null references public.clients(id) on delete cascade,
-      email text not null,
-      nom text not null default '',
-      role text not null,
-      site_id uuid references public.sites(id) on delete set null,
-      boutique_nom text not null default '',
-      actif boolean not null default false,
-      premiere_connexion_approuvee boolean not null default false,
-      horaire_actif boolean not null default true,
-      horaire_debut text not null default '08:00',
-      horaire_fin text not null default '19:00',
-      acces_temporaire_jusqu timestamptz,
-      cree_le timestamptz not null default now(),
-      maj_le timestamptz not null default now()
-    );
-    alter table public.acces_equipe enable row level security;
-    revoke all on public.acces_equipe from anon, authenticated;
-    grant select, insert, update, delete on public.acces_equipe to authenticated;
 
-    create or replace function public.patisgest_verifier_acces_equipe()
-    returns jsonb language plpgsql stable security definer set search_path = ''
-    as $fn$
-    declare
-      v_role text := public.patisgest_mon_role();
-      v_client uuid := public.patisgest_mon_client();
-      v_email text;
-      v_ligne public.acces_equipe;
-      v_min int; v_debut int; v_fin int;
-    begin
-      if auth.uid() is null then
-        return jsonb_build_object('autorise', false, 'raison', 'anonyme', 'message', 'Session absente.');
-      end if;
-      if v_role = 'proprietaire' then
-        return jsonb_build_object('autorise', true, 'raison', 'patron', 'message', '');
-      end if;
-      select lower(u.email) into v_email from public.utilisateurs u where u.auth_user_id = auth.uid() limit 1;
-      select a.* into v_ligne from public.acces_equipe a
-       where a.client_id = v_client and lower(btrim(a.email)) = v_email limit 1;
-      if v_ligne.id is null then
-        return jsonb_build_object('autorise', true, 'raison', 'non_configure',
-          'message', 'Aucune restriction d''équipe enregistrée pour ce compte.');
-      end if;
-      if not v_ligne.actif then
-        return jsonb_build_object('autorise', false, 'raison', 'inactif',
-          'message', 'Ce compte a été désactivé par le propriétaire.');
-      end if;
-      if not v_ligne.premiere_connexion_approuvee then
-        return jsonb_build_object('autorise', false, 'raison', 'premiere_connexion',
-          'message', 'Première connexion : votre accès doit être approuvé par le propriétaire avant d''utiliser l''application.');
-      end if;
-      if v_ligne.horaire_actif then
-        v_min := extract(hour from (now() at time zone 'Africa/Algiers'))::int * 60
-               + extract(minute from (now() at time zone 'Africa/Algiers'))::int;
-        v_debut := split_part(v_ligne.horaire_debut, ':', 1)::int * 60 + split_part(v_ligne.horaire_debut, ':', 2)::int;
-        v_fin := split_part(v_ligne.horaire_fin, ':', 1)::int * 60 + split_part(v_ligne.horaire_fin, ':', 2)::int;
-        if v_debut <> v_fin and not (
-          case when v_debut < v_fin then v_min >= v_debut and v_min <= v_fin
-               else v_min >= v_debut or v_min <= v_fin end
-        ) then
-          return jsonb_build_object('autorise', false, 'raison', 'hors_horaires',
-            'message', format('Accès interdit hors horaires autorisés (%s – %s).', v_ligne.horaire_debut, v_ligne.horaire_fin));
-        end if;
-      end if;
-      return jsonb_build_object('autorise', true, 'raison', 'ok', 'message', '');
-    end
-    $fn$;
-    revoke all on function public.patisgest_verifier_acces_equipe() from public, anon;
-    grant execute on function public.patisgest_verifier_acces_equipe() to authenticated, service_role;
-  `);
-  // Le marqueur est relevé au niveau EXIGÉ PAR LE BUILD, lu dans la source :
-  // aucun nombre en dur ici, le test suit la version livrée.
+  // Le numéro installé doit être celui réellement exigé par le build ; aucun
+  // UPDATE de complaisance ne peut faire passer une reconstitution pour la 78.
   const sourceVersion = await readFile(new URL('../../src/lib/schema-version.ts', import.meta.url), 'utf8');
   const versionRequise = Number(sourceVersion.match(/VERSION_SCHEMA_REQUISE\s*=\s*(\d+)/)?.[1]);
-  assert.ok(Number.isInteger(versionRequise) && versionRequise > 0, 'VERSION_SCHEMA_REQUISE introuvable dans la source');
-  await sql.unsafe(`update public.app_schema_version set version = ${versionRequise}, applique_le = now()`);
-  // Contrat catalogue requis par l'UI actuelle sur cette réplique historique.
-  // Ce n'est pas le rejeu des migrations 60/61 : celui-ci est testé séparément
-  // sur la chaîne complète. Conserver le filtrage tenant et les droits RPC.
-  await sql.unsafe(`
-    alter table public.articles add column if not exists origine text;
-    alter table public.articles add column if not exists photo_url text;
-    create or replace function public.catalogue_liaison()
-    returns table(article_id uuid, recette_active boolean)
-    language sql stable security definer set search_path='' as $$
-      select a.id, exists (
-        select 1 from public.recette_familles f join public.recette_versions v on v.famille_id=f.id
-        where f.client_id=a.client_id and f.produit_id=a.id and v.active
-      ) from public.articles a
-      where a.client_id=public.patisgest_mon_client()
-        and public.patisgest_mon_role() in ('proprietaire','labo','vendeur') and a.niveau='produit'
-    $$;
-    revoke all on function public.catalogue_liaison() from public,anon;
-    grant execute on function public.catalogue_liaison() to authenticated;
-  `);
+  assert.equal(versionRequise, 78, 'Ce contrat d’intégration vise explicitement la version 78');
+  const installedVersion = await sql`select version from public.app_schema_version where id=1`;
+  assert.equal(installedVersion[0]?.version, versionRequise, 'La chaîne réelle doit installer la version exigée');
+
   const emails = ['owner@example.test', 'labo@example.test', 'vendeur@example.test', 'autre@example.test'];
   const roles = ['proprietaire', 'labo', 'vendeur', 'proprietaire'];
   const password = 'Test-only-password-12345!';
@@ -210,7 +113,7 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
     ok(await session.auth.signInWithPassword({ email, password }), 'Connexion Auth réelle');
     sessions.push(session);
   }
-  await sql`insert into clients(id,nom) values (${A},'Atelier A'),(${B},'Atelier B')`;
+  await sql`insert into clients(id,nom,onboarding_completed) values (${A},'Atelier A',true),(${B},'Atelier B',true)`;
   for (let i = 0; i < ids.length; i++) {
     await sql`insert into utilisateurs(id,client_id,auth_user_id,email,nom,role) values (${ids[i]},${i === 3 ? B : A},${authIds[i]},${emails[i]},${roles[i]},${roles[i]})`;
   }
@@ -234,6 +137,74 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
   assert.equal(ok(await pending.from('sites').select('id'), 'Sites sans adhésion').length,0);
   assert.equal(ok(await pending.from('articles').select('id'), 'Articles sans adhésion').length,0);
   denied(await pending.rpc('modifier_acces_module',{p_utilisateur_id:ids[1],p_module:'qualite',p_actif:false}), 'Reserve au proprietaire');
+  // Contrat 78 via de vrais JWT et PostgREST : les employés et anon sont
+  // refusés avant toute écriture, puis un nouveau compte social est provisionné.
+  const onboardingArgs = {
+    p_nom_boutique: 'Pâtisserie PostgREST 78', p_wilaya: '31 — Oran',
+    p_telephone: '0550 78 78 78', p_adresse: 'Rue du test isolé',
+    p_regime_fiscal: 'REEL', p_structure_mode: 'mono', p_metiers: ['PT'],
+    p_instagram_handle: '@postgrest78', p_facebook_page: 'PostgREST 78',
+    p_nom_proprietaire: 'Propriétaire fictif 78',
+  };
+  denied(await lab.rpc('provisionner_compte_onboarding_dz', onboardingArgs), 'reservee au proprietaire');
+  denied(await lab.rpc('terminer_onboarding_dz'), 'reservee au proprietaire');
+  assert.ok((await client().rpc('provisionner_compte_onboarding_dz', onboardingArgs)).error, 'Provisionnement anon refusé');
+  assert.ok((await client().rpc('terminer_onboarding_dz')).error, 'Clôture anon refusée');
+
+  const socialEmail = 'onboarding-78@example.test';
+  ok(await admin.auth.admin.createUser({ email: socialEmail, password, email_confirm: true }), 'Nouveau compte social fictif');
+  const social = client();
+  ok(await social.auth.signInWithPassword({ email: socialEmail, password }), 'Session du nouveau compte social');
+  const createdOnboarding = ok(await social.rpc('provisionner_compte_onboarding_dz', onboardingArgs), 'Provisionnement PostgREST 78');
+  assert.equal(createdOnboarding.created, true);
+  assert.equal(createdOnboarding.already_completed, false);
+  assert.ok(createdOnboarding.client_id && createdOnboarding.site_labo_id && createdOnboarding.site_boutique_id);
+  denied(await social.rpc('appliquer_mode_gratuit_onboarding_admin', { p_client_id: createdOnboarding.client_id }), 'Mode gratuit reserve au service_role');
+  assert.equal((await sql`select statut_abonnement from public.clients where id=${createdOnboarding.client_id}`)[0].statut_abonnement, 'essai');
+  const replayedOnboarding = ok(await social.rpc('provisionner_compte_onboarding_dz', onboardingArgs), 'Rejeu du provisionnement 78');
+  assert.equal(replayedOnboarding.created, false);
+  assert.equal(replayedOnboarding.client_id, createdOnboarding.client_id);
+  assert.equal(replayedOnboarding.already_completed, false);
+
+  const socialProfile = ok(await social.from('clients').select('id,nom,onboarding_completed,wilaya,metiers,structure_mode,regime_fiscal,instagram_handle').eq('id', createdOnboarding.client_id).single(), 'Profil 78 visible par son propriétaire');
+  assert.equal(socialProfile.onboarding_completed, false);
+  assert.equal(socialProfile.wilaya, '31 — Oran');
+  assert.deepEqual(socialProfile.metiers, ['PM', 'PT'], 'PT est normalisé avec PM même via PostgREST');
+  assert.equal(socialProfile.structure_mode, 'mono');
+  assert.equal(socialProfile.regime_fiscal, 'REEL');
+  assert.equal(socialProfile.instagram_handle, 'postgrest78');
+  assert.equal(ok(await social.from('sites').select('id').eq('client_id', createdOnboarding.client_id), 'Deux sites provisionnés').length, 2);
+  assert.equal(ok(await owner.from('clients').select('id').eq('id', createdOnboarding.client_id), 'Isolement du nouveau tenant').length, 0);
+
+  const catalogue78 = {
+    tva: 'reel_dz',
+    materials: [{ code: 'ONB78-FAR', nom: 'Farine fictive 78', unite: 'kg', seuil: 2, tva: 9, unitPriceDa: 125.5, packs: ['PM'] }],
+    baseRecipes: [],
+    products: [{ code: 'ONB78-PM', nom: 'Produit fictif 78', sellUnit: 'u', seuil: 4, pvHt: 500, tva: 19, yieldQty: 1, estimatedUnitCostDa: 100, pack: 'PM', family: 'test_78', ingredients: [{ code: 'ONB78-FAR', qty: 0.2, unit: 'kg' }] }],
+  };
+  const imported78 = ok(await social.rpc('importer_catalogue_maitre_dz', { p_payload: catalogue78, p_init_stock: true }), 'Catalogue et stock via PostgREST');
+  assert.equal(imported78.insertedMaterials, 1);
+  assert.equal(imported78.insertedProducts, 1);
+  assert.equal(imported78.insertedRecipes, 1);
+  assert.equal(imported78.lotsCreated, 2, 'Un lot laboratoire et un lot boutique');
+  const imported78Replay = ok(await social.rpc('importer_catalogue_maitre_dz', { p_payload: catalogue78, p_init_stock: true }), 'Rejeu catalogue et stock');
+  assert.equal(imported78Replay.insertedMaterials, 0);
+  assert.equal(imported78Replay.insertedProducts, 0);
+  assert.equal(imported78Replay.insertedRecipes, 0);
+  assert.equal(imported78Replay.lotsCreated, 0);
+  assert.equal(imported78Replay.skippedExisting, 2);
+  assert.equal((await sql`select count(*)::int n from public.lots where client_id=${createdOnboarding.client_id} and ref='stock-depart-catalogue-dz'`)[0].n, 2);
+  assert.equal((await sql`select stock_initialise from public.clients where id=${createdOnboarding.client_id}`)[0].stock_initialise, true);
+
+  const pin78 = ok(await social.rpc('configurer_securite_caisse', { p_pin_patron: '4829' }), 'PIN patron via PostgREST');
+  assert.equal(pin78.pin_configure, true);
+  const completed78 = ok(await social.rpc('terminer_onboarding_dz'), 'Clôture onboarding via PostgREST');
+  assert.equal(completed78.onboarding_completed, true);
+  assert.equal((await sql`select onboarding_completed from public.clients where id=${createdOnboarding.client_id}`)[0].onboarding_completed, true);
+  const afterCompleted78 = ok(await social.rpc('provisionner_compte_onboarding_dz', { ...onboardingArgs, p_nom_boutique: 'Ne doit pas remplacer' }), 'Rejeu après clôture');
+  assert.equal(afterCompleted78.already_completed, true);
+  assert.equal((await sql`select nom from public.clients where id=${createdOnboarding.client_id}`)[0].nom, 'Pâtisserie PostgREST 78');
+
   assert.equal(ok(await owner.from('articles').select('id,pv_ht'), 'Articles propriétaire').length, 1);
   assert.equal(ok(await lab.from('articles').select('*'), 'Articles bruts labo').length, 0);
   assert.equal(ok(await lab.from('labo_articles').select('*'), 'Vue labo')[0].nom, 'Farine');
@@ -244,8 +215,8 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
   const newSite = ok(await owner.from('sites').insert({client_id:A,nom:'Boutique 2',type:'boutique'}).select('id').single(), 'Ajout boutique propriétaire');
   assert.ok(newSite.id);
   if (process.env.PATSYGEST_TEST_VITRINE === 'yes') {
-    // Les RPC vitrine sont absentes de la reconstruction historique. La vraie
-    // RPC de traitement contourne la RLS ; tester explicitement son garde 48.
+    // La chaîne active installe les RPC vitrine. La RPC de traitement contourne
+    // la RLS ; tester explicitement son garde de périmètre et de rôle.
     const visible='aaaaaaaa-0000-0000-0000-000000000071',hidden='aaaaaaaa-0000-0000-0000-000000000072';
     await sql`insert into cakes(id,client_id,numero,client_nom,date_event,nb_parts,site_id,statut,origine) values
       (${visible},${A},'VIT-TEST1','Client fictif',current_date,1,${site},'demande','vitrine'),
@@ -833,12 +804,10 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    }
    assert.match(await envoyerVente(authIds[1]),/La session a changé/);
    assert.equal((await sql`select count(*)::int n from ventes where ticket=${saleTicket}`)[0].n,0,'Changement de compte : aucune vente');
-   // Cette reconstitution des brouillons historiques ne contient pas la 68 :
-   // elle doit refuser la vente plutôt que retomber sur une écriture non atomique.
-   // Le parcours HTTP complet, son rejeu et les collisions sont testés sur une
-   // pile séparée avec la chaîne principale réellement migrée (auth-caisse-68).
-   assert.match(await envoyerVente(authIds[0]),/Votre espace doit être mis à jour/);
-   assert.equal((await sql`select count(*)::int n from ventes where ticket=${saleTicket}`)[0].n,0,'RPC absente : aucune vente');
+   // La chaîne active contient la RPC 68 : la vente propriétaire réelle
+   // aboutit par le Server Action, sans retomber sur une écriture non atomique.
+   assert.match(await envoyerVente(authIds[0]),/Vente enregistrée/);
+   assert.equal((await sql`select count(*)::int n from ventes where ticket=${saleTicket}`)[0].n,1,'Vente HTTP atomique enregistrée');
 
    // Deux requêtes réellement concurrentes par PostgREST : une seule vente,
    // l'autre réponse ne confirme que le ticket de ce même site.

@@ -1,6 +1,6 @@
 // Amorçage d'une pile Supabase CLI locale jetable pour les tests E2E Playwright.
 //
-// Applique la chaîne principale (01, 03..57) avec les mêmes garde-fous et
+// Applique la chaîne principale (01, 03..78) avec les mêmes garde-fous et
 // adaptateurs de rejeu que les tests d'intégration isolés, crée les comptes Auth
 // réels via l'API Admin GoTrue (indépendamment des colonnes internes `auth.users`),
 // insère le client pilote + sites, exécute `seed.mjs` et vérifie la connexion.
@@ -90,7 +90,7 @@ try {
   }
 
   await sql`
-    insert into public.clients (id, nom, adresse, telephone, nif, nis, rc, offre)
+    insert into public.clients (id, nom, adresse, telephone, nif, nis, rc, offre, onboarding_completed)
     values (
       ${CLIENT_ID},
       'Pâtisserie El Yasmine — Oran',
@@ -99,7 +99,8 @@ try {
       'NIF 123456789',
       'NIS 987654321',
       'RC 31/00-123456B26',
-      'pro'
+      'pro',
+      true
     )
     on conflict (id) do nothing
   `;

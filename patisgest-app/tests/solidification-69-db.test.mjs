@@ -46,8 +46,8 @@ test('Migration 69 — surface, tiroir, TVA par taux et restauration silencieuse
 
   try {
     assert.ok(version >= 69, 'app_schema_version doit atteindre au moins 69');
-    assert.equal(fichiers.length, 76, 'la chaîne active compte 76 fichiers (seed exclu)');
-    assert.equal(fichiers.at(-1), '77-catalogue-maitre-dz-2026.sql');
+    assert.equal(fichiers.length, 77, 'la chaîne active compte 77 fichiers (seed exclu)');
+    assert.equal(fichiers.at(-1), '78-onboarding-oauth-et-profil-shop.sql');
 
     // Rejeu : la migration est entièrement additive et rejouable telle quelle.
     await db.exec(mig69Sql);

@@ -434,5 +434,5 @@ jobs:
         env:
           APP_URL: https://patsy-gest.vercel.app
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CERT_EXPECTED_SCHEMA_VERSION: '65'
+          CERT_EXPECTED_SCHEMA_VERSION: '78'
         run: node scripts/observabilite-sondes.mjs

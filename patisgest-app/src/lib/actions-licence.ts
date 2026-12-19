@@ -245,7 +245,7 @@ export async function creerComptePatisserie(
 
       const supabase = await createClient();
       await supabase.auth.signInWithPassword({ email, password });
-      redirect("/tableau-de-bord");
+      redirect("/bienvenue");
     } catch (err) {
       if (err && typeof err === "object" && "digest" in err) throw err;
       return { erreur: "Erreur lors de la création du compte." };
@@ -261,7 +261,7 @@ export async function creerComptePatisserie(
       options: { data: { nom: nomProp } },
     });
     if (error) {
-      return { erreur: messageUtilisateur(error, "Inscription refusée par Supabase") };
+      return { erreur: messageUtilisateur(error, "Inscription refusée") };
     }
     if (!data.session) {
       return {
@@ -281,10 +281,10 @@ export async function creerComptePatisserie(
     if (rpcErr) {
       return { erreur: messageUtilisateur(rpcErr, "Création de l’espace impossible") };
     }
-    redirect("/tableau-de-bord");
+    redirect("/bienvenue");
   } catch (err) {
     if (err && typeof err === "object" && "digest" in err) throw err;
-    return { erreur: "Supabase inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 

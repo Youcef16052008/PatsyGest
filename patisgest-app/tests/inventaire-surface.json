@@ -19,6 +19,8 @@
     "src/app/api/presence/heartbeat/route.ts",
     "src/app/api/sauvegarde/restaurer/route.ts",
     "src/app/api/sauvegarde/route.ts",
+    "src/app/auth/callback/route.ts",
+    "src/app/bienvenue/page.tsx",
     "src/app/estimation/page.tsx",
     "src/app/hors-ligne/page.tsx",
     "src/app/master/page.tsx",
@@ -150,6 +152,7 @@
       "startOf"
     ],
     "src/lib/actions-onboarding.ts": [
+      "finaliserOnboardingCompletAction",
       "importerCatalogueMaitreDzAction",
       "importerPackPatisserieDz",
       "sauverBoutiqueExpress"

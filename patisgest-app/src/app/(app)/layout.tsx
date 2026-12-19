@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { ROLE_LABELS, canAccessModule, canReadCosts, getSessionContextDetaille, roleDisponible } from "@/lib/auth";
+import { ROLE_LABELS, canAccessModule, canReadCosts, getAuthenticatedOnboardingState, getSessionContextDetaille, roleDisponible } from "@/lib/auth";
+import { resolveAppRouteGuard, resolveAuthCallbackDestination } from "@/lib/onboarding-routing";
 import { logout } from "@/lib/actions-auth";
 import { WORKSPACE_LINKS } from "@/lib/workspace-nav";
 import { ADVANCED_MODE_COOKIE, readAdvancedMode } from "@/lib/appearance";
@@ -35,13 +36,50 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // `detaille` (et non `ctx`) : une session fraîche reste redirigée vers la
   // connexion ; seule la session « verrouillée » est admise à s'afficher.
   const { ctx } = await getSessionContextDetaille({ allowLocked: true });
-  if (!ctx) redirect("/connexion");
+  if (!ctx) {
+    const onboarding = await getAuthenticatedOnboardingState();
+    if (onboarding.authenticated) {
+      const destination = resolveAuthCallbackDestination({
+        authenticated: true,
+        role: onboarding.role,
+        hasClient: onboarding.hasClient,
+        onboardingCompleted: onboarding.onboardingCompleted,
+        lookupFailed: onboarding.lookupFailed,
+      });
+      // Un nouveau compte va à l'assistant ; un compte employé retrouvé va
+      // directement à son métier. Une session propriétaire configurée mais illisible
+      // retourne à la connexion plutôt que de créer une boucle de redistribution.
+      if (destination !== "/tableau-de-bord") redirect(destination);
+    }
+    redirect("/connexion");
+  }
   if (ctx.mode === "supabase") {
     const db = await createClient();
     const { data, error } = await db.from("app_schema_version").select("version").maybeSingle();
     const verif = verifierVersionSchema(data as { version: unknown } | null, error, VERSION_SCHEMA_MINIMALE);
     if (!verif.ok) {
       return <div className="pg-shell"><main id="contenu" className="pg-content"><p role="alert">{verif.message}</p><ClientLogout ariaLabel="Déconnexion" className="pg-button"><Tr fr="Déconnexion" ar="تسجيل الخروج" en="Sign out" /></ClientLogout></main></div>;
+    }
+
+    const onboardingVerrouille =
+      ctx.role === "proprietaire" &&
+      essaiActif() &&
+      Boolean((await lireStatutEssaiPartage())?.verrouille);
+    if (!onboardingVerrouille) {
+      const onboarding = await getAuthenticatedOnboardingState();
+      if (ctx.role === "proprietaire" && !onboarding.authenticated) {
+        redirect("/connexion?auth_error=oauth_failed");
+      }
+      if (onboarding.authenticated) {
+        const guardTarget = resolveAppRouteGuard({
+          role: ctx.role,
+          mode: ctx.mode,
+          hasClient: onboarding.hasClient,
+          onboardingCompleted: onboarding.onboardingCompleted,
+          lookupFailed: onboarding.lookupFailed,
+        });
+        if (guardTarget) redirect(guardTarget);
+      }
     }
   }
   // F-19 : un compte labo/vendeur ne voit pas d’écrans qui s’appuient sur des vues absentes.

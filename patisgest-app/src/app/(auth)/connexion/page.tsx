@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { demoEnabled } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { demoEnabled, getAuthenticatedOnboardingState, getSessionContextDetaille } from "@/lib/auth";
+import { isAuthErrorCode, resolveAuthCallbackDestination } from "@/lib/onboarding-routing";
 import { quickDemoLogin } from "@/lib/actions-auth";
 import { LanguageToggle, Tr } from "@/components/locale-provider";
 import PatisgestShowcase from "./patisgest-showcase";
@@ -17,12 +19,49 @@ const DEMO_ROLES = [
 export default async function ConnexionPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ email?: string; switch?: string }>;
+  searchParams?: Promise<{
+    email?: string;
+    switch?: string;
+    auth_error?: string;
+    next?: string;
+  }>;
 }) {
   const showDemo = demoEnabled();
   const params = searchParams ? await searchParams : undefined;
   const initialEmail = typeof params?.email === "string" ? params.email.trim().slice(0, 120) : "";
   const switchedAccount = params?.switch === "1";
+  const authErrorParam = params?.auth_error;
+  const initialAuthError = isAuthErrorCode(authErrorParam) ? authErrorParam : undefined;
+  const rawNext = typeof params?.next === "string" ? params.next.trim().slice(0, 200) : "";
+  // Le callback revalide une seconde fois avec l'origine réelle. Ici, on évite
+  // surtout de propager des valeurs manifestement externes ou dangerouses.
+  const safeNextPath =
+    rawNext.startsWith("/") &&
+    !rawNext.startsWith("//") &&
+    !rawNext.startsWith("/\\") &&
+    !rawNext.includes("\\") &&
+    !/[\u0000-\u001F\u007F]/.test(rawNext)
+      ? rawNext
+      : "";
+
+  if (!switchedAccount && !initialAuthError) {
+    const { raison: raisonSession } = await getSessionContextDetaille();
+    if (raisonSession === "essai-verrouille") redirect("/tableau-de-bord");
+    const onboarding = await getAuthenticatedOnboardingState();
+    // En démo locale, la page sert aussi à changer de rôle de démonstration.
+    if (onboarding.authenticated && onboarding.mode !== "pilote-local") {
+      redirect(
+        resolveAuthCallbackDestination({
+          authenticated: true,
+          role: onboarding.role,
+          hasClient: onboarding.hasClient,
+          onboardingCompleted: onboarding.onboardingCompleted,
+          lookupFailed: onboarding.lookupFailed,
+          nextPath: safeNextPath || null,
+        }),
+      );
+    }
+  }
 
   return (
     <>
@@ -57,7 +96,12 @@ export default async function ConnexionPage({
             </p>
           </header>
 
-          <LoginForm initialEmail={initialEmail} switchedAccount={switchedAccount} />
+          <LoginForm
+            initialEmail={initialEmail}
+            switchedAccount={switchedAccount}
+            initialAuthError={initialAuthError}
+            nextPath={safeNextPath}
+          />
 
           {showDemo && (
             <>

@@ -33,7 +33,6 @@ import { whatsappOrderUrl } from "@/lib/whatsapp";
 import { sumOpenCreditsDa, type CreditEntry } from "@/lib/credits";
 import type { OwnerPriceAlert } from "@/lib/owner-price-guard";
 import { computeDailyProductionAnalytics, type DailyProductionEntry } from "@/lib/daily-production";
-import type { ProgressionOnboarding } from "@/lib/onboarding";
 import SalesChart from "./sales-chart";
 import {
   DailyProductionFlowChart,
@@ -108,7 +107,6 @@ export default function PilotDashboard({
   creditsTableAvailable = true,
   initialOwnerAlerts = [],
   dailyEntries = [],
-  progression = null,
   sites = null,
   multiShopSales = null,
   multiShopClosings = [],
@@ -147,7 +145,6 @@ export default function PilotDashboard({
   creditsTableAvailable?: boolean;
   initialOwnerAlerts?: OwnerPriceAlert[];
   dailyEntries?: DailyProductionEntry[];
-  progression?: ProgressionOnboarding | null;
   /** Sites du réseau (boutiques + laboratoire) pour le pilotage multi-boutiques. */
   sites?: WorkspaceSite[] | null;
   multiShopSales?: MultiShopSale[] | null;
@@ -166,7 +163,6 @@ export default function PilotDashboard({
     tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime,
   ) => void;
 }) {
-  void progression;
   void accountCreatedAtIso;
   const disabledSet = new Set(disabledModules);
   const caisseOn = caisseEnabled && !disabledSet.has("caisse");
@@ -222,7 +218,9 @@ export default function PilotDashboard({
 
   const alreadyClosed = Boolean(closing?.find((c) => c.id === closingSiteId)?.closed);
   const openCreditsTotal = sumOpenCreditsDa(initialCredits);
-  const showExpressOnboarding = owner && articles !== null && articles.length === 0;
+  // Le parcours Supabase est exclusivement /bienvenue (4 étapes). L'ancien
+  // assistant reste uniquement pour la démo locale déjà initialisée.
+  const showExpressOnboarding = mode === "demo" && owner && articles !== null && articles.length === 0;
 
   const dailyProdSummary =
     owner && articles && lots

@@ -4,7 +4,8 @@ import { logIgnoredError } from "./safe-error";
 import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { demoEnabled, getRealSessionContext, getSessionContext, PILOT_ACCOUNTS, PILOT_COOKIE_NAME } from "./auth";
+import { demoEnabled, getAuthenticatedOnboardingState, getRealSessionContext, getSessionContext, getSessionContextDetaille, PILOT_ACCOUNTS, PILOT_COOKIE_NAME } from "./auth";
+import { resolveAuthCallbackDestination } from "./onboarding-routing";
 import { comptePilotePropre } from "./pilot-account";
 import { equipeExperimentaleActive } from "./equipe-experimental";
 import { createAdminClient } from "./supabase/admin";
@@ -165,6 +166,20 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
   }
 
   if (equipeExperimentaleActive() && !(await getSessionContext())) redirect("/rejoindre");
+  const { raison: raisonSession } = await getSessionContextDetaille();
+  if (raisonSession === "essai-verrouille") redirect("/tableau-de-bord");
+  const onboarding = await getAuthenticatedOnboardingState();
+  if (onboarding.authenticated) {
+    redirect(
+      resolveAuthCallbackDestination({
+        authenticated: true,
+        role: onboarding.role,
+        hasClient: onboarding.hasClient,
+        onboardingCompleted: onboarding.onboardingCompleted,
+        lookupFailed: onboarding.lookupFailed,
+      }),
+    );
+  }
   redirect("/tableau-de-bord");
 }
 

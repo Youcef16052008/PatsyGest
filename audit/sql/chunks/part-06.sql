@@ -1,153 +1,3 @@
-     where t->>'table' = v_tbl;
-    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
-      continue;
-    end if;
-
-    -- Migration 59 : le client_id est OBLIGATOIRE sur toute table cloisonnee.
-    -- Avant, une ligne sans cle passait la garde et etait inseree telle quelle.
-    if v_tbl <> 'clients' and exists (
-      select 1 from jsonb_array_elements(v_lignes) l
-       where coalesce(l->>'client_id', '') <> v_client::text
-    ) then
-      raise exception 'Ligne sans client_id valide dans la table % : restauration refusee.', v_tbl;
-    end if;
-
-    v_lu := jsonb_array_length(v_lignes);
-    execute format(
-      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
-      v_tbl, v_tbl
-    ) using v_lignes;
-    get diagnostics v_n = row_count;
-
-    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
-    if v_lu - v_n > 0 then
-      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
-    end if;
-  end loop;
-
-  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
-end;
-$function$;
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 11. Loi 18-07 : export étendu et anonymisation normalisée.
--- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.exporter_donnees_personnelles()
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_out jsonb;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.';
-  end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then
-    raise exception 'Compte introuvable.';
-  end if;
-  if v_role <> 'proprietaire' then
-    raise exception 'Export reserve au proprietaire.';
-  end if;
-
-  select jsonb_build_object(
-    'genere_le', now(),
-    'commandes', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'numero', c.numero,
-        'client_nom', c.client_nom,
-        'telephone', c.telephone,
-        'date_evenement', c.date_event,
-        'parts', c.nb_parts,
-        'montant_ht', c.prix_ht,
-        'statut', c.statut
-      ) order by c.date_event desc)
-        from public.cakes c where c.client_id = v_client
-    ), '[]'::jsonb),
-    'credits_clients', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', cc.id,
-        'nom_debiteur', cc.nom_debiteur,
-        'telephone', cc.telephone,
-        'type_compte', cc.type_compte,
-        'montant_total_da', cc.montant_total_da,
-        'montant_regle_da', cc.montant_regle_da,
-        'statut', cc.statut,
-        'cree_le', cc.created_at
-      ) order by cc.created_at desc)
-        from public.credits_clients cc where cc.client_id = v_client
-    ), '[]'::jsonb),
-    'comptes_utilisateurs', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'email', u.email,
-        'role', u.role,
-        'cree_le', u.created_at
-      ) order by u.created_at)
-        from public.utilisateurs u where u.client_id = v_client
-    ), '[]'::jsonb),
-    -- Migration 59 (Loi 18-07) : les alertes de connectivite et les
-    -- notifications du patron contiennent des noms et des numeros de
-    -- telephone ; elles manquaient au droit d'acces. (`credits_clients` y
-    -- est depuis la migration 58 : ce point du rapport etait deja corrige.)
-    'connectivite_alertes', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', ca.id,
-        'utilisateur_nom', ca.utilisateur_nom,
-        'telephone_cible', ca.telephone_cible,
-        'statut', ca.statut,
-        'cree_le', ca.created_at
-      ) order by ca.created_at desc)
-        from public.connectivite_alertes ca where ca.client_id = v_client
-    ), '[]'::jsonb),
-    'notifications_patron', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', n.id,
-        'auteur_nom', n.auteur_nom,
-        'nom_produit', n.nom_produit,
-        'prix_saisi_da', n.prix_saisi_da,
-        'traite_statut', n.traite_statut,
-        'cree_le', n.created_at
-      ) order by n.created_at desc)
-        from public.notifications_patron n where n.client_id = v_client
-    ), '[]'::jsonb)
-  ) into v_out;
-
-  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
-  values (v_client,
-          'EXP-' || to_char(now() at time zone 'Africa/Algiers', 'YYMMDDHH24MISS') || '-' || substr(md5(gen_random_uuid()::text), 1, 6),
-          'export',
-          'Export des donnees personnelles de l etablissement', 'etablissement',
-          jsonb_array_length(coalesce(v_out->'commandes', '[]'::jsonb))
-            + jsonb_array_length(coalesce(v_out->'credits_clients', '[]'::jsonb)),
-          v_auth)
-  on conflict (client_id, reference) do nothing;
-
-  return v_out;
-end;
-$function$;
-revoke all on function public.exporter_donnees_personnelles() from public, anon;
-grant execute on function public.exporter_donnees_personnelles() to authenticated;
-
-CREATE OR REPLACE FUNCTION public.anonymiser_client(p_numero_commande text, p_motif text, p_reference text)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_motif text := btrim(coalesce(p_motif, ''));
-  v_ref text := btrim(coalesce(p_reference, ''));
-  v_numero text := btrim(coalesce(p_numero_commande, ''));
   v_tel text;
   v_touche integer := 0;
   v_n integer := 0;
@@ -1715,3 +1565,176 @@ declare
   v_owner_phone text;
   v_accounts jsonb;
 begin
+  if public.patisgest_mon_role() is distinct from 'proprietaire' then
+    raise exception 'Reserve au proprietaire.' using errcode = '42501';
+  end if;
+  if v_client is null then
+    raise exception 'Client introuvable.' using errcode = '42501';
+  end if;
+
+  select coalesce(
+    nullif(btrim(c.telephone_contact_equipe), ''),
+    nullif(btrim((
+      select u.telephone from public.utilisateurs u
+       where u.client_id = v_client and u.role = 'proprietaire'
+         and nullif(btrim(u.telephone), '') is not null
+       order by u.created_at asc limit 1
+    )), ''),
+    nullif(btrim(c.telephone), ''),
+    ''
+  )
+    into v_owner_phone
+    from public.clients c
+   where c.id = v_client;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', ae.id,
+    'nom', ae.nom,
+    'email', ae.email,
+    'role', ae.role,
+    'site_id', ae.site_id,
+    'boutique_nom', ae.boutique_nom,
+    'actif', ae.actif,
+    'premiere_connexion_approuvee', ae.premiere_connexion_approuvee,
+    'horaire_actif', ae.horaire_actif,
+    'horaire_debut', ae.horaire_debut,
+    'horaire_fin', ae.horaire_fin,
+    'acces_temporaire_jusqu', ae.acces_temporaire_jusqu,
+    'cree_le', ae.cree_le
+  ) order by ae.cree_le asc, ae.email asc), '[]'::jsonb)
+    into v_accounts
+    from public.acces_equipe ae
+   where ae.client_id = v_client;
+
+  return jsonb_build_object(
+    'owner_phone', coalesce(v_owner_phone, ''),
+    'accounts', v_accounts
+  );
+end
+$fn$;
+
+revoke all on function public.patisgest_lister_acces_equipe() from public, anon, authenticated;
+grant execute on function public.patisgest_lister_acces_equipe() to authenticated, service_role;
+
+-- Lecture minimale du téléphone patron pour les boutons WhatsApp/SMS d'un
+-- employé bloqué par StaffAccessGuard sur son propre téléphone.
+create or replace function public.patisgest_contact_acces_equipe()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_client uuid := public.patisgest_mon_client();
+  v_owner_phone text;
+begin
+  if auth.uid() is null or v_client is null then
+    return jsonb_build_object('owner_phone', '');
+  end if;
+
+  select coalesce(
+    nullif(btrim(c.telephone_contact_equipe), ''),
+    nullif(btrim((
+      select u.telephone from public.utilisateurs u
+       where u.client_id = v_client and u.role = 'proprietaire'
+         and nullif(btrim(u.telephone), '') is not null
+       order by u.created_at asc limit 1
+    )), ''),
+    nullif(btrim(c.telephone), ''),
+    ''
+  )
+    into v_owner_phone
+    from public.clients c
+   where c.id = v_client;
+
+  return jsonb_build_object('owner_phone', coalesce(v_owner_phone, ''));
+end
+$fn$;
+
+revoke all on function public.patisgest_contact_acces_equipe() from public, anon, authenticated;
+grant execute on function public.patisgest_contact_acces_equipe() to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 4. Sauvegarde / Restauration : couverture complète des 37 tables enfants
+--    (migrations 01..62, y compris `acces_equipe` et Suite Pro DZ)
+-- ---------------------------------------------------------------------------
+
+-- Table de verrou interne non accessible aux rôles applicatifs : prouve au
+-- trigger `lier_recette_catalogue` que l'INSERT vient de la RPC de restauration
+-- dans la même transaction, afin de restaurer `recettes_libres` sans dupliquer
+-- `articles`, `recette_familles` ni `recette_versions`.
+create table if not exists public.patisgest_restauration_lock (
+  txid bigint primary key,
+  client_id uuid not null
+);
+alter table public.patisgest_restauration_lock enable row level security;
+revoke all on public.patisgest_restauration_lock from public, anon, authenticated;
+
+do $$ declare
+  v_src text;
+  v_marker text := 'if tg_op=''DELETE'' then';
+  v_guard text := 'if tg_op=''INSERT'' and exists(select 1 from public.patisgest_restauration_lock rl where rl.txid=txid_current() and rl.client_id=new.client_id) then return new; end if;';
+begin
+  if to_regprocedure('public.lier_recette_catalogue()') is not null then
+    select pg_get_functiondef('public.lier_recette_catalogue()'::regprocedure) into v_src;
+    if position('patisgest_restauration_lock' in v_src) = 0 then
+      if position(v_marker in v_src) = 0 then
+        raise exception 'Corps lier_recette_catalogue inattendu.';
+      end if;
+      v_src := replace(v_src, v_marker, v_guard || E'\n  ' || v_marker);
+      execute v_src;
+      revoke all on function public.lier_recette_catalogue() from public, anon, authenticated;
+    end if;
+  end if;
+end $$;
+
+create or replace function public.patisgest_verifier_references_tenant_dump(
+  p_dump jsonb,
+  p_client uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_fk record;
+  v_foreign boolean;
+  v_tables text[] := array[
+    'sites','fournisseurs','articles','conversions','parametres_couts',
+    'recette_familles','recette_versions','lots','mouvements','historique_prix',
+    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
+    'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
+    'non_conformites','taches_planning',
+    'avoirs','credits_clients','recettes_libres','notifications_patron',
+    'demandes_donnees','connectivite_alertes','acces_equipe',
+    'sig_configurations','sig_snapshots','pointages_avances','dettes_fournisseurs',
+    'alertes_vitrine','bons_transfert_signes','crm_clients','crm_ventes'
+  ];
+begin
+  for v_fk in
+    select child.relname as child_table,
+           child_col.attname as child_column,
+           parent.relname as parent_table
+      from pg_catalog.pg_constraint fk
+      join pg_catalog.pg_class child on child.oid = fk.conrelid
+      join pg_catalog.pg_namespace child_ns on child_ns.oid = child.relnamespace
+      join pg_catalog.pg_class parent on parent.oid = fk.confrelid
+      join pg_catalog.pg_namespace parent_ns on parent_ns.oid = parent.relnamespace
+      join pg_catalog.pg_attribute child_col
+        on child_col.attrelid = child.oid and child_col.attnum = fk.conkey[1]
+      join pg_catalog.pg_attribute parent_col
+        on parent_col.attrelid = parent.oid and parent_col.attnum = fk.confkey[1]
+     where fk.contype = 'f'
+       and child_ns.nspname = 'public'
+       and parent_ns.nspname = 'public'
+       and array_length(fk.conkey, 1) = 1
+       and array_length(fk.confkey, 1) = 1
+       and parent_col.attname = 'id'
+       and child.relname = any (v_tables)
+       and parent.relname = any (v_tables)
+       and exists (select 1 from pg_catalog.pg_attribute a
+                    where a.attrelid = child.oid and a.attname = 'client_id' and not a.attisdropped)
+       and exists (select 1 from pg_catalog.pg_attribute a
+                    where a.attrelid = parent.oid and a.attname = 'client_id' and not a.attisdropped)

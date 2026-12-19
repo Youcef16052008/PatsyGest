@@ -265,6 +265,170 @@ export async function getRealSessionContext(): Promise<SessionContext | null> {
   return readRealSessionContextCached();
 }
 
+export interface OnboardingSessionState {
+  authenticated: boolean;
+  authUserId: string | null;
+  email: string;
+  fullName: string;
+  phone: string;
+  role: Role | null;
+  clientId: string | null;
+  clientNom: string | null;
+  hasClient: boolean;
+  onboardingCompleted: boolean;
+  /** Vrai uniquement si une panne empêche de distinguer un compte nouveau d'un compte existant. */
+  lookupFailed: boolean;
+  mode: "supabase" | "pilote-local" | null;
+}
+
+function emptyOnboardingState(): OnboardingSessionState {
+  return {
+    authenticated: false,
+    authUserId: null,
+    email: "",
+    fullName: "",
+    phone: "",
+    role: null,
+    clientId: null,
+    clientNom: null,
+    hasClient: false,
+    onboardingCompleted: false,
+    lookupFailed: false,
+    mode: null,
+  };
+}
+
+function readClientOnboardingFromJoin(clients: unknown, fallback: boolean): boolean {
+  const record = Array.isArray(clients) ? clients[0] : clients;
+  if (record && typeof record === "object" && "onboarding_completed" in record) {
+    const value = (record as { onboarding_completed?: unknown }).onboarding_completed;
+    if (typeof value === "boolean") return value;
+  }
+  return fallback;
+}
+
+function readMetadataString(meta: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = meta[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+const readOnboardingStateCached = cache(async (): Promise<OnboardingSessionState> => {
+  const empty = emptyOnboardingState();
+  const pilot = await readRealSessionContextCached();
+  if (pilot?.mode === "pilote-local") {
+    return {
+      authenticated: true,
+      authUserId: pilot.authUserId,
+      email: pilot.email,
+      fullName: pilot.nom,
+      phone: "",
+      role: pilot.role,
+      clientId: pilot.clientId,
+      clientNom: pilot.clientNom,
+      hasClient: true,
+      onboardingCompleted: true,
+      lookupFailed: false,
+      mode: "pilote-local",
+    };
+  }
+
+  // En démo sans configuration publique, aucune session Supabase ne peut
+  // exister. Ne pas créer de client qui journaliserait une fausse panne.
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return empty;
+
+  try {
+    const supabase = await createClient();
+    const userRes = await supabase.auth.getUser();
+    const user = userRes.data.user;
+    if (!user?.id || !user.email) return empty;
+
+    const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+    const fullName = readMetadataString(meta, ["full_name", "name", "nom", "given_name"]);
+    const phone = readMetadataString(meta, ["pending_telephone", "phone", "telephone"]);
+    const authenticatedBase = {
+      authenticated: true,
+      authUserId: user.id,
+      email: user.email,
+      fullName,
+      phone,
+      mode: "supabase" as const,
+    };
+
+    let res = await supabase
+      .from("utilisateurs")
+      .select("id, nom, client_id, role, clients ( id, nom, onboarding_completed )")
+      .eq("auth_user_id", user.id)
+      .maybeSingle();
+
+    let columnMissing = false;
+    if (res.error && (res.error.code === "42703" || res.error.code === "PGRST204")) {
+      columnMissing = true;
+      const fallback = await supabase
+        .from("utilisateurs")
+        .select("id, nom, client_id, role, clients ( id, nom )")
+        .eq("auth_user_id", user.id)
+        .maybeSingle();
+      res = fallback as typeof res;
+    }
+
+    if (res.error || !res.data) {
+      if (res.error) logIgnoredError("auth:onboarding-lookup", res.error);
+      return {
+        ...authenticatedBase,
+        role: null,
+        clientId: null,
+        clientNom: null,
+        hasClient: false,
+        onboardingCompleted: false,
+        // Ne jamais transformer une panne de lecture en « nouveau compte » :
+        // cela ouvrirait l'assistant à un propriétaire déjà configuré.
+        lookupFailed: Boolean(res.error),
+      };
+    }
+
+    const row = res.data as {
+      nom?: string | null;
+      client_id?: string | null;
+      role?: Role | null;
+      clients?: unknown;
+    };
+    const role = row.role ?? null;
+    const hasClient = Boolean(row.client_id);
+    const onboardingCompleted =
+      role === "vendeur" || role === "labo"
+        ? true
+        : hasClient
+          ? readClientOnboardingFromJoin(row.clients, columnMissing)
+          : false;
+
+    return {
+      ...authenticatedBase,
+      fullName: row.nom?.trim() || fullName,
+      role,
+      clientId: row.client_id ?? null,
+      clientNom: nomClientDepuisJointure(row.clients),
+      hasClient,
+      onboardingCompleted,
+      lookupFailed: false,
+    };
+  } catch (ignoredErr) {
+    logIgnoredError("auth:onboarding-state", ignoredErr);
+    return empty;
+  }
+});
+
+/**
+ * État d'authentification et d'onboarding pour `/connexion`, `/bienvenue` et
+ * `(app)/layout`. Un nouveau compte social sans ligne `utilisateurs` reste
+ * authentifié et peut donc être provisionné par l'assistant.
+ */
+export async function getAuthenticatedOnboardingState(): Promise<OnboardingSessionState> {
+  return readOnboardingStateCached();
+}
+
 /** Lecture brute de la session (RT-05 : aucune usurpation par cookie actingAsOwner). */
 async function lireContexteBrut(): Promise<SessionContext | null> {
   return getRealSessionContext();
