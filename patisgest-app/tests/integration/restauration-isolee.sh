@@ -25,11 +25,13 @@ exists=$(docker exec "$container" psql -U postgres -d postgres -Atc "select coun
 [ "$exists" = 0 ] || { echo 'Base de répétition déjà présente : arrêt' >&2; exit 1; }
 docker exec "$container" createdb -U postgres -T template0 patsy_restore_trial
 created=true
-# Conserver les ACL. Utiliser le rôle postgres accessible, sans superutilisateur
-# caché : l'échec sur les objets internes signale une restauration non validée.
+# Conserver les ACL et restaurer aussi les objets internes Supabase : leurs
+# fonctions peuvent imposer des paramètres réservés à supabase_admin. Ce rôle
+# existe uniquement dans le conteneur CLI jetable vérifié ci-dessus ; aucune
+# connexion hébergée n'est acceptée par le garde DB_URL.
 # Les propriétaires ne sont pas restaurés : même une réussite ne suffirait pas
 # à certifier l'équivalence de tous les droits ou la restauration hébergée.
 docker exec "$container" pg_dump -U postgres -d postgres --format=custom --no-owner > "$archive"
 test -s "$archive"
-docker exec -i "$container" pg_restore -U postgres -d patsy_restore_trial --no-owner --exit-on-error --single-transaction < "$archive"
+docker exec -i "$container" pg_restore -U supabase_admin -d patsy_restore_trial --no-owner --exit-on-error --single-transaction < "$archive"
 node tests/integration/verifier-restauration.mjs
