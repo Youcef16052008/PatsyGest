@@ -36,5 +36,8 @@ created=true
 # à certifier l'équivalence de tous les droits ou la restauration hébergée.
 docker exec "$container" pg_dump -U postgres -d postgres --schema=public --schema=auth --format=custom --no-owner > "$archive"
 test -s "$archive"
-docker exec -i "$container" pg_restore -h 127.0.0.1 -U supabase_admin -d patsy_restore_trial --no-owner --exit-on-error --single-transaction < "$archive"
+# template0 contient déjà le schéma public vide : --clean le remplace dans la
+# base jetable. Les triggers metier/Auth ne doivent pas rejouer l'onboarding
+# pendant la copie des utilisateurs et des données déjà provisionnées.
+docker exec -i "$container" pg_restore -h 127.0.0.1 -U supabase_admin -d patsy_restore_trial --no-owner --clean --if-exists --disable-triggers --exit-on-error --single-transaction < "$archive"
 node tests/integration/verifier-restauration.mjs
