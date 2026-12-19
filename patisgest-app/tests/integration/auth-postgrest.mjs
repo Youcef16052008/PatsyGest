@@ -813,7 +813,9 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    const expired={...session,expires_at:1};
    const cookie=`${cookieName}=base64-${Buffer.from(JSON.stringify(expired)).toString('base64url')}`;
    const refreshed=await fetch('http://127.0.0.1:3414/connexion',{headers:{cookie},redirect:'manual'});
-   assert.equal(refreshed.status,200);
+   assert.equal(refreshed.status,307);
+   const refreshedDestination=new URL(refreshed.headers.get('location'),'http://127.0.0.1:3414');
+   assert.equal(refreshedDestination.pathname,'/tableau-de-bord','Une boutique configurée ne retourne pas à la connexion');
    const setCookies=refreshed.headers.getSetCookie().filter(c=>c.startsWith(`${cookieName}=`)||c.startsWith(`${cookieName}.`));
    assert.ok(setCookies.length,'Le proxy doit renouveler le cookie Supabase');
    const renewed=setCookies.map(c=>c.split(';')[0]).join('; ');
