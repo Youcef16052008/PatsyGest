@@ -274,7 +274,7 @@ after(async () => {
 // =============================================================================
 test('LOT 1 — RT-01 / ML-01 : prixTtcFige vendeur bloqué en TS et en SQL sans PIN patron, autorisé avec PIN + alerte notifications_patron', async () => {
   const { db, version } = etat;
-  assert.equal(version, 78, 'app_schema_version doit atteindre 78');
+  assert.equal(version, 83, 'app_schema_version doit atteindre 83');
 
   // 1) Garde TS : vendeur en ligne avec prixTtcFige sans PIN patron => refusé
   const blockedTs = guardVendorFrozenPrices(

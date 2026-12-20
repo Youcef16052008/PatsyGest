@@ -1,3 +1,4 @@
+import { roundHalfUp } from "../money-dz.ts";
 import type {
   FlowDecisionAuditEntry,
   FlowDecisionCard,
@@ -15,9 +16,11 @@ export interface MarginSentinelItem {
   name: string;
   sellingPriceDa: number;
   unitCostDa: number;
-  marginPct: number;
+  marginPct: number | null;
   recommendedPriceDa: number;
   estimatedMonthlyGainDa: number;
+  confidence?: FlowDecisionCard["confidence"];
+  proofLine?: string;
 }
 export function buildFlowDecisionCards(p: {
   today: string;
@@ -32,8 +35,8 @@ export function buildFlowDecisionCards(p: {
       (p.auditLog ?? []).map((e) => [e.decisionId, e.status]),
     ),
     cards: FlowDecisionCard[] = [];
-  const add = (x: Omit<FlowDecisionCard, "status">) =>
-    cards.push({ ...x, status: status.get(x.id) ?? "propose" });
+  const add = (x: Omit<FlowDecisionCard, "status" | "confidence"> & { confidence?: FlowDecisionCard["confidence"] }) =>
+    cards.push({ ...x, confidence: x.confidence ?? "cold_start", status: status.get(x.id) ?? "propose" });
   const b = p.optimization?.primaryBottleneck;
   if (
     b &&
@@ -77,10 +80,8 @@ export function buildFlowDecisionCards(p: {
       severity: i.severity === "critique" ? "critique" : "urgent",
       title: `Radar J+${p.runway.horizonDays} : ${i.name}`,
       constatChiffre: i.reason,
-      impactDa: Math.max(
-        500,
-        Math.round(p.runway.totalEstimatedOrderDa * 0.35),
-      ),
+      // Le montant de la commande n'est pas un gain financier démontré.
+      impactDa: 0,
       primaryActionLabel: "Valider la commande",
       actionHref: "/achats",
       whatsappHref: p.supplierWhatsappHref ?? undefined,
@@ -93,12 +94,13 @@ export function buildFlowDecisionCards(p: {
       id,
       date: p.today,
       source: "rescue_f3",
+      confidence: i.confidence,
       severity: "opportunite",
       title: `Sauvetage vitrine : ${i.name}`,
       constatChiffre: i.reason,
-      impactDa: Math.max(100, i.estimatedRescueCashDa),
-      primaryActionLabel: "Activer l’offre anti-gaspi",
-      actionHref: "/caisse",
+      impactDa: i.estimatedRescueCashDa,
+      primaryActionLabel: i.missingPricingData ? "Compléter la fiche produit" : i.recommendedDiscountPct > 0 ? "Activer l’offre anti-gaspi" : "Consulter le produit",
+      actionHref: i.missingPricingData ? "/recettes" : "/caisse",
     });
   }
   if (p.marginAlerts?.[0]) {
@@ -108,12 +110,13 @@ export function buildFlowDecisionCards(p: {
       id,
       date: p.today,
       source: "margin_f1",
-      severity: i.marginPct < 35 ? "critique" : "urgent",
-      title: `Sentinelle marge : ${i.name}`,
-      constatChiffre: `Marge ${i.marginPct.toFixed(1)} % · prix conseillé ${i.recommendedPriceDa} DA`,
-      impactDa: Math.max(100, Math.round(i.estimatedMonthlyGainDa / 30)),
-      primaryActionLabel: "Ajuster le tarif",
-      actionHref: "/simulation",
+      severity: i.marginPct !== null && i.marginPct < 35 ? "critique" : "urgent",
+      confidence: i.marginPct === null ? "missing_data" : (i.confidence ?? "cold_start"),
+      title: i.marginPct === null ? `Données manquantes : ${i.name}` : `Vérifier le prix : ${i.name}`,
+      constatChiffre: i.proofLine ?? (i.marginPct === null ? "Prix ou coût manquant : marge non calculée." : `Marge ${i.marginPct.toFixed(1)} % · prix conseillé ${i.recommendedPriceDa} DA`),
+      impactDa: i.marginPct === null ? 0 : Math.max(0, Math.round(i.estimatedMonthlyGainDa / 30)),
+      primaryActionLabel: i.marginPct === null ? "Compléter la fiche produit" : "Vérifier le tarif",
+      actionHref: i.marginPct === null ? "/recettes" : "/simulation",
     });
   }
   const rank = { critique: 0, urgent: 1, opportunite: 2 };
@@ -145,15 +148,18 @@ export function sanitizeFlowAuditLog(raw: unknown): FlowDecisionAuditEntry[] {
     return [
       {
         decisionId: x.decisionId,
+        decisionKey: typeof x.decisionKey === "string" ? x.decisionKey.slice(0, 160) : undefined,
+        siteId: typeof x.siteId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.siteId) ? x.siteId : null,
+        confidence: x.confidence === "reliable" || x.confidence === "cold_start" || x.confidence === "missing_data" ? x.confidence : undefined,
         date: x.date,
         recordedAt: typeof x.recordedAt === "string" ? x.recordedAt : x.date,
         source: x.source as FlowDecisionSource,
         title: x.title.slice(0, 180),
-        impactDa: Math.max(0, Math.round(Number(x.impactDa) || 0)),
+        impactDa: x.confidence === "missing_data" ? 0 : Math.max(0, roundHalfUp(Number(x.impactDa) || 0)),
         realizedDa:
-          x.realizedDa == null
+          x.realizedDa == null || !Number.isFinite(Number(x.realizedDa))
             ? undefined
-            : Math.max(0, Math.round(Number(x.realizedDa) || 0)),
+            : Math.max(0, roundHalfUp(Number(x.realizedDa))),
         status: x.status as Exclude<FlowDecisionStatus, "propose">,
         note: typeof x.note === "string" ? x.note.slice(0, 240) : undefined,
       },
@@ -236,7 +242,7 @@ export function computeMonthlyRoiSummary(
       bySourceDa[e.source] += e.impactDa;
     } else if (e.status === "ajuste") {
       adjustedCount++;
-      const x = Math.round(e.impactDa * 0.75);
+      const x = e.impactDa;
       validatedGainDa += x;
       bySourceDa[e.source] += x;
     } else ignoredCount++;

@@ -1,4 +1,5 @@
 import { jourLocal, plusJours } from "../workspace-data";
+import { convertQuantity as convertMetricQuantity } from "../units-dz.ts";
 import type {
   AssistantCatalogIndex,
   AssistantIntent,
@@ -1018,16 +1019,13 @@ export function convertQuantity(value: number, unit: QuantityUnit, articleName: 
   if (!Number.isFinite(value) || value <= 0) return null;
   const name = normalizeText(articleName);
   const target = normalizeText(stockUnit);
-  let factor: number | null = null;
-  if (unit === target || (unit === "pcs" && ["u", "unite", "pcs"].includes(target))) factor = 1;
-  else if (unit === "g" && target === "kg") factor = 0.001;
-  else if (unit === "kg" && target === "g") factor = 1000;
-  else if (unit === "ml" && target === "l") factor = 0.001;
-  else if (unit === "l" && target === "ml") factor = 1000;
-  else if (unit === "sac" && target === "kg" && /farine|sucre|semoule/.test(name)) factor = /semoule/.test(name) ? 50 : 25;
-  else if (unit === "plateau" && ["pcs", "u", "unite"].includes(target) && /oeuf/.test(name)) factor = 30;
-  else if (unit === "carton" && target === "kg" && /beurre|margarine|chocolat/.test(name)) factor = 10;
-  else if (unit === "bidon" && target === "l" && /huile|lait/.test(name)) factor = 5;
+  let factor: number | null = convertMetricQuantity(1, unit, stockUnit);
+  if (factor === null) {
+    if (unit === "sac" && target === "kg" && /farine|sucre|semoule/.test(name)) factor = /semoule/.test(name) ? 50 : 25;
+    else if (unit === "plateau" && ["pcs", "u", "unite"].includes(target) && /oeuf/.test(name)) factor = 30;
+    else if (unit === "carton" && target === "kg" && /beurre|margarine|chocolat/.test(name)) factor = 10;
+    else if (unit === "bidon" && target === "l" && /huile|lait/.test(name)) factor = 5;
+  }
   if (factor === null) return null;
   const quantity = Math.round(value * factor * 10000) / 10000;
   return { quantity, unit: stockUnit, note: factor === 1 ? null : `${value} ${unit} × ${factor} = ${quantity} ${stockUnit}` };

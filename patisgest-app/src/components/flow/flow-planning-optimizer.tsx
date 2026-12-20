@@ -131,8 +131,14 @@ export default function FlowPlanningOptimizer(p: FlowPlanningOptimizerProps) {
         labMinuteCapacity: lab ?? input.labMinuteCapacity,
       }
     : null;
+  // Un coût absent ne doit pas être interprété comme une marge de 100 % ou
+  // comme une vraie marge nulle dans la comparaison des produits.
+  const missingPricing = Boolean(active?.products.some((item) =>
+    !Number.isFinite(item.unitCostDa) || item.unitCostDa <= 0 ||
+    !Number.isFinite(item.sellingPriceDa) || item.sellingPriceDa <= 0,
+  ));
   const result =
-    active && active.products.length ? optimizeProductionMix(active) : null;
+    active && active.products.length && !missingPricing ? optimizeProductionMix(active) : null;
   const update = (next: FlowStrategyConfig) => {
     const clean = saveFlowStrategyConfig(p.scopeKey, next);
     if (p.mode === "supabase" && p.canViewMoney)
@@ -187,8 +193,9 @@ export default function FlowPlanningOptimizer(p: FlowPlanningOptimizerProps) {
       >
         <h2 className="font-bold">Qodra Flow · Optimisation de production</h2>
         <p className="mt-2 text-sm text-[var(--pg-muted)]">
-          Ajoutez une recette active liée à un produit pour calculer le mix de
-          fournées.
+          {missingPricing
+            ? "Renseignez le prix et le coût réel de chaque produit avant de calculer le mix."
+            : "Ajoutez une recette active liée à un produit pour calculer le mix de fournées."}
         </p>
       </section>
     );

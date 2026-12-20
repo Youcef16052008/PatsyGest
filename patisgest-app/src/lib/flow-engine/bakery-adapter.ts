@@ -132,7 +132,7 @@ export function buildFlowOptimizationInputFromDemo(p: {
     }
     const yieldN = Math.max(1, v.baseYield),
       price = a.prix * (1 + a.tva / 100),
-      margin = yieldN * (price - cost),
+      margin = Number.isFinite(cost) && cost > 0 ? yieldN * (price - cost) : 0,
       target = Math.max(
         1,
         Math.ceil(
@@ -210,7 +210,7 @@ export function buildFlowOptimizationInputFromTomorrowPlan(p: {
       .filter((l) => l.recipe)
       .map((l) => {
         const price = p.pricesByArticleId?.[l.articleId] ?? 0,
-          cost = p.unitCostsByArticleId?.[l.articleId] ?? price * 0.42,
+          cost = p.unitCostsByArticleId?.[l.articleId] ?? 0,
           yieldN = l.unite.toLowerCase() === "kg" ? 1 : 12,
           batch = Math.max(1, Math.ceil(l.aPreparer / yieldN));
         return {
@@ -220,8 +220,8 @@ export function buildFlowOptimizationInputFromTomorrowPlan(p: {
           unit: l.unite,
           batchYield: yieldN,
           sellingPriceDa: price,
-          unitCostDa: cost ?? 0,
-          marginPerBatchDa: yieldN * Math.max(10, price - (cost ?? 0)),
+          unitCostDa: Number.isFinite(cost) && cost > 0 ? cost : 0,
+          marginPerBatchDa: Number.isFinite(cost) && cost > 0 ? yieldN * (price - cost) : 0,
           firmOrderBatches: l.commandesConfirmees
             ? Math.ceil(l.commandesConfirmees / yieldN)
             : 0,
@@ -320,7 +320,7 @@ export function buildShowcaseRescueInputsFromWorkspace(p: {
             .filter((l) => l.articleId === a.id && !l.bloque)
             .reduce((n, l) => n + l.qte, 0),
         price = a.prixTTC ?? 0,
-        cost = p.unitCostsByArticleId[a.id] ?? price * 0.4;
+        cost = p.unitCostsByArticleId[a.id] ?? 0;
       return {
         articleId: a.id,
         name: a.nom,
@@ -370,4 +370,25 @@ export function buildMultiBoutiqueVelocityInputs(p: {
         shelfStockByProductId: stock,
       };
     });
+}
+
+/** Complète le radar avec le stock et les commandes ouverts vérifiés par la base. */
+export function applyCloudStockContext(
+  inputs: readonly StockRunwayIngredientInput[],
+  snapshot: Record<string, unknown>,
+): StockRunwayIngredientInput[] {
+  if (!Array.isArray(snapshot.ingredients)) return [];
+  const rows = new Map<string, { stock: number; order: number; cost: number }>();
+  for (const value of snapshot.ingredients) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const item = value as Record<string, unknown>;
+    if (typeof item.article_id !== "string") continue;
+    const raw = [item.usable_stock, item.on_order_qty, item.unit_cost_da];
+    if (raw.some((n) => n == null || !Number.isFinite(Number(n)) || Number(n) < 0)) continue;
+    rows.set(item.article_id, { stock: Number(raw[0]), order: Number(raw[1]), cost: Number(raw[2]) });
+  }
+  return inputs.flatMap((input) => {
+    const row = rows.get(input.articleId);
+    return row ? [{ ...input, usableStock: row.stock, onOrderQty: row.order, unitCostDa: row.cost }] : [];
+  });
 }
