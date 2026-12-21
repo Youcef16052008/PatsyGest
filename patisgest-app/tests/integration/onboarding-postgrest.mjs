@@ -77,7 +77,7 @@ test('Onboarding réel : chaîne 01→84, Auth, PostgREST, catalogue et licence'
 
     const sourceVersion = await readFile(new URL('../../src/lib/schema-version.ts', import.meta.url), 'utf8');
     const requiredVersion = Number(sourceVersion.match(/VERSION_SCHEMA_REQUISE\s*=\s*(\d+)/)?.[1]);
-    assert.equal(requiredVersion, 83);
+    assert.equal(requiredVersion, 84);
     assert.equal((await sql`select version from public.app_schema_version where id=1`)[0]?.version, requiredVersion);
     assert.equal((await sql`select to_regprocedure('public.provisionner_compte_onboarding_dz(text,text,text,text,text,text,text[],text,text,text,boolean)') as signature`)[0].signature, null, 'Ancienne surcharge avec mode gratuit supprimée');
 
