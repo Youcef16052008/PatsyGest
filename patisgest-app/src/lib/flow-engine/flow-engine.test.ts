@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { optimizeProductionMix } from "./optimizer";
 import { computeStockRunwayRadar, roundToWholesalePack } from "./runway-f2";
 import { computeShowcaseRescueReport } from "./showcase-rescue-f3";
+import { evaluateMarginSentinel } from "./margin-sentinel-f1";
 import {
   buildFlowDecisionCards,
   computeMonthlyRoiSummary,
 } from "./decision-audit";
 import {
   buildFlowOptimizationInputFromDemo,
+  buildFlowOptimizationInputFromTomorrowPlan,
+  applyCloudStockContext,
   buildShowcaseRescueInputsFromWorkspace,
   buildStockRunwayInputsFromWorkspace,
 } from "./bakery-adapter";
@@ -19,7 +22,7 @@ import {
   optimizeCashConstrainedPurchasing,
 } from "./cash-and-network";
 import { reconcileFlowDecisionsWithActuals } from "./roi-verifier";
-import { createDemoWorkspace, demoLots } from "../demo-workspace";
+import { createDemoWorkspace, demoLots, demoTomorrowPlan } from "../demo-workspace";
 import { recipeCost } from "../patisgest-store";
 import { jourLocal, plusJours } from "../workspace-data";
 import type { FlowDecisionAuditEntry, FlowOptimizationInput } from "./types";
@@ -241,6 +244,22 @@ test("4 wholesale rounding and runway", () => {
   });
   assert.equal(r.urgentItems[0].severity, "critique");
 });
+test("les commandes en cours ne déclenchent pas de réapprovisionnement en double", () => {
+  const ingredient = {
+    articleId: "b", code: "B", name: "Beurre", unit: "kg",
+    usableStock: 0, safetyStock: 5, confirmedOrdersNeed: 4,
+    avgDailyShowcaseBurn: 2, leadTimeDays: 2, unitCostDa: 900,
+  };
+  const covered = computeStockRunwayRadar({ ingredients: [{ ...ingredient, onOrderQty: 15 }] });
+  assert.equal(covered.items[0].coveredByOnOrder, true);
+  assert.equal(covered.items[0].severity, "sain");
+  assert.match(covered.items[0].reason, /attente de livraison/);
+  assert.equal(covered.items[0].recommendedOrderQty, 0);
+  assert.equal(covered.urgentItems.length, 0);
+  const insufficient = computeStockRunwayRadar({ ingredients: [{ ...ingredient, onOrderQty: 14 }] });
+  assert.equal(insufficient.items[0].coveredByOnOrder, false);
+  assert.equal(insufficient.items[0].severity, "critique");
+});
 test("5 rescue protects cost floor and trims after consecutive waste", () => {
   const r = computeShowcaseRescueReport({
     currentHour: 17,
@@ -264,6 +283,30 @@ test("5 rescue protects cost floor and trims after consecutive waste", () => {
   assert.ok(r.items[0].recommendedPromoPriceDa >= 100);
   assert.equal(r.items[0].autoTrimTomorrowPct, 15);
 });
+test("un coût absent ne produit ni marge fictive ni promotion à perte", () => {
+  const product = {
+    articleId: "e", name: "Éclair", unit: "pcs", producedToday: 30,
+    soldToday: 5, remainingToday: 25, sellingPriceDa: 200, unitCostDa: 0,
+    avgDailySales: 10, consecutiveUnsoldDays: 0, avgRecentUnsoldQty: 0,
+  };
+  const report = computeShowcaseRescueReport({ currentHour: 17, products: [product] });
+  assert.equal(report.items[0].missingPricingData, true);
+  assert.equal(report.items[0].recommendedDiscountPct, 0);
+  assert.equal(report.items[0].estimatedRescueCashDa, 0);
+  const [card] = buildFlowDecisionCards({ today: "2026-12-10", optimization: null, runway: null, rescue: report });
+  assert.equal(card.impactDa, 0);
+  assert.match(card.primaryActionLabel, /Compléter/);
+  const loss = computeShowcaseRescueReport({ currentHour: 17, products: [{ ...product, unitCostDa: 210 }] });
+  assert.equal(loss.items[0].recommendedDiscountPct, 0);
+  assert.equal(loss.items[0].estimatedRescueCashDa, 0);
+  assert.equal(loss.items[0].marginPerPromoUnitDa, 0);
+
+  const state = createDemoWorkspace();
+  const plan = demoTomorrowPlan(state, plusJours(jourLocal(), 1));
+  const result = buildFlowOptimizationInputFromTomorrowPlan({ plan, pricesByArticleId: Object.fromEntries(plan.lignes.map((l) => [l.articleId, 200])) });
+  assert.ok(result.products.length > 0);
+  assert.ok(result.products.every((p) => p.unitCostDa === 0 && p.marginPerBatchDa === 0));
+});
 test("6 decision cards & monthly ROI summary", () => {
   const es: FlowDecisionAuditEntry[] = [
     {
@@ -286,7 +329,7 @@ test("6 decision cards & monthly ROI summary", () => {
     },
   ];
   const s = computeMonthlyRoiSummary(es, "2026-12-09");
-  assert.equal(s.validatedGainDa, 3600);
+  assert.equal(s.validatedGainDa, 4000);
   assert.equal(
     buildFlowDecisionCards({
       today: "2026-12-09",
@@ -527,7 +570,42 @@ test("12 planned vs actual ROI reconciliation", () => {
       },
     ],
   });
-  assert.equal(x.verifiedCount, 1);
-  assert.equal(x.pendingVerificationCount, 1);
-  assert.equal(x.realizedTotalDa, 2000);
+  assert.equal(x.verifiedCount, 0);
+  assert.equal(x.pendingVerificationCount, 2);
+  assert.equal(x.realizedTotalDa, 0);
+  assert.equal(x.overallRealizationPct, null);
+});
+
+test("Flow : démarrage prudent, données financières et stock vérifié", () => {
+  const ingredient = { articleId: "farine", code: "F", name: "Farine", unit: "kg", usableStock: 100,
+    safetyStock: 5, confirmedOrdersNeed: 0, avgDailyShowcaseBurn: 1, leadTimeDays: 2, unitCostDa: 0 };
+  const enriched = applyCloudStockContext([ingredient], { ingredients: [{ article_id: "farine", usable_stock: 2, on_order_qty: 25, unit_cost_da: 90 }] });
+  assert.equal(enriched[0].usableStock, 2);
+  assert.equal(enriched[0].onOrderQty, 25);
+  assert.equal(enriched[0].unitCostDa, 90);
+  assert.deepEqual(applyCloudStockContext([ingredient], { ingredients: [{ article_id: "farine", usable_stock: "invalid", on_order_qty: 1, unit_cost_da: 0 }] }), []);
+
+  const product = { articleId: "e", name: "Éclair", unit: "pcs", producedToday: 100, soldToday: 40,
+    remainingToday: 60, sellingPriceDa: 200, unitCostDa: 90, avgDailySales: 50, consecutiveUnsoldDays: 0, avgRecentUnsoldQty: 0 };
+  assert.equal(computeShowcaseRescueReport({ currentHour: 16, products: [product], salesHistoryDays: 20 }).items.length, 0);
+  const cold = computeShowcaseRescueReport({ currentHour: 17, products: [product], salesHistoryDays: 20 });
+  assert.equal(cold.items[0].confidence, "cold_start");
+  assert.equal(computeShowcaseRescueReport({ currentHour: 17, products: [product], salesHistoryDays: 21 }).items[0].confidence, "reliable");
+  assert.equal(computeShowcaseRescueReport({ currentHour: 17, products: [{ ...product, unitCostDa: 0 }], salesHistoryDays: 21 }).items[0].confidence, "missing_data");
+});
+
+
+test("Flow : marge manquante et impact chiffré sans ventes inventées", () => {
+  const result = evaluateMarginSentinel({ products: [
+    { articleId: "p", name: "Croissant", sellingPriceDa: 120, unitCostDa: 85, previousUnitCostDa: 58 },
+    { articleId: "q", name: "Sans coût", sellingPriceDa: 400, unitCostDa: 0 },
+    { articleId: "r", name: "Sans prix", sellingPriceDa: 0, unitCostDa: 20 },
+  ] });
+  assert.equal(result.alerts[0].driftSeverity, "alerte");
+  assert.equal(result.alerts[0].estimatedMonthlyGainDa, 0);
+  assert.equal(result.missingDataItems.length, 2);
+  const cards = buildFlowDecisionCards({ today: "2026-12-10", optimization: null, runway: null, rescue: null, marginAlerts: result.missingDataItems });
+  assert.equal(cards[0].confidence, "missing_data");
+  assert.equal(cards[0].impactDa, 0);
+  assert.match(cards[0].title, /Données manquantes/);
 });

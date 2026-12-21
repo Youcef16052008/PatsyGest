@@ -173,11 +173,9 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
     revoke all on function public.patisgest_verifier_acces_equipe() from public, anon;
     grant execute on function public.patisgest_verifier_acces_equipe() to authenticated, service_role;
   `);
-  // La version exigée est lue dans la source ; la migration 78 appliquée
-  // ci-dessous la relève réellement, sans UPDATE de complaisance.
-  const sourceVersion = await readFile(new URL('../../src/lib/schema-version.ts', import.meta.url), 'utf8');
-  const versionRequise = Number(sourceVersion.match(/VERSION_SCHEMA_REQUISE\s*=\s*(\d+)/)?.[1]);
-  assert.equal(versionRequise, 78, 'Ce contrat historique attend la migration 78');
+  // Ce montage historique est incomplet. La version 78 est vérifiée ici ;
+  // la chaîne active et la version requise sont testées sur la pile complète.
+  const versionHistorique = 78;
   // Contrat catalogue requis par l'UI actuelle sur cette réplique historique.
   // Ce n'est pas le rejeu des migrations 60/61 : celui-ci est testé séparément
   // sur la chaîne complète. Conserver le filtrage tenant et les droits RPC.
@@ -200,7 +198,7 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
   // Conserver le montage historique et ses policies restrictives, puis ajouter
   // la vraie migration 78 nécessaire au nouveau routage de l'application.
   await sql.unsafe(await readFile(new URL('../../supabase/78-onboarding-oauth-et-profil-shop.sql', import.meta.url), 'utf8'));
-  assert.equal((await sql`select version from public.app_schema_version where id=1`)[0]?.version, versionRequise);
+  assert.equal((await sql`select version from public.app_schema_version where id=1`)[0]?.version, versionHistorique);
   const emails = ['owner@example.test', 'labo@example.test', 'vendeur@example.test', 'autre@example.test'];
   const roles = ['proprietaire', 'labo', 'vendeur', 'proprietaire'];
   const password = 'Test-only-password-12345!';
@@ -861,6 +859,15 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    const interSite=await owner.rpc('vendre_panier',{...args,p_site_id:newSite.id});
    denied(interSite,'Ticket deja utilise pour une autre vente');
    assert.ok(!JSON.stringify(interSite).includes(results[0].sale_id),'Pas de fuite de la vente d’un autre site');
+
+   // La réplique historique n'est pas une migration de production. Prouver que
+   // l'application bloque son schéma 78 avant de poursuivre les seuls tests UI
+   // historiques, puis adapter artificiellement le marqueur dans cette pile
+   // locale jetable. La vraie chaîne 83 est testée séparément sur une base vierge.
+   const obsoleteSettings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
+   assert.equal(obsoleteSettings.status,200);
+   assert.match(await obsoleteSettings.text(), /Base en version 78, application attend 83/);
+   await sql`update public.app_schema_version set version=83 where id=1`;
 
    const settings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
    assert.equal(settings.status,200,'Paramètres propriétaire accessibles');

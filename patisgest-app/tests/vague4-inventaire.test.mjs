@@ -37,7 +37,7 @@ test('H20-07 : surface() reste comparée au JSON, mais le parseur est plus compl
   // Les actions Flow sont des points d’entrée serveur à inventorier.
   assert.equal(Object.keys(reel.actions).length, 36);
   const total = Object.values(reel.actions).reduce((n, a) => n + a.length, 0);
-  assert.equal(total, 138, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
+  assert.equal(total, 140, 'le nombre d’actions doit être mesuré, pas écrit en dur dans un commentaire');
 });
 
 test('H20-11 : les commentaires exécutables ne figent plus « 87 actions »', async () => {
@@ -60,8 +60,8 @@ test('H18-01/H20-02 : le manifeste 01→78 a un test actif, sans todo 01→43', 
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  // La chaîne active compte 77 fichiers, sans le seed, jusqu'à la migration 78.
-  assert.equal(chaine.length, 77);
+  // La chaîne active compte 82 fichiers, sans le seed, jusqu'à la migration 83.
+  assert.equal(chaine.length, 82);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '78-onboarding-oauth-et-profil-shop.sql');
+  assert.equal(chaine.at(-1), '83-phase5-m16-qodra-flow-unification.sql');
 });

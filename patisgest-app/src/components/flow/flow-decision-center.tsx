@@ -17,12 +17,14 @@ import type {
 import {
   allocateProductionAcrossShops,
   applyStrategyPreset,
+  applyCloudStockContext,
   buildFlowDecisionCards,
   buildFlowOptimizationInputFromDemo,
   buildMultiBoutiqueVelocityInputs,
   buildShowcaseRescueInputsFromWorkspace,
   buildStockRunwayInputsFromWorkspace,
   computeMonthlyRoiSummary,
+  evaluateMarginSentinel,
   computeShowcaseRescueReport,
   computeStockRunwayRadar,
   DEFAULT_FLOW_STRATEGY_CONFIG,
@@ -47,6 +49,8 @@ import {
 } from "@/lib/flow-engine";
 import {
   loadFlowAuditCloud,
+  loadFlowContextCloud,
+  loadFlowRoiMensuelCloud,
   loadFlowStrategyCloud,
   saveFlowStrategyCloud,
   upsertFlowDecisionCloud,
@@ -110,6 +114,20 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
     [hour, setHour] = useState<number | null>(null),
     [message, setMessage] = useState(""),
     [cloud, setCloud] = useState(false);
+  const [cloudRoi, setCloudRoi] = useState<{
+    scope: string;
+    data: NonNullable<Awaited<ReturnType<typeof loadFlowRoiMensuelCloud>>["data"]>;
+  } | null>(null);
+  const [cloudContext, setCloudContext] = useState<{ scope: string; data: Record<string, unknown> } | null>(null);
+  useEffect(() => {
+    if (p.mode !== "supabase") return;
+    let active = true;
+    void loadFlowContextCloud().then((result) => {
+      if (active) setCloudContext(result.ok ? { scope: p.scopeKey, data: result.data } : null);
+    });
+    return () => { active = false; };
+  }, [p.mode, p.scopeKey]);
+  const context = p.mode === "supabase" && cloudContext?.scope === p.scopeKey ? cloudContext.data : null;
   const auditKey = FLOW_AUDIT_STORAGE_PREFIX + p.scopeKey,
     getAudit = useCallback(() => {
       try {
@@ -191,6 +209,16 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
     () => computeMonthlyRoiSummary(entries, p.today),
     [entries, p.today],
   );
+  const roiScope = `${p.scopeKey}:${p.today.slice(0, 7)}`;
+  useEffect(() => {
+    if (p.mode !== "supabase") return;
+    let active = true;
+    void loadFlowRoiMensuelCloud(p.today.slice(0, 7)).then((result) => {
+      if (active) setCloudRoi(result.ok ? { scope: roiScope, data: result.data } : null);
+    });
+    return () => { active = false; };
+  }, [p.mode, p.today, roiScope, rawAudit]);
+  const serverRoi = cloudRoi?.scope === roiScope ? cloudRoi.data : null;
   const actual = useMemo(
     () =>
       reconcileFlowDecisionsWithActuals({
@@ -204,46 +232,25 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
       }),
     [entries, p.today, p.sales, p.closings, p.articles],
   );
-  const opt = useMemo(
-    () =>
-      state
-        ? optimizeProductionMix(
-            buildFlowOptimizationInputFromDemo({
-              state,
-              targetDate: plusJours(p.today, 1),
-              strategyConfig: config,
-              closings: p.closings,
-            }),
-          )
-        : null,
-    [state, p.today, config, p.closings],
-  );
-  const runway = useMemo(
-    () =>
-      p.articles && p.lots
-        ? computeStockRunwayRadar({
-            ingredients: buildStockRunwayInputsFromWorkspace({
-              today: p.today,
-              horizonDays: config.runwayHorizonDays,
-              articles: p.articles,
-              lots: p.lots,
-              sales: p.sales ?? [],
-              demoState: state,
-            }),
-            horizonDays: config.runwayHorizonDays,
-            shopName: p.shop,
-          })
-        : null,
-    [
-      p.articles,
-      p.lots,
-      p.sales,
-      p.today,
-      p.shop,
-      config.runwayHorizonDays,
-      state,
-    ],
-  );
+  const opt = useMemo(() => {
+    if (!state) return null;
+    const input = buildFlowOptimizationInputFromDemo({
+      state, targetDate: plusJours(p.today, 1), strategyConfig: config, closings: p.closings,
+    });
+    if (input.products.some((item) => !Number.isFinite(item.unitCostDa) || item.unitCostDa <= 0 || !Number.isFinite(item.sellingPriceDa) || item.sellingPriceDa <= 0)) return null;
+    return optimizeProductionMix(input);
+  }, [state, p.today, config, p.closings]);
+  const runway = useMemo(() => {
+    if (!p.articles || !p.lots || (p.mode === "supabase" && !context)) return null;
+    const inputs = buildStockRunwayInputsFromWorkspace({
+      today: p.today, horizonDays: config.runwayHorizonDays, articles: p.articles,
+      lots: p.lots, sales: p.sales ?? [], demoState: state,
+    });
+    return computeStockRunwayRadar({
+      ingredients: p.mode === "supabase" ? applyCloudStockContext(inputs, context!) : inputs,
+      horizonDays: config.runwayHorizonDays, shopName: p.shop,
+    });
+  }, [p.articles, p.lots, p.sales, p.today, p.shop, p.mode, context, config.runwayHorizonDays, state]);
   const cash = useMemo(
     () =>
       runway
@@ -270,6 +277,9 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
               closings: p.closings,
             }),
             currentHour: hour ?? new Date().getHours(),
+            salesHistoryDays: typeof context?.sales_history_days === "number"
+              ? context.sales_history_days
+              : new Set((p.sales ?? []).map((sale) => sale.date.slice(0, 10)).filter((date) => date >= plusJours(p.today, -90) && date <= p.today)).size,
             costFloorMultiplier: config.costFloorMultiplier,
           })
         : null,
@@ -283,30 +293,19 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
       p.today,
       hour,
       config.costFloorMultiplier,
+      context,
     ],
   );
   const margins = useMemo<MarginSentinelItem[]>(() => {
-    const out: MarginSentinelItem[] = [];
-    for (const a of p.articles ?? []) {
-      if (a.niveau !== "produit" || !a.prixTTC) continue;
-      const cost = p.unitCostsByArticleId[a.id];
-      if (!cost || cost <= 0) continue;
-      const pct = ((a.prixTTC - cost) / a.prixTTC) * 100;
-      if (pct < config.minMarginPct) {
-        const price =
-          Math.ceil(cost / (1 - config.minMarginPct / 100) / 10) * 10;
-        out.push({
-          articleId: a.id,
-          name: a.nom,
-          sellingPriceDa: a.prixTTC,
-          unitCostDa: cost,
-          marginPct: pct,
-          recommendedPriceDa: price,
-          estimatedMonthlyGainDa: (price - a.prixTTC) * 30,
-        });
-      }
-    }
-    return out.sort((a, b) => a.marginPct - b.marginPct);
+    const result = evaluateMarginSentinel({
+      targetMinMarginPct: config.minMarginPct,
+      products: (p.articles ?? []).filter((a) => a.niveau === "produit").map((a) => ({
+        articleId: a.id, name: a.nom, sellingPriceDa: a.prixTTC ?? 0,
+        unitCostDa: p.unitCostsByArticleId[a.id],
+        estimatedMonthlyUnits: 0,
+      })),
+    });
+    return [...result.alerts, ...result.missingDataItems];
   }, [p.articles, p.unitCostsByArticleId, config.minMarginPct]);
   const href = useMemo(() => {
     const text = cash?.whatsappOrderText ?? runway?.whatsappOrderText;
@@ -344,6 +343,8 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
   const decide = (card: FlowDecisionCard, status: "valide" | "ignore") => {
     const e = {
       decisionId: card.id,
+      decisionKey: card.id,
+      confidence: card.confidence,
       date: card.date,
       recordedAt: new Date().toISOString(),
       source: card.source,
@@ -352,7 +353,14 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
       status,
     };
     recordFlowDecision(p.scopeKey, e);
-    if (p.mode === "supabase") void upsertFlowDecisionCloud(e);
+    if (p.mode === "supabase") void upsertFlowDecisionCloud(e).then(async (result) => {
+      if (!result.ok) {
+        setMessage("Enregistré sur cet appareil seulement. La synchronisation a échoué.");
+        return;
+      }
+      const updated = await loadFlowRoiMensuelCloud(p.today.slice(0, 7));
+      if (updated.ok) setCloudRoi({ scope: roiScope, data: updated.data });
+    });
     setMessage(
       status === "valide"
         ? "Décision enregistrée dans le journal ROI."
@@ -366,8 +374,8 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs font-bold uppercase tracking-wide">
-              Qodra Flow · {FLOW_STRATEGY_PRESETS[config.preset].label} · ROI
-              validé ce mois : {dinars(roi.validatedGainDa, false)} ·{" "}
+              Qodra Flow · {FLOW_STRATEGY_PRESETS[config.preset].label} · Estimation
+              validée ce mois : {dinars(serverRoi?.estimatedDa ?? roi.validatedGainDa, false)} ·{" "}
               {pending.length} décision(s) à arbitrer
             </p>
             <p className="mt-1 break-words text-sm">
@@ -434,9 +442,9 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
       </header>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
-          label="ROI réalisé / estimé"
-          value={dinars(actual.realizedTotalDa || roi.validatedGainDa, false)}
-          sub={`Estimé ${dinars(roi.validatedGainDa, false)}${actual.overallRealizationPct !== null ? ` · ${actual.overallRealizationPct}% vérifié` : ""}`}
+          label="Montant réalisé enregistré"
+          value={p.mode === "supabase" && !serverRoi ? "Indisponible" : dinars(serverRoi?.realizedDa ?? actual.realizedTotalDa, false)}
+          sub={`Estimé ${dinars(serverRoi?.estimatedDa ?? roi.validatedGainDa, false)} · à confirmer`}
         />
         <Metric
           label="Décisions à arbitrer"
@@ -503,7 +511,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                 >
                   <div className="min-w-0 flex-1">
                     <p className="text-[11px] font-bold uppercase text-[var(--pg-muted)]">
-                      {c.severity} · {sources[c.source]} · {c.status}
+                      {c.severity} · {sources[c.source]} · {c.status} · {c.confidence === "missing_data" ? "Données manquantes" : c.confidence === "cold_start" ? "À confirmer" : "Données disponibles"}
                     </p>
                     <h3 className="mt-1 break-words text-sm font-bold">
                       {c.title}
@@ -568,11 +576,11 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                   Journal ROI : estimé vs réalisé ({roi.monthPrefix})
                 </h3>
                 <p className="text-xs text-[var(--pg-muted)]">
-                  Réconciliation des ventes caisse et clôtures du soir.
+                  Les estimations restent distinctes des montants réalisés enregistrés.
                 </p>
               </div>
               <p className="font-bold text-emerald-700">
-                Réalisé : {dinars(actual.realizedTotalDa, false)}
+                Réalisé : {p.mode === "supabase" && !serverRoi ? "Indisponible" : dinars(serverRoi?.realizedDa ?? actual.realizedTotalDa, false)}
               </p>
             </div>
             <div className="mt-3 overflow-x-auto">
@@ -692,7 +700,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                       <td className="p-2">
                         {i.name}
                         <div className="text-xs text-[var(--pg-muted)]">
-                          {i.severity} · {i.code}
+                          {i.coveredByOnOrder ? i.reason : `${i.severity} · ${i.code}`}
                         </div>
                       </td>
                       <td className="p-2 text-end">
@@ -704,7 +712,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                       <td className="p-2">
                         {i.wholesalePack.packCount
                           ? `${i.wholesalePack.packCount} × ${i.wholesalePack.packLabel}`
-                          : "Stock suffisant"}
+                          : i.coveredByOnOrder ? "Livraison à confirmer" : "Stock suffisant"}
                       </td>
                       <td className="p-2 text-end">
                         {dinars(i.wholesalePack.estimatedCostDa, false)}
@@ -716,7 +724,7 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
             </div>
           ) : (
             <p className="text-sm text-[var(--pg-muted)]">
-              Aucune matière première à surveiller.
+              {p.mode === "supabase" && !context ? "Les données de stock sont indisponibles. Réessayez." : "Aucune matière première à surveiller."}
             </p>
           )}
           {cash?.whatsappOrderText && (
@@ -780,12 +788,14 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
                         {i.probableUnsoldQty} {i.unit}
                       </td>
                       <td className="p-2 text-end">
-                        {dinars(i.costFloorPriceDa, false)}
+                        {i.missingPricingData ? "Coût ou prix manquant" : dinars(i.costFloorPriceDa, false)}
                       </td>
                       <td className="p-2 text-end">
-                        {i.recommendedDiscountPct
-                          ? `${dinars(i.recommendedPromoPriceDa, false)} · -${i.recommendedDiscountPct}%`
-                          : "Plancher atteint"}
+                        {i.missingPricingData
+                          ? "À compléter"
+                          : i.recommendedDiscountPct
+                            ? `${dinars(i.recommendedPromoPriceDa, false)} · -${i.recommendedDiscountPct}%`
+                            : "Aucune réduction conseillée"}
                       </td>
                       <td className="p-2 text-end">
                         {dinars(i.estimatedRescueCashDa, false)}

@@ -579,6 +579,36 @@
    "sha256": "646f9e79343d8812c1cc7fe1fe47b9d27de7570884efb4567853aef516eaae05",
    "hors_fixture_pilote": true,
    "note": "Connexion sociale et assistant /bienvenue : profil boutique DZ, protection des comptes existants, provisionnement atomique idempotent réservé au propriétaire, mode mono/multi et clôture de l'onboarding, version 78."
+  },
+  {
+   "file": "79-phase1-m1-m2-m3-unification.sql",
+   "sha256": "aebd5db634272cf840ef3f2b6539bab986cf8da3d68958ddd0d06be9459c4e76",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 1 du playbook au schéma 78 existant, version 79."
+  },
+  {
+   "file": "80-phase2-m4-m5-m6-m7-unification.sql",
+   "sha256": "9f638c055dc1799e1d4156a6224d808cdbbb83cf5ea6b5d707b5bf1f4c2e1077",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 2 du playbook au schéma 78 existant, version 80."
+  },
+  {
+   "file": "81-phase3-m8-m9-m11-m14-m15-unification.sql",
+   "sha256": "e85504b2d6eea996af85e69ba44c7e3c0aed5747c123ed61bbd396190101f16f",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 3 du playbook au schéma 78 existant, version 81."
+  },
+  {
+   "file": "82-phase4-m10-m12-m13-unification.sql",
+   "sha256": "f42f576e5cdd3662307ea39d1d4239803ef2844523f09bda137a9b9e0db9032a",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 4 du playbook au schéma 78 existant, version 82."
+  },
+  {
+   "file": "83-phase5-m16-qodra-flow-unification.sql",
+   "sha256": "9a053a3eb8ef4f33f0f862daf1f4f2cc8dd2ad7543d4065fd77b37f766a4ebcc",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 5 du playbook au schéma 78 existant, version 83."
   }
  ],
  "exclus": [

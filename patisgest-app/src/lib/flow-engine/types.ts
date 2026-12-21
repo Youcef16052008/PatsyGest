@@ -163,6 +163,8 @@ export interface StockRunwayItem {
   confirmedOrdersNeed: number;
   showcaseBurnHorizon: number;
   projectedStockAtHorizon: number;
+  /** La projection est couverte si la commande en cours arrive à temps. */
+  coveredByOnOrder: boolean;
   daysOfRunway: number | null;
   leadTimeDays: number;
   severity: "critique" | "urgent" | "sain";
@@ -191,6 +193,7 @@ export interface ShowcaseRescueProductInput {
   consecutiveUnsoldDays: number;
   avgRecentUnsoldQty: number;
 }
+export type FlowConfidenceLevel = "reliable" | "cold_start" | "missing_data";
 export interface ShowcaseRescueItem {
   articleId: string;
   name: string;
@@ -204,6 +207,9 @@ export interface ShowcaseRescueItem {
   recommendedDiscountPct: number;
   recommendedPromoPriceDa: number;
   estimatedRescueCashDa: number;
+  /** Aucun prix promotionnel ne peut être calculé sans coût ou prix fiable. */
+  missingPricingData: boolean;
+  confidence: FlowConfidenceLevel;
   marginPerPromoUnitDa: number;
   autoTrimTomorrowPct: number;
   consecutiveUnsoldDays: number;
@@ -233,6 +239,7 @@ export interface FlowDecisionCard {
   title: string;
   constatChiffre: string;
   impactDa: number;
+  confidence: FlowConfidenceLevel;
   primaryActionLabel: string;
   actionHref?: string;
   whatsappHref?: string;
@@ -240,6 +247,9 @@ export interface FlowDecisionCard {
 }
 export interface FlowDecisionAuditEntry {
   decisionId: string;
+  decisionKey?: string;
+  siteId?: string | null;
+  confidence?: FlowConfidenceLevel;
   date: string;
   recordedAt: string;
   source: FlowDecisionSource;

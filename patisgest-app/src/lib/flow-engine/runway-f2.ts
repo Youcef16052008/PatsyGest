@@ -81,14 +81,16 @@ export function computeStockRunwayRadar(p: {
       proj = r2(stock + on - need - burn * h),
       rate = (need + burn * h) / h,
       days = rate ? r2(stock / rate) : null;
+    // La commande en cours couvre la projection, sous réserve de sa livraison.
+    const coveredByOnOrder = on > 0 && proj >= safety;
     let severity: StockRunwayItem["severity"] = "sain";
-    if (stock <= 0 || proj < 0 || (days !== null && days <= i.leadTimeDays))
+    if (!coveredByOnOrder && (stock <= 0 || proj < 0 || (days !== null && days <= i.leadTimeDays)))
       severity = "critique";
-    else if (
+    else if (!coveredByOnOrder && (
       proj < safety ||
       stock < safety + burn * i.leadTimeDays ||
       (days !== null && days <= h + 1)
-    )
+    ))
       severity = "urgent";
     const raw =
       severity === "sain"
@@ -106,6 +108,7 @@ export function computeStockRunwayRadar(p: {
       confirmedOrdersNeed: r2(need),
       showcaseBurnHorizon: r2(burn * h),
       projectedStockAtHorizon: proj,
+      coveredByOnOrder,
       daysOfRunway: days,
       leadTimeDays: i.leadTimeDays,
       severity,
@@ -113,7 +116,9 @@ export function computeStockRunwayRadar(p: {
       recommendedOrderQty: pack.totalOrderQty,
       wholesalePack: pack,
       reason:
-        severity === "sain"
+        coveredByOnOrder
+          ? `En attente de livraison (${on} ${i.unit}) : vérifier le délai`
+          : severity === "sain"
           ? `Stock sain (${stock} ${i.unit})`
           : severity === "critique"
             ? `Rupture ou autonomie critique à J+${h}`

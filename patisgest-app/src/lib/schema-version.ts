@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 78;
-/** La migration 78 ajoute l’onboarding guidé et le profil boutique sur le socle 77. */
-export const VERSION_SCHEMA_MINIMALE = 78;
+export const VERSION_SCHEMA_REQUISE = 83;
+/** La migration 83 finalise les évolutions Flow après les migrations 79 à 82. */
+export const VERSION_SCHEMA_MINIMALE = 83;
 
 export type VerificationSchema =
   | { ok: true; version: number }
