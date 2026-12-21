@@ -143,6 +143,8 @@ export interface StockRunwayIngredientInput {
   leadTimeDays: number;
   unitCostDa: number;
   onOrderQty?: number;
+  confidence?: "reliable" | "cold_start" | "missing_data";
+  burnSource?: "mouvements_30j" | "recettes_demo" | "cold_start" | "missing_data";
 }
 export interface WholesalePackRounding {
   packLabel: string;

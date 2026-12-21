@@ -66,12 +66,12 @@ test("2. quatre modes de règlement DZ ouverts, cohérents entre saisie, validat
   for (const mode of PAYMENT_MODES_DB) assert.equal(isPaymentMode(mode), true, `${mode} doit être accepté`);
   assert.equal(isPaymentMode("crypto"), false);
   assert.equal(libelleModePaiement("carte"), "Carte CIB / Edahabia");
-  assert.equal(libelleModePaiement("mobile"), "BaridiMob / mobile");
+  assert.equal(libelleModePaiement("mobile"), "BaridiMob");
   assert.equal(libelleModePaiement("crypto"), "Non précisé");
   // Un règlement mixte se résume sans inventer de montant.
   assert.equal(
     summarizeSplitPayment([{ mode: "especes", amountDa: 2000 }, { mode: "carte", amountDa: 1500 }]),
-    "2000 DA espèces + 1500 DA mobile/chèque",
+    "2000 DA espèces + 1500 DA carte",
   );
 });
 

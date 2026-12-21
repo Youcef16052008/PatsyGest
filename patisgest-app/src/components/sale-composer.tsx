@@ -42,6 +42,7 @@ import {
 } from "@/lib/four-trades-engine";
 import { SecondaryLabel, useShopProfile } from "./shop-profile-provider";
 import PosMixedBoxModal from "./pos-mixed-box-modal";
+import ConfirmDialog from "./confirm-dialog";
 import { useOptionalSuitePro, useSuiteLocal, writeSuiteLocal } from "./suite-pro-provider";
 import { Button, buttonClasses, FeedbackBanner, Tabs } from "./ui";
 import {
@@ -340,6 +341,8 @@ export default function SaleComposer({
   const customPhotoMap = sanitizeProductPhotosSnapshot(photosSnapshot);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+  const [confirmationGrandeVente, setConfirmationGrandeVente] = useState(false);
+  const confirmerGrandeVenteRef = useRef(false);
   const [modePaiement, setModePaiement] = useState<PaymentMode>("especes");
   const [isCredit, setIsCredit] = useState(false);
   const [creditNom, setCreditNom] = useState("");
@@ -1050,7 +1053,16 @@ export default function SaleComposer({
         ) : cart.length === 0 ? (
           <EmptyState title={t.posEmpty} text="Touchez un produit pour commencer." icon="receipt" />
         ) : (
-          <form ref={saleForm} onSubmit={event => { if (!canSell) { event.preventDefault(); return; } onSubmit(event); }} onReset={viderPanier} className="pg-sale-draft-form">
+          <form ref={saleForm} onSubmit={event => {
+            if (!canSell) { event.preventDefault(); return; }
+            if (confirmerGrandeVenteRef.current) confirmerGrandeVenteRef.current = false;
+            else if (cart.some(line => line.qte >= 1_000) || rawCartTotal >= 100_000) {
+              event.preventDefault();
+              setConfirmationGrandeVente(true);
+              return;
+            }
+            onSubmit(event);
+          }} onReset={viderPanier} className="pg-sale-draft-form">
             <SaleHiddenFields
               fields={[
                 { name: "siteId", value: site?.id ?? "" },
@@ -1502,6 +1514,19 @@ export default function SaleComposer({
             </p>
           </form>
         )}
+        <ConfirmDialog
+          open={confirmationGrandeVente}
+          titre={locale === "ar" ? "تأكيد عملية بيع كبيرة" : locale === "en" ? "Confirm unusually large sale" : "Confirmer cette vente exceptionnelle"}
+          message={locale === "ar" ? "تحقق من الكميات والمبلغ الإجمالي قبل تأكيد البيع." : locale === "en" ? "Please verify the quantities and total before confirming this sale." : "Vérifiez les quantités et le montant avant de confirmer."}
+          libelleConfirmer={locale === "ar" ? "تأكيد البيع" : locale === "en" ? "Confirm sale" : "Confirmer la vente"}
+          libelleAnnuler={locale === "ar" ? "مراجعة السلة" : locale === "en" ? "Review cart" : "Revoir le panier"}
+          onConfirm={() => {
+            setConfirmationGrandeVente(false);
+            confirmerGrandeVenteRef.current = true;
+            saleForm.current?.requestSubmit();
+          }}
+          onCancel={() => setConfirmationGrandeVente(false)}
+        />
       </section>
 
       {/* Barre sticky mobile / tablette portrait (<= 860px) : Total + Encaisser accessibles sans scroller */}

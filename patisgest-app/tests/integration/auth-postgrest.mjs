@@ -866,8 +866,8 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    // locale jetable. La vraie chaîne 83 est testée séparément sur une base vierge.
    const obsoleteSettings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
    assert.equal(obsoleteSettings.status,200);
-   assert.match(await obsoleteSettings.text(), /Base en version 78, application attend 83/);
-   await sql`update public.app_schema_version set version=83 where id=1`;
+   assert.match(await obsoleteSettings.text(), /Base en version 78, application attend 84/);
+   await sql`update public.app_schema_version set version=84 where id=1`;
 
    const settings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
    assert.equal(settings.status,200,'Paramètres propriétaire accessibles');

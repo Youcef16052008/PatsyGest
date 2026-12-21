@@ -55,7 +55,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run prepare:tessdata && npm run check:tessdata
-      - name: Vérifier l'intégrité de la chaîne SQL (01..78)
+      - name: Vérifier l'intégrité de la chaîne SQL (01..84)
         run: npm run build:chain -- --check
       - run: npm audit --omit=dev
       - run: npm run typecheck
@@ -438,5 +438,5 @@ jobs:
         env:
           APP_URL: https://patsy-gest.vercel.app
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CERT_EXPECTED_SCHEMA_VERSION: '83'
+          CERT_EXPECTED_SCHEMA_VERSION: '84'
         run: node scripts/observabilite-sondes.mjs

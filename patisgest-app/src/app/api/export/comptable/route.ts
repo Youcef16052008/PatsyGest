@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { interpreterPeriode, nomFichier, versCsv, type ValeurCsv } from "@/lib/csv";
 import {
   controleEquilibre,
+  construireSyntheseG50Centimes,
   ecrituresComptables,
   entetesComptables,
   extraireEcrituresPaiementsCakes,
@@ -233,6 +234,33 @@ export async function GET(request: Request) {
       })),
       { du: periode.du, au: periode.au },
     );
+
+    if (params.get("format") === "g50") {
+      const g50 = construireSyntheseG50Centimes({
+        ventes: [...ventes, ...cakesEcritures.ventes],
+        avoirs: [...avoirs, ...cakesEcritures.avoirs],
+      });
+      if (!g50.complete) {
+        return NextResponse.json({
+          erreur: "Synthèse G50 préparatoire refusée : certaines pièces n'ont pas une ventilation TVA fiable. Corrigez-les avant export.",
+          piecesNonVentilees: g50.piecesNonVentilees,
+        }, { status: 409, headers: { "Cache-Control": "no-store" } });
+      }
+      const csvG50 = versCsv(
+        ["taux_tva_pct", "base_ht_centimes", "tva_centimes", "ttc_centimes", "nombre_pieces"],
+        g50.lignes.map((row) => [row.tauxTvaPct, row.baseHtCentimes, row.tvaCentimes, row.ttcCentimes, row.pieces] as ValeurCsv[]),
+      );
+      return new NextResponse(csvG50, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${nomFichier("g50-preparatoire")}"`,
+          "Cache-Control": "no-store",
+          "X-PatisGest-G50-Preparatoire": "1",
+          "X-PatisGest-G50-Complete": "true",
+        },
+      });
+    }
 
     const ecritures = ecrituresComptables({
       ventes: [...ventes, ...cakesEcritures.ventes],

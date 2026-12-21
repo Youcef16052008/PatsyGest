@@ -1,50 +1,3 @@
-     for l in select value from jsonb_array_elements(slip.data->'lines') loop
-       if (select count(*) from jsonb_array_elements(p_payload->'lines') where value->>'articleId'=l->>'articleId')<>1 then raise exception 'Ligne recue absente ou en double'; end if;
-       select value into v from jsonb_array_elements(p_payload->'lines') where value->>'articleId'=l->>'articleId';
-       received:=public.suite_num(v->'qtyReceived',0,1000000);
-       if received<>(l->>'qtySent')::numeric then discrepancy:=true; end if;
-       lines:=lines||jsonb_build_array(l||jsonb_build_object('qtyReceived',received));
-     end loop;
-     -- Le stock a deja ete transfere par FEFO : une reception ne le deplace jamais une deuxieme fois.
-     stored:=slip.data||jsonb_build_object('lines',lines,'receivedAt',now(),'signedByBoutique',nom,'statut',case when discrepancy then 'ecart_signale' else 'recu_conforme' end);
-     update public.bons_transfert_signes set data=stored,received_at=now() where id=idv and client_id=c;
-     result:=jsonb_build_object('data',stored);
-   end if;
- when 'cloture' then
-   perform public.suite_exiger(array['proprietaire','vendeur'],array['cloture']);
-   if site is null then raise exception 'Boutique obligatoire'; end if;
-   if p_payload->>'type'='produits' then
-     if r<>'proprietaire' then raise exception 'Reserve au proprietaire' using errcode='42501'; end if;
-     result:=public.saisir_cloture((p_payload->>'date')::date,site,p_payload->'lignes',coalesce((p_payload->>'revise')::boolean,false),p_payload->'caisseBilan');
-   else
-     result:=public.valider_tiroir_jour((p_payload->>'date')::date,site,public.suite_num(p_payload->'fondInitial'),public.suite_num(p_payload->'especesComptees'),case when r='proprietaire' then public.suite_num(coalesce(p_payload->'attendu','0'::jsonb),-100000000,100000000) else 0 end,left(coalesce(p_payload->>'note',''),250));
-   end if;
- when 'crm' then
-   perform public.suite_exiger(array['proprietaire'],array['caisse']);
-   phone:=regexp_replace(coalesce(p_payload->>'telephone',''),'[^0-9]','','g');
-   if phone ~ '^0[567][0-9]{8}$' then phone:='213'||substr(phone,2); end if;
-   if phone ~ '^00213' then phone:=substr(phone,3); end if;
-   if phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide'; end if;
-   nom:=btrim(coalesce(p_payload->>'nom',''));
-   if length(nom) not between 1 and 100 then raise exception 'Nom requis'; end if;
-   insert into public.crm_clients(client_id,telephone,nom,evenement_label,evenement_date) values(c,phone,nom,left(coalesce(p_payload->>'evenementLabel',''),120),nullif(p_payload->>'evenementDate','')::date)
-   on conflict(client_id,telephone) do update set nom=excluded.nom,evenement_label=excluded.evenement_label,evenement_date=excluded.evenement_date,updated_at=now();
- else raise exception 'Operation inconnue';
- end case;
- result:=result||jsonb_build_object('ok',true,'operationId',p_operation_id);
- insert into public.offline_operations(client_id,id,auth_user_id,kind,payload,resultat) values(c,p_operation_id,auth.uid(),p_kind,p_payload,result);
- return result;
-end $$;
-revoke all on function public.suite_pro_appliquer_operation(uuid,text,jsonb,uuid,uuid) from public,anon;
-grant execute on function public.suite_pro_appliquer_operation(uuid,text,jsonb,uuid,uuid) to authenticated;
-
--- Fidélité atomique avec la vente FEFO existante ; le rejeu d'un ticket ne donne jamais de points en double.
-create or replace function public.vendre_panier_fidelite(p_site_id uuid,p_lignes jsonb,p_ticket text,p_mode_paiement text,p_telephone text) returns jsonb
-language plpgsql security definer set search_path='' as $$
-declare c uuid; phone text; result jsonb; sale public.ventes%rowtype; customer uuid; awarded uuid;
-begin
- c:=public.suite_exiger(array['proprietaire','vendeur'],array['caisse']);
- phone:=regexp_replace(coalesce(p_telephone,''),'[^0-9]','','g');
  if phone ~ '^0[567][0-9]{8}$' then phone:='213'||substr(phone,2); end if;
  if phone ~ '^00213' then phone:=substr(phone,3); end if;
  if phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide'; end if;
@@ -2546,3 +2499,105 @@ begin
       select coalesce(jsonb_agg(
         case
           when l->>'utilisateur_id' is not null and not exists (
+            select 1 from public.utilisateurs u
+             where u.id::text = l->>'utilisateur_id' and u.client_id = v_client
+          )
+          then l || jsonb_build_object('utilisateur_id', null)
+          else l
+        end
+      ), '[]'::jsonb)
+        into v_lignes
+        from jsonb_array_elements(v_lignes) l;
+    end if;
+
+    v_lu := jsonb_array_length(v_lignes);
+    execute format(
+      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
+      v_tbl, v_tbl
+    ) using v_lignes;
+    get diagnostics v_n = row_count;
+
+    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
+    if v_lu - v_n > 0 then
+      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
+    end if;
+  end loop;
+
+  delete from public.patisgest_restauration_lock where txid = txid_current();
+
+  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
+end;
+$function$;
+revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 7. Version de schéma -> 66
+-- ---------------------------------------------------------------------------
+insert into public.app_schema_version (id, version) values (1, 66)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version),
+      applique_le = now();
+
+-- ===== 67-charges-factures-rattrapage.sql =====
+-- =====================================================================
+-- Migration 67 — Rattrapage de la table `charges_factures` (migration 64).
+--
+-- Pourquoi cette migration existe
+-- -------------------------------
+-- La production est en version 65 alors que la 64 n'a jamais été appliquée :
+-- son historique de migrations (`list_migrations`) saute de la 63 à la
+-- 65 (`apply_migration_65_terrain_dz_cloud_sync`). La 65 ayant été appliquée
+-- « à la main », rien n'a réinstallé `charges_factures`.
+--
+-- Conséquence constatée : la migration 66 échouait à l'application, car sa
+-- version de `patisgest_restaurer_sauvegarde_interne` listait
+-- `charges_factures` — une table inexistante en production. La sauvegarde et
+-- la restauration étaient donc bloquées en même temps que le reste du
+-- durcissement.
+--
+-- Ce fichier est le bloc « table + policies + droits » de la migration 64,
+-- rejoué tel quel et **idempotent** : `create table if not exists`,
+-- `drop policy if exists` avant chaque `create policy`. Il ne réécrit ni la
+-- 64 (append-only) ni la 65. La migration 66 filtre de son côté les tables
+-- réellement présentes, donc l'ordre 66 → 67 reste sûr.
+--
+-- Version de schéma : laissée à 66 (cette migration est additive, sans
+-- changement de contrat applicatif).
+-- =====================================================================
+
+do $$ begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 67 : table app_schema_version absente (migrations 35..66 requises).';
+  end if;
+  if to_regclass('public.clients') is null or to_regclass('public.sites') is null then
+    raise exception 'Migration 67 : tables clients/sites absentes (migrations 01..03 requises).';
+  end if;
+end $$;
+
+create table if not exists public.charges_factures (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  site_id uuid references public.sites(id) on delete set null,
+  date_facture date not null default (now() at time zone 'Africa/Algiers')::date,
+  categorie text not null check (categorie in ('gaz', 'electricite', 'eau', 'loyer', 'autre')),
+  organisme text not null check (length(btrim(organisme)) between 1 and 120),
+  reference text not null default '' check (length(reference) <= 80),
+  periode text not null default '' check (length(periode) <= 80),
+  montant_da numeric(14,2) not null check (montant_da > 0 and montant_da <= 100000000),
+  note text check (note is null or length(note) <= 500),
+  source text not null default 'manuel' check (source in ('photo_ia', 'manuel')),
+  auteur_id uuid,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_charges_factures_client_date
+  on public.charges_factures (client_id, date_facture desc, created_at desc);
+
+alter table public.charges_factures enable row level security;
+
+drop policy if exists charges_factures_select_owner on public.charges_factures;
+create policy charges_factures_select_owner on public.charges_factures
+  for select
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'

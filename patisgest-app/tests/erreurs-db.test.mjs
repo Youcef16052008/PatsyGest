@@ -58,6 +58,12 @@ test('erreurs : code inconnu → message générique avec demande de support', (
   assert.ok(/support/i.test(msg));
 });
 
+test('erreurs : P0001 technique est masqué, P0001 métier reste actionnable', () => {
+  assert.equal(estErreurMetier({ code: 'P0001', message: 'Article introuvable.' }), true);
+  assert.equal(estErreurMetier({ code: 'P0001', message: 'Relation public.clients introuvable, client_id invalide.' }), false);
+  assert.match(messageUtilisateur({ code: 'P0001', message: 'Relation public.clients introuvable, client_id invalide.' }, 'Vente refusée'), /support/i);
+});
+
 test('erreurs : P0001 sans message n’est pas considéré comme métier', () => {
   assert.equal(estErreurMetier({ code: 'P0001', message: '' }), false);
   assert.equal(estErreurMetier({ code: 'P0001' }), false);

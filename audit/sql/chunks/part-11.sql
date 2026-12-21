@@ -1,180 +1,3 @@
-  end if;
-  if p_dump is null or jsonb_typeof(p_dump) <> 'object' then raise exception 'Sauvegarde illisible.'; end if;
-  if p_dump->>'version' is distinct from '1' then raise exception 'Version de sauvegarde non prise en charge (attendue : 1).'; end if;
-  if p_dump->>'client_id' is distinct from v_client::text then raise exception 'Cette sauvegarde appartient a un autre etablissement.'; end if;
-  if jsonb_typeof(p_dump->'tables') <> 'array' then raise exception 'Sauvegarde sans tables.'; end if;
-  if not exists (select 1 from public.clients where id = v_client) then
-    raise exception 'Etablissement introuvable : creez la fiche client avant de restaurer.';
-  end if;
-
-  -- RT-04 : Interdire l'injection/écrasement des tables fiscales scellées sur un tenant déjà actif
-  select (
-    exists (select 1 from public.ventes where client_id = v_client)
-    or exists (select 1 from public.avoirs where client_id = v_client)
-    or exists (select 1 from public.clotures where client_id = v_client)
-  ) into v_has_fiscal;
-
-  if v_has_fiscal and not coalesce(p_allow_fiscal_override, false) then
-    if exists (
-      select 1
-        from jsonb_array_elements(p_dump->'tables') t
-       where t->>'table' in ('ventes', 'avoirs', 'clotures')
-         and jsonb_typeof(t->'lignes') = 'array'
-         and jsonb_array_length(t->'lignes') > 0
-    ) then
-      raise exception 'Restauration refusee : ecrasement des tables fiscales scellees (ventes, avoirs, clotures) interdit sur un tenant actif.'
-        using errcode = '42501';
-    end if;
-  end if;
-
-  perform public.patisgest_verifier_references_tenant_dump(p_dump, v_client);
-
-  insert into public.patisgest_restauration_lock (txid, client_id)
-  values (txid_current(), v_client)
-  on conflict (txid) do update set client_id = excluded.client_id;
-
-  foreach v_tbl in array v_ordre loop
-    select t->'lignes' into v_lignes
-      from jsonb_array_elements(p_dump->'tables') t
-     where t->>'table' = v_tbl;
-    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
-      continue;
-    end if;
-
-    if v_tbl <> 'clients' and exists (
-      select 1 from jsonb_array_elements(v_lignes) l
-       where coalesce(l->>'client_id', '') <> v_client::text
-    ) then
-      raise exception 'Ligne sans client_id valide dans la table % : restauration refusee.', v_tbl;
-    end if;
-
-    if v_tbl = 'connectivite_alertes' then
-      select coalesce(jsonb_agg(
-        case
-          when l->>'utilisateur_id' is not null and not exists (
-            select 1 from public.utilisateurs u
-             where u.id::text = l->>'utilisateur_id' and u.client_id = v_client
-          )
-          then l || jsonb_build_object('utilisateur_id', null)
-          else l
-        end
-      ), '[]'::jsonb)
-        into v_lignes
-        from jsonb_array_elements(v_lignes) l;
-    end if;
-
-    v_lu := jsonb_array_length(v_lignes);
-    execute format(
-      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
-      v_tbl, v_tbl
-    ) using v_lignes;
-    get diagnostics v_n = row_count;
-
-    v_total := v_total + v_n;
-    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
-    if v_lu - v_n > 0 then
-      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
-    end if;
-  end loop;
-
-  for v_rec in select id, ingredients from public.recettes_libres where client_id = v_client loop
-    perform public.suite_aplatir_ingredients(v_client, v_rec.ingredients, array[v_rec.id]);
-  end loop;
-
-  delete from public.patisgest_restauration_lock where txid = txid_current();
-
-  if to_regclass('public.journal_audit') is not null then
-    insert into public.journal_audit (
-      client_id, acteur_id, acteur_email, action, table_cible, ligne_id, details
-    ) values (
-      v_client, v_auth, v_email, 'restauration_sauvegarde', 'sauvegarde', null,
-      jsonb_build_object('total_insere', v_total, 'insere', v_insere, 'ignore', v_ignore)
-    );
-  end if;
-
-  return jsonb_build_object('ok', true, 'insere', v_insere, 'ignore', v_ignore);
-end
-$function$;
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb, uuid, boolean) from public, anon, authenticated;
-grant execute on function public.patisgest_restaurer_sauvegarde_interne(jsonb, uuid, boolean) to service_role;
-
--- Alias historique exact (migration 69 le vérifie au rejeu). Il reste fermé à
--- PUBLIC/authenticated et délègue à la même implémentation sécurisée.
-create or replace function public.patisgest_restaurer_sauvegarde_interne(p_dump jsonb)
-returns jsonb language plpgsql security definer set search_path = '' as $function$
-begin
-  return public.patisgest_restaurer_sauvegarde_interne(p_dump, auth.uid(), false);
-end
-$function$;
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
-grant execute on function public.patisgest_restaurer_sauvegarde_interne(jsonb) to service_role;
-
-create or replace function public.restaurer_sauvegarde(p_dump jsonb)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $function$
-begin
-  return public.patisgest_restaurer_sauvegarde_interne(p_dump, auth.uid(), false);
-end
-$function$;
-revoke all on function public.restaurer_sauvegarde(jsonb) from public, anon, authenticated;
-grant execute on function public.restaurer_sauvegarde(jsonb) to service_role;
-
-create or replace function public.patisgest_restaurer_sauvegarde_admin(
-  p_dump jsonb,
-  p_actor_auth_id uuid,
-  p_allow_fiscal_override boolean default false
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $function$
-begin
-  if p_actor_auth_id is null then
-    raise exception 'Acteur obligatoire pour restauration admin.' using errcode = '42501';
-  end if;
-  return public.patisgest_restaurer_sauvegarde_interne(p_dump, p_actor_auth_id, coalesce(p_allow_fiscal_override, false));
-end
-$function$;
-revoke all on function public.patisgest_restaurer_sauvegarde_admin(jsonb, uuid, boolean) from public, anon, authenticated;
-grant execute on function public.patisgest_restaurer_sauvegarde_admin(jsonb, uuid, boolean) to service_role;
-
--- ---------------------------------------------------------------------------
--- 4. RT-06 : Révocation écriture labo sur pointages_express (réservé propriétaire)
--- ---------------------------------------------------------------------------
-do $$
-begin
-  if to_regclass('public.pointages_express') is not null then
-    execute 'drop policy if exists pointages_express_owner_and_labo on public.pointages_express';
-    execute 'drop policy if exists pointages_express_owner_all on public.pointages_express';
-    execute 'create policy pointages_express_owner_all on public.pointages_express for all to authenticated using (client_id = public.patisgest_mon_client() and public.patisgest_mon_role() = ''proprietaire'') with check (client_id = public.patisgest_mon_client() and public.patisgest_mon_role() = ''proprietaire'')';
-  end if;
-end $$;
-
--- ---------------------------------------------------------------------------
--- 5. ML-10 : Cautions présentoir comme mouvement tiroir non-CA dans synthese_jour_caisse
--- ---------------------------------------------------------------------------
-alter table public.cakes
-  add column if not exists caution_mouvements jsonb not null default '[]'::jsonb;
-
-do $$
-declare
-  v_con record;
-begin
-  for v_con in
-    select conname
-      from pg_constraint
-     where conrelid = 'public.cakes'::regclass
-       and contype = 'c'
-       and pg_get_constraintdef(oid) ilike '%caution_statut%'
-  loop
-    execute format('alter table public.cakes drop constraint if exists %I', v_con.conname);
-  end loop;
-  alter table public.cakes
-    add constraint cakes_caution_statut_check
     check (caution_statut in ('none', 'recue', 'rendue', 'retenue'));
 end $$;
 
@@ -2648,3 +2471,243 @@ declare
   v_auth uuid := auth.uid();
   v_client uuid;
   v_role text;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+  v_of record;
+  v_produit uuid;
+  v_rendement numeric;
+  v_mo_min numeric := 0;
+  v_energie numeric := 0;
+  v_emballage numeric := 0;
+  v_frais numeric := 0;
+  v_taux_horaire numeric := 0;
+  v_charges_pct numeric := 0;
+  v_scale numeric := 1;
+  v_numero text;
+  v_known numeric := 0;
+  v_pu_estime boolean := false;
+  v_manquants_cout numeric := 0;
+  v_has_manquants boolean := false;
+  v_manquant_valorise boolean := false;
+  v_m jsonb;
+  v_m_art uuid;
+  v_m_qty numeric;
+  v_m_pu numeric;
+  v_mo_total numeric := 0;
+  v_overhead_total numeric := 0;
+  v_total_batch_cost numeric := 0;
+  v_new_real numeric := 0;
+  v_is_final boolean := false;
+  v_denom numeric;
+  v_perte_qte numeric := 0;
+  v_per_unit numeric;
+  v_lot_id uuid;
+  v_block boolean := false;
+  v_cout_estime boolean := false;
+  v_new_statut text;
+  v_prev_lot jsonb;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  if p_of_id is null then
+    raise exception 'OF obligatoire.';
+  end if;
+  if p_qte is null or p_qte <= 0 or p_qte > 100000000 then
+    raise exception 'Quantite realisee invalide.';
+  end if;
+  v_numero := trim(coalesce(p_numero_lot, ''));
+  if length(v_numero) < 1 or length(v_numero) > 80 then
+    raise exception 'Numero de lot invalide.';
+  end if;
+  if p_dlc is null or p_dlc < v_today then
+    raise exception 'DLC invalide (doit etre au moins au jour).';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise.';
+  end if;
+
+  select o.* into v_of from public.ordres_fabrication o
+   where o.id = p_of_id
+     for update;
+  if not found then
+    raise exception 'OF introuvable.';
+  end if;
+  if v_of.client_id <> v_client then
+    raise exception 'OF hors perimetre.';
+  end if;
+  if v_of.statut not in ('encours', 'partiel') then
+    raise exception 'OF non lance.';
+  end if;
+
+  -- Phase 2 : sur-rendement AUTORISÉ (plus de blocage if p_qte > v_rest).
+
+  select rf.produit_id, rv.rendement_qte, rv.mo_min, rv.energie, rv.emballage, rv.frais_generaux
+    into v_produit, v_rendement, v_mo_min, v_energie, v_emballage, v_frais
+    from public.recette_familles rf
+    join public.recette_versions rv on rv.id = v_of.version_id
+   where rf.id = v_of.famille_id
+     and rf.client_id = v_client;
+  if not found or v_produit is null then
+    raise exception 'Recette introuvable.';
+  end if;
+
+  select coalesce(pc.taux_horaire, 0), coalesce(pc.charges_pct, 0)
+    into v_taux_horaire, v_charges_pct
+    from public.parametres_couts pc
+   where pc.client_id = v_client
+   limit 1;
+  v_taux_horaire := coalesce(v_taux_horaire, 0);
+  v_charges_pct := coalesce(v_charges_pct, 0);
+
+  v_scale := case when coalesce(v_rendement, 0) > 0 then v_of.qte_prevue / v_rendement else 1 end;
+
+  select coalesce(sum((t.val->>'qty')::numeric * coalesce((t.val->>'pu')::numeric, 0)), 0),
+         coalesce(bool_or(coalesce((t.val->>'pu')::numeric, 0) <= 0), false)
+    into v_known, v_pu_estime
+    from jsonb_array_elements(coalesce(v_of.consommations, '[]'::jsonb)) as t(val);
+
+  for v_m in
+    select value from jsonb_array_elements(coalesce(v_of.manquants, '[]'::jsonb))
+  loop
+    v_has_manquants := true;
+    v_m_qty := coalesce((v_m->>'qty')::numeric, 0);
+    if v_m_qty > 0 and coalesce(v_m->>'articleId', '') ~* '^[0-9a-f-]{36}$' then
+      v_m_art := (v_m->>'articleId')::uuid;
+      v_m_pu := public.patisgest_dernier_pu_connu(v_client, v_m_art, null);
+      if v_m_pu > 0 then
+        v_manquants_cout := v_manquants_cout + (v_m_qty * v_m_pu);
+        v_manquant_valorise := true;
+      else
+        v_pu_estime := true;
+      end if;
+    end if;
+  end loop;
+  v_manquants_cout := round(v_manquants_cout, 2);
+
+  v_mo_total := round(((coalesce(v_mo_min, 0) / 60.0) * v_taux_horaire * (1 + v_charges_pct / 100.0)) * v_scale, 2);
+  v_overhead_total := round((coalesce(v_energie, 0) + coalesce(v_emballage, 0) + coalesce(v_frais, 0)) * v_scale, 2);
+  v_total_batch_cost := round(v_known + v_manquants_cout + v_mo_total + v_overhead_total, 2);
+
+  v_new_real := round(v_of.qte_realisee + p_qte, 6);
+  v_is_final := coalesce(p_cloturer_final, false) or (v_new_real >= v_of.qte_prevue);
+
+  -- Loi exacte de conservation (4 décimales pour 12000/110 = 109.0909) :
+  --   - qte_realisee <= qte_prevue : denom = qte_prevue, perte = qte_prevue - v_new_real
+  --   - qte_realisee >  qte_prevue : denom = v_new_real, perte = 0
+  v_denom := nullif(greatest(coalesce(v_of.qte_prevue, 0), v_new_real), 0);
+  if v_is_final then
+    v_perte_qte := greatest(0, round(v_of.qte_prevue - v_new_real, 6));
+    v_new_statut := 'termine';
+  else
+    v_perte_qte := 0;
+    v_new_statut := 'partiel';
+  end if;
+
+  v_per_unit := coalesce(round((v_total_batch_cost / v_denom)::numeric, 4), 0);
+  if v_per_unit < 0 then
+    v_per_unit := 0;
+  end if;
+
+  select exists(
+    select 1
+      from jsonb_array_elements(coalesce(v_of.consommations, '[]'::jsonb)) as t(val)
+      join public.lots l on l.id = (t.val->>'lotId')::uuid
+     where l.bloque
+  ) into v_block;
+
+  v_cout_estime := v_has_manquants or v_pu_estime;
+
+  insert into public.lots (client_id, article_id, site_id, numero, qte_init, qte_rest, pu, dlc, date_reception, ref, bloque)
+  values (v_client, v_produit, v_of.site_id, v_numero, p_qte, p_qte, v_per_unit, p_dlc, v_today, v_of.numero, v_block)
+  returning id into v_lot_id;
+
+  insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif, date_mvt)
+  values (v_client, v_produit, v_lot_id, v_of.site_id, 'production', p_qte, v_per_unit, v_of.numero, 'Production', v_today);
+
+  if v_is_final and jsonb_array_length(coalesce(v_of.lots_produits, '[]'::jsonb)) > 0 then
+    for v_prev_lot in
+      select value from jsonb_array_elements(v_of.lots_produits)
+    loop
+      if coalesce(v_prev_lot->>'lotId', '') ~* '^[0-9a-f-]{36}$' then
+        update public.lots
+           set pu = v_per_unit
+         where id = (v_prev_lot->>'lotId')::uuid
+           and client_id = v_client;
+      end if;
+    end loop;
+  end if;
+
+  if v_is_final and v_perte_qte > 0 then
+    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif, date_mvt)
+    values (
+      v_client, v_produit, null, v_of.site_id, 'perte', -v_perte_qte, v_per_unit, v_of.numero,
+      'Perte fabrication (ecart prevu/realise)', v_today
+    );
+  end if;
+
+  update public.ordres_fabrication o
+     set qte_realisee = v_new_real,
+         statut = v_new_statut,
+         perte_qte = v_perte_qte,
+         lots_produits = o.lots_produits || jsonb_build_object(
+           'lotId', v_lot_id, 'numero', v_numero, 'qty', p_qte
+         ),
+         cout_reel = case when v_is_final then v_total_batch_cost else round(o.cout_reel + v_per_unit * p_qte, 2) end
+   where o.id = p_of_id;
+
+  return jsonb_build_object(
+    'of_id', p_of_id,
+    'numero', v_of.numero,
+    'lot_id', v_lot_id,
+    'qte', p_qte,
+    'qte_realisee_totale', v_new_real,
+    'perte_qte', v_perte_qte,
+    'sur_rendement', (v_new_real > v_of.qte_prevue),
+    'cout_unitaire', v_per_unit,
+    'cout_total_batch', v_total_batch_cost,
+    'cout_mo', v_mo_total,
+    'cout_manquants', v_manquants_cout,
+    'manquant_valorise', v_manquant_valorise,
+    'alerte_stock_insuffisant', v_has_manquants,
+    'cout_estime', v_cout_estime,
+    'statut', v_new_statut,
+    'lot_bloque', v_block
+  );
+end
+$fn$;
+revoke all on function public.patisgest_terminer_of_core(uuid, numeric, text, date, boolean) from public, anon, authenticated;
+
+-- Garantir le masquage strict de `manquant_valorise` et des coûts pour le rôle `labo`
+create or replace function public.terminer_of(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  r jsonb;
+begin
+  r := public.patisgest_terminer_of_interne(p_of_id, p_qte, p_numero_lot, p_dlc);
+  if public.patisgest_mon_role() = 'labo' then
+    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants' - 'manquant_valorise';
+  end if;
+  return r;
+end
+$fn$;
+revoke all on function public.terminer_of(uuid, numeric, text, date) from public, anon;
+grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
+
+create or replace function public.terminer_of_final(

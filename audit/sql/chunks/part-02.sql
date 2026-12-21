@@ -1,18 +1,3 @@
-                v_next := array_append(v_next, v_hit);
-              end if;
-            end loop;
-          end if;
-        elsif v_m.type = 'transfert' then
-          v_dir := case when v_m.qte < 0 then 'depart' else 'arrivee' end;
-          if not exists (select 1 from jsonb_array_elements(v_transferts) e
-                          where e->>'ref' = v_m.ref and e->>'direction' = v_dir) then
-            v_transferts := v_transferts || jsonb_build_object('ref', v_m.ref, 'direction', v_dir);
-          end if;
-          if v_m.qte < 0 then
-            for v_hit in
-              select distinct m2.lot_id from public.mouvements m2
-               where m2.client_id = v_client and m2.ref = v_m.ref
-                 and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
             loop
               if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
             end loop;
@@ -2462,3 +2447,39 @@ begin
 
   -- Une vitrine publiée DOIT avoir une adresse : sinon elle serait
   -- inaccessible tout en apparaissant comme publiée dans l'interface.
+  if not exists (select 1 from pg_constraint where conname = 'sites_publiee_a_une_adresse') then
+    alter table public.sites add constraint sites_publiee_a_une_adresse
+      check (publication <> 'publiee' or subdomain is not null or custom_domain is not null);
+  end if;
+end $$;
+
+-- --------------------------------------------------------- unicité
+-- Un sous-domaine est unique dans TOUT le service, pas par client :
+-- il devient un nom DNS. Index partiels : les NULL restent autorisés.
+create unique index if not exists sites_subdomain_unique
+  on public.sites (lower(subdomain)) where subdomain is not null;
+
+create unique index if not exists sites_custom_domain_unique
+  on public.sites (lower(custom_domain)) where custom_domain is not null;
+
+-- Résolution `host → site` : c'est la requête faite à CHAQUE visite
+-- d'une vitrine. Sans cet index, chaque page vue balaie tous les sites.
+create index if not exists sites_publication_idx
+  on public.sites (publication) where publication = 'publiee';
+
+-- ------------------------------------------------- mots réservés
+-- Un client ne doit pas pouvoir prendre « app », « api », « www »… :
+-- ces noms portent l'application elle-même.
+create table if not exists public.sous_domaines_reserves (
+  nom text primary key,
+  raison text
+);
+
+insert into public.sous_domaines_reserves (nom, raison) values
+  ('www', 'site principal'),
+  ('app', 'application de gestion'),
+  ('api', 'API'),
+  ('admin', 'administration'),
+  ('mail', 'e-mail'),
+  ('smtp', 'e-mail'),
+  ('ftp', 'transfert de fichiers'),

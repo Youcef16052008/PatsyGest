@@ -205,6 +205,9 @@ before(async () => {
     'utf8',
   );
   await db.exec(sql75);
+  // Rejouer 84 après l'ancien patch de caisse : la chaîne déployée se termine bien par 84.
+  const sql84 = await readFile(new URL('../supabase/84-verrouillage-pilote-pin-flow-export.sql', import.meta.url), 'utf8');
+  await db.exec(sql84);
 
   await db.exec(`
     insert into auth.users (id, email) values
@@ -274,7 +277,7 @@ after(async () => {
 // =============================================================================
 test('LOT 1 — RT-01 / ML-01 : prixTtcFige vendeur bloqué en TS et en SQL sans PIN patron, autorisé avec PIN + alerte notifications_patron', async () => {
   const { db, version } = etat;
-  assert.equal(version, 83, 'app_schema_version doit atteindre 83');
+  assert.equal(version, 84, 'app_schema_version doit atteindre 84');
 
   // 1) Garde TS : vendeur en ligne avec prixTtcFige sans PIN patron => refusé
   const blockedTs = guardVendorFrozenPrices(
@@ -307,6 +310,12 @@ test('LOT 1 — RT-01 / ML-01 : prixTtcFige vendeur bloqué en TS et en SQL sans
   await asRole(db, A_OWNER, () =>
     db.query(`select public.configurer_securite_caisse('7531', 0, 0, 0, true, 0)`),
   );
+  const secretRows = await db.query(`select client_id, pin_patron_hash from public.caisse_secrets where client_id=$1`, [CLIENT]);
+  assert.ok(secretRows.rows[0]?.pin_patron_hash?.startsWith('$2'), 'PIN bcrypt doit être écrit dans caisse_secrets');
+  const pinCheck = await asRole(db, A_SELLER, () =>
+    db.query(`select auth.uid() as uid, public.patisgest_verifier_pin_patron($1::uuid, '7531') as ok`, [CLIENT]),
+  );
+  assert.equal(pinCheck.rows[0].ok, true, 'Le vendeur du même tenant doit pouvoir confirmer le PIN patron');
 
   // 2) SQL : vendeur tente d'injecter prixTtcFige = 1 DA (catalogue = 200 DA) sans PIN => 42501
   await assert.rejects(

@@ -368,10 +368,13 @@ export default async function Parametres() {
   if (owner && ctx.mode === "supabase") {
     try {
       const db = await createClient();
-      const { data } = await db.from("clients").select("pin_patron_hash, plafond_remise_vendeur_pct, plafond_sortie_vendeur_da, plafond_sorties_jour_vendeur_da, plafond_credit_vendeur_da, encaisser_timbre_fiscal").eq("id", ctx.clientId).maybeSingle();
+      const [{ data }, { data: pinConfigure }] = await Promise.all([
+        db.from("clients").select("plafond_remise_vendeur_pct, plafond_sortie_vendeur_da, plafond_sorties_jour_vendeur_da, plafond_credit_vendeur_da, encaisser_timbre_fiscal").eq("id", ctx.clientId).maybeSingle(),
+        db.rpc("patisgest_pin_patron_configure"),
+      ]);
       if (data) {
         const row = data as unknown as Record<string, unknown>;
-        cashSecurity = { pinConfigure: typeof row.pin_patron_hash === "string" && row.pin_patron_hash.length > 0, plafondRemiseVendeurPct: Number(row.plafond_remise_vendeur_pct ?? 0), plafondSortieVendeurDa: Number(row.plafond_sortie_vendeur_da ?? 0), plafondSortiesJourVendeurDa: Number(row.plafond_sorties_jour_vendeur_da ?? 0), plafondCreditVendeurDa: Number(row.plafond_credit_vendeur_da ?? 0), encaisserTimbreFiscal: row.encaisser_timbre_fiscal !== false };
+        cashSecurity = { pinConfigure: Boolean(pinConfigure), plafondRemiseVendeurPct: Number(row.plafond_remise_vendeur_pct ?? 0), plafondSortieVendeurDa: Number(row.plafond_sortie_vendeur_da ?? 0), plafondSortiesJourVendeurDa: Number(row.plafond_sorties_jour_vendeur_da ?? 0), plafondCreditVendeurDa: Number(row.plafond_credit_vendeur_da ?? 0), encaisserTimbreFiscal: row.encaisser_timbre_fiscal !== false };
       }
     } catch (error) { logIgnoredError("parametres:securite-caisse", error); }
   }

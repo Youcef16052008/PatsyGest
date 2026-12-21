@@ -6,7 +6,7 @@ import { messageUtilisateur } from "@/lib/erreurs-db";
 import { journalErreurRoute } from "@/lib/observabilite-route";
 import { lirePages } from "@/lib/pagination";
 import {
-  ORDRE_RESTAURATION, colonneOrdre, colonneTenant, construireSauvegarde, nomFichierSauvegarde, sourceLectureExport, MAX_OCTETS_SAUVEGARDE,
+  ORDRE_RESTAURATION, colonneOrdre, colonneTenant, colonnesExport, construireSauvegarde, nomFichierSauvegarde, sourceLectureExport, MAX_OCTETS_SAUVEGARDE,
   type TableSauvegardee,
 } from "@/lib/sauvegarde";
 import { estProprietaireSeul } from "@/lib/permissions";
@@ -54,7 +54,7 @@ export async function GET() {
       const ordre = colonneOrdre(table);
       const lecture = await lirePages<Record<string, unknown>>(
         async (offset, limite) => {
-          const { data, error } = await supabase.from(source).select("*")
+          const { data, error } = await supabase.from(source).select(colonnesExport(table))
             .eq(colonneTenant(table), ctx.clientId).order(ordre).range(offset, offset + limite - 1);
           return { data: data as Record<string, unknown>[] | null, error };
         },

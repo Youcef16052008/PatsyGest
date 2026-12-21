@@ -188,13 +188,14 @@ export function optimizeProductionMix(
     showcaseTargetBatches: Math.max(0, raw[i] - variety[i]),
     existingShowcaseBatches: 0,
   }));
+  const solveBudget = Math.max(2000, input.maxNodes ?? 40000);
   const solved = solve(
     residualProducts,
     rem,
     ids,
     resources.at(-2)!.cap,
     resources.at(-1)!.cap,
-    Math.max(2000, input.maxNodes ?? 40000),
+    solveBudget,
   );
   const alloc = solved.alloc.map((x, i) => x + variety[i]);
   const equalAlloc = input.products.map(() => 0),
@@ -331,7 +332,7 @@ export function optimizeProductionMix(
         ids,
         resources.at(-2)!.cap + (i === resources.length - 2 ? step : 0),
         resources.at(-1)!.cap + (i === resources.length - 1 ? step : 0),
-        6000,
+        solveBudget,
       );
       gain = Math.max(0, round(alt.value - solved.value));
     }

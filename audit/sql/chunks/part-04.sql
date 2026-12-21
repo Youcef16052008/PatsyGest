@@ -1,57 +1,3 @@
---
--- Décision produit : la caisse ne propose plus que espèces et chèque/virement.
--- Effets :
---   1. Les ventes enregistrées avec mode « carte » passent à NULL
---      (mode non précisé) : aucune vente n'est supprimée ni recalculée.
---   2. La contrainte ventes_mode_paiement_valid n'accepte plus « carte ».
---   3. vendre_panier refuse « carte ». Son corps installé (21 + 32) est
---      patché avec des gardes strictes : si le corps diffère, la migration
---      s'arrête au lieu de deviner.
--- Compatible : l'application n'envoie plus « carte » ; les anciens clients
--- qui en enverraient recevraient « Mode de reglement invalide. ».
--- Non appliquée au pilote : exige une validation humaine explicite.
--- =====================================================================
-
-update public.ventes
-   set mode_paiement = null
- where mode_paiement = 'carte';
-
-alter table public.ventes drop constraint if exists ventes_mode_paiement_valid;
-alter table public.ventes
-  add constraint ventes_mode_paiement_valid
-  check (mode_paiement is null or mode_paiement in ('especes', 'cheque_virement'));
-
-do $migration$
-declare
-  definition text;
-  corrigee text;
-  ancien constant text := 'if v_mode not in (''especes'', ''carte'', ''cheque_virement'') then';
-  nouveau constant text := 'if v_mode not in (''especes'', ''cheque_virement'') then';
-  n integer;
-begin
-  select pg_get_functiondef(p.oid) into definition
-    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-   where ns.nspname = 'public'
-     and p.oid = to_regprocedure('public.vendre_panier(uuid,jsonb,text,text)');
-  if definition is null then
-    raise exception 'RPC vendre_panier absente : appliquer 21 à 32 avant 40.';
-  end if;
-
-  n := (length(definition) - length(replace(definition, ancien, ''))) / length(ancien);
-  if n = 1 then
-    corrigee := replace(definition, ancien, nouveau);
-    execute corrigee;
-  elsif n = 0 and position(nouveau in definition) > 0 then
-    null; -- déjà corrigée
-  else
-    raise exception 'Corps de vendre_panier inattendu (garde carte introuvable ou ambiguë) : réconciliation manuelle requise.';
-  end if;
-end
-$migration$;
-
--- ===== 45-recettes-libres.sql =====
--- Migration 44 — Recettes libres (saisie rapide DA multi-appareils)
--- Additive only. Idempotente et isolée par client_id.
 
 create table if not exists public.recettes_libres (
   id uuid primary key default gen_random_uuid(),
@@ -2881,3 +2827,73 @@ begin
   end if;
 
   insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client, v_ref, 'anonymisation', v_motif, v_numero, v_touche, v_auth)
+  on conflict (client_id, reference) do update set lignes_affectees = excluded.lignes_affectees
+  returning id into v_demande;
+
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
+    execute $trace$
+      select public.patisgest_journaliser($1, $2, $3, $4, $5)
+    $trace$ using v_client, 'donnees_personnelles.anonymisation', 'demandes_donnees',
+                 v_demande, jsonb_build_object('operation', 'ANONYMIZATION', 'credits_touches', v_credits_n);
+  end if;
+
+  return jsonb_build_object(
+    'demande_id', v_demande,
+    'reference', v_ref,
+    'lignes_affectees', v_touche,
+    'credits_anonymises', v_credits_n,
+    'commandes_conservees', (select count(*) from public.cakes where client_id = v_client),
+    'ventes_conservees', (select count(*) from public.ventes where client_id = v_client)
+  );
+end;
+$fn$;
+
+revoke all on function public.anonymiser_client(text, text, text) from public, anon;
+grant execute on function public.anonymiser_client(text, text, text) to authenticated;
+
+create or replace function public.anonymiser_credit_client(
+  p_credit_id uuid,
+  p_motif text,
+  p_reference text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_ref text := btrim(coalesce(p_reference, ''));
+  v_n integer := 0;
+  v_demande uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Anonymisation reservee au proprietaire.'; end if;
+  if p_credit_id is null then raise exception 'Credit obligatoire.'; end if;
+  if length(v_motif) < 3 then raise exception 'Motif obligatoire.'; end if;
+  if length(v_ref) < 3 then raise exception 'Reference de la demande obligatoire.'; end if;
+
+  update public.credits_clients cc
+     set nom_debiteur = 'Client anonymise (' || v_ref || ')',
+         telephone = '',
+         updated_at = now()
+   where cc.client_id = v_client and cc.id = p_credit_id;
+  get diagnostics v_n = row_count;
+  if v_n = 0 then raise exception 'Credit introuvable.'; end if;
+
+  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client, v_ref, 'anonymisation', v_motif, 'credit:' || p_credit_id::text, v_n, v_auth)
+  on conflict (client_id, reference) do update set lignes_affectees = excluded.lignes_affectees
+  returning id into v_demande;
+
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
+    execute $trace$

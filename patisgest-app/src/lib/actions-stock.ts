@@ -72,7 +72,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
         if (insErr) return { erreur: message(insErr) };
         insertedId = fallbackId;
       } else {
-        if (rpcRes.error.code === "P0001") return { erreur: rpcRes.error.message };
+        if (rpcRes.error.code === "P0001") return { erreur: messageUtilisateur(rpcRes.error, "Opération refusée") };
         return { erreur: message(rpcRes.error) };
       }
     } else {
@@ -240,7 +240,7 @@ export async function transferReal(_prev: TransferState, formData: FormData): Pr
     }
     const { data, error } = rpcRes;
     if (error) {
-      if (error.code === "P0001") return { erreur: error.message };
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
       if (error.code === "42501") return { erreur: "Votre rôle n'autorise pas ce transfert." };
       return { erreur: messageUtilisateur(error, "Transfert refusé") };
     }
@@ -319,7 +319,7 @@ export async function updateArticleAlertAction(
           .eq("id", articleId);
         if (error) return { erreur: message(error) };
       } else {
-        if (rpcRes.error.code === "P0001") return { erreur: rpcRes.error.message };
+        if (rpcRes.error.code === "P0001") return { erreur: messageUtilisateur(rpcRes.error, "Opération refusée") };
         return { erreur: message(rpcRes.error) };
       }
     }
@@ -389,7 +389,7 @@ export async function recordDailyProductionAction(
           erreur: "Votre espace doit être mis à jour pour enregistrer la production du jour.",
         };
       }
-      if (error.code === "P0001") return { erreur: error.message };
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
       return { erreur: message(error) };
     }
 
@@ -457,7 +457,7 @@ export async function discardBoutiqueStockAction(
         const { error } = await query;
         if (error) return { erreur: message(error) };
       } else {
-        if (rpcRes.error.code === "P0001") return { erreur: rpcRes.error.message };
+        if (rpcRes.error.code === "P0001") return { erreur: messageUtilisateur(rpcRes.error, "Opération refusée") };
         return { erreur: message(rpcRes.error) };
       }
     }
@@ -652,7 +652,7 @@ export async function autoStockFromDocumentAction(
           erreur: "Votre espace doit être mis à jour pour enregistrer les réceptions.",
         };
       }
-      if (rpcErr.code === "P0001") return { erreur: rpcErr.message };
+      if (rpcErr.code === "P0001") return { erreur: messageUtilisateur(rpcErr, "Opération refusée") };
       return { erreur: message(rpcErr) };
     }
 
@@ -822,7 +822,7 @@ export async function appliquerInventairePhysiqueAction(
     });
     if (error) {
       if (error.code === "42883" || error.code === "PGRST202") return { erreur: "Votre espace doit être mis à jour pour enregistrer l’inventaire en une seule fois." };
-      if (error.code === "P0001" || error.code === "23505") return { erreur: error.message };
+      if (error.code === "P0001" || error.code === "23505") return { erreur: messageUtilisateur(error, "Opération refusée") };
       return { erreur: message(error) };
     }
     const result = data && typeof data === "object" ? data as { count?: number | string; duplicate?: boolean } : null;

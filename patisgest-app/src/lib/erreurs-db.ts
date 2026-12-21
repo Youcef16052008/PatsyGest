@@ -24,8 +24,12 @@ export type ErreurBase = { code?: string | null; message?: string | null } | nul
 export const CODE_METIER = "P0001";
 
 /** Vrai si l'erreur vient de notre code métier (message affichable). */
+const MOTIFS_TECHNIQUES_P0001 = /(?:\b(?:sql|schema|relation|table|column|constraint|function|uuid|tenant|query|select|insert|update|delete|detail|hint)\b|public\.|auth\.|\b(p_client|p_site|client_id|site_id)\b|violates|duplicate key|\bstack\b)/i;
+
+/** N’affiche que des exceptions métier courtes, lisibles et sans détail de schéma. */
 export function estErreurMetier(e: ErreurBase): boolean {
-  return !!e && e.code === CODE_METIER && typeof e.message === "string" && e.message.length > 0;
+  const message = typeof e?.message === "string" ? e.message.trim() : "";
+  return !!e && e.code === CODE_METIER && message.length > 0 && message.length <= 240 && !MOTIFS_TECHNIQUES_P0001.test(message);
 }
 
 /**

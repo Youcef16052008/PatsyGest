@@ -84,7 +84,9 @@ export const entetesComptables = [
   "anomalie",
 ] as const;
 
-const arrondi2 = (n: number) => Math.round(n * 100) / 100;
+const versCentimes = (da: number) => Math.round((da + Math.sign(da) * Number.EPSILON) * 100);
+const depuisCentimes = (centimes: number) => centimes / 100;
+const arrondi2 = (n: number) => depuisCentimes(versCentimes(n));
 
 /** Compte auxiliaire stable : dérivé du site, normalisé. */
 export function compteAuxiliaire(site: string): string {
@@ -125,7 +127,7 @@ function ligne(
   const timbreFiscal = nonFini ? 0 : arrondi2(Math.max(0, timbreBrut));
   // La TVA est ce qui a été encaissé en plus du HT : TTC − HT. C'est la seule
   // valeur qu'on puisse affirmer (le taux peut avoir changé en cours de mois).
-  const tva = nonFini ? 0 : arrondi2(ttc - ht);
+  const tva = nonFini ? 0 : depuisCentimes(versCentimes(ttc) - versCentimes(ht));
   // Contrôle indépendant :
   //  - Si le ticket mélange plusieurs taux (ex: Baguette 0 % + Gâteau 19 %),
   //    on vérifie l'équilibre ligne par ligne ou via l'encadrement [minTva, maxTva].
@@ -365,6 +367,66 @@ export function ecrituresComptables(input: {
   });
 }
 
+export type LigneSyntheseG50Centimes = {
+  tauxTvaPct: number | null;
+  baseHtCentimes: number;
+  tvaCentimes: number;
+  ttcCentimes: number;
+  pieces: number;
+};
+export type SyntheseG50Centimes = {
+  /** false si une pièce n'a pas de ventilation TVA suffisamment fiable. */
+  complete: boolean;
+  lignes: LigneSyntheseG50Centimes[];
+  piecesNonVentilees: string[];
+};
+
+/**
+ * Prépare une synthèse de CA/TVA utile à la préparation G50 (Algérie).
+ * Les montants sont cumulés en centimes entiers, avoirs négatifs. Ce CSV
+ * préparatoire n'est pas une déclaration DGI : les bases à 0 % doivent être
+ * qualifiées (exonération/hors champ) par le comptable avant report officiel.
+ */
+export function construireSyntheseG50Centimes(input: {
+  ventes: readonly VenteComptable[];
+  avoirs: readonly AvoirComptable[];
+}): SyntheseG50Centimes {
+  const acc = new Map<number, { ht: number; tva: number; ttc: number; pieces: Set<string> }>();
+  const nonVentilees: string[] = [];
+  const ajouter = (rate: number, htDa: number, ttcDa: number, sign: 1 | -1, piece: string, pieceKey = piece) => {
+    if (![0, 9, 19].includes(rate) || !Number.isFinite(htDa) || !Number.isFinite(ttcDa)) {
+      nonVentilees.push(piece);
+      return;
+    }
+    const ht = versCentimes(htDa), ttc = versCentimes(ttcDa), tva = ttc - ht;
+    const row = acc.get(rate) ?? { ht: 0, tva: 0, ttc: 0, pieces: new Set<string>() };
+    row.ht += sign * ht; row.tva += sign * tva; row.ttc += sign * ttc; row.pieces.add(pieceKey);
+    acc.set(rate, row);
+  };
+  for (const v of input.ventes) {
+    const detail = v.lignes ?? [];
+    const rates = [...new Set(detail.map((x) => x.tva).filter((x): x is number => typeof x === "number" && Number.isFinite(x)))];
+    if (rates.length > 1) {
+      let complete = true;
+      for (const line of detail) {
+        const ht = typeof line.ht === "number" ? line.ht : typeof line.qte === "number" && typeof line.puHT === "number" ? line.qte * line.puHT : null;
+        if (typeof line.tva !== "number" || ht === null || typeof line.ttc !== "number") { complete = false; break; }
+        ajouter(line.tva, ht, line.ttc, 1, v.numero, v.id);
+      }
+      if (!complete) nonVentilees.push(v.numero);
+    } else {
+      const rate = rates[0] ?? v.tva;
+      ajouter(rate, v.totalHT, v.totalTTC, 1, v.numero);
+    }
+  }
+  for (const a of input.avoirs) ajouter(a.tva, a.totalHT, a.totalTTC, -1, a.numero);
+  return {
+    complete: nonVentilees.length === 0,
+    lignes: [...acc.entries()].sort(([a], [b]) => a - b).map(([tauxTvaPct, row]) => ({ tauxTvaPct, baseHtCentimes: row.ht, tvaCentimes: row.tva, ttcCentimes: row.ttc, pieces: row.pieces.size })),
+    piecesNonVentilees: [...new Set(nonVentilees)].sort(),
+  };
+}
+
 export type ControleEquilibre = {
   /** true si Σ HT + Σ TVA = Σ TTC au centime. */
   ok: boolean;
@@ -384,23 +446,23 @@ export type ControleEquilibre = {
  * peut pas justifier ne doit pas partir.
  */
 export function controleEquilibre(lignes: EcritureComptable[]): ControleEquilibre {
-  let ht = 0;
-  let tva = 0;
-  let ttc = 0;
-  let timbre = 0;
+  let htCents = 0;
+  let tvaCents = 0;
+  let ttcCents = 0;
+  let timbreCents = 0;
   let anomalies = 0;
   for (const l of lignes) {
-    ht += l.ht;
-    tva += l.tva;
-    ttc += l.ttc;
-    timbre += l.timbreFiscal ?? 0;
+    htCents += versCentimes(l.ht);
+    tvaCents += versCentimes(l.tva);
+    ttcCents += versCentimes(l.ttc);
+    timbreCents += versCentimes(l.timbreFiscal ?? 0);
     if (l.anomalie) anomalies += 1;
   }
-  ht = arrondi2(ht);
-  tva = arrondi2(tva);
-  ttc = arrondi2(ttc);
-  timbre = arrondi2(timbre);
-  const ecart = arrondi2(ttc - (ht + tva));
+  const ht = depuisCentimes(htCents);
+  const tva = depuisCentimes(tvaCents);
+  const ttc = depuisCentimes(ttcCents);
+  const timbre = depuisCentimes(timbreCents);
+  const ecart = depuisCentimes(ttcCents - (htCents + tvaCents));
   // Deux conditions distinctes, et il faut les tenir séparées :
   //  * `ok`      : la somme tient (Σ HT + Σ TVA = Σ TTC) ;
   //  * `verse`   : l'export est remettable au comptable, donc la somme tient

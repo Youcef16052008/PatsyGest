@@ -44,7 +44,7 @@ async function createSession(email) {
   return { session, authId: created.user.id };
 }
 
-test('Onboarding réel : chaîne 01→83, Auth, PostgREST, catalogue et licence', { timeout: 240000 }, async () => {
+test('Onboarding réel : chaîne 01→84, Auth, PostgREST, catalogue et licence', { timeout: 240000 }, async () => {
   try {
     const existing = await sql`select to_regclass('public.clients') as table_name`;
     assert.equal(existing[0].table_name, null, 'La base doit être vierge');
@@ -62,8 +62,8 @@ test('Onboarding réel : chaîne 01→83, Auth, PostgREST, catalogue et licence'
     `);
 
     const files = chaineDeploiement();
-    assert.equal(files.length, 82, '82 fichiers de schéma, seed exclu');
-    assert.equal(files.at(-1), '83-phase5-m16-qodra-flow-unification.sql');
+    assert.equal(files.length, 83, '83 fichiers de schéma, seed exclu');
+    assert.equal(files.at(-1), '84-verrouillage-pilote-pin-flow-export.sql');
     assert.ok(files.includes('78-onboarding-oauth-et-profil-shop.sql'));
     for (const file of files) {
       if (file.startsWith('07-')) await sql.unsafe("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");

@@ -197,7 +197,7 @@ export async function payCreditCloud(
       p_site_id: cleanSiteId,
     });
     if (error) {
-      if (error.code === "P0001") return { ok: false, erreur: error.message };
+      if (error.code === "P0001") return { ok: false, erreur: messageUtilisateur(error, "Opération refusée") };
       return { ok: false, erreur: messageUtilisateur(error, "Règlement refusé") };
     }
     revalidatePath("/tableau-de-bord");
@@ -223,7 +223,7 @@ export async function cancelCreditCloud(creditId: string): Promise<{ ok: boolean
       p_credit_id: creditId,
     });
     if (error) {
-      if (error.code === "P0001") return { ok: false, erreur: error.message };
+      if (error.code === "P0001") return { ok: false, erreur: messageUtilisateur(error, "Opération refusée") };
       return { ok: false, erreur: messageUtilisateur(error, "Annulation refusée") };
     }
     revalidatePath("/tableau-de-bord");
@@ -259,7 +259,7 @@ export async function updateCreditTotalCloud(
       p_note: note !== undefined ? note.trim().slice(0, 400) : null,
     });
     if (error) {
-      if (error.code === "P0001") return { ok: false, erreur: error.message };
+      if (error.code === "P0001") return { ok: false, erreur: messageUtilisateur(error, "Opération refusée") };
       return { ok: false, erreur: messageUtilisateur(error, "Modification refusée") };
     }
     revalidatePath("/tableau-de-bord");

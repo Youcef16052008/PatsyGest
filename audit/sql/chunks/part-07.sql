@@ -1,105 +1,3 @@
-            select 1 from public.utilisateurs u
-             where u.id::text = l->>'utilisateur_id' and u.client_id = v_client
-          )
-          then l || jsonb_build_object('utilisateur_id', null)
-          else l
-        end
-      ), '[]'::jsonb)
-        into v_lignes
-        from jsonb_array_elements(v_lignes) l;
-    end if;
-
-    v_lu := jsonb_array_length(v_lignes);
-    execute format(
-      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
-      v_tbl, v_tbl
-    ) using v_lignes;
-    get diagnostics v_n = row_count;
-
-    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
-    if v_lu - v_n > 0 then
-      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
-    end if;
-  end loop;
-
-  delete from public.patisgest_restauration_lock where txid = txid_current();
-
-  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
-end;
-$function$;
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 7. Version de schéma -> 66
--- ---------------------------------------------------------------------------
-insert into public.app_schema_version (id, version) values (1, 66)
-on conflict (id) do update
-  set version = greatest(public.app_schema_version.version, excluded.version),
-      applique_le = now();
-
--- ===== 67-charges-factures-rattrapage.sql =====
--- =====================================================================
--- Migration 67 — Rattrapage de la table `charges_factures` (migration 64).
---
--- Pourquoi cette migration existe
--- -------------------------------
--- La production est en version 65 alors que la 64 n'a jamais été appliquée :
--- son historique de migrations (`list_migrations`) saute de la 63 à la
--- 65 (`apply_migration_65_terrain_dz_cloud_sync`). La 65 ayant été appliquée
--- « à la main », rien n'a réinstallé `charges_factures`.
---
--- Conséquence constatée : la migration 66 échouait à l'application, car sa
--- version de `patisgest_restaurer_sauvegarde_interne` listait
--- `charges_factures` — une table inexistante en production. La sauvegarde et
--- la restauration étaient donc bloquées en même temps que le reste du
--- durcissement.
---
--- Ce fichier est le bloc « table + policies + droits » de la migration 64,
--- rejoué tel quel et **idempotent** : `create table if not exists`,
--- `drop policy if exists` avant chaque `create policy`. Il ne réécrit ni la
--- 64 (append-only) ni la 65. La migration 66 filtre de son côté les tables
--- réellement présentes, donc l'ordre 66 → 67 reste sûr.
---
--- Version de schéma : laissée à 66 (cette migration est additive, sans
--- changement de contrat applicatif).
--- =====================================================================
-
-do $$ begin
-  if to_regclass('public.app_schema_version') is null then
-    raise exception 'Migration 67 : table app_schema_version absente (migrations 35..66 requises).';
-  end if;
-  if to_regclass('public.clients') is null or to_regclass('public.sites') is null then
-    raise exception 'Migration 67 : tables clients/sites absentes (migrations 01..03 requises).';
-  end if;
-end $$;
-
-create table if not exists public.charges_factures (
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients(id) on delete cascade,
-  site_id uuid references public.sites(id) on delete set null,
-  date_facture date not null default (now() at time zone 'Africa/Algiers')::date,
-  categorie text not null check (categorie in ('gaz', 'electricite', 'eau', 'loyer', 'autre')),
-  organisme text not null check (length(btrim(organisme)) between 1 and 120),
-  reference text not null default '' check (length(reference) <= 80),
-  periode text not null default '' check (length(periode) <= 80),
-  montant_da numeric(14,2) not null check (montant_da > 0 and montant_da <= 100000000),
-  note text check (note is null or length(note) <= 500),
-  source text not null default 'manuel' check (source in ('photo_ia', 'manuel')),
-  auteur_id uuid,
-  created_at timestamptz not null default now()
-);
-
-create index if not exists idx_charges_factures_client_date
-  on public.charges_factures (client_id, date_facture desc, created_at desc);
-
-alter table public.charges_factures enable row level security;
-
-drop policy if exists charges_factures_select_owner on public.charges_factures;
-create policy charges_factures_select_owner on public.charges_factures
-  for select
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() = 'proprietaire'
   );
 
 drop policy if exists charges_factures_insert_staff on public.charges_factures;
@@ -2792,3 +2690,115 @@ begin
   -- Le verrou du ticket est pris AVANT de lire l'existant : sans lui, deux
   -- ventes simultanées du même ticket lisaient toutes deux « pas de vente »
   -- puis se heurtaient à la contrainte d'unicité — l'une des deux mourait en
+  -- erreur au lieu de renvoyer le rejeu `duplicate`. Ordre identique à la 68.
+  perform pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_ticket, 0));
+
+  select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
+    into v_demande
+    from (
+      select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+             round(sum((x->>'qte')::numeric), 4) as qte
+        from jsonb_array_elements(p_lignes) x
+       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    ) d;
+
+  -- Idempotence stricte : un ticket déjà écrit n'est rejoué que si TOUT
+  -- correspond (site, source, mode, panier, remise, emballage, crédit).
+  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source,
+         v.lignes, v.remise_da, v.emballage_da, v.vente_a_credit, v.paiements_detail,
+         v.emballage_libelle
+    into v_existing
+    from public.ventes v
+   where v.client_id = v_client and v.ticket = v_ticket
+   limit 1;
+
+  if v_existing.id is not null then
+    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x
+     where x->>'articleId' is not null;
+    /* Comparaison complète du panier rejoué (ordre de la 68 conservé) : sans
+       le libellé d'emballage ni les paiements détaillés, un rejeu avec une
+       remise différemment répartie (espèces/carte) passait pour identique. */
+    if v_existing.mode_paiement is distinct from v_mode
+       or v_stocke is distinct from v_demande
+       or coalesce(v_existing.remise_da, 0) is distinct from v_remise_da
+       or coalesce(v_existing.emballage_da, 0) is distinct from v_emballage_da
+       or nullif(v_existing.emballage_libelle, '') is distinct from v_emb_label
+       or coalesce(v_existing.paiements_detail, '[]'::jsonb) is distinct from v_splits
+       or coalesce(v_existing.vente_a_credit, false) is distinct from v_is_credit then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    if v_phone is not null and exists (
+      select 1 from public.crm_ventes cv join public.crm_clients cl on cl.id = cv.crm_id
+       where cv.vente_id = v_existing.id and cl.telephone <> v_phone
+    ) then
+      raise exception 'Ticket deja attribue a un autre client.' using errcode = '23505';
+    end if;
+    if v_is_credit then
+      select * into v_debt from public.credits_clients
+       where client_id = v_client and vente_id = v_existing.id
+       order by created_at asc limit 1;
+      if found and (v_debt.nom_debiteur <> v_debtor or v_debt.telephone <> v_debt_phone or v_debt.type_compte <> v_debt_account) then
+        raise exception 'Ticket deja attribue a un autre debiteur.' using errcode = '23505';
+      end if;
+    end if;
+    return jsonb_build_object(
+      'sale_id', v_existing.id,
+      'numero', v_existing.numero,
+      'duplicate', true,
+      'missing', 0,
+      'totalHT', v_existing.total_ht,
+      'totalTTC', v_existing.total_ttc,
+      'remiseDa', v_existing.remise_da,
+      'emballageDa', v_existing.emballage_da,
+      'modePaiement', v_existing.mode_paiement,
+      'lots', '[]'::jsonb,
+      'creditId', v_debt.id
+    );
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
+  end if;
+
+  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
+
+  begin
+    insert into public.ventes (
+      client_id, site_id, numero, ticket, date_vente, source, mode_paiement,
+      vente_a_credit, remise_da, emballage_da, emballage_libelle, paiements_detail,
+      lignes, manquants, total_ht, total_ttc
+    ) values (
+      v_client, p_site_id, v_numero, v_ticket, v_today, 'caisse', v_mode,
+      v_is_credit, v_remise_da, v_emballage_da, v_emb_label, v_splits,
+      '[]'::jsonb, '[]'::jsonb, 0, 0
+    )
+    returning id into v_sale_id;
+  exception when unique_violation then
+    raise exception 'Conflit de ticket : vérifiez l’historique avant de reprendre.' using errcode = '23505';
+  end;
+
+  for v_item in
+    select
+      (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+      round(sum((x->>'qte')::numeric), 4) as qte
+    from jsonb_array_elements(p_lignes) x
+    group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    order by (coalesce(x->>'articleId', x->>'article_id'))::uuid asc
+  loop
+    if v_item.article_id is null or v_item.qte is null or v_item.qte <= 0 or v_item.qte > 100000000 then
+      raise exception 'Ligne de panier invalide (produit ou quantite).';
+    end if;
+
+    select a.id, a.client_id, a.niveau, a.nom, a.code, a.pv_ht, a.tva
+      into v_art
+      from public.articles a where a.id = v_item.article_id;
+    if v_art.client_id is null then raise exception 'Article introuvable.'; end if;

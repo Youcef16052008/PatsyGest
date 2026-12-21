@@ -81,7 +81,7 @@ test('DZ-03 : la monnaie s’écrit دج en arabe et DA en français/anglais', (
 });
 
 test('DZ-04 : les messages d’erreur restent humains et sans marque technique', () => {
-  const erreurs = lireVisible('src/lib/erreurs-db.ts');
+  const erreurs = lireVisible('src/lib/erreurs-db.ts').replace(/const MOTIFS_TECHNIQUES_P0001 = .*?;\n/s, '');
   assert.ok(!erreurs.includes('Supabase'), 'inutile de nommer la base de données dans un message');
   const messages = [...erreurs.matchAll(/"([^"]{20,})"/g)].map((m) => m[1]);
   for (const message of messages) {
