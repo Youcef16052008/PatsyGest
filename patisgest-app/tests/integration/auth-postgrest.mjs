@@ -860,6 +860,15 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    denied(interSite,'Ticket deja utilise pour une autre vente');
    assert.ok(!JSON.stringify(interSite).includes(results[0].sale_id),'Pas de fuite de la vente d’un autre site');
 
+   // La réplique historique n'est pas une migration de production. Prouver que
+   // l'application bloque son schéma 78 avant de poursuivre les seuls tests UI
+   // historiques, puis adapter artificiellement le marqueur dans cette pile
+   // locale jetable. La vraie chaîne 83 est testée séparément sur une base vierge.
+   const obsoleteSettings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
+   assert.equal(obsoleteSettings.status,200);
+   assert.match(await obsoleteSettings.text(), /Base en version 78, application attend 83/);
+   await sql`update public.app_schema_version set version=83 where id=1`;
+
    const settings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
    assert.equal(settings.status,200,'Paramètres propriétaire accessibles');
    const settingsHtml=await settings.text();
