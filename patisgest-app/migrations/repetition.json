@@ -612,7 +612,7 @@
   },
   {
    "file": "84-verrouillage-pilote-pin-flow-export.sql",
-   "sha256": "88652411306d997f8f4bb4abaef61690db2bb02cded56e0955ac32cfbf973bb7",
+   "sha256": "64b09ae661bf689c0a4a091384a442951254cb75ee96cb88dba3676588c65d1b",
    "hors_fixture_pilote": true,
    "note": "Migration 84 : isolation PIN patron dans caisse_secrets, bcrypt, verrouillage 15 min après 5 échecs et RPC de statut."
   }
