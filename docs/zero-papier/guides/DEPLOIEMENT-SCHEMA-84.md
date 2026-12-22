@@ -4,6 +4,14 @@
 références de versions 66/78 pour cette livraison. Il s'agit d'un runbook de préparation : **aucune
 migration de ce lot n'a été appliquée à la production**.
 
+> **Mise à jour du 22 décembre 2026 (exécution).** Les migrations 79 à 84 ont été appliquées à la
+> production `evepzygucfxarpdnflzv`, dans l'ordre, puis enregistrées dans l'historique Supabase
+> (`20261222112302` → `20261222112323`) par rejeu idempotent prouvé sans effet en local.
+> `app_schema_version` = 84, comptages métier inchangés, vues de rôles 9/9, services sains,
+> déploiement Vercel production `READY` sur le SHA `96cadd4` de la PR #67. Détail et contrôles
+> dans `patisgest-app/migrations/DEPLOIEMENT-79-84.md`. Reste ouverte l'étape 7 (recette connectée
+> avec le compte propriétaire) ; le projet Test, resté en 69, n'a volontairement pas été migré.
+
 ## État réel connu
 
 | Système | État observé | Conclusion |
