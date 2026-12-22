@@ -16,6 +16,7 @@ export const MAX_CART_QTE = 100_000_000;
 export const MAX_CART_LINES = 50;
 
 import { logIgnoredError } from "./safe-error";
+import { centsToDa, computeLineAmountsCents, calculateCartFinancials, roundHalfUp, type CartFinancialLineInput, type CartFinancialsInput } from "./money-dz.ts";
 
 export type PaymentMode = "especes" | "carte" | "mobile" | "cheque_virement" | "paiement_mixte";
 
@@ -87,55 +88,6 @@ export type CartStockAlert = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const round4 = (n: number) => Math.round((n + Number.EPSILON) * 10_000) / 10_000;
-
-type DecimalExact = { coefficient: bigint; scale: number };
-
-/** Convertit la représentation décimale canonique d'un nombre en entier exact. */
-const BIGINT_TWO = BigInt(2);
-const BIGINT_TEN = BigInt(10);
-const BIGINT_HUNDRED = BigInt(100);
-
-function decimalExact(value: number): DecimalExact {
-  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
-  const exponent = exponentText ? Number(exponentText) : 0;
-  const [entier, fraction = ""] = mantissa.split(".");
-  let coefficient = BigInt(entier + fraction);
-  let scale = fraction.length - exponent;
-  if (scale < 0) {
-    coefficient *= BIGINT_TEN ** BigInt(-scale);
-    scale = 0;
-  }
-  return { coefficient, scale };
-}
-
-const puissance10 = (scale: number) => BIGINT_TEN ** BigInt(scale);
-
-/** PostgreSQL numeric round(x, 2) : les demi-centimes positifs s'arrondissent vers le haut. */
-function arrondirRatioPositif(numerateur: bigint, denominateur: bigint): bigint {
-  return (BIGINT_TWO * numerateur + denominateur) / (BIGINT_TWO * denominateur);
-}
-
-function centimesLigne(qte: number, prixHT: number, tva: number) {
-  const q = decimalExact(qte);
-  const prix = decimalExact(prixHT);
-  const taxe = decimalExact(tva);
-  const denominateurQuantitePrix = puissance10(q.scale + prix.scale);
-  const denominateurComplet = denominateurQuantitePrix * puissance10(taxe.scale);
-  const centimesHT = arrondirRatioPositif(
-    q.coefficient * prix.coefficient * BIGINT_HUNDRED,
-    denominateurQuantitePrix,
-  );
-  const facteurTTC = BIGINT_HUNDRED * puissance10(taxe.scale) + taxe.coefficient;
-  const centimesTTC = arrondirRatioPositif(
-    q.coefficient * prix.coefficient * facteurTTC,
-    denominateurComplet,
-  );
-  const centimesUnitaireTTC = arrondirRatioPositif(
-    prix.coefficient * facteurTTC,
-    puissance10(prix.scale + taxe.scale),
-  );
-  return { centimesHT, centimesTTC, centimesUnitaireTTC };
-}
 
 export function isValidCartQty(qte: number): boolean {
   return Number.isFinite(qte) && qte >= 0.0001 && qte <= MAX_CART_QTE && Math.abs(round4(qte) - qte) < 1e-9;
@@ -234,15 +186,15 @@ export function computeCartTotals(cart: readonly CartItem[]): CartTotals {
     }
 
     if (!qteValide) {
-      const unitTTC = Number(centimesLigne(1, item.prixHT!, item.tva!).centimesUnitaireTTC) / 100;
+      const unitTTC = centsToDa(computeLineAmountsCents(1, item.prixHT!, item.tva!).unitTtcCents);
       return { ...item, qteValide, unitTTC, totalHT: null, totalTVA: null, totalTTC: null };
     }
 
-    const montants = centimesLigne(item.qte, item.prixHT!, item.tva!);
-    const unitTTC = Number(montants.centimesUnitaireTTC) / 100;
-    const lHT = Number(montants.centimesHT);
-    const lTTC = Number(montants.centimesTTC);
-    const lTVA = lTTC - lHT;
+    const montants = computeLineAmountsCents(item.qte, item.prixHT!, item.tva!);
+    const unitTTC = centsToDa(montants.unitTtcCents);
+    const lHT = montants.htCents;
+    const lTTC = montants.ttcCents;
+    const lTVA = montants.tvaCents;
     centsHT += lHT;
     centsTTC += lTTC;
 
@@ -250,9 +202,9 @@ export function computeCartTotals(cart: readonly CartItem[]): CartTotals {
       ...item,
       qteValide,
       unitTTC,
-      totalHT: lHT / 100,
-      totalTVA: lTVA / 100,
-      totalTTC: lTTC / 100,
+      totalHT: centsToDa(lHT),
+      totalTVA: centsToDa(lTVA),
+      totalTTC: centsToDa(lTTC),
     };
   });
 
@@ -260,9 +212,9 @@ export function computeCartTotals(cart: readonly CartItem[]): CartTotals {
     lignes,
     nbArticles: cart.length,
     totalUnites,
-    totalHT: prixIncomplet || !allValid ? null : centsHT / 100,
-    totalTVA: prixIncomplet || !allValid ? null : (centsTTC - centsHT) / 100,
-    totalTTC: prixIncomplet || !allValid ? null : centsTTC / 100,
+    totalHT: prixIncomplet || !allValid ? null : centsToDa(centsHT),
+    totalTVA: prixIncomplet || !allValid ? null : centsToDa(centsTTC - centsHT),
+    totalTTC: prixIncomplet || !allValid ? null : centsToDa(centsTTC),
     prixIncomplet,
     // Un ticket avec une ligne sans prix strictement positif n'est jamais vendable (F-01).
     valide: allValid && !prixIncomplet,
@@ -270,6 +222,41 @@ export function computeCartTotals(cart: readonly CartItem[]): CartTotals {
 }
 
 /** Contrôle le stock éligible (hors bloqués et hors périmés) pour chaque ligne du panier. */
+export type CartFinancialsOptions = {
+  mixedBoxes?: readonly { fixedBoxPriceDa: number; packagingDa: number; componentsTotalDa: number }[];
+  manualPackagingDa?: number;
+  manualDiscountDa?: number;
+  modePaiement?: string;
+  splitPayments?: readonly { mode: string; amountDa: number }[];
+  includeStampDuty?: boolean;
+  isCredit?: boolean;
+};
+
+/** Délègue tout le calcul monétaire (lignes, boîtes, remises, TVA, timbre) à money-dz. */
+export function computeCartFinancials(
+  cart: readonly CartItem[],
+  options: CartFinancialsOptions = {},
+): ReturnType<typeof calculateCartFinancials> {
+  const lines: CartFinancialLineInput[] = [];
+  for (const item of cart) {
+    if (!Number.isFinite(item.qte) || item.qte <= 0) continue;
+    if (item.prixHT === null || item.tva === null) continue;
+    if (!Number.isFinite(item.prixHT) || !Number.isFinite(item.tva)) continue;
+    lines.push({ qte: item.qte, prixHT: item.prixHT, tvaPct: item.tva });
+  }
+  const input: CartFinancialsInput = {
+    lines,
+    mixedBoxes: options.mixedBoxes,
+    manualPackagingDa: options.manualPackagingDa,
+    manualDiscountDa: options.manualDiscountDa,
+    modePaiement: options.modePaiement,
+    splitPayments: options.splitPayments,
+    includeStampDuty: options.includeStampDuty,
+    isCredit: options.isCredit,
+  };
+  return calculateCartFinancials(input);
+}
+
 export function checkCartStock(
   cart: readonly CartItem[],
   siteId: string,
@@ -379,7 +366,7 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
       merged.set(artId, {
         qte: nextQte,
         ...(puFigeNum !== undefined ? { puFige: round4(puFigeNum) } : prev?.puFige !== undefined ? { puFige: prev.puFige } : {}),
-        ...(prixTtcNum !== undefined ? { prixTtcFige: Math.round(prixTtcNum * 100) / 100 } : prev?.prixTtcFige !== undefined ? { prixTtcFige: prev.prixTtcFige } : {}),
+        ...(prixTtcNum !== undefined ? { prixTtcFige: roundHalfUp(prixTtcNum) } : prev?.prixTtcFige !== undefined ? { prixTtcFige: prev.prixTtcFige } : {}),
       });
     }
   } else {
@@ -401,10 +388,10 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
   }
 
   const discountRaw = Number(String(formData.get("discountDa") ?? formData.get("remiseAntiGaspiDa") ?? 0).replace(",", "."));
-  const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? Math.round(discountRaw * 100) / 100 : 0;
+  const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? roundHalfUp(discountRaw) : 0;
   const packagingId = String(formData.get("packagingId") ?? "none").trim().slice(0, 60) || "none";
   const packagingDaRaw = Number(String(formData.get("packagingDa") ?? formData.get("emballageDa") ?? 0).replace(",", "."));
-  const packagingDa = Number.isFinite(packagingDaRaw) && packagingDaRaw > 0 ? Math.round(packagingDaRaw * 100) / 100 : 0;
+  const packagingDa = Number.isFinite(packagingDaRaw) && packagingDaRaw > 0 ? roundHalfUp(packagingDaRaw) : 0;
   const packagingLabel = String(formData.get("packagingLabel") ?? formData.get("emballageLibelle") ?? "").trim().slice(0, 120);
   const splitPayments: { mode: PaymentMode; amountDa: number }[] = [];
   if (discountDa > 100_000_000) throw new Error("Remise anti-gaspillage hors limites.");
@@ -421,7 +408,7 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
             const amt = Number(entry.amountDa);
             if (!isPaymentMode(entry.mode) || entry.mode === "paiement_mixte") throw new Error("Mode de règlement mixte invalide.");
             if (typeof entry.amountDa !== "number" || !Number.isFinite(amt) || amt <= 0 || amt > 100_000_000) throw new Error("Montant de règlement invalide.");
-            splitPayments.push({ mode: entry.mode, amountDa: Math.round(amt * 100) / 100 });
+            splitPayments.push({ mode: entry.mode, amountDa: roundHalfUp(amt) });
           }
         }
       }
