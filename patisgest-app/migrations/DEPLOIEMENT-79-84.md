@@ -66,6 +66,44 @@ Les fichiers SQL versionnés n'ont pas été modifiés.
   servie) et ne déploie aucun nouvel artefact : le correctif est uniquement
   côté base, le code déployé attendait déjà la 84.
 
+## Suite du runbook — historique complété et contrôles (étape 6)
+
+Le même jour, les six migrations ont aussi été **enregistrées dans
+l'historique Supabase** (`migration_79_phase1_m1_m2_m3_unification` →
+`migration_84_verrouillage_pilote_pin_flow_export`, versions horodatées
+`20261222112302` → `20261222112323`), par rejeu idempotent des fichiers
+exactement livrés via l'outil de migration du projet. Le rejeu a d'abord été
+prouvé sans effet en local (chaîne PGlite portée à 84, puis 79→84 rejouées :
+version et comptages inchangés), puis exécuté en production avec les mêmes
+garde-fous (empreinte SHA-256, version jamais abaissée). Comptages avant et
+après rejeu, identiques : 4 clients, 6 utilisateurs, 9 sites, 50 articles,
+26 lots, 15 ventes, 38 mouvements, 4 cakes, 0 ligne `caisse_secrets`.
+
+Contrôles complémentaires de l'étape 6 du runbook
+(`docs/zero-papier/guides/DEPLOIEMENT-SCHEMA-84.md`) :
+
+- Historique Supabase complet jusqu'à 84 (voir ci-dessus).
+- `caisse_secrets` : RLS activée, aucune politique, `SELECT` réservé à
+  `service_role` ; RPC PIN exécutables par `authenticated`, pas par `anon`.
+- 15 RPC clés des migrations 79–84 présentes (vente, avoirs, synthèse de
+  caisse, cockpit, Flow, transferts signés, PIN, conversion d'unités…).
+- Les 9 vues de rôles `labo_*`/`vendeur_*` sondées par `/api/health/stack`
+  sont présentes (9/9).
+- Bucket Storage `patsygest-ocr` privé ; services Supabase
+  (`auth`, `db`, `pooler`, `rest`, `storage`, `pg_bouncer`) `ACTIVE_HEALTHY`.
+- Vercel production : déploiement `READY`/`PROMOTED` du SHA `96cadd4`
+  (fusion PR #67), soit exactement le code qui attend le schéma 84.
+
+Reste à la charge de l'exploitant (étape 7 du runbook) : la **recette
+connectée** avec le compte propriétaire du pilote — connexion, vente caisse,
+export, sauvegarde, mode hors-ligne. Elle exige des identifiants que
+l'intervention automatisée ne détient pas ; aucun compte n'a été créé sur la
+production pour la réaliser. Le projet « PatsyGest Test »
+(`gmmjrzyhvihxvaqvuoxy`, schéma 69) a volontairement été laissé tel quel :
+le runbook précise qu'il n'est ni un miroir de production ni un staging v78,
+et qu'on ne contourne pas l'absence de branchement en y appliquant les
+migrations de production.
+
 ## Prévention
 
 La séquence correcte reste celle de la checklist : **appliquer les migrations
@@ -74,7 +112,6 @@ avant** de déployer le code qui les exige, puis contrôler
 `/api/health/stack` (champ `postgrest.detail` au format `<version>/84`).
 Ne jamais « corriger » l'écart en abaissant `VERSION_SCHEMA_MINIMALE` ni en
 écrivant 84 à la main dans `app_schema_version` : le marqueur doit être écrit
-par les migrations elles-mêmes. Ces six migrations ont été appliquées en SQL
-(directement, comme le prévoit la checklist manuelle) et ne figurent donc pas
-dans l'historique `supabase_migrations` ; seule `app_schema_version` fait foi
-pour l'application.
+par les migrations elles-mêmes. Ces six migrations figurent désormais dans
+l'historique `supabase_migrations` (voir « Suite du runbook » ci-dessus) ;
+`app_schema_version` reste le marqueur lu par l'application au démarrage.
