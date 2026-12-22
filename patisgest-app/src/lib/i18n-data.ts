@@ -29,6 +29,8 @@ const NOMS_DONNEES: readonly string[] = [
   ...DONNEES_PURES.filter((nom) => nom.length > 3),
   "Laiterie El Bahdja", "Crème mousseline vanille", "Boutique", "Vitrine du matin",
   "plateau entreprise", "cake drum", "topper", "ruban", "Supabase", "Vercel",
+  "Baklawa royale", "Club Étudiants Es-Sénia", "Maison Khelifi", "Pièce montée 2 étages",
+  "Laboratoire Central", "SEAAL", "ADE", "Sonelgaz",
 ];
 const MOTIFS_DONNEES: readonly RegExp[] = [
   /·\s*OF-[0-9A-F]+/u,
@@ -43,7 +45,7 @@ const MOTIFS_DONNEES: readonly RegExp[] = [
   /\bZ\b/u,
   /\b[a-f0-9]{8,}\b/u,
   /\b\d{4}-\d{2}-\d{2}T[\d:.]+Z\b/u,
-  /\b(?:TK|DEV|BC|OF|MAT|PF|BEU|FAR|SUC|ECL|TP|CR|SR)-[0-9A-Z-]+\b/u,
+  /\b(?:TK|DEV|BC|OF|MAT|PF|BEU|FAR|SUC|ECL|TP|CR|SR|REV|LAB|BKL)-[0-9A-Z-]+\b/u,
   /\b(?:NIF|NIS|RC|FEFO|RLS|Supabase|Vercel|UE|IFU|TVA|HACCP|CGU|DA|cm³|Ø|J-\d|v\d|×\d)\b/u,
   /\b(?:réalisées|avec TVA|Suggéré|Réception du|Déjà en OF|Stock boutique|Ventes comptoir|Moyenne comptoir|Demande boutique|Crème mousseline vanille|Laiterie El Bahdja|Vitrine du matin|plateau entreprise|Acompte payé|Confirmé)\b/u,
 ];

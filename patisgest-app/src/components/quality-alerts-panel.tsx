@@ -13,7 +13,7 @@ export default function QualityAlertsPanel({ alerts }: { alerts: AlerteQualite[]
       <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
         <h2 className="font-bold text-emerald-800">Rappels qualité — tout est vert</h2>
         <p className="text-sm text-emerald-700">
-          Aucun relevé dépassé, aucun nettoyage ni tâche en retard, aucune DLC proche, aucune
+          Aucun relevé dépassé, aucun nettoyage ni tâche en retard, aucune date limite proche, aucune
           non-conformité ouverte.
         </p>
       </section>

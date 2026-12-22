@@ -95,7 +95,7 @@ export async function lireVitrinePublique(sousDomaine: string): Promise<VitrineP
     return { ...vide, indisponible: "La vitrine est momentanément indisponible." };
   }
 
-  return construireVitrine(domaine, (data ?? []) as unknown as LigneVitrine[]);
+  return construireVitrine(domaine, data ?? []);
 }
 
 /**
@@ -121,7 +121,7 @@ export function ligneVitrineValide(ligne: unknown): ligne is LigneVitrine {
     && texteOuNull("description") && texteOuNull("photo_vitrine") && texteOuNull("unite");
 }
 
-export function construireVitrine(domaine: string, lignes: LigneVitrine[]): VitrinePublique {
+export function construireVitrine(domaine: string, lignes: readonly unknown[]): VitrinePublique {
   const vide: VitrinePublique = {
     etablissement: "",
     boutique: "",

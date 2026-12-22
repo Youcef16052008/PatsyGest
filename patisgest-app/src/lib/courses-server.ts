@@ -1,5 +1,7 @@
 "use server";
 
+import "server-only";
+
 import { createClient } from "@/lib/supabase/server";
 import { listeCourses, type BesoinArticle, type ResultatCourses } from "@/lib/liste-courses";
 import { jourLocal } from "@/lib/workspace-data";

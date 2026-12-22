@@ -50,6 +50,11 @@ npm run typecheck && npm run lint && npm test && npm run build
 ```
 
 ## 📚 Documentation
+Guides d'exploitation et d'administration (schéma 66) dans `docs/` :
+
+- [`docs/INDEX.md`](docs/INDEX.md) : index général de la documentation.
+- [`docs/zero-papier/INDEX-ZERO-PAPIER.md`](docs/zero-papier/INDEX-ZERO-PAPIER.md) : caisse, avoirs, clôture, migrations, limites connues.
+
 Spécifications complètes dans `PâtisGest-Documents/` :
 
 - [`01-Cahier-des-Charges-PatisGest-v4.md`](PâtisGest-Documents/01-Cahier-des-Charges-PatisGest-v4.md)

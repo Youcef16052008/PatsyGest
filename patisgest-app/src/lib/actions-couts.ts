@@ -1,8 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { canWrite, canReadCosts, getSessionContext } from "./auth";
+import { canManagePrices, canReadCosts, getSessionContext } from "./auth";
 import { messageUtilisateur } from "./erreurs-db";
+import { estProprietaireSeul } from "./permissions";
 import {
   aggregatePertes,
   tenterFicheCoutScaled,
@@ -78,7 +79,8 @@ export type ImpactActionState = {
 export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormData): Promise<CoutsState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (!canReadCosts(ctx.role)) return { erreur: "Réservé au propriétaire." };
+  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (!estProprietaireSeul(ctx.role)) return { erreur: "Réservé au propriétaire." };
   // Saisie à la journée : le taux horaire RC-04 est dérivé (salaire ÷ heures payées).
   const salaire = Number(formData.get("salaireJournalier"));
   const heures = Number(formData.get("heuresParJour") ?? HEURES_PAYEES_PAR_JOUR_DEFAUT);
@@ -109,7 +111,7 @@ export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormDat
       heuresParJour: heures,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -122,7 +124,8 @@ export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormDat
 export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Promise<CoutsState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (!canReadCosts(ctx.role)) return { erreur: "Coûts de revient réservés aux rôles propriétaire et labo." };
+  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (!canReadCosts(ctx.role)) return { erreur: "Coûts de revient réservés au propriétaire." };
   const produitId = String(formData.get("produitId") ?? "").trim();
   const qte = Number(formData.get("qte"));
   const jete = Number(formData.get("jete") ?? 0);
@@ -130,7 +133,7 @@ export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Prom
   const fabrique = Number(formData.get("fabrique") ?? 0);
   const refRaw = String(formData.get("reference") ?? "").trim();
   const reference = refRaw === "" ? null : Number(refRaw);
-  if (!/^[0-9a-f-]{36}$/i.test(produitId)) return { erreur: "Produit invalide." };
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(produitId)) return { erreur: "Produit invalide." };
   if (!Number.isFinite(qte) || qte <= 0 || qte > 100_000_000) return { erreur: "Quantité invalide." };
   if (reference !== null && (!Number.isFinite(reference) || reference < 0)) return { erreur: "Référence invalide." };
 
@@ -286,7 +289,7 @@ export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Prom
     if (lignes.some((l) => (l.perimeExclu ?? 0) > 0)) {
       gardeFous.push({
         code: "RC-10-prix2x",
-        message: "Un ou plusieurs lots à DLC dépassée ont été exclus du calcul FEFO.",
+        message: "Des lots dépassés ont été écartés du calcul (les plus anciens d’abord).",
       });
     }
 
@@ -321,7 +324,7 @@ export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Prom
         : "Fiche de coût RC-01..RC-10 calculée (version et PV HT du produit vérifiés).",
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -337,10 +340,11 @@ export async function analyserHausseMatiereReal(
 ): Promise<ImpactActionState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (!canReadCosts(ctx.role)) return { erreur: "Analyse des coûts réservée aux rôles propriétaire et labo." };
+  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (!canReadCosts(ctx.role)) return { erreur: "Analyse des coûts réservée au propriétaire." };
 
   const articleId = String(formData.get("articleId") ?? "").trim();
-  if (!/^[0-9a-f-]{36}$/i.test(articleId)) return { erreur: "Ingrédient invalide." };
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(articleId)) return { erreur: "Ingrédient invalide." };
 
   const ancienRaw = String(formData.get("ancienPu") ?? "").trim();
   const nouveauRaw = String(formData.get("nouveauPu") ?? "").trim();
@@ -534,6 +538,176 @@ export async function analyserHausseMatiereReal(
           : `Aucune recette active n’utilise ${target.nom} (ni directement ni via sous-recette).`,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
+  }
+}
+
+export type PricingUpdateState = {
+  erreur?: string;
+  succes?: string;
+  articleId?: string;
+  prixTtc?: number;
+  pvHt?: number;
+  tva?: number;
+  pu?: number;
+};
+
+/**
+ * Met à jour le prix de vente (TTC + TVA → PV HT) d'un produit fini depuis
+ * le module central « Calcul & Prix ». Strictement réservé au propriétaire.
+ */
+export async function updateArticleSellingPriceAction(
+  _prev: PricingUpdateState,
+  formData: FormData,
+): Promise<PricingUpdateState> {
+  const ctx = await getSessionContext();
+  if (!ctx) return { erreur: "Session requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (!canManagePrices(ctx.role)) {
+    return { erreur: "Accès refusé : seul le propriétaire peut fixer les prix de vente." };
+  }
+
+  const articleId = String(formData.get("articleId") ?? "").trim();
+  const prixTtcRaw = String(formData.get("prixTtc") ?? "").trim();
+  const prixTtc = prixTtcRaw === "" ? Number.NaN : Number(prixTtcRaw);
+  const tva = Number(formData.get("tva") ?? 0);
+
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(articleId)) {
+    return { erreur: "Produit invalide." };
+  }
+  if (!Number.isFinite(prixTtc) || prixTtc <= 0 || prixTtc > 100_000_000) {
+    return { erreur: "Prix de vente TTC invalide (entre 0 et 100 000 000 DA)." };
+  }
+  if (!Number.isFinite(tva) || tva < 0 || tva > 100) {
+    return { erreur: "TVA invalide (entre 0 % et 100 %)." };
+  }
+
+  const cleanTva = Math.round(tva * 100) / 100;
+  const cleanTtc = Math.round(prixTtc * 100) / 100;
+  const pvHt = Math.round((cleanTtc / (1 + cleanTva / 100)) * 100) / 100;
+
+  try {
+    const supabase = await createClient();
+    const { data: art, error: readErr } = await supabase
+      .from("articles")
+      .select("id, nom, niveau")
+      .eq("client_id", ctx.clientId)
+      .eq("id", articleId)
+      .maybeSingle();
+
+    if (readErr) return { erreur: messageUtilisateur(readErr, "Lecture produit impossible") };
+    if (!art) return { erreur: "Produit introuvable dans votre catalogue." };
+    if (art.niveau !== "produit") {
+      return { erreur: "Seuls les produits finis peuvent recevoir un prix de vente comptoir." };
+    }
+
+    const { data: updated, error } = await supabase
+      .from("articles")
+      .update({ pv_ht: pvHt, tva: cleanTva })
+      .eq("client_id", ctx.clientId)
+      .eq("id", articleId)
+      .eq("niveau", "produit")
+      .select("id")
+      .maybeSingle();
+
+    if (error) return { erreur: messageUtilisateur(error, "Mise à jour du prix refusée") };
+    if (!updated) return { erreur: "Produit introuvable ou mise à jour non confirmée." };
+
+    revalidatePath("/simulation");
+    revalidatePath("/caisse");
+    revalidatePath("/stocks");
+    revalidatePath("/recettes");
+    revalidatePath("/tableau-de-bord");
+    return {
+      succes: `Prix de « ${art.nom} » mis à jour : ${Math.round(cleanTtc)} DA TTC (appliqué en Caisse).`,
+      articleId,
+      prixTtc: cleanTtc,
+      pvHt,
+      tva: cleanTva,
+    };
+  } catch {
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
+  }
+}
+
+/**
+ * Met à jour le prix d'achat unitaire (DA) des lots actifs d'une matière première
+ * ou sous-recette depuis « Calcul & Prix ». Strictement réservé au propriétaire.
+ */
+export async function updateRawMaterialPurchasePriceAction(
+  _prev: PricingUpdateState,
+  formData: FormData,
+): Promise<PricingUpdateState> {
+  const ctx = await getSessionContext();
+  if (!ctx) return { erreur: "Session requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (!canManagePrices(ctx.role)) {
+    return { erreur: "Accès refusé : seul le propriétaire peut modifier les coûts matières." };
+  }
+
+  const articleId = String(formData.get("articleId") ?? "").trim();
+  const puRaw = String(formData.get("pu") ?? "").trim();
+  const pu = puRaw === "" ? Number.NaN : Number(puRaw);
+  const fournisseurIdRaw = String(formData.get("fournisseurId") ?? "").trim();
+  const fournisseurId = /^[0-9a-f-]{36}$/i.test(fournisseurIdRaw) ? fournisseurIdRaw : null;
+
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(articleId)) {
+    return { erreur: "Matière première invalide." };
+  }
+  if (!Number.isFinite(pu) || pu <= 0 || pu > 100_000_000) {
+    return { erreur: "Prix d’achat unitaire invalide (entre 0 et 100 000 000 DA)." };
+  }
+
+  const cleanPu = Math.round(pu * 100) / 100;
+
+  try {
+    const supabase = await createClient();
+    let rpcRes = await supabase.rpc("maj_prix_achat_matiere", {
+      p_article_id: articleId,
+      p_nouveau_pu: cleanPu,
+      p_fournisseur_id: fournisseurId,
+    });
+    if (rpcRes.error && (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883")) {
+      rpcRes = await supabase.rpc("maj_prix_achat_matiere", {
+        p_article_id: articleId,
+        p_nouveau_pu: cleanPu,
+      });
+    }
+    const { data, error } = rpcRes;
+    if (error) {
+      if (error.code === "PGRST202" || error.code === "42883") {
+        return {
+          erreur: "Votre espace doit être mis à jour pour recalculer les coûts et les prix.",
+        };
+      }
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
+      return { erreur: messageUtilisateur(error, "Mise à jour du coût matière refusée") };
+    }
+
+    const res = data as {
+      nom?: string;
+      unite?: string;
+      lots_mis_a_jour?: number;
+      lots_historiques_preserves?: boolean;
+    } | null;
+    const count = res?.lots_mis_a_jour == null ? Number.NaN : Number(res.lots_mis_a_jour);
+    if (!res || !Number.isInteger(count) || count < 0) return { erreur: "Mise à jour du coût matière non confirmée par le serveur." };
+    const nom = res.nom ?? "Matière";
+    const unite = res.unite ?? "u";
+
+    revalidatePath("/simulation");
+    revalidatePath("/stocks");
+    revalidatePath("/tableau-de-bord");
+    revalidatePath("/recettes");
+    revalidatePath("/production");
+    return {
+      succes: res?.lots_historiques_preserves
+        ? `Prix de référence de « ${nom} » mis à jour à ${cleanPu} DA/${unite} dans la mercuriale (coûts des lots historiques préservés ; ${count} lot(s) mis à jour).`
+        : `Coût de référence « ${nom} » enregistré dans l’historique à ${cleanPu} DA/${unite} (${count} lot(s) mis à jour).`,
+      articleId,
+      pu: cleanPu,
+    };
+  } catch {
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

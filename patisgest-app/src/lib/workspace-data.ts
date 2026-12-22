@@ -1,10 +1,10 @@
 /** Modèles d’affichage communs aux données Supabase et à la démo. */
 export type WorkspaceSite = { id: string; label: string; type?: string };
-export type StockArticle = { id: string; nom: string; code: string; niveau: string; unite: string; seuil: number };
+export type StockArticle = { id: string; nom: string; code: string; niveau: string; unite: string; seuil: number; alerteJours?: number; origine?: "recette" | "revente"; recetteActive?: boolean };
 export type StockLot = { id: string; articleId: string; siteId: string; numero: string; qte: number; dlc: string | null; bloque: boolean; congele: boolean; recu: string };
-export type CatalogProduct = { id: string; label: string; code?: string; unit?: string; prixHT?: number; tva?: number; photo?: string };
+export type CatalogProduct = { id: string; label: string; code?: string; unit?: string; prixHT?: number; tva?: number; photo?: string; origine?: "recette" | "revente"; recetteActive?: boolean };
 export type SaleSummary = { id: string; numero?: string; date: string; site: string; items: { name: string; quantity: number; unit?: string }[]; totalTTC: number; source?: string; modePaiement?: string | null };
-export type ProductionItem = { id: string; numero: string; title: string; statut: string; planned: number; done: number; date: string; site: string; devis?: string | null; version?: number | null };
+export type ProductionItem = { id: string; numero: string; title: string; statut: string; planned: number; done: number; date: string; site: string; kitchenStage?: string | null; devis?: string | null; version?: number | null };
 export type BadgeTone = "danger" | "warning" | "success" | "planned";
 export type StockSignal = { label: string; tone: BadgeTone };
 
@@ -78,11 +78,12 @@ export function stockArticle(article: StockArticle, rows: readonly StockLot[], t
   const nonBloques = rows.filter((lot) => !lot.bloque && lot.qte > 0);
   const quantity = Math.round(nonBloques.reduce((s, lot) => s + lot.qte, 0) * 10000) / 10000;
   const nextDlc = nonBloques.reduce<string | null>((min, l) => l.dlc && (!min || l.dlc < min) ? l.dlc : min, null);
+  const dlcDays = article.alerteJours === undefined ? 7 : Math.max(0, Math.round(article.alerteJours));
   const signals: StockSignal[] = [];
   if (nextDlc && nextDlc < today) signals.push({ label: "DLC dépassée", tone: "danger" });
-  else if (nextDlc && nextDlc <= plusJours(today, 7)) signals.push({ label: "DLC proche", tone: "warning" });
+  else if (nextDlc && dlcDays > 0 && nextDlc <= plusJours(today, dlcDays)) signals.push({ label: "DLC proche", tone: "warning" });
   if (quantity <= 0) signals.push({ label: "Rupture", tone: "danger" });
-  else if (quantity <= article.seuil) signals.push({ label: "Stock bas", tone: "warning" });
+  else if (article.seuil > 0 && quantity <= article.seuil) signals.push({ label: "Stock bas", tone: "warning" });
   if (rows.some((lot) => lot.bloque && lot.qte > 0)) signals.push({ label: "Lot bloqué", tone: "warning" });
   return { quantity, nextDlc, signals };
 }
@@ -146,7 +147,7 @@ export function colonneProduction(statut: string) {
 }
 
 export type VentesJour = { day: string; ttc: number; tickets: number };
-export function serieVentes(rows: readonly { date: string; totalTTC: number }[], today: string, daysCount = 14): VentesJour[] {
+export function serieVentes(rows: readonly { date: string; totalTTC: number; ticketCount?: number }[], today: string, daysCount = 14): VentesJour[] {
   const n = Math.max(1, Math.floor(daysCount));
   const series = Array.from({ length: n }, (_, index) => ({ day: plusJours(today, index - (n - 1)), ttc: 0, tickets: 0 }));
   const days = new Map(series.map((day) => [day.day, day]));
@@ -154,7 +155,7 @@ export function serieVentes(rows: readonly { date: string; totalTTC: number }[],
     const d = days.get(r.date.slice(0, 10));
     if (d && Number.isFinite(r.totalTTC)) {
       d.ttc += Math.round(r.totalTTC * 100);
-      d.tickets++;
+      d.tickets += r.ticketCount ?? 1;
     }
   }
   return series.map((d) => ({ ...d, ttc: d.ttc / 100 }));

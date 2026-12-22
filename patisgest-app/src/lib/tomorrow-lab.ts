@@ -24,6 +24,19 @@
  *    empêcher tout doublon d'OF en cas de double clic ou de reprise réseau.
  */
 
+export type KitchenStage = "a_faire" | "en_preparation" | "cuisson_deco" | "pret_boutique";
+
+/** Le labo accepte les jalons historiques ainsi que les valeurs actuelles de l'UI. */
+export function normalizeKitchenStageFromDb(value: unknown): KitchenStage | null {
+  if (typeof value !== "string") return null;
+  const key = value.trim().toLowerCase();
+  if (key === "todo" || key === "a_faire") return "a_faire";
+  if (key === "prep" || key === "en_preparation") return "en_preparation";
+  if (key === "baking" || key === "decor" || key === "cuisson_deco") return "cuisson_deco";
+  if (key === "ready" || key === "pret_boutique") return "pret_boutique";
+  return null;
+}
+
 export type RestockStatus = "ouverte" | "planifiee" | "transferee" | "annulee";
 
 export type RestockRequestItem = {
@@ -83,6 +96,8 @@ export type TomorrowConfirmedOrder = {
   notes?: string | null;
   /** Numéro d'OF déjà rattaché : empêche tout double comptage. */
   ofNumero?: string | null;
+  /** Allergies à afficher en bandeau rouge sur la fiche de fabrication. */
+  allergies?: string[];
 };
 
 export type TomorrowLot = {

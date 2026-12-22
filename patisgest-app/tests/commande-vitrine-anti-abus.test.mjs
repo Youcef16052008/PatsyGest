@@ -12,6 +12,9 @@ import { jourLocal, plusJours } from '../src/lib/workspace-data.ts';
 const SECRET = 'un-secret-de-test-de-plus-de-trente-deux-caracteres';
 const stubsUrl = new URL('../tests/mocks/next-stubs.mjs', import.meta.url).href;
 const serverUrl = new URL('../src/lib/supabase/server.ts', import.meta.url).href;
+// Migration 59 : l'action de commande passe par le client service_role (les
+// RPC de la vitrine ne sont plus exécutables par `anon`).
+const adminUrl = new URL('../src/lib/supabase/admin.ts', import.meta.url).href;
 
 let entetes = new Headers({ 'x-forwarded-for': '198.51.100.7', host: 'elyasmine.patisgest.dz' });
 let etat = {
@@ -30,15 +33,19 @@ mock.module(stubsUrl, {
   },
 });
 
-mock.module(serverUrl, {
-  namedExports: {
-    createClient: async () => ({
-      rpc: async (nom, args) => {
-        etat.appels.push({ nom, args });
-        return nom === 'patisgest_verifier_source_vitrine' ? etat.verif : etat.commande;
-      },
-    }),
+const clientRpc = {
+  rpc: async (nom, args) => {
+    etat.appels.push({ nom, args });
+    return nom === 'patisgest_verifier_source_vitrine' ? etat.verif : etat.commande;
   },
+};
+
+mock.module(serverUrl, {
+  namedExports: { createClient: async () => clientRpc },
+});
+
+mock.module(adminUrl, {
+  namedExports: { createAdminClient: () => clientRpc },
 });
 
 const { demanderCommande } = await import('../src/app/(vitrine)/vitrine/[slug]/commander/actions.ts');

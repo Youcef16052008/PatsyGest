@@ -24,6 +24,14 @@ export async function GET(request: Request) {
   // Les tables dites non « coût » contiennent aussi des coûts et des JSON
   // financiers. Aucun export brut employé sans projection expurgée validée.
   if (!estProprietaireSeul(ctx.role)) return NextResponse.json({ erreur: "Export non autorisé." }, { status: 403 });
+  // Mode démo / pilote local : pas de base Supabase à exporter — message
+  // explicite et conseil de sauvegarde locale plutôt qu'une erreur implicite.
+  if (ctx.mode !== "supabase") {
+    return NextResponse.json(
+      { erreur: "L’export serveur n’est pas disponible en démonstration locale. Utilisez la sauvegarde locale depuis Paramètres." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
   const cle = new URL(request.url).searchParams.get("table") ?? "";
   if (!tableExportable(cle, canReadCosts(ctx.role))) {
@@ -82,6 +90,6 @@ export async function GET(request: Request) {
     });
   } catch (erreur) {
     journalErreurRoute("api/export", etape, erreur);
-    return NextResponse.json({ erreur: "Supabase est inaccessible depuis ce serveur." }, { status: 503 });
+    return NextResponse.json({ erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." }, { status: 503 });
   }
 }

@@ -3,48 +3,45 @@ import { cakeDayLabel, ownerDayPlan, productionDayLabel, type DayCake } from '@/
 import { dinars, dateLisible, plusJours, type ProductionItem, type StockArticle, type StockLot, type VentesJour } from '@/lib/workspace-data';
 import { Tr } from './locale-provider';
 import { Icon } from './workspace-icons';
-import OwnerMotionControl from './owner-motion-control';
+import { buttonClasses } from './ui';
 
-export default function OwnerDayOverview({ nom, shop, today, articles, lots, cakes, orders, series, creditsDa, creditsAvailable }: {
+export default function OwnerDayOverview({ nom, shop, today, articles, lots, cakes, orders, series, creditsDa, creditsAvailable, section = 'full' }: {
   nom: string; shop: string; today: string; articles: StockArticle[] | null; lots: StockLot[] | null;
   cakes: DayCake[] | null; orders: ProductionItem[] | null; series: VentesJour[] | null;
   creditsDa: number; creditsAvailable: boolean;
+  section?: 'full' | 'header' | 'planning';
 }) {
   const plan = ownerDayPlan({ today, articles, lots, cakes, orders, creditsDa, creditsAvailable, salesAvailable: series !== null });
   const salesToday = series?.find(day => day.day === today);
   const incomplete = !articles || !lots || !cakes || !orders || !series || !creditsAvailable;
   const activeCakesCount = cakes ? cakes.filter(c => c.statut !== 'livre' && c.statut !== 'annule').length : null;
+  const showHeader = section === 'full' || section === 'header';
+  const showDuplicateMetrics = section === 'full';
+  const showPlanning = section === 'full' || section === 'planning';
   return <>
-    <header className="pg-owner-heading">
+    {showHeader && (
+    <header className={`pg-owner-heading ${section === "header" ? "pg-owner-heading-compact" : ""}`}>
       <div className="pg-owner-hero-copy">
         <p className="pg-owner-eyebrow"><span aria-hidden="true"/> <Tr fr="Votre atelier au quotidien" ar="محلك ومخبرك اليومي" /></p>
-        <h1><Tr fr="Bonjour" ar="مرحباً" /> {nom}<span className="pg-owner-greeting-dot">.</span></h1>
-        <p className="pg-owner-hero-description"><Tr fr="Voici l’essentiel pour aujourd’hui et demain." ar="إليك ملخص اليوم والغد بكل بساطة." /></p>
-        <p className="pg-owner-date"><Icon name="calendar" size={15}/> <span>{shop} · {dateLisible(today, 'full')}</span></p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Link href="/caisse" className="pg-button pg-owner-hero-button">
-            <Icon name="receipt" size={17}/> <Tr fr="Ouvrir la caisse" ar="فتح الصندوق" /> <Icon name="arrow" size={16}/>
+        <h1><Tr fr="Bonjour" ar="مرحباً" en="Hello" /> {nom}<span className="pg-owner-greeting-dot">.</span></h1>
+        <p className="pg-owner-hero-description"><Tr fr="Pilotage en direct de vos marges, ventes, production et stocks." ar="متابعة مباشرة للهوامش والمبيعات والإنتاج والمخزون." en="Live view of your margins, sales, production, and stock." /></p>
+        <p className="pg-owner-date"><Icon name="calendar" size={14}/> <span>{shop} · {dateLisible(today, 'full')}</span></p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Link href="/caisse" className={buttonClasses({ variant: "primary", size: "md" })} data-tour="hero-primary-cta">
+            <Icon name="receipt" size={15}/> <Tr fr="Ouvrir la caisse" ar="فتح الكاسة" /> <Icon name="arrow" size={14}/>
           </Link>
-          <Link href="/cake-design" className="pg-button pg-button-secondary">
-            <Icon name="cake" size={17}/> <Tr fr="Nouvelle commande" ar="طلبية جديدة" />
+          <Link href="/cake-design" className={buttonClasses({ variant: "secondary", size: "md" })}>
+            <Icon name="cake" size={15}/> <Tr fr="Nouvelle commande" ar="طلبية جديدة" />
           </Link>
-          <Link href="/stocks#nouvel-article" className="pg-button pg-button-secondary">
-            <Icon name="box" size={17}/> <Tr fr="Noter un achat / stock" ar="تسجيل مصروف / مخزون" />
-          </Link>
-          <a href="#cloture-du-soir" className="pg-button pg-button-secondary">
-            <Icon name="check" size={17}/> <Tr fr="Fermer la caisse du soir" ar="إغلاق صندوق المساء" />
+          <a href="#cloture-du-soir" className={buttonClasses({ variant: "ghost", size: "md" })}>
+            <Icon name="check" size={15}/> <Tr fr="Fermer la caisse" ar="إغلاق الكاسة" />
           </a>
         </div>
       </div>
-      <div className="pg-owner-hero-art" aria-hidden="true">
-        <span className="pg-owner-signature"><span className="pg-owner-signature-ring"/><Icon name="logo" size={25}/></span>
-        <span className="pg-owner-art-sparkle pg-owner-art-sparkle-one"><Icon name="guide" size={24}/></span>
-        <span className="pg-owner-art-sparkle pg-owner-art-sparkle-two"><Icon name="guide" size={13}/></span>
-        <span className="pg-owner-art-stamp"><Icon name="cake" size={18}/> <Tr fr="Fait avec passion" ar="صُنع بشغف" /></span>
-      </div>
-      <OwnerMotionControl/>
     </header>
+    )}
 
+    {showDuplicateMetrics && (
     <section className="grid gap-3 sm:grid-cols-3" aria-label="Chiffres clés du jour">
       <Link href="/caisse" className="pg-card pg-metric">
         <div>
@@ -54,14 +51,14 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
         <strong>{salesToday ? dinars(salesToday.ttc, false) : series ? dinars(0, false) : '—'}</strong>
         <small>
           {salesToday
-            ? <>{salesToday.tickets} <Tr fr={salesToday.tickets > 1 ? 'tickets' : 'ticket'} ar={salesToday.tickets > 1 ? 'تذاكر' : 'تذكرة'} /></>
+            ? <>{salesToday.tickets} <Tr fr={salesToday.tickets > 1 ? 'reçus' : 'reçu'} ar={salesToday.tickets > 1 ? 'وصولات' : 'وصل'} /></>
             : <Tr fr="Aucune vente aujourd’hui" ar="لا مبيعات اليوم" />}
         </small>
       </Link>
       <Link href="/cake-design" className="pg-card pg-metric">
         <div>
           <span><Tr fr="Commandes à livrer" ar="طلبيات للتسليم" /></span>
-          <span className="pg-emblem" style={{ background: 'var(--pg-violet-bg)', color: 'var(--pg-violet-ink)' }}><Icon name="cake" size={18}/></span>
+          <span className="pg-emblem" style={{ background: 'var(--ds-info-soft)', color: 'var(--ds-info-ink)' }}><Icon name="cake" size={18}/></span>
         </div>
         <strong>{activeCakesCount === null ? '—' : activeCakesCount}</strong>
         <small>
@@ -79,9 +76,11 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
         <small><Tr fr="Carnet clients & cafés" ar="دفتر الزبائن والمقاهي" /></small>
       </Link>
     </section>
+    )}
 
+    {showPlanning && (
     <div className="pg-owner-overview">
-      <section className="pg-card pg-card-pad pg-owner-priorities" aria-labelledby="owner-today">
+      <section className="pg-card pg-card-pad pg-owner-priorities" aria-labelledby="owner-today" data-tour="owner-priorities">
         <div className="pg-owner-section-heading">
           <div className="pg-owner-section-title">
             <span className="pg-owner-section-icon"><Icon name="sun" size={20}/></span>
@@ -94,7 +93,7 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
             <div className="pg-owner-sales">
               <span className="pg-owner-sales-label"><Tr fr="Ventes enregistrées" ar="المبيعات المسجلة" /> <Icon name="trend" size={15}/></span>
               <strong>{dinars(salesToday.ttc, false)}</strong>
-              <small>{salesToday.tickets} <Tr fr={salesToday.tickets > 1 ? 'tickets' : 'ticket'} ar={salesToday.tickets > 1 ? 'تذاكر' : 'تذكرة'} /></small>
+              <small>{salesToday.tickets} <Tr fr={salesToday.tickets > 1 ? 'reçus' : 'reçu'} ar={salesToday.tickets > 1 ? 'وصولات' : 'وصل'} /></small>
             </div>
           )}
         </div>
@@ -132,5 +131,6 @@ export default function OwnerDayOverview({ nom, shop, today, articles, lots, cak
         </div>}
       </section>
     </div>
+    )}
   </>;
 }

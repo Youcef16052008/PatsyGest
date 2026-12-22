@@ -4,8 +4,10 @@ import { createClient } from "@/lib/supabase/server";
 import { interpreterPeriode, nomFichier, versCsv, type ValeurCsv } from "@/lib/csv";
 import {
   controleEquilibre,
+  construireSyntheseG50Centimes,
   ecrituresComptables,
   entetesComptables,
+  extraireEcrituresPaiementsCakes,
   type AvoirComptable,
   type VenteComptable,
 } from "@/lib/export-comptable";
@@ -42,6 +44,12 @@ export async function GET(request: Request) {
   if (!estProprietaireSeul(ctx.role)) {
     return NextResponse.json({ erreur: "Export comptable réservé au propriétaire." }, { status: 403 });
   }
+  if (ctx.mode !== "supabase") {
+    return NextResponse.json(
+      { erreur: "L’export comptable n’est pas disponible en démonstration locale. Connectez votre espace pour exporter les écritures certifiées." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
   const params = new URL(request.url).searchParams;
   const periode = interpreterPeriode(params.get("du"), params.get("au"));
@@ -52,13 +60,18 @@ export async function GET(request: Request) {
 
     const ventesLecture = await lirePages<VenteComptable>(
       async (offset, limite) => {
-        let q = supabase
-          .from("ventes")
-          .select("id, numero, date_vente, site_id, total_ht, total_ttc, lignes")
-          .eq("client_id", ctx.clientId);
-        if (periode.du) q = q.gte("date_vente", periode.du);
-        if (periode.au) q = q.lte("date_vente", periode.au);
-        const { data, error } = await q.order("id").range(offset, offset + limite - 1);
+        const build = (cols: string) => {
+          let q = supabase.from("ventes").select(cols).eq("client_id", ctx.clientId);
+          if (periode.du) q = q.gte("date_vente", periode.du);
+          if (periode.au) q = q.lte("date_vente", periode.au);
+          return q.order("id").range(offset, offset + limite - 1);
+        };
+        let { data, error } = await build(
+          "id, numero, date_vente, site_id, total_ht, total_ttc, timbre_fiscal_da, lignes",
+        );
+        if (error && error.code === "42703") {
+          ({ data, error } = await build("id, numero, date_vente, site_id, total_ht, total_ttc, lignes"));
+        }
         return { data: (data ?? null) as VenteComptable[] | null, error };
       },
       20000,
@@ -90,8 +103,8 @@ export async function GET(request: Request) {
             .from("avoirs")
             .select("id, numero, cree_le, site_id, total_ht, total_ttc, tva_pct")
             .eq("client_id", ctx.clientId);
-          if (periode.du) q = q.gte("cree_le", `${periode.du}T00:00:00`);
-          if (periode.au) q = q.lte("cree_le", `${periode.au}T23:59:59`);
+          if (periode.du) q = q.gte("cree_le", `${periode.du}T00:00:00+01:00`);
+          if (periode.au) q = q.lte("cree_le", `${periode.au}T23:59:59.999+01:00`);
           const { data, error } = await q.order("id").range(offset, offset + limite - 1);
           return { data: (data ?? null) as {
             id: string; numero: string; cree_le: string; total_ht: number; total_ttc: number; tva_pct: number;
@@ -111,7 +124,7 @@ export async function GET(request: Request) {
         return NextResponse.json(
           {
             erreur: absente
-              ? "L'export comptable sera exact une fois la migration 41 (avoirs) appliquée. Sans elle, le chiffre d'affaires exporté ignorerait les retours."
+              ? "L’export comptable sera complet une fois votre espace à jour : sans les retours, le chiffre d’affaires exporté serait inexact."
               : erreur ? messageUtilisateur(erreur, "Export impossible") : "Export impossible",
           },
           { status: absente ? 409 : 500 },
@@ -124,10 +137,20 @@ export async function GET(request: Request) {
           { status: 500 },
         );
       }
+      const fmtAlgiersDate = (iso: string): string => {
+        const dt = new Date(iso);
+        if (Number.isNaN(dt.getTime())) return String(iso).slice(0, 10);
+        return new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Africa/Algiers",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(dt);
+      };
       avoirs = avoirsValides.lignes.map((a) => ({
         id: a.id,
         numero: a.numero,
-        date: String(a.cree_le).slice(0, 10),
+        date: fmtAlgiersDate(a.cree_le),
         site: ctx.clientNom,
         totalHT: a.total_ht,
         totalTTC: a.total_ttc,
@@ -151,7 +174,15 @@ export async function GET(request: Request) {
       const taux = lignes
         .map((l) => l.tva)
         .filter((t): t is number => typeof t === "number" && Number.isFinite(t));
-      const tva = taux.length ? Math.max(...taux) : 0;
+      const uniqueTaux = Array.from(new Set(taux));
+      const tva =
+        uniqueTaux.length === 1
+          ? uniqueTaux[0]
+          : v.total_ht > 0
+            ? Math.round(((v.total_ttc - v.total_ht) / v.total_ht) * 10000) / 100
+            : uniqueTaux.length
+              ? Math.max(...uniqueTaux)
+              : 0;
       return {
         id: v.id,
         numero: v.numero,
@@ -160,10 +191,81 @@ export async function GET(request: Request) {
         totalHT: v.total_ht,
         totalTTC: v.total_ttc,
         tva,
+        timbreFiscal: v.timbre_fiscal_da ?? 0,
+        lignes: lignes.length > 0 ? lignes : undefined,
       };
     });
 
-    const ecritures = ecrituresComptables({ ventes, avoirs });
+    // ML-17 + ML-08 : encaissements réels de commandes gâteaux paginés (acompte J1, solde J5, remboursement)
+    // filtrés strictement sur la date réelle d'encaissement (zéro double-compte, pas de troncature 1 000 lignes).
+    const cakesRes = await lirePages<{ id: string; numero?: string | null; tva_pct?: number | null; paiements?: unknown }>(
+      async (offset, limite) => {
+        const { data, error } = await supabase
+          .from("cakes")
+          .select("id, numero, tva_pct, paiements")
+          .eq("client_id", ctx.clientId)
+          .order("id", { ascending: true })
+          .range(offset, offset + limite - 1);
+        return {
+          data: (data ?? null) as Array<{ id: string; numero?: string | null; tva_pct?: number | null; paiements?: unknown }> | null,
+          error,
+        };
+      },
+      20000,
+    );
+    if (!cakesRes.ok) {
+      return NextResponse.json(
+        {
+          erreur:
+            cakesRes.raison === "limite"
+              ? "Trop de commandes gâteaux (> 20 000). Découpez l'export par période."
+              : "Lecture des encaissements gâteaux impossible.",
+        },
+        { status: cakesRes.raison === "limite" ? 413 : 500, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const cakesEcritures = extraireEcrituresPaiementsCakes(
+      cakesRes.lignes.map((c) => ({
+        id: c.id,
+        numero: c.numero,
+        site: ctx.clientNom,
+        tvaPct: c.tva_pct,
+        paiements: c.paiements,
+      })),
+      { du: periode.du, au: periode.au },
+    );
+
+    if (params.get("format") === "g50") {
+      const g50 = construireSyntheseG50Centimes({
+        ventes: [...ventes, ...cakesEcritures.ventes],
+        avoirs: [...avoirs, ...cakesEcritures.avoirs],
+      });
+      if (!g50.complete) {
+        return NextResponse.json({
+          erreur: "Synthèse G50 préparatoire refusée : certaines pièces n'ont pas une ventilation TVA fiable. Corrigez-les avant export.",
+          piecesNonVentilees: g50.piecesNonVentilees,
+        }, { status: 409, headers: { "Cache-Control": "no-store" } });
+      }
+      const csvG50 = versCsv(
+        ["taux_tva_pct", "base_ht_centimes", "tva_centimes", "ttc_centimes", "nombre_pieces"],
+        g50.lignes.map((row) => [row.tauxTvaPct, row.baseHtCentimes, row.tvaCentimes, row.ttcCentimes, row.pieces] as ValeurCsv[]),
+      );
+      return new NextResponse(csvG50, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${nomFichier("g50-preparatoire")}"`,
+          "Cache-Control": "no-store",
+          "X-PatisGest-G50-Preparatoire": "1",
+          "X-PatisGest-G50-Complete": "true",
+        },
+      });
+    }
+
+    const ecritures = ecrituresComptables({
+      ventes: [...ventes, ...cakesEcritures.ventes],
+      avoirs: [...avoirs, ...cakesEcritures.avoirs],
+    });
     const equilibre = controleEquilibre(ecritures);
 
     if (!equilibre.verse) {
@@ -183,7 +285,20 @@ export async function GET(request: Request) {
 
     const csv = versCsv(
       entetesComptables,
-      ecritures.map((l) => [l.date, l.piece, l.compteAuxiliaire, l.ht, l.tva, l.ttc, l.sens, l.anomalie] as ValeurCsv[]),
+      ecritures.map(
+        (l) =>
+          [
+            l.date,
+            l.piece,
+            l.compteAuxiliaire,
+            l.ht,
+            l.tva,
+            l.ttc,
+            l.timbreFiscal,
+            l.sens,
+            l.anomalie,
+          ] as ValeurCsv[],
+      ),
     );
 
     return new NextResponse(csv, {
@@ -198,9 +313,10 @@ export async function GET(request: Request) {
         "X-PatisGest-Total-Ht": String(equilibre.totalHT),
         "X-PatisGest-Total-Tva": String(equilibre.totalTVA),
         "X-PatisGest-Total-Ttc": String(equilibre.totalTTC),
+        "X-PatisGest-Total-Timbre": String(equilibre.totalTimbreFiscal),
       },
     });
   } catch {
-    return NextResponse.json({ erreur: "Supabase est inaccessible depuis ce serveur." }, { status: 503 });
+    return NextResponse.json({ erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." }, { status: 503 });
   }
 }

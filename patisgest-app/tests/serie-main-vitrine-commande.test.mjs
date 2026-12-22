@@ -16,6 +16,14 @@ test('vitrine publiée : fixture main et commande anonyme', async () => {
     const catalogue = await db.query("select cle_nom from public.vitrine_catalogue where subdomain='demo-test'");
     assert.deepEqual(catalogue.rows.map(row => row.cle_nom), ['tarte test']);
 
+    // S04-F001 : `anon` ne peut plus appeler la RPC de commande. Le serveur
+    // Next.js la joint avec le client service_role (voir commander/actions.ts).
+    await assert.rejects(
+      db.query("select public.patisgest_demander_commande('demo-test','tarte test','Client test','0660123456',current_date+1,8,null,'test-key-001')"),
+      /permission denied/i,
+    );
+    await db.exec('reset role; set role service_role');
+
     const result = (await db.query("select public.patisgest_demander_commande('demo-test','tarte test','Client test','0660123456',current_date+1,8,null,'test-key-001') as r")).rows[0].r;
     assert.equal(result.deja_enregistree, false);
     assert.match(result.numero, /^VIT-/);

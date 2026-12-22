@@ -5,6 +5,8 @@ import { clampTrialDays, signTrialLicense, type SubscriptionStatus } from "@/lib
 
 export const dynamic = "force-dynamic";
 
+const NO_STORE = { "Cache-Control": "no-store" } as const;
+
 export async function POST() {
   // Issue de secours, sans laquelle le verrou ne se lève jamais :
   // l'écran de verrouillage ne sonde QUE /api/licence/statut et ce heartbeat
@@ -14,10 +16,10 @@ export async function POST() {
   // renvoie le jeton de statut. Les actions de vente/stock restent fermées.
   const ctx = await getSessionContext({ allowLocked: true });
   if (!ctx) {
-    return NextResponse.json({ erreur: "Session requise." }, { status: 401 });
+    return NextResponse.json({ erreur: "Session requise." }, { status: 401, headers: NO_STORE });
   }
   if (ctx.mode !== "supabase") {
-    return NextResponse.json({ ok: true, mode: "pilote-local" });
+    return NextResponse.json({ ok: true, mode: "pilote-local" }, { headers: NO_STORE });
   }
   try {
     const db = await createClient();
@@ -25,7 +27,10 @@ export async function POST() {
       p_telephone: null,
     });
     if (error || !data || typeof data !== "object") {
-      return NextResponse.json({ erreur: "Enregistrement de présence impossible." }, { status: 503 });
+      return NextResponse.json(
+        { erreur: "Enregistrement de présence impossible." },
+        { status: 503, headers: NO_STORE },
+      );
     }
     const row = data as Record<string, unknown>;
     const statutRaw = String(row.statut_abonnement ?? "essai");
@@ -50,25 +55,31 @@ export async function POST() {
       licenseVersion,
     });
 
-    return NextResponse.json({
-      ok: true,
-      verrouille: Boolean(row.verrouille),
-      signedBundle: {
-        token,
-        publicJwk,
-        payload: {
-          clientId,
-          clientNom,
-          statut,
-          trialDays,
-          startedAtMs,
-          expiresAtMs,
-          issuedAtMs: nowMs,
-          licenseVersion,
+    return NextResponse.json(
+      {
+        ok: true,
+        verrouille: Boolean(row.verrouille),
+        signedBundle: {
+          token,
+          publicJwk,
+          payload: {
+            clientId,
+            clientNom,
+            statut,
+            trialDays,
+            startedAtMs,
+            expiresAtMs,
+            issuedAtMs: nowMs,
+            licenseVersion,
+          },
         },
       },
-    });
+      { headers: NO_STORE },
+    );
   } catch {
-    return NextResponse.json({ erreur: "Service indisponible." }, { status: 503 });
+    return NextResponse.json(
+      { erreur: "Service indisponible." },
+      { status: 503, headers: NO_STORE },
+    );
   }
 }

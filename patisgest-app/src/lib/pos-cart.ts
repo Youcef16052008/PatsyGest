@@ -15,23 +15,35 @@ import type { CatalogProduct, SiteStock } from "./workspace-data.ts";
 export const MAX_CART_QTE = 100_000_000;
 export const MAX_CART_LINES = 50;
 
-export type PaymentMode = "especes" | "cheque_virement";
+import { logIgnoredError } from "./safe-error";
+
+export type PaymentMode = "especes" | "carte" | "mobile" | "cheque_virement" | "paiement_mixte";
 
 export const PAYMENT_MODE_LABELS: Record<PaymentMode, string> = {
   especes: "Espèces",
+  carte: "Carte CIB / Edahabia",
+  mobile: "BaridiMob",
   cheque_virement: "Chèque / virement",
+  paiement_mixte: "Paiement mixte",
 };
 
-/** Libellé affiché pour un mode enregistré. Une valeur hors liste (ex. ancien mode carte) devient « Non précisé ». */
+/** Libellé affiché pour un mode enregistré. Une valeur hors liste devient « Non précisé ». */
 export function libelleModePaiement(value: unknown): string {
   return isPaymentMode(value) ? PAYMENT_MODE_LABELS[value] : "Non précisé";
 }
 
-/** Modes proposés à la saisie en caisse (la carte CIB/Edahabia est retirée). */
-export const PAYMENT_MODES_SAISIE: readonly PaymentMode[] = ["especes", "cheque_virement"];
+/** Modes proposés à la saisie en caisse algérienne (Espèces, CIB/Edahabia, BaridiMob, Chèque/virement). */
+export const PAYMENT_MODES_SAISIE: readonly PaymentMode[] = ["especes", "carte", "mobile", "cheque_virement"];
 
 export function isPaymentMode(value: unknown): value is PaymentMode {
-  return value === "especes" || value === "cheque_virement";
+  return value === "especes" || value === "carte" || value === "mobile" || value === "cheque_virement" || value === "paiement_mixte";
+}
+
+export const PAYMENT_MODES_DB = ["especes", "carte", "mobile", "cheque_virement"] as const;
+export type SplitPaymentPart = { mode: string; amountDa: number };
+export function summarizeSplitPayment(parts: readonly SplitPaymentPart[]): string {
+  const labels: Record<string, string> = { especes: "espèces", carte: "carte", mobile: "BaridiMob", cheque_virement: "chèque/virement" };
+  return Object.entries(labels).map(([mode, label]) => { const total = parts.filter(p => p.mode === mode).reduce((n, p) => n + p.amountDa, 0); return total > 0 ? `${Math.round(total)} DA ${label}` : ""; }).filter(Boolean).join(" + ");
 }
 
 export type CartItem = {
@@ -286,12 +298,30 @@ export function checkCartStock(
   return alerts;
 }
 
+export type ParsedCartSaleLine = {
+  articleId: string;
+  qte: number;
+  puFige?: number;
+  prixTtcFige?: number;
+};
+
 export type ParsedCartSaleInput = {
   siteId: string;
   ticket: string | null;
   modePaiement: PaymentMode;
-  lignes: { articleId: string; qte: number }[];
+  lignes: ParsedCartSaleLine[];
+  discountDa: number;
+  packagingId: string;
+  packagingDa: number;
+  packagingLabel: string;
+  splitPayments: { mode: PaymentMode; amountDa: number }[];
+  remiseDa: number;
+  emballageLibelle: string | null;
+  paiementsDetail: SplitPaymentPart[];
+  dateVenteOriginale: string | null;
 };
+
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Validation serveur stricte d'un ticket panier (multi-ligne ou mono-ligne).
@@ -303,11 +333,17 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
 
   const modeRaw = String(formData.get("modePaiement") ?? "especes").trim() || "especes";
   if (!isPaymentMode(modeRaw)) throw new Error("Mode de règlement invalide.");
+  if (modeRaw === "paiement_mixte") throw new Error("Paiement mixte : détail illisible, reclenchez le ticket.");
 
   const ticketRaw = String(formData.get("ticket") ?? "").trim();
   if (ticketRaw !== "" && !UUID_RE.test(ticketRaw)) throw new Error("Référence de ticket invalide.");
 
-  const merged = new Map<string, number>();
+  const dateOrigRaw = String(formData.get("dateVenteOriginale") ?? "").trim();
+  if (dateOrigRaw !== "" && !ISO_DATE_ONLY_RE.test(dateOrigRaw)) {
+    throw new Error("Date de vente d'origine invalide (format AAAA-MM-JJ attendu).");
+  }
+
+  const merged = new Map<string, { qte: number; puFige?: number; prixTtcFige?: number }>();
   const rawJson = String(formData.get("lignesJson") ?? "").trim();
 
   if (rawJson) {
@@ -322,16 +358,29 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
     }
     for (const entry of parsed) {
       if (!entry || typeof entry !== "object") throw new Error("Ligne de panier invalide.");
-      const e = entry as { articleId?: unknown; qte?: unknown };
+      const e = entry as { articleId?: unknown; qte?: unknown; puFige?: unknown; prixTtcFige?: unknown };
       const artId = String(e.articleId ?? "").trim();
       if (!UUID_RE.test(artId)) throw new Error("Produit du panier invalide.");
       const qte = Number(e.qte);
       if (!isValidCartQty(qte)) {
         throw new Error("Quantité invalide (entre 0,0001 et 100 000 000, 4 décimales maximum).");
       }
-      const next = round4((merged.get(artId) ?? 0) + qte);
-      if (!isValidCartQty(next)) throw new Error("Quantité cumulée trop élevée.");
-      merged.set(artId, next);
+      const prev = merged.get(artId);
+      const nextQte = round4((prev?.qte ?? 0) + qte);
+      if (!isValidCartQty(nextQte)) throw new Error("Quantité cumulée trop élevée.");
+      const puFigeNum = e.puFige !== undefined && e.puFige !== null && e.puFige !== "" ? Number(e.puFige) : undefined;
+      if (puFigeNum !== undefined && (!Number.isFinite(puFigeNum) || puFigeNum <= 0 || puFigeNum > MAX_CART_QTE)) {
+        throw new Error("Prix unitaire figé invalide.");
+      }
+      const prixTtcNum = e.prixTtcFige !== undefined && e.prixTtcFige !== null && e.prixTtcFige !== "" ? Number(e.prixTtcFige) : undefined;
+      if (prixTtcNum !== undefined && (!Number.isFinite(prixTtcNum) || prixTtcNum <= 0 || prixTtcNum > MAX_CART_QTE)) {
+        throw new Error("Prix TTC figé invalide.");
+      }
+      merged.set(artId, {
+        qte: nextQte,
+        ...(puFigeNum !== undefined ? { puFige: round4(puFigeNum) } : prev?.puFige !== undefined ? { puFige: prev.puFige } : {}),
+        ...(prixTtcNum !== undefined ? { prixTtcFige: Math.round(prixTtcNum * 100) / 100 } : prev?.prixTtcFige !== undefined ? { prixTtcFige: prev.prixTtcFige } : {}),
+      });
     }
   } else {
     const ids = formData.getAll("articleId").map((v) => String(v).trim()).filter(Boolean);
@@ -344,16 +393,86 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
       if (!isValidCartQty(qtes[i])) {
         throw new Error("Quantité invalide (entre 0,0001 et 100 000 000, 4 décimales maximum).");
       }
-      const next = round4((merged.get(ids[i]) ?? 0) + qtes[i]);
-      if (!isValidCartQty(next)) throw new Error("Quantité cumulée trop élevée.");
-      merged.set(ids[i], next);
+      const prev = merged.get(ids[i]);
+      const nextQte = round4((prev?.qte ?? 0) + qtes[i]);
+      if (!isValidCartQty(nextQte)) throw new Error("Quantité cumulée trop élevée.");
+      merged.set(ids[i], { qte: nextQte });
+    }
+  }
+
+  const discountRaw = Number(String(formData.get("discountDa") ?? formData.get("remiseAntiGaspiDa") ?? 0).replace(",", "."));
+  const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? Math.round(discountRaw * 100) / 100 : 0;
+  const packagingId = String(formData.get("packagingId") ?? "none").trim().slice(0, 60) || "none";
+  const packagingDaRaw = Number(String(formData.get("packagingDa") ?? formData.get("emballageDa") ?? 0).replace(",", "."));
+  const packagingDa = Number.isFinite(packagingDaRaw) && packagingDaRaw > 0 ? Math.round(packagingDaRaw * 100) / 100 : 0;
+  const packagingLabel = String(formData.get("packagingLabel") ?? formData.get("emballageLibelle") ?? "").trim().slice(0, 120);
+  const splitPayments: { mode: PaymentMode; amountDa: number }[] = [];
+  if (discountDa > 100_000_000) throw new Error("Remise anti-gaspillage hors limites.");
+  if (packagingDa > 1_000_000) throw new Error("Surcharge d’emballage hors limites.");
+  const splitRaw = String(formData.get("splitPaymentJson") ?? formData.get("paiementsDetailJson") ?? "").trim();
+  if (splitRaw) {
+    try {
+      const parsedSplit = JSON.parse(splitRaw);
+      if (!Array.isArray(parsedSplit) || parsedSplit.length < 1 || parsedSplit.length > 4) throw new Error("Paiement mixte : 1 à 4 règlements attendus.");
+      if (Array.isArray(parsedSplit)) {
+        for (const p of parsedSplit) {
+          if (p && typeof p === "object") {
+            const entry = p as { mode?: unknown; amountDa?: unknown };
+            const amt = Number(entry.amountDa);
+            if (!isPaymentMode(entry.mode) || entry.mode === "paiement_mixte") throw new Error("Mode de règlement mixte invalide.");
+            if (typeof entry.amountDa !== "number" || !Number.isFinite(amt) || amt <= 0 || amt > 100_000_000) throw new Error("Montant de règlement invalide.");
+            splitPayments.push({ mode: entry.mode, amountDa: Math.round(amt * 100) / 100 });
+          }
+        }
+      }
+    } catch (ignoredErr) {
+      logIgnoredError("pos-cart:split-json", ignoredErr);
+      if (ignoredErr instanceof Error && ignoredErr.message.startsWith("Paiement mixte") || ignoredErr instanceof Error && ignoredErr.message.startsWith("Mode de règlement") || ignoredErr instanceof Error && ignoredErr.message.startsWith("Montant de règlement")) throw ignoredErr;
+      throw new Error("Paiement mixte illisible.");
     }
   }
 
   return {
     siteId,
     ticket: ticketRaw || null,
-    modePaiement: modeRaw,
-    lignes: [...merged.entries()].map(([articleId, qte]) => ({ articleId, qte })),
+    modePaiement: modeRaw as Exclude<PaymentMode, "paiement_mixte">,
+    lignes: [...merged.entries()].map(([articleId, v]) => ({
+      articleId,
+      qte: v.qte,
+      ...(v.puFige !== undefined ? { puFige: v.puFige } : {}),
+      ...(v.prixTtcFige !== undefined ? { prixTtcFige: v.prixTtcFige } : {}),
+    })),
+    discountDa,
+    packagingId,
+    packagingDa,
+    packagingLabel,
+    splitPayments,
+    remiseDa: discountDa,
+    emballageLibelle: packagingLabel || null,
+    paiementsDetail: splitPayments,
+    dateVenteOriginale: dateOrigRaw || null,
   };
+}
+
+/**
+ * RT-01 / ML-01 : interdit au rôle `vendeur` d'injecter un `prixTtcFige` ou `puFige`
+ * sur une vente en ligne sans validation PIN patron. Les reprises hors-ligne explicites
+ * (`dateVenteOriginale` fournie) restent soumises au bornage strict côté SQL (±1 %,
+ * aucune baisse de prix sans PIN patron + alerte `notifications_patron`).
+ */
+export function guardVendorFrozenPrices(
+  input: ParsedCartSaleInput,
+  options: { role: string; hasOwnerPin: boolean },
+): { ok: true } | { ok: false; erreur: string } {
+  const hasFrozen = input.lignes.some((l) => l.puFige !== undefined || l.prixTtcFige !== undefined);
+  if (!hasFrozen || options.role !== "vendeur") {
+    return { ok: true };
+  }
+  if (!options.hasOwnerPin && !input.dateVenteOriginale) {
+    return {
+      ok: false,
+      erreur: "Prix figé interdit au comptoir vendeur sans validation PIN patron.",
+    };
+  }
+  return { ok: true };
 }

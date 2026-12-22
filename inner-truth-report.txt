@@ -1,0 +1,46 @@
+=== PATISGEST ZERO-TRUST TRUTH REPORT ===
+App dir: C:\Users\pc\Desktop\PatsyGest\PatsyGest-main\patisgest-app
+Git branch: arena/17de442c-patsygest
+Git commit: a7e65fe fix(tests): align alert transparency message and AR translations
+Git dirty files: 601
+SQL migration count: 84 | Latest: 80-phase2-m4-m5-m6-m7-unification.sql, 81-phase3-m8-m9-m11-m14-m15-unification.sql, 82-phase4-m10-m12-m13-unification.sql, 83-phase5-m16-qodra-flow-unification.sql, 84-verrouillage-pilote-pin-flow-export.sql
+App schema version: 84
+
+[PASS] (B1-UX) Zero 'Maison Pistache' in src -- 0 hits
+[FAIL] (B1-UX) Zero corrupted AR (بيلان تيروير / كومبتاغي / منظمة التجارة / محاكمة) -- 1 hits -> src\lib\ui-text-ar-complet.ts:790: "Historique des lots": "تاريخ القرعة",
+[FAIL] (B1-UX) Zero 'Session Supabase requise' in user actions -- 32 hits -> src\lib\actions-caisse.ts:119: if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." }; | src\lib\actions-caisse.ts:373: if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." }; | src\lib\actions-caisse.ts:458: if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+[FAIL] (B1-UX) Zero visible 'RC-01' codes in components -- 71 hits -> src\components\cost-sheet-form.tsx:21: * Aucun code interne (RC-01…) n'est montré au commerçant. | src\components\portion-estimator.tsx:204: // Chiffrage complet en DA (RC-01..RC-10). | src\components\portion-estimator.tsx:726: Formules identiques aux fiches de coût PâtisGest (RC-01 à RC-10) : coûts toujours hors TVA, rendement net aprè
+[PASS] (B2-CAT) catalogue-maitre-dz-2026.json (93/20/110) -- materials=93, bases=20, products=110
+[PASS] (B2-CAT) catalogue-maitre-dz.ts + SQL importer_catalogue_maitre_dz -- TS+SQL presence
+[PASS] (B3-AUTH) /auth/callback route + /bienvenue wizard -- Files exist
+[PASS] (B3-AUTH) onboarding_completed column in SQL -- SQL check
+[FAIL] (B4-P1) money-dz.ts exists AND wired into pos-cart.ts -- Wired check
+[FAIL] (B4-P1) server-guard.ts exists AND used in actions -- 0 usages
+[FAIL] (B4-P1) team-management-panel.tsx unified & wired in /parametres -- Wired check
+[PASS] (B4-P1) restaurer_sauvegarde revoked from authenticated -- SQL REVOKE check
+[FAIL] (B5-P2) units-dz.ts exists AND wired into free-recipes + normalizer -- Wired check
+[PASS] (B5-P2) SQL patisgest_cout_unitaire_article (CUMP) -- SQL RPC check
+[FAIL] (B5-P2) recipe-cost-engine.ts exists AND wired into module-loaders -- Wired check
+[PASS] (B6-P3) SQL configurer_capacite_vitrine + plafond_commandes_jour -- SQL check
+[PASS] (B6-P3) SQL patisgest_sig_mensuel -- SQL RPC check
+[FAIL] (B6-P3) offline-outbox.ts exists with paused_auth -- Outbox check
+[FAIL] (B6-P3) SW checks X-Patisgest-Offline-Shell header -- SW hardening check
+[PASS] (B7-P4) SQL RPC enregistrer_livraison_b2b -- SQL presence
+[PASS] (B7-P4) SQL RPC enregistrer_retour_invendus_b2b -- SQL presence
+[PASS] (B7-P4) SQL RPC encaisser_reglement_fifo_client -- SQL presence
+[PASS] (B7-P4) SQL RPC expedier_transfert_signe -- SQL presence
+[PASS] (B7-P4) SQL RPC receptionner_transfert_signe -- SQL presence
+[PASS] (B7-P4) SQL RPC patisgest_assistant_cockpit_snapshot -- SQL presence
+[PASS] (B8-P5) SQL patisgest_flow_context_snapshot + patisgest_flow_roi_mensuel -- SQL RPC check
+[PASS] (B8-P5) margin-sentinel-f1.ts exists -- File check
+[FAIL] (B8-P5) bakery-adapter.ts NO hardcoded consecutiveUnsoldDays: 0 -- Anti-fake check
+[PASS] (B8-P5) bakery-adapter.ts NO fake 0.42/0.40 fallback costs -- Anti-fake check
+[PASS] (B8-P5) showcase-rescue-f3.ts has cold_start & 1.10 floor -- F3 logic check
+[FAIL] (B9-LOCK) P0: caisse_secrets table + REVOKE SELECT (pin_patron_hash) -- SQL P0 check
+[PASS] (B9-LOCK) P0: sauvegarde.ts excludes caisse_secrets & pin_patron_hash -- Backup P0 check
+[FAIL] (B9-LOCK) P1: sorties_tiroir_update_owner_only in SQL -- Anti-theft check
+[FAIL] (B9-LOCK) P1: export-comptable.ts uses money-dz + G50 per-rate VAT -- G50 export check
+[PASS] (B9-LOCK) P2: package.json test script includes src/lib tests -- Test scope check
+[FAIL] (B9-LOCK) P3: next.config.ts has NO hardcoded arena/ branch -- Config hygiene check
+
+SUMMARY: 21 PASS / 15 FAIL out of 36 checks.

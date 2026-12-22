@@ -20,7 +20,7 @@
 
 - OCR serveur `/api/invoice-ocr` : Tesseract.js FR/ENG, modèles `public/tessdata` figés, WASM/core inclus dans le tracing Next, aucune persistance de l'image ni du texte, garde de session et de rôle, i18n FR/AR, parcours client avec validation humaine obligatoire.
 - Sonde protégée `/api/health/stack` : `CRON_SECRET` + `timingSafeEqual`, contrôles réels Auth, PostgREST, Storage et version de schéma, sans fuite de secret ni de corps de réponse.
-- Chaîne déterministe `audit/sql/chain-01-57.sql` (56 fichiers, version 57), ses 12 fragments et `chain-01-57.meta.json` (SHA-256/MD5), avec 5 correctifs de rejouabilité.
+- Chaîne déterministe `audit/sql/chain-01-58.sql` (58 fichiers, version 59), ses 12 fragments et `chain-01-58.meta.json` (SHA-256/MD5), avec 5 correctifs de rejouabilité.
 - Workflow `.github/workflows/certification-production.yml` : `workflow_dispatch` seul, trois jobs — contrats OCR/chaîne/types/lint, concurrence sur un service PostgreSQL 17 réel (service `postgres:17` du runner, aucune ressource hébergée), pile hébergée Auth/PostgREST/Storage/Vercel via la sonde protégée.
 - Workflow `.github/workflows/rollback-chaud.yml` et `audit/RUNBOOK-ROLLBACK.md` : cible `dpl_5Adbh8YbYDYjUyYP1fzy26jfsdy3`, `dry_run=true` par défaut, aucune exécution.
 - Scripts npm `test:cert:ocr`, `test:cert:postgresql`, `test:cert:concurrency`, `test:cert:hosted`, `test:cert:production`, `build:chain`.

@@ -8,6 +8,12 @@ export function normalizeAlgerianPhone(raw: string | null | undefined): string |
   return null;
 }
 
+export function whatsappUrl(phone: string | null | undefined, text: string): string {
+  const num = normalizeAlgerianPhone(phone);
+  const encoded = encodeURIComponent(text);
+  return num ? `https://wa.me/${num}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+}
+
 export function whatsappOrderUrl(params: {
   phone: string | null | undefined;
   client: string;
@@ -24,6 +30,75 @@ export function whatsappOrderUrl(params: {
       : "";
   const msg = `Bonjour ${params.client}, concernant votre commande ${params.numero} (${params.parts} parts) prévue pour le ${params.eventDate}.${resteTxt}`;
   return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
+}
+
+export function buildWhatsAppCakeReceiptMessage(params: {
+  lang: "fr" | "ar";
+  shop?: string;
+  client: string;
+  numero: string;
+  eventDate: string;
+  pickupTime?: string;
+  parts: number;
+  totalDa: number;
+  paidDa: number;
+  resteDa: number;
+  depositMethodLabel?: string;
+  notes?: string | null;
+}): string {
+  const fmt = (n: number) => `${new Intl.NumberFormat("fr-DZ").format(Math.round(n))} DA`;
+  const shop = params.shop?.trim() || "Notre pâtisserie";
+  const heure = params.pickupTime?.trim() ? ` · ${params.pickupTime.trim()}` : "";
+  const via = params.depositMethodLabel ? ` (${params.depositMethodLabel})` : "";
+
+  if (params.lang === "ar") {
+    const lines = [
+      `السلام عليكم *${params.client}*،`,
+      `تأكيد طلبيتكم رقم *${params.numero}* لدى *${shop}* :`,
+      `• تاريخ السحب : ${params.eventDate}${heure}`,
+      `• عدد الحصص : ${params.parts}`,
+      `• السعر الكلي : ${fmt(params.totalDa)}`,
+      `• التسبيق المستلم : ${fmt(params.paidDa)}${via}`,
+      `• *الباقي عند السحب : ${fmt(Math.max(0, params.resteDa))}*`,
+    ];
+    if (params.notes?.trim()) lines.push(`• ملاحظات : ${params.notes.trim().slice(0, 140)}`);
+    lines.push(`شكراً لثقتكم وبصحتكم مسبقاً.`);
+    return lines.join("\n");
+  }
+
+  const lines = [
+    `Salam *${params.client}*,`,
+    `Confirmation de votre commande *${params.numero}* chez *${shop}* :`,
+    `• Retrait prévu : ${params.eventDate}${heure}`,
+    `• Format : ${params.parts} parts`,
+    `• Total : ${fmt(params.totalDa)}`,
+    `• Acompte reçu : ${fmt(params.paidDa)}${via}`,
+    `• *Reste à régler au retrait : ${fmt(Math.max(0, params.resteDa))}*`,
+  ];
+  if (params.notes?.trim()) lines.push(`• Détails : ${params.notes.trim().slice(0, 140)}`);
+  lines.push(`Merci pour votre confiance !`);
+  return lines.join("\n");
+}
+
+export function whatsappCakeReceiptUrl(params: {
+  phone: string | null | undefined;
+  lang: "fr" | "ar";
+  shop?: string;
+  client: string;
+  numero: string;
+  eventDate: string;
+  pickupTime?: string;
+  parts: number;
+  totalDa: number;
+  paidDa: number;
+  resteDa: number;
+  depositMethodLabel?: string;
+  notes?: string | null;
+}): string {
+  const num = normalizeAlgerianPhone(params.phone);
+  const msg = buildWhatsAppCakeReceiptMessage(params);
+  const base = num ? `https://wa.me/${num}` : "https://wa.me/";
+  return `${base}?text=${encodeURIComponent(msg)}`;
 }
 
 export function whatsappCreditReminderUrl(params: {

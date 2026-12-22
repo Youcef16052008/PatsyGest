@@ -1,87 +1,145 @@
-/* Finitions partagées : chaque apparence garde sa personnalité, tandis que
-   les actions dangereuses, les statuts et les boutons spécialisés gardent leurs couleurs. */
+/* ============================================================================
+   Finitions globales — Hiérarchie nette des actions, zéro ombre lourde sur
+   les contrôles secondaires, transitions rapides (120–160ms) sans saut vertical.
+   ============================================================================ */
 :root {
-  --pg-action-radius: 12px;
-  --pg-action-shadow: 0 3px 8px color-mix(in srgb, var(--pg-accent) 20%, transparent), inset 0 1px 0 #ffffff24;
-  --pg-action-hover-shadow: 0 7px 16px color-mix(in srgb, var(--pg-accent) 26%, transparent), inset 0 1px 0 #ffffff20;
-  --pg-action-lift: -2px;
-  --pg-surface-shadow: 0 2px 5px #16251b09, 0 10px 26px #16251b0a;
+  --pg-action-radius: var(--ds-radius-md);
+  --pg-action-shadow: var(--ds-shadow-xs);
+  --pg-action-hover-shadow: var(--ds-shadow-xs);
+  --pg-action-lift: 0px;
+  --pg-surface-shadow: var(--ds-shadow-xs);
 }
-:root[data-design='atelier'] { --pg-action-radius: 12px; --pg-surface-shadow: 0 2px 5px #3a332008, 0 10px 26px #3a33200b; }
-:root[data-design='pilotage'] { --pg-action-radius: 9px; --pg-action-lift: -1px; --pg-surface-shadow: 0 2px 6px #2338580b, 0 10px 25px #2338580b; }
-:root[data-design='fabrication'] { --pg-action-radius: 10px; --pg-action-lift: -1px; --pg-surface-shadow: 0 2px 5px #183d3409, 0 8px 18px #183d340b; }
-:root[data-design='comptoir'] { --pg-action-radius: 14px; --pg-surface-shadow: 0 2px 5px #153b2d0a, 0 10px 22px #153b2d0c; }
-:root[data-design='essentiel'] { --pg-action-radius: 16px; --pg-surface-shadow: 0 2px 6px #49305a09, 0 12px 26px #49305a0b; }
-:root[data-mode='dark'] { --pg-surface-shadow: 0 3px 8px #00000024, 0 12px 26px #00000017; }
+:root[data-design='atelier'] { --pg-action-radius: 8px; }
+:root[data-design='pilotage'] { --pg-action-radius: 8px; }
+:root[data-design='fabrication'] { --pg-action-radius: 8px; }
+:root[data-design='comptoir'] { --pg-action-radius: 10px; }
+:root[data-design='essentiel'] { --pg-action-radius: 10px; }
+:root[data-mode='dark'] { --pg-surface-shadow: var(--ds-shadow-sm); }
 
-/* Feedback cohérent pour les boutons de l'application, sans modifier leurs
-   états métier, leurs dimensions particulières ni leurs couleurs d'alerte. */
+/* Transitions rapides et sobres sur tous les contrôles interactifs. */
 :where(.pg-shell, .pg-login, .pg-public-main, .pg-appearance-dialog) button,
-:is(.pg-button, .pg-btn, a.bg-violet-700) {
-  transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s ease;
+:is(.pg-button, .pg-btn) {
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-out),
+    border-color var(--ds-duration-fast) var(--ds-ease-out),
+    color var(--ds-duration-fast) var(--ds-ease-out),
+    box-shadow var(--ds-duration-fast) var(--ds-ease-out),
+    transform var(--ds-duration-fast) var(--ds-ease-out);
 }
-:where(.pg-shell, .pg-login, .pg-public-main, .pg-appearance-dialog) button:not(:disabled) { cursor: pointer; }
+:where(.pg-shell, .pg-login, .pg-public-main, .pg-appearance-dialog) button:not(:disabled) {
+  cursor: pointer;
+}
 
-/* Actions principales modernes, y compris les anciens formulaires Tailwind. */
-:is(.pg-button, .pg-btn, button.bg-violet-700, a.bg-violet-700) {
+/* Actions primaires (nettes, contraste WCAG AA >= 4.5:1, sans effet rebond). */
+:is(.pg-button, .pg-btn) {
   border-radius: var(--pg-action-radius);
-  box-shadow: var(--pg-action-shadow);
+  box-shadow: var(--ds-shadow-xs);
   text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
 }
-:is(button.bg-violet-700, a.bg-violet-700) {
-  min-height: 44px;
-  background-color: var(--pg-accent);
-  color: #fff;
-}
-:is(button.bg-violet-700, a.bg-violet-700):hover:not(:disabled) { background-color: var(--pg-accent-hover); }
+
+/* Actions secondaires & fantômes : surface sobre à bordure fine, sans ombre gonflée. */
 :is(.pg-button-secondary, .pg-btn-sec) {
-  box-shadow: 0 1px 3px #0000000c;
+  background: var(--pg-surface);
+  color: var(--pg-ink);
+  border: 1px solid var(--pg-control);
+  box-shadow: none;
 }
-:is(.pg-button, .pg-btn, button.bg-violet-700, a.bg-violet-700):not(:disabled):active { transform: translateY(1px); }
-:is(.pg-button, .pg-btn, button.bg-violet-700):disabled { box-shadow: none; }
-@media (hover: hover) {
-  :is(.pg-button, .pg-btn, button.bg-violet-700, a.bg-violet-700):hover:not(:disabled):not(:active) {
-    transform: translateY(var(--pg-action-lift));
-    box-shadow: var(--pg-action-hover-shadow);
-  }
-  :is(.pg-button-secondary, .pg-btn-sec):hover:not(:disabled) { box-shadow: 0 5px 12px #00000012; }
-  :is(.pg-product, .pg-design-card):hover:not(:disabled) { box-shadow: 0 6px 18px color-mix(in srgb, var(--pg-accent) 12%, transparent); }
+:is(.pg-button-secondary, .pg-btn-sec):hover:not(:disabled) {
+  background: var(--pg-subtle);
+  border-color: var(--ds-border-strong);
+  color: var(--pg-ink);
+  box-shadow: none;
+}
+.pg-button-ghost {
+  background: transparent;
+  color: var(--pg-muted);
+  border-color: transparent;
+  box-shadow: none;
+}
+.pg-button-ghost:hover:not(:disabled) {
+  background: var(--pg-subtle);
+  color: var(--pg-ink);
+  box-shadow: none;
+}
+.pg-button-destructive {
+  background: var(--ds-danger);
+  color: var(--ds-danger-on);
+  border-color: transparent;
+  box-shadow: var(--ds-shadow-xs);
+}
+.pg-button-destructive:hover:not(:disabled) {
+  background: var(--ds-danger-hover);
 }
 
-/* Les actions de validation et de suppression gardent leurs teintes sémantiques. */
-:where(.pg-content, .pg-login, .pg-public-main) button:is(.rounded-lg, .rounded-xl) { border-radius: var(--pg-action-radius); }
+:is(.pg-button, .pg-btn):not(:disabled):active {
+  transform: scale(0.985);
+}
+:is(.pg-button, .pg-btn):disabled {
+  opacity: 0.52;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Actions sémantiques destructives / validation. */
+:where(.pg-content, .pg-login, .pg-public-main) button:is(.rounded-lg, .rounded-xl) {
+  border-radius: var(--pg-action-radius);
+}
+:where(.pg-content, .pg-login, .pg-public-main) button.bg-violet-700 {
+  min-height: var(--ds-control-md);
+  border-radius: var(--pg-action-radius);
+  box-shadow: var(--ds-shadow-xs);
+}
 :where(.pg-content, .pg-login, .pg-public-main) button:is(.bg-red-700, .bg-emerald-700, .bg-amber-700) {
-  min-height: 44px;
-  box-shadow: 0 3px 8px #0000001a, inset 0 1px 0 #ffffff24;
+  min-height: var(--ds-control-md);
+  box-shadow: var(--ds-shadow-xs);
 }
-:where(.pg-content, .pg-login, .pg-public-main) button:is(.bg-red-700, .bg-emerald-700, .bg-amber-700):disabled { box-shadow: none; }
+:where(.pg-content, .pg-login, .pg-public-main) button:is(.bg-red-700, .bg-emerald-700, .bg-amber-700):disabled {
+  opacity: 0.52;
+  box-shadow: none;
+}
 
-/* Les contrôles secondaires et les sélecteurs conservent leurs états et couleurs. */
-:is(.pg-icon-button, .pg-appearance-trigger, .pg-filter, .pg-segment button) { border-radius: calc(var(--pg-action-radius) - 2px); }
+/* Contrôles secondaires et focus-visible haute précision (WCAG AA). */
+:is(.pg-icon-button, .pg-appearance-trigger, .pg-filter, .pg-segment button) {
+  border-radius: var(--ds-radius-sm);
+}
 :where(.pg-content, .pg-login, .pg-public-main) button:is(.border.rounded-lg, .border.rounded-xl):not([aria-pressed]):not([role='radio']) {
-  min-height: 40px;
+  min-height: var(--ds-control-md);
   border-radius: var(--pg-action-radius);
 }
 :is(.pg-content, .pg-login, .pg-public-main, .pg-appearance-dialog) :is(button, a, input, select, textarea, summary):focus-visible {
-  outline: 3px solid var(--pg-link);
-  outline-offset: 3px;
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: 2px;
 }
-:is(.pg-topbar, .pg-nav) :is(button, a, summary):focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+:is(.pg-topbar, .pg-nav) :is(button, a, summary):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 
-/* Plus de profondeur et une hiérarchie visuelle douce, sans mouvement continu. */
+/* Cartes à élévation unique & lisibilité typographique. */
 .pg-card { box-shadow: var(--pg-surface-shadow); }
 .pg-page-intro h1 { text-wrap: balance; }
 .pg-page-description { text-wrap: pretty; }
-.pg-input:focus-visible { border-color: var(--pg-link); }
-.pg-product { transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease; }
-.pg-design-card { transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease, transform .2s ease; }
+.pg-input:focus-visible {
+  border-color: var(--pg-accent);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pg-accent) 22%, transparent);
+}
+.pg-product {
+  transition: background-color var(--ds-duration-fast) var(--ds-ease-out), border-color var(--ds-duration-fast) var(--ds-ease-out);
+}
+.pg-design-card {
+  transition: background-color var(--ds-duration-fast) var(--ds-ease-out), border-color var(--ds-duration-fast) var(--ds-ease-out);
+}
 
 @media (prefers-reduced-motion: reduce) {
   :where(.pg-shell, .pg-login, .pg-public-main, .pg-appearance-dialog) button,
-  :is(.pg-button, .pg-btn, a.bg-violet-700, .pg-product, .pg-design-card) { transition: none; }
-  :is(.pg-button, .pg-btn, button.bg-violet-700, a.bg-violet-700):hover:not(:disabled),
-  :is(.pg-button, .pg-btn, button.bg-violet-700, a.bg-violet-700):not(:disabled):active { transform: none; }
+  :is(.pg-button, .pg-btn, .pg-product, .pg-design-card) { transition: none; }
+  :is(.pg-button, .pg-btn):not(:disabled):active { transform: none; }
 }
 
-/* Le choix actif reste identifiable même au survol. */
-.pg-design-card[data-active='true']:hover { border-color: var(--pg-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--pg-accent) 26%, transparent), var(--pg-surface-shadow); }
+.pg-design-card[data-active='true']:hover {
+  border-color: var(--pg-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pg-accent) 26%, transparent);
+}

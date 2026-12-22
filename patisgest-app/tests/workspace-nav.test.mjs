@@ -6,10 +6,10 @@ import { canAccessModule, canReadCosts } from '../src/lib/permissions.ts';
 
 const hrefs = (links) => links.map((link) => link.href);
 
-test('Navigation : quatre modules essentiels et Recettes + Réglages dans Plus', () => {
+test('Navigation : huit modules principaux (dont la fermeture de caisse) et les réglages toujours dans Plus', () => {
   const simple = splitWorkspaceLinks(WORKSPACE_LINKS, false);
-  assert.deepEqual(hrefs(simple.core), ['/tableau-de-bord', '/caisse', '/cake-design', '/stocks']);
-  assert.deepEqual(hrefs(simple.extra), ['/recettes', '/parametres']);
+  assert.deepEqual(hrefs(simple.core), ['/tableau-de-bord', '/caisse', '/production', '/cake-design', '/recettes', '/stocks', '/simulation', '/cloture']);
+  assert.deepEqual(hrefs(simple.extra), ['/parametres']);
   const advanced = splitWorkspaceLinks(WORKSPACE_LINKS, true);
   assert.deepEqual(hrefs(advanced.core), hrefs(simple.core));
   assert.deepEqual(hrefs(advanced.extra), hrefs(WORKSPACE_LINKS.filter((link) => !link.primary)));
@@ -29,6 +29,17 @@ test('Navigation : les liens filtrés par rôle restent filtrés dans Plus', () 
       for (const link of [...core, ...extra]) assert.ok(allowed.includes(link));
       if (!advancedMode) assert.ok(extra.every((link) => !link.advanced));
     }
+  }
+});
+
+test('Navigation : « Fermer la caisse » n’est jamais relégué dans le mode avancé', () => {
+  const cloture = WORKSPACE_LINKS.find((link) => link.href === '/cloture');
+  assert.ok(cloture, 'l’écran de fermeture de caisse doit exister');
+  assert.equal(cloture.advanced, undefined, 'la fermeture de caisse doit rester en dehors du mode avancé');
+  assert.equal(cloture.primary, true, 'la fermeture de caisse doit rester dans le menu principal');
+  for (const advancedMode of [false, true]) {
+    const { core } = splitWorkspaceLinks(WORKSPACE_LINKS, advancedMode);
+    assert.ok(hrefs(core).includes('/cloture'), 'le vendeur doit voir Fermer la caisse sans mode avancé');
   }
 });
 

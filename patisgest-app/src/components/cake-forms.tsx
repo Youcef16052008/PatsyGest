@@ -1,7 +1,10 @@
 "use client";
 
+import {CakeDzMetaBar,CakeDzMorningAndSeasonPanel} from "./cake-dz-tools";
+import {useSuitePro} from "./suite-pro-provider";
 import Link from "next/link";
-import { useActionState, useState, useSyncExternalStore } from "react";
+import { useActionState, useRef, useState, useSyncExternalStore } from "react";
+import ConfirmDialog from "./confirm-dialog";
 import { accepterCgvReal, assignCakeProductionReal, createCakeReal, editerCakeReal, evolveCakeReal } from "@/lib/actions-cakes";
 import { clearEstimatorDraft, ESTIMATOR_DRAFT_KEY, loadEstimatorDraft } from "@/lib/portion-estimator";
 import { traiterDemandeVitrine } from "@/lib/actions-vitrine";
@@ -28,6 +31,10 @@ export type CakeRow = {
   prixHt: number; tvaPct: number; acompte: number;
   notes: string | null; cgv: boolean; cgvVersion: string | null; versionId: string | null; ofNumero: string | null; lots: { numero: string }[];
   origineVitrine?: boolean;
+  fraisLivraisonDa?: number;
+  cautionPresentoirDa?: number;
+  cautionStatut?: string;
+  siteId?: string | null;
 };
 
 type Opt = { name: string; cout: string; minutes: string };
@@ -70,7 +77,13 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
   const [demandeState, demandeAction, demandePending] = useActionState(traiterDemandeVitrine, {});
   const [opts, setOpts] = useState<Opt[]>([]);
   const [payId, setPayId] = useState("");
+  const [deliveryDrafts, setDeliveryDrafts] = useState<Record<string, number>>({});
   const [editId, setEditId] = useState("");
+  const targetCake = cakes.find(c => c.id === editId) ?? null;
+  const [paymentModes, setPaymentModes] = useState<Record<string, string>>({});
+  const [paymentSites, setPaymentSites] = useState<Record<string, string>>({});
+  const [cautionDrafts, setCautionDrafts] = useState<Record<string, string>>({});
+  const suite=useSuitePro();
   const [ticketId, setTicketId] = useState("");
   const rawDraft = useSyncExternalStore(subscribeDraft, getDraftRaw, () => null);
   const [draftDismissed, setDraftDismissed] = useState(false);
@@ -85,11 +98,64 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
     .sort((a, b) => a.dateEvent.localeCompare(b.dateEvent));
   const autres = cakes.filter((c) => c.statut !== "demande");
   const sorted = [...autres].sort((a, b) => compareCakePriority({ status: a.statut, date: a.dateEvent, numero: a.numero }, { status: b.statut, date: b.dateEvent, numero: b.numero }));
+  const isLabo = role === "labo";
   const peutTraiter = peutTraiterDemande(role);
   const canCreateOrEditQuotes = canCreateOrEditCakeQuotes(role);
   const peutEncaisser = canCreateOrEditQuotes || canSellAtPos(role);
   const enCours = sorted.filter((c) => !["livre", "annule"].includes(c.statut));
   const termines = sorted.filter((c) => ["livre", "annule"].includes(c.statut));
+  const [cakeFilter, setCakeFilter] = useState<"tous" | "devis" | "acompte" | "confirme" | "produit">("tous");
+  const [cakeSearch, setCakeSearch] = useState("");
+  /**
+   * Annulation d'une commande gâteau : la confirmation vit dans le DOM, pas
+   * dans `window.confirm` (bloqué en PWA/kiosque). Le bouton submit est retenu
+   * jusqu'à la décision ; ensuite on rejoue la soumission programmatiquement.
+   */
+  const [annulationDemandee, setAnnulationDemandee] = useState(false);
+  const [annulationMode, setAnnulationMode] = useState("conserve");
+  const formulaireRetenu = useRef<HTMLFormElement | null>(null);
+  const boutonRetenu = useRef<HTMLButtonElement | null>(null);
+  function confirmerAnnulationCake(e: React.MouseEvent<HTMLButtonElement>): boolean {
+    if (annulationDemandee) return true;
+    formulaireRetenu.current = e.currentTarget.form;
+    boutonRetenu.current = e.currentTarget;
+    setAnnulationDemandee(true);
+    return false;
+  }
+  function rejouerAnnulation() {
+    setAnnulationDemandee(false);
+    const formulaire = formulaireRetenu.current;
+    const bouton = boutonRetenu.current;
+    if (formulaire && bouton && typeof formulaire.requestSubmit === "function") {
+      const field = document.createElement("input"); field.type = "hidden"; field.name = "annulationAcompteMode"; field.value = annulationMode; formulaire.appendChild(field);
+      try { formulaire.requestSubmit(bouton); } finally { field.remove(); }
+    } else if (formulaire) {
+      const field = document.createElement("input"); field.type = "hidden"; field.name = "annulationAcompteMode"; field.value = annulationMode; formulaire.appendChild(field);
+      const transition = document.createElement("input"); transition.type = "hidden"; transition.name = "transition"; transition.value = "annule"; formulaire.appendChild(transition);
+      try { if (typeof formulaire.requestSubmit === "function") formulaire.requestSubmit(); else formulaire.submit(); } finally { field.remove(); transition.remove(); }
+    }
+  }
+
+  // Listes courtes (quelques dizaines de dossiers) : calcul direct à chaque rendu.
+  let cakeReste = 0;
+  let cakePrets = 0;
+  for (const c of enCours) {
+    cakeReste += cakeConnectedTotals(Number(c.prixHt), Number(c.tvaPct), Number(c.acompte), c.fraisLivraisonDa ?? 0).balance;
+    if (c.statut === "produit") cakePrets += 1;
+  }
+  const cakeStats = {
+    demandes: demandes.length,
+    enCours: enCours.length,
+    prets: cakePrets,
+    reste: Math.round(cakeReste * 100) / 100,
+  };
+
+  const cakeQuery = cakeSearch.trim().toLowerCase();
+  const commandesVisibles = enCours.filter((c) => {
+    if (cakeFilter !== "tous" && c.statut !== cakeFilter) return false;
+    if (!cakeQuery) return true;
+    return `${c.clientNom} ${c.numero} ${c.telephone ?? ""}`.toLowerCase().includes(cakeQuery);
+  });
 
   function appliquerBrouillon() {
     if (!draft) return;
@@ -143,9 +209,12 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
         </section>
       )}
 
+        <CakeDzMorningAndSeasonPanel scopeKey={suite.scopeKey} hideMoney={isLabo} cakes={cakes.map(c=>{const t=cakeConnectedTotals(Number(c.prixHt),Number(c.tvaPct),Number(c.acompte),c.fraisLivraisonDa ?? 0);return {id:c.id,client:c.clientNom,eventDate:c.dateEvent,portions:c.nbParts,totalDa:t.ttc,paidDa:Number(c.acompte),balanceDa:t.balance,status:c.statut};})}/>
       {/* 2 — écrire un gâteau */}
-      {canCreateOrEditQuotes ? (
-        <section className="pg-card pg-card-pad">
+      {canCreateOrEditQuotes && recipes.length === 0 && <section className="pg-card pg-card-pad"><h2>Aucune recette — commandes maison en pause</h2><p>{optionsError ? "Recettes indisponibles : réessayez avant de créer une commande." : "Créez une recette avant de préparer un gâteau."}</p><Link href="/recettes" className="pg-button">Créer une recette</Link></section>}
+      {canCreateOrEditQuotes && recipes.length > 0 ? (
+
+      <section className="pg-card pg-card-pad">
           <div className="pg-card-head">
             <div>
               <h2><Tr fr="Nouveau gâteau sur commande" ar="حلوة جديدة بطلبية" /></h2>
@@ -211,7 +280,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
             </label>
             <label className="pg-field">
               <Tr fr="Préparé où ?" ar="يتحضّر فين ؟" />
-              <select name="siteId" required className="pg-input" defaultValue="">
+              <select name="siteId" required className="pg-input" defaultValue={targetCake?.siteId ?? sites[0]?.id ?? ""}>
                 <option value="">Choisir</option>
                 {sites.map((s) => <option key={s.id} value={s.id}>{s.nom}</option>)}
               </select>
@@ -282,12 +351,80 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
           <span className="pg-badge">{enCours.length}</span>
         </div>
 
+        {enCours.length > 0 && (
+          <div className="pg-kpis" aria-label="Indicateurs des commandes" data-testid="commandes-kpis">
+            <div className="pg-kpi">
+              <span className="pg-kpi-label"><Tr fr="Demandes vitrine" ar="طلبات الواجهة" /></span>
+              <strong className="pg-kpi-value">{cakeStats.demandes}</strong>
+              <span className="pg-kpi-sub"><Tr fr="à accepter ou refuser" ar="للقبول أو الرفض" /></span>
+            </div>
+            <div className="pg-kpi">
+              <span className="pg-kpi-label"><Tr fr="En cours" ar="جارية" /></span>
+              <strong className="pg-kpi-value">{cakeStats.enCours}</strong>
+              <span className="pg-kpi-sub"><Tr fr="devis, acomptes et fabrications" ar="عروض وتسبيقات وتحضير" /></span>
+            </div>
+            <div className="pg-kpi">
+              <span className="pg-kpi-label"><Tr fr="Prêts à livrer" ar="واجدة للتسليم" /></span>
+              <strong className="pg-kpi-value">{cakeStats.prets}</strong>
+              <span className="pg-kpi-sub"><Tr fr="gâteaux terminés" ar="حلويات واجدة" /></span>
+            </div>
+            {!isLabo && <div className="pg-kpi">
+              <span className="pg-kpi-label"><Tr fr="Reste à encaisser" ar="الباقي للتحصيل" /></span>
+              <strong className="pg-kpi-value">{da(cakeStats.reste)}</strong>
+              <span className="pg-kpi-sub"><Tr fr="sur les commandes en cours" ar="على الطلبيات الجارية" /></span>
+            </div>}
+          </div>
+        )}
+
+        {enCours.length > 0 && (
+          <div className="pg-recipe-toolbar">
+            <div className="pg-filter-row" role="group" aria-label="Filtrer les commandes">
+              {[
+                { id: "tous", fr: "Toutes", ar: "الكل" },
+                { id: "devis", fr: "Devis", ar: "عرض" },
+                { id: "acompte", fr: "Acomptes", ar: "تسبيق" },
+                { id: "confirme", fr: "À préparer", ar: "للتحضير" },
+                { id: "produit", fr: "Prêts", ar: "واجدة" },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className="pg-filter"
+                  aria-pressed={cakeFilter === f.id}
+                  onClick={() => setCakeFilter(f.id as typeof cakeFilter)}
+                >
+                  <Tr fr={f.fr} ar={f.ar} />
+                </button>
+              ))}
+            </div>
+            <div className="pg-search">
+              <Icon name="search" size={17} />
+              <input
+                type="search"
+                className="pg-input"
+                aria-label="Chercher une commande"
+                placeholder="Client, numéro, téléphone…"
+                value={cakeSearch}
+                onChange={(e) => setCakeSearch(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+        {enCours.length > 0 && (
+          <p className="pg-list-count" role="status">
+            {commandesVisibles.length} commande{commandesVisibles.length > 1 ? "s" : ""} affichée
+            {commandesVisibles.length > 1 ? "s" : ""}
+          </p>
+        )}
+
         {enCours.length === 0 ? (
           <p className="pg-muted"><Tr fr="Aucune commande en cours." ar="ما كاين حتى طلبية جارية." /></p>
+        ) : commandesVisibles.length === 0 ? (
+          <p className="pg-muted"><Tr fr="Aucune commande pour ce filtre." ar="ما كاين حتى طلبية بهذا الفلتر." /></p>
         ) : (
           <ul className="pg-cake-list">
-            {enCours.map((c) => {
-              const totals = cakeConnectedTotals(Number(c.prixHt), Number(c.tvaPct), Number(c.acompte));
+            {commandesVisibles.map((c) => {
+              const totals = cakeConnectedTotals(Number(c.prixHt), Number(c.tvaPct), Number(c.acompte), c.fraisLivraisonDa ?? 0);
               const wa = whatsappOrderUrl({
                 phone: c.telephone,
                 client: c.clientNom,
@@ -298,7 +435,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
               });
               return (
                 <li key={c.id} className="pg-cake-item">
-                  <form action={evolveAction} className="pg-cake-item-form">
+                  <form id={`cake-evolve-${c.id}`} action={evolveAction} className="pg-cake-item-form">
                     <input type="hidden" name="id" value={c.id} />
                     <div className="pg-cake-item-top">
                       <div className="pg-cake-item-copy">
@@ -308,11 +445,13 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                       <span className="pg-badge"><Statut code={c.statut} /></span>
                     </div>
 
-                    <div className="pg-cake-money">
+                    {!isLabo && <div className="pg-cake-money">
                       <div><small><Tr fr="Prix" ar="السعر" /></small><b>{da(totals.ttc)}</b></div>
                       <div><small><Tr fr="Acompte" ar="التسبيق" /></small><b>{da(Number(c.acompte))}</b></div>
                       <div data-reste={totals.balance > 0 || undefined}><small><Tr fr="Reste" ar="الباقي" /></small><b>{da(totals.balance)}</b></div>
-                    </div>
+                      {(c.fraisLivraisonDa ?? 0) > 0 && <div><small>Livraison</small><b>{da(c.fraisLivraisonDa ?? 0)}</b></div>}
+                      {(c.cautionPresentoirDa ?? 0) > 0 && <div><small>Caution présentoir</small><b>{da(c.cautionPresentoirDa ?? 0)} · {c.cautionStatut === "rendue" ? "rendue" : c.cautionStatut === "retenue" ? "retenue" : c.cautionStatut === "recue" ? "reçue" : "à recevoir"}</b></div>}
+                    </div>}
 
                     <div className="pg-cake-actions">
                       {peutEncaisser && totals.balance > 0 && c.statut !== "produit" && (
@@ -321,21 +460,21 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                         </button>
                       )}
                       {c.statut === "acompte" && canCreateOrEditQuotes && (
-                        <button type="submit" name="transition" value="confirme" disabled={evolvePending} className="pg-button">
+                        <button type="submit" name="transition" value="confirme" formNoValidate disabled={evolvePending} className="pg-button">
                           <Icon name="check" size={16} /> <Tr fr="Confirmer" ar="أكّد" />
                         </button>
                       )}
                       {c.statut === "confirme" && (canCreateOrEditQuotes || role === "labo") && (
-                        <button type="submit" name="transition" value="produit" disabled={evolvePending} className="pg-button">
+                        <button type="submit" name="transition" value="produit" formNoValidate disabled={evolvePending} className="pg-button">
                           <Icon name="cake" size={16} /> <Tr fr="Gâteau prêt" ar="الحلوة واجدة" />
                         </button>
                       )}
                       {c.statut === "produit" && peutEncaisser && (
-                        <button type="submit" name="transition" value="livre" disabled={evolvePending || totals.balance > 0} title={totals.balance > 0 ? "Reste à payer avant de livrer" : undefined} className="pg-button">
+                        <button type="submit" name="transition" value="livre" formNoValidate disabled={evolvePending || totals.balance > 0} title={totals.balance > 0 ? "Reste à payer avant de livrer" : undefined} className="pg-button">
                           <Icon name="check" size={16} /> <Tr fr="Livré" ar="تسلّمت" />
                         </button>
                       )}
-                      {wa && (
+                      {!isLabo && wa && (
                         <a href={wa} target="_blank" rel="noopener noreferrer" className="pg-button pg-button-secondary">
                           WhatsApp
                         </a>
@@ -346,8 +485,13 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                       <div className="pg-cake-pay">
                         <label className="pg-field">
                           <Tr fr="Montant reçu (DA)" ar="المبلغ المستلم (دج)" />
-                          <input name="montant" type="number" step="any" min={0.01} max={totals.balance} required className="pg-input" autoFocus />
+                          <input name="montant" type="number" step="0.01" min={0.01} max={Math.max(0, totals.balance + (deliveryDrafts[c.id] ?? c.fraisLivraisonDa ?? 0) - (c.fraisLivraisonDa ?? 0))} required className="pg-input" autoFocus />
                         </label>
+                        <label className="pg-field"><Tr fr="Mode de paiement" ar="طريقة الدفع" /><select name="modePaiement" className="pg-input" value={paymentModes[c.id] ?? "especes"} onChange={e => setPaymentModes(prev => ({...prev,[c.id]:e.target.value}))}><option value="especes">Espèces</option><option value="carte">Carte CIB / Edahabia</option><option value="mobile">BaridiMob</option><option value="cheque_virement">Chèque / virement</option></select></label>
+                        <label className="pg-field"><Tr fr="Boutique" ar="المحل" /><select name="siteId" className="pg-input" required value={paymentSites[c.id] ?? c.siteId ?? sites[0]?.id ?? ""} onChange={e => setPaymentSites(prev => ({...prev,[c.id]:e.target.value}))}><option value="">Choisir une boutique</option>{sites.map(site => <option value={site.id} key={site.id}>{site.nom}</option>)}</select></label>
+                        <label className="pg-field"><Tr fr="Frais de livraison (DA)" ar="تكلفة التوصيل (دج)" /><input type="number" name="fraisLivraisonDa" className="pg-input" min="0" step="0.01" defaultValue={c.fraisLivraisonDa ?? 0} onChange={e => setDeliveryDrafts(prev => ({...prev,[c.id]:Number(e.target.value) || 0}))} /></label>
+                        <label className="pg-field"><Tr fr="Caution présentoir (DA)" ar="ضمان الحامل (دج)" /><input type="number" name="cautionPresentoirDa" className="pg-input" min="0" step="0.01" defaultValue={c.cautionPresentoirDa ?? 0} /></label>
+                        <label className="pg-field"><Tr fr="Statut caution" ar="حالة الضمان" /><select name="cautionStatut" className="pg-input" value={cautionDrafts[c.id] ?? c.cautionStatut ?? "none"} onChange={e => setCautionDrafts(prev => ({...prev,[c.id]:e.target.value}))}><option value="none">À recevoir</option><option value="recue">Reçue</option><option value="rendue">Rendue</option><option value="retenue">Retenue</option></select></label>
                         <button type="submit" name="transition" value="payer" disabled={evolvePending} className="pg-button">
                           <Icon name="check" size={16} /> <Tr fr="Enregistrer" ar="سجّل" />
                         </button>
@@ -355,6 +499,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                     )}
                   </form>
 
+                  <CakeDzMetaBar key={`${suite.scopeKey}:${c.id}`} scopeKey={suite.scopeKey} cakeId={c.id} client={c.clientNom} phone={c.telephone} numero={c.numero} eventDate={c.dateEvent} parts={c.nbParts} totalDa={totals.ttc} paidDa={Number(c.acompte)} resteDa={totals.balance} notes={c.notes} hideMoney={isLabo} readOnly={isLabo}/>
                   <details className="pg-cake-details">
                     <summary><Tr fr="Plus" ar="زيادة" /></summary>
                     <div className="pg-cake-details-body">
@@ -363,24 +508,26 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                           <Tr fr="Changer le prix" ar="بدّل السعر" />
                         </button>
                       )}
-                      <button type="button" onClick={() => setTicketId(ticketId === c.id ? "" : c.id)} className="pg-button pg-button-secondary">
-                        <Icon name="receipt" size={16} /> <Tr fr="Ticket" ar="التذكرة" />
-                      </button>
+                      {!isLabo && <button type="button" onClick={() => setTicketId(ticketId === c.id ? "" : c.id)} className="pg-button pg-button-secondary">
+                        <Icon name="receipt" size={16} /> <Tr fr="Reçu" ar="الوصل" />
+                      </button>}
                       {c.telephone && <a href={`tel:${c.telephone}`} className="pg-button pg-button-secondary">{c.telephone}</a>}
                       {canCreateOrEditQuotes && (
                         <button
                           type="submit"
+                          formNoValidate
+                          form={`cake-evolve-${c.id}`}
                           name="transition"
                           value="annule"
-                          disabled={evolvePending || !!c.ofId}
-                          onClick={(e) => { if (!window.confirm("Annuler cette commande ? Aucun remboursement automatique.")) e.preventDefault(); }}
+                          disabled={evolvePending}
+                          onClick={(e) => { if (!confirmerAnnulationCake(e)) e.preventDefault(); }}
                           className="pg-button pg-button-secondary pg-danger"
                         >
                           <Tr fr="Annuler la commande" ar="ألغي الطلبية" />
                         </button>
                       )}
                       {c.notes && <p className="pg-help">{c.notes}</p>}
-                      {c.ofNumero && <p className="pg-help">OF {c.ofNumero} · {c.lots.map((l) => l.numero).join(", ") || "aucun lot"}</p>}
+                      {c.ofNumero && <p className="pg-help">Préparation n° {c.ofNumero} · {c.lots.map((l) => l.numero).join(", ") || "aucun lot"}</p>}
                       {!c.cgv && (
                         <form action={cgvAction} className="pg-cake-cgv">
                           <input type="hidden" name="id" value={c.id} />
@@ -411,7 +558,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                       </label>
                       <label className="pg-field">
                         <Tr fr="Préparé où ?" ar="يتحضّر فين ؟" />
-                        <select name="siteId" required className="pg-input" defaultValue="">
+                        <select name="siteId" required className="pg-input" defaultValue={targetCake?.siteId ?? sites[0]?.id ?? ""}>
                           <option value="">Choisir</option>
                           {sites.map((s) => <option key={s.id} value={s.id}>{s.nom}</option>)}
                         </select>
@@ -455,12 +602,12 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
                     </form>
                   )}
 
-                  {ticketId === c.id && (
+                  {!isLabo && ticketId === c.id && (
                     <div className="mt-3">
                       <CakeTicket data={{
-                        numero: c.numero, clientNom: c.clientNom, telephone: c.telephone,
+                        cakeId: c.id, notes: c.notes ?? undefined, numero: c.numero, clientNom: c.clientNom, telephone: c.telephone,
                         dateEvent: c.dateEvent, nbParts: c.nbParts, prixHt: Number(c.prixHt),
-                        tvaPct: Number(c.tvaPct), acompte: Number(c.acompte), statut: c.statut,
+                        tvaPct: Number(c.tvaPct), acompte: Number(c.acompte), statut: c.statut, fraisLivraisonDa: c.fraisLivraisonDa ?? 0,
                       }} />
                     </div>
                   )}
@@ -476,7 +623,7 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
             <ul className="pg-cake-done-list">
               {termines.map((c) => (
                 <li key={c.id}>
-                  <b>{c.clientNom}</b> · {dateFr(c.dateEvent)} · {da(Number(c.prixHt))}
+                  <b>{c.clientNom}</b> · {dateFr(c.dateEvent)} {!isLabo && <>· {da(Number(c.prixHt))}</>}
                   <span className="pg-badge"><Statut code={c.statut} /></span>
                 </li>
               ))}
@@ -491,6 +638,16 @@ export default function CakeForms({ cakes, recipes, sites, optionsError, role }:
           st.succes ? <p key={`s${i}`} role="status" className="pg-form-ok">{st.succes}</p> : null,
         )}
       </section>
+      <ConfirmDialog
+        open={annulationDemandee}
+        destructif
+        titre="Annuler cette commande ?"
+        message={<><p>Choisissez si l’acompte est conservé ou remboursé. La commande passera en « annulée ».</p><label className="pg-field">Acompte<select value={annulationMode} onChange={e => setAnnulationMode(e.target.value)} className="pg-input"><option value="conserve">Conserver l’acompte</option><option value="rembourse">Rembourser l’acompte</option></select></label></>}
+        libelleConfirmer="Annuler la commande"
+        libelleAnnuler="Garder la commande"
+        onConfirm={rejouerAnnulation}
+        onCancel={() => setAnnulationDemandee(false)}
+      />
     </div>
   );
 }

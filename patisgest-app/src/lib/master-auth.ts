@@ -1,3 +1,4 @@
+import { logIgnoredError } from "./safe-error.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -75,8 +76,9 @@ export async function getMasterSession(): Promise<{ email: string } | null> {
     ) {
       return { email: parsed.email };
     }
-  } catch {
+  } catch (ignoredErr) {
     /* invalid cookie */
+    logIgnoredError("master-auth", ignoredErr);
   }
   return null;
 }

@@ -32,16 +32,21 @@ type Props = {
 type CalcDirection = "moule-vers-parts" | "parts-vers-moule";
 
 function initFromPreset(preset: EstimatorPreset) {
+  const base = preset.mouleBase;
+  const hauteur =
+    base.forme === "unites" || base.forme === "piece_montee"
+      ? 4.5
+      : base.hauteurCm;
   return {
     presetId: preset.id,
     modeleNom: preset.titre,
-    forme: preset.mouleBase.forme as MoldShape,
-    diametreCm: preset.mouleBase.forme === "rond" ? preset.mouleBase.diametreCm : 26,
-    coteCm: preset.mouleBase.forme === "carre" ? preset.mouleBase.coteCm : 24,
-    longueurCm: preset.mouleBase.forme === "rectangle" ? preset.mouleBase.longueurCm : 34,
-    largeurCm: preset.mouleBase.forme === "rectangle" ? preset.mouleBase.largeurCm : 24,
-    hauteurCm: preset.mouleBase.forme === "unites" ? 4.5 : preset.mouleBase.hauteurCm,
-    nbUnites: preset.mouleBase.forme === "unites" ? preset.mouleBase.nbUnites : preset.partsBase,
+    forme: base.forme as MoldShape,
+    diametreCm: base.forme === "rond" ? base.diametreCm : 26,
+    coteCm: base.forme === "carre" ? base.coteCm : 24,
+    longueurCm: base.forme === "rectangle" || base.forme === "coeur" || base.forme === "number_cake" ? base.longueurCm : 34,
+    largeurCm: base.forme === "rectangle" || base.forme === "coeur" || base.forme === "number_cake" ? base.largeurCm : 24,
+    hauteurCm: hauteur,
+    nbUnites: base.forme === "unites" ? base.nbUnites : preset.partsBase,
     partsSouhaitees: preset.partsBase,
     pertePct: preset.pertePct,
     moMin: preset.moMinBase,
@@ -52,7 +57,7 @@ function initFromPreset(preset: EstimatorPreset) {
     fraisGeneraux: preset.fraisGeneraux,
     coefficientCible: preset.coefficientCible,
     lignes: preset.lignes.map((l) => ({ ...l })),
-    baseVolume: preset.mouleBase.forme === "unites" ? null : moldVolumeCm3(preset.mouleBase),
+    baseVolume: base.forme === "unites" ? null : moldVolumeCm3(base),
     partsBase: preset.partsBase,
   };
 }
@@ -168,7 +173,13 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
             ? { forme: "carre", coteCm, hauteurCm }
             : forme === "rectangle"
               ? { forme: "rectangle", longueurCm, largeurCm, hauteurCm }
-              : { forme: "unites", nbUnites };
+              : forme === "coeur"
+                ? { forme: "coeur", longueurCm, largeurCm, hauteurCm }
+                : forme === "number_cake"
+                  ? { forme: "number_cake", longueurCm, largeurCm, hauteurCm }
+                  : forme === "piece_montee"
+                    ? { forme: "piece_montee", etages: [{ diametreCm, hauteurCm }, { diametreCm: Math.max(8, diametreCm - 6), hauteurCm: Math.max(5, hauteurCm - 1) }] }
+                    : { forme: "unites", nbUnites };
       const res = mouleVersParts(spec, volumePartCm3);
       return {
         erreur: null as string | null,
@@ -386,6 +397,11 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
                   <option value="rond">Cercle rond (Ø cm)</option>
                   <option value="carre">Cadre carré (côté cm)</option>
                   <option value="rectangle">Cadre rectangle (L × l cm)</option>
+                  <option value="coeur">Moule cœur (L × l cm)</option>
+                  <option value="number_cake">Number cake (L × l cm)</option>
+                  {direction === "moule-vers-parts" && (
+                    <option value="piece_montee">Pièce montée (étages)</option>
+                  )}
                   {direction === "moule-vers-parts" && (
                     <option value="unites">Coffret / pièces à l’unité</option>
                   )}
@@ -431,7 +447,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
                     onChange={(e) => setCoteCm(Number(e.target.value))}
                   />
                 </label>
-              ) : forme === "rectangle" ? (
+              ) : forme === "rectangle" || forme === "coeur" || forme === "number_cake" ? (
                 <>
                   <label className="pg-field">
                     <span className="pg-label">Longueur (cm)</span>
@@ -473,7 +489,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
                 </label>
               )}
 
-              {forme !== "unites" && (
+              {forme !== "unites" && forme !== "piece_montee" && (
                 <>
                   <label className="pg-field">
                     <span className="pg-label">Hauteur finie (cm)</span>

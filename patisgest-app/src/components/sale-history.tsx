@@ -3,7 +3,17 @@ import { dateLisible, dinars, quantite, type SaleSummary } from "@/lib/workspace
 import { EmptyState, Notice } from "./workspace-ui";
 import { Icon } from "./workspace-icons";
 
-export default function SaleHistory({ sales, demo = false }: { sales: SaleSummary[] | null; demo?: boolean }) {
+export default function SaleHistory({
+  sales,
+  demo = false,
+  role,
+}: {
+  sales: SaleSummary[] | null;
+  demo?: boolean;
+  role?: "proprietaire" | "labo" | "vendeur";
+}) {
+  const isSeller = role === "vendeur";
+  const visibleSales = sales === null ? null : isSeller ? sales.slice(0, 3) : sales;
   return (
     <section
       id="ventes-recentes"
@@ -12,17 +22,21 @@ export default function SaleHistory({ sales, demo = false }: { sales: SaleSummar
     >
       <div className="pg-card-head">
         <div>
-          <h2>{demo ? "Tickets de démonstration" : "Tickets récents"}</h2>
-          <p>Produits du panier, mode de règlement enregistré et montant final.</p>
+          <h2>{demo ? "Tickets de démonstration" : isSeller ? "3 derniers tickets" : "Tickets récents"}</h2>
+          <p>
+            {isSeller
+              ? "Seuls les 3 derniers tickets sont affichés en mode clôture aveugle."
+              : "Produits du panier, mode de règlement enregistré et montant final."}
+          </p>
         </div>
       </div>
-      {sales === null ? (
+      {visibleSales === null ? (
         <Notice kind="error">Impossible de charger les ventes. Rechargez la page.</Notice>
-      ) : !sales.length ? (
+      ) : !visibleSales.length ? (
         <EmptyState title="Aucune vente enregistrée" icon="receipt" />
       ) : (
         <ul className="pg-sale-history">
-          {sales.map((s) => {
+          {visibleSales.map((s) => {
             const modeLabel =
               s.source === "z-import"
                 ? "Import Z"

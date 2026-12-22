@@ -114,13 +114,46 @@ export function createConcurrencySemaphore(maxConcurrent: number) {
   };
 }
 
+/**
+ * Adresse IP du client, utilisée comme clé de limitation de débit.
+ *
+ * S04-F002 : on lisait la PREMIÈRE entrée de `x-forwarded-for`, or c'est la
+ * valeur fournie par le client lui-même. Un visiteur pouvait donc changer
+ * d'identité à chaque requête (`X-Forwarded-For: 1.2.3.4`, puis `1.2.3.5`…) et
+ * contourner tous les plafonds anti-abus de la vitrine.
+ *
+ * Ordre de confiance :
+ *   1. en-têtes posés par la plateforme (Vercel / reverse proxy) — le client
+ *      ne peut pas les écraser ;
+ *   2. DERNIÈRE entrée de `x-forwarded-for` — celle ajoutée par le proxy le
+ *      plus proche, les précédentes étant déclaratives ;
+ *   3. `unknown`, partagé par tous : mieux vaut un plafond trop large que
+ *      contournable.
+ */
+const IP_VALIDE = /^[0-9a-fA-F:.]{2,45}$/;
+
+function premiereIpValide(valeurs: (string | null | undefined)[]): string | null {
+  for (const brut of valeurs) {
+    const valeur = (brut ?? "").trim();
+    if (!valeur) continue;
+    if (IP_VALIDE.test(valeur)) return valeur.slice(0, 45);
+  }
+  return null;
+}
+
 export function extractClientIpFromHeaders(headersLike: { get(name: string): string | null }): string {
+  const plateforme = premiereIpValide([
+    headersLike.get("x-vercel-forwarded-for"),
+    headersLike.get("cf-connecting-ip"),
+    headersLike.get("x-real-ip"),
+  ]);
+  if (plateforme) return plateforme;
+
   const forwarded = headersLike.get("x-forwarded-for");
   if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const derniere = forwarded.split(",").at(-1) ?? "";
+    const ip = premiereIpValide([derniere]);
+    if (ip) return ip;
   }
-  const realIp = headersLike.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 64);
   return "unknown";
 }

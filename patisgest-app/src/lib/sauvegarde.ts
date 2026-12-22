@@ -19,7 +19,23 @@
 export const FORMAT_SAUVEGARDE = "patisgest-sauvegarde";
 export const VERSION_FORMAT = 1;
 // Laisse une marge pour l’enveloppe multipart (Next.js et hébergeur).
-export const MAX_OCTETS_SAUVEGARDE = 4 * 1024 * 1024;
+export const MAX_OCTETS_SAUVEGARDE = 16 * 1024 * 1024;
+/** Au-delà de 4 Mio, le panneau utilise la route dédiée (Next limite les Server Actions à 4.25 MB). */
+export const MAX_OCTETS_ACTION_SAUVEGARDE = 4 * 1024 * 1024;
+/**
+ * Plafond de la route `POST /api/sauvegarde/restaurer` (16 Mio).
+ *
+ * Deux plafonds volontairement : l'export et les Server Actions restent à
+ * 4 Mio, seule la route de restauration accepte un dump plus gros. Relever
+ * `bodySizeLimit` global exposerait TOUTES les Server Actions à 16 Mio de corps.
+ *
+ * Déclaré ici (module pur, sans `server-only`) pour que le panneau client
+ * puisse l'afficher sans importer la route : importer un `route.ts` depuis un
+ * composant client embarquait tout le graphe serveur dans le bundle.
+ */
+export const MAX_OCTETS_RESTAURATION = MAX_OCTETS_SAUVEGARDE;
+
+export type RestaurationState = { erreur?: string; succes?: string; analyse?: { table: string; lignes: number }[]; total?: number; insere?: { table: string; lignes: number }[] };
 
 /** Ordre de restauration : chaque table ne dépend que de celles avant elle. */
 export const ORDRE_RESTAURATION = [
@@ -46,6 +62,31 @@ export const ORDRE_RESTAURATION = [
   "nettoyages",
   "non_conformites",
   "taches_planning",
+  // Migrations 41..59 : tables métier reliées aux ventes, articles et équipe
+  "avoirs", // FK vers ventes, sites, articles, lots
+  "credits_clients", // FK vers ventes
+  "recettes_libres", // FK vers articles, recette_familles
+  "notifications_patron",
+  "demandes_donnees",
+  "connectivite_alertes",
+  "acces_equipe", // FK vers sites
+  // Migration 62 (Suite Pro DZ)
+  "sig_configurations",
+  "sig_snapshots",
+  "pointages_avances", // FK vers sites
+  "dettes_fournisseurs",
+  "alertes_vitrine", // FK vers sites, articles
+  "bons_transfert_signes", // FK vers sites
+  "crm_clients",
+  "crm_ventes", // FK vers ventes, crm_clients
+  // Migration 64 (Factures de charges : gaz, électricité, eau, loyer)
+  "charges_factures", // FK vers sites
+  // Migrations 65/66 (Terrain DZ : tiroir, brief gâteau, tarification, pointages, dettes)
+  "sorties_tiroir", // FK vers clients (site_id en texte)
+  "cake_dz_metadata", // FK vers clients et cakes
+  "pricing_hub_configs", // FK vers clients
+  "pointages_express", // FK vers clients et sites
+  "dettes_grossistes", // FK vers clients
 ] as const;
 
 /** Tables volontairement exclues, avec la raison (transparence RG-15.1). */
@@ -59,6 +100,9 @@ export const TABLES_EXCLUES: { table: string; raison: string }[] = [
   { table: "equipe_journal_acces", raison: "journal d'accès non restauré par le format actuel, si la fonctionnalité équipe est installée" },
   { table: "equipe_admission_securite", raison: "état de sécurité de l'admission non restauré par le format actuel, si la fonctionnalité équipe est installée" },
   { table: "equipe_revocations", raison: "historique des identités révoquées non restauré par le format actuel, si la fonctionnalité équipe est installée" },
+  { table: "journal_audit", raison: "piste d'audit immuable (NF-10 / RI-06) non réimportable par conception" },
+  { table: "offline_operations", raison: "journal technique d'idempotence hors-ligne non lisible directement (migration 62)" },
+  { table: "caisse_secrets", raison: "secret PIN patron non exporté par conception — à reconfigurer après restauration" },
   { table: "vitrine_photos", raison: "photos et métadonnées de vitrine non restaurées par le format actuel, si la vitrine est installée" },
   { table: "sous_domaines_reserves", raison: "liste globale des noms réservés non restaurée par le format actuel, si la vitrine est installée" },
   { table: "storage", raison: "fichiers Supabase Storage non inclus dans cet export JSON" },
@@ -81,6 +125,39 @@ export function colonneTenant(table: string): "client_id" | "id" {
 }
 
 /**
+ * Colonne de tri stable pour la pagination d'export : certaines tables
+ * Suite Pro DZ n'ont pas de colonne `id` (clés primaires `client_id`, `mois` ou `vente_id`).
+ */
+export const COLONNE_ORDRE: Record<string, string> = {
+  sig_configurations: "client_id",
+  sig_snapshots: "mois",
+  crm_ventes: "vente_id",
+};
+
+export function colonneOrdre(table: string): string {
+  return COLONNE_ORDRE[table] ?? "id";
+}
+
+/**
+ * Relation lue pour l'export : `recettes_libres` n'expose plus `SELECT *`
+ * directement (S03-F003), mais la vue `recettes_libres_visibles` renvoie toutes
+ * les colonnes sans masquage pour le propriétaire.
+ */
+export const SOURCE_LECTURE_EXPORT: Record<string, string> = {
+  recettes_libres: "recettes_libres_visibles",
+};
+
+export function sourceLectureExport(table: string): string {
+  return SOURCE_LECTURE_EXPORT[table] ?? table;
+}
+
+/** Colonnes autorisées après révocation du PIN dans clients. */
+export const COLONNES_EXPORT: Record<string, string> = {
+  clients: "id, nom, adresse, telephone, nif, nis, rc, offre, created_at, statut_abonnement, essai_duree_jours, essai_debut_at, essai_fin_at, paye_at, paye_par_master, license_version, telephone_contact_equipe, ai, regime_fiscal, profil_metier_json, plafond_sortie_vendeur_da, plafond_sorties_jour_vendeur_da, plafond_remise_vendeur_pct, encaisser_timbre_fiscal, vitrine_max_commandes_heure, stock_initialise, plafond_credit_vendeur_da, onboarding_completed, wilaya, instagram_handle, facebook_page, metiers, structure_mode, plafond_commandes_jour",
+};
+export function colonnesExport(table: string): string { return COLONNES_EXPORT[table] ?? "*"; }
+
+/**
  * Tables racines : elles ne s'insèrent pas, elles existent déjà. Sur une base
  * vierge, `clients` doit être créé avant toute ligne enfant, sinon les 21 clés
  * étrangères vers `clients.id` échouent. La restauration vérifie donc que le
@@ -97,6 +174,8 @@ export type TableSauvegardee = { table: string; lignes: Record<string, unknown>[
 export type Sauvegarde = {
   format: typeof FORMAT_SAUVEGARDE;
   version: number;
+  /** Version du schéma SQL liée à la signature HMAC. */
+  schema_version?: number;
   genere_le: string;
   client_id: string;
   client_nom: string;
@@ -104,6 +183,8 @@ export type Sauvegarde = {
   tables: TableSauvegardee[];
   /** Empreinte du contenu (détecte un fichier tronqué ou modifié). */
   empreinte: string;
+  /** Signature cryptographique côté serveur (RT-08). */
+  signature_hmac?: string;
   /** Tables non incluses, pour que l'utilisateur sache ce qu'il n'a pas. */
   exclues: { table: string; raison: string }[];
 };
@@ -142,7 +223,13 @@ export function construireSauvegarde(
   const parNom = new Map(tables.map((t) => [t.table, t]));
   const ordonnees: TableSauvegardee[] = ORDRE_RESTAURATION
     .filter((t) => parNom.has(t))
-    .map((t) => ({ table: t, lignes: parNom.get(t)!.lignes ?? [] }));
+    .map((t) => {
+      const lignes = parNom.get(t)!.lignes ?? [];
+      return { table: t, lignes: t === "clients" ? lignes.map((row) => {
+        if (!row || typeof row !== "object") return row;
+        const copie = { ...row }; delete copie.pin_patron_hash; return copie;
+      }) : lignes };
+    });
   const corps = { client_id: clientId, tables: ordonnees };
   return {
     format: FORMAT_SAUVEGARDE,
@@ -213,7 +300,7 @@ export async function lireFichierSauvegarde(
   clientId: string,
 ): Promise<{ dump: Sauvegarde } | { erreur: string }> {
   if (!(fichier instanceof File) || fichier.size === 0) return { erreur: "Choisissez un fichier de sauvegarde." };
-  if (fichier.size > MAX_OCTETS_SAUVEGARDE) return { erreur: "Fichier trop volumineux (4 Mio maximum)." };
+  if (fichier.size > MAX_OCTETS_SAUVEGARDE) return { erreur: "Fichier trop volumineux (16 Mio maximum)." };
 
   try {
     const brut: unknown = JSON.parse(await fichier.text());

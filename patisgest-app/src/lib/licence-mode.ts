@@ -1,37 +1,40 @@
 /**
- * Mode « tout gratuit » — interrupteur de licence / abonnement.
+ * Mode « tout gratuit » — interrupteur de licence / abonnement (RT-07).
  *
- * Tant que l'application n'est pas commercialisée, on ne veut ni essai qui
- * expire, ni écran de verrouillage, ni validation de paiement. Le drapeau est
- * **activé par défaut** ; il ne se coupe qu'avec une variable d'environnement
- * explicite (`PATISGEST_MODE_GRATUIT=0`), le jour où l'abonnement sera ouvert.
+ * Par sécurité fail-closed, le mode gratuit est **désactivé par défaut**
+ * (`false`) : la licence / l'essai / le paiement s'appliquent dès que la
+ * variable n'est pas explicitement activée.
+ *
+ * Pour activer le mode tout gratuit sur un environnement pilote, définir
+ * explicitement `NEXT_PUBLIC_PATISGEST_MODE_GRATUIT=1` (ou `true`). L'alias
+ * serveur historique `PATISGEST_MODE_GRATUIT` est accepté si la variable
+ * publique n'est pas définie ; une valeur publique, même vide ou `0`, prime.
  *
  * Un seul endroit décide : les layouts, le bandeau d'essai et l'espace Master
  * lisent tous `modeGratuit()` — jamais une variable d'environnement brute.
  */
 
-/** Valeurs qui désactivent le mode gratuit (donc réactivent essai + paiement). */
-const VALEURS_DESACTIVEES_GRATUIT = new Set(["0", "false", "non", "off", "abonnement"]);
+/** Valeurs qui activent explicitement le mode gratuit (opt-in strict). */
+const VALEURS_ACTIVEES_GRATUIT = new Set(["1", "true", "oui", "on", "gratuit"]);
 
 /**
- * Vrai quand l'abonnement n'est pas encore nécessaire : pas d'essai qui
- * s'écoule, pas de verrouillage, pas de paiement à valider.
- *
- * Côté navigateur, la variable d'environnement n'existe pas : on retombe sur
- * la valeur exposée à la compilation par `next.config.ts`.
+ * Vrai uniquement lorsque le mode gratuit a été explicitement activé via
+ * la variable publique ou son alias serveur. Par défaut : `false` (fail-closed).
  */
 export function modeGratuit(): boolean {
-  const brut = typeof process !== "undefined" ? process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT : undefined;
-  if (brut === undefined) return true;
-  return !VALEURS_DESACTIVEES_GRATUIT.has(brut.trim().toLowerCase());
+  const brut = typeof process !== "undefined"
+    ? process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT ?? process.env.PATISGEST_MODE_GRATUIT
+    : undefined;
+  if (!brut) return false;
+  return VALEURS_ACTIVEES_GRATUIT.has(brut.trim().toLowerCase());
 }
 
-/** Le paiement en ligne est-il proposé ? Désactivé tant que `modeGratuit()`. */
+/** Le paiement en ligne est-il proposé ? Actif par défaut sauf opt-in mode gratuit. */
 export function paiementActif(): boolean {
   return !modeGratuit();
 }
 
-/** L'essai daté (60–90 jours) est-il appliqué ? */
+/** L'essai daté (60–90 jours) est-il appliqué ? Actif par défaut sauf opt-in mode gratuit. */
 export function essaiActif(): boolean {
   return !modeGratuit();
 }

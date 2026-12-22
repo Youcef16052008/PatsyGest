@@ -122,7 +122,7 @@ test('la connexion de démonstration crée un cookie signé et ouvre le tableau 
   const dash = await get('/tableau-de-bord', cookie);
   assert.equal(dash.status, 200);
   const html = await dash.text();
-  assert.ok(html.includes('DÉMO LOCALE'), 'Bannière de démonstration absente');
+  assert.match(html, /class="pg-demo-pill"[^>]*>Démo locale<\/span>/, 'Pastille de démonstration absente');
   assert.ok(html.includes('Déconnexion'), 'Bouton de déconnexion absent');
 });
 
@@ -133,11 +133,16 @@ test('un cookie de démonstration forgé est rejeté', async () => {
   assert.equal(redirectPath(res), '/connexion');
 });
 
-test('avec une session valide, les modules s\'ouvrent et un module inconnu renvoie 404', async () => {
+test('avec une session valide, les modules vendeur autorisés s’ouvrent, les modules atelier sont refusés et un module inconnu renvoie 404', async () => {
   const cookie = `patisgest_pilot_session=${demoCookie('amine@patisserie.dz')}`;
-  for (const route of ['/tableau-de-bord', '/stocks', '/achats', '/production', '/transferts', '/planning', '/tracabilite', '/cake-design', '/qualite', '/cloture', '/caisse']) {
+  for (const route of ['/tableau-de-bord', '/stocks', '/cake-design', '/cloture', '/caisse']) {
     const res = await get(route, cookie);
     assert.equal(res.status, 200, route);
+  }
+  for (const route of ['/achats', '/recettes', '/production', '/transferts', '/planning', '/tracabilite', '/qualite', '/simulation']) {
+    const res = await get(route, cookie);
+    assert.equal(res.status, 307, `vendeur : ${route}`);
+    assert.equal(redirectPath(res), '/tableau-de-bord', route);
   }
   const root = await get('/', cookie);
   assert.equal(root.status, 307);
@@ -250,7 +255,7 @@ test('Apparence : les cinq interfaces disposent d’un rendu clair et sombre ava
       const modes = designs.map((_,j) => i === j && mode === 'dark' ? 'd' : 'l').join('');
       const response = await get('/tableau-de-bord', `${session}; patisgest.apparence=${design}.${modes}`);
       assert.equal(response.status, 200);
-      assert.match(await response.text(), new RegExp(`<html lang="fr" data-design="${design}" data-mode="${mode}"`));
+      assert.match(await response.text(), new RegExp(`<html lang="fr" dir="ltr" data-design="${design}" data-mode="${mode}"`));
     }
   }
 });
@@ -273,7 +278,7 @@ test('Paramètres : cinq designs cliquables, thème par design et licence gratui
   assert.match(await dark.text(), /<html lang="fr" dir="ltr" data-design="comptoir" data-mode="dark"/);
 
   // Mode « tout gratuit » (défaut) : aucun essai daté, aucune mention de paiement.
-  assert.match(html, /Gratuit · illimité/);
+  assert.match(html, /Inclus · Gratuit/);
   assert.doesNotMatch(html, /jours restants? sur/, 'aucun bandeau d’essai ne doit apparaître');
 });
 
@@ -313,9 +318,11 @@ test('Volet A & B : gardes de rôles maintenues sur /simulation, /planning et /c
   assert.ok(vSim.status >= 300 && vSim.status < 400);
   assert.equal(redirectPath(vSim), '/tableau-de-bord');
 
-  // Vendeur autorisé sur /caisse et /planning (réassort boutique)
+  // Le vendeur reste sur son périmètre comptoir ; le planning atelier est réservé.
   assert.equal((await get('/caisse', vendeur)).status, 200);
-  assert.equal((await get('/planning', vendeur)).status, 200);
+  const vPlanning = await get('/planning', vendeur);
+  assert.equal(vPlanning.status, 307);
+  assert.equal(redirectPath(vPlanning), '/tableau-de-bord');
 
   // Propriétaire autorisé sur /simulation, /planning, /caisse, /cloture, /cake-design
   for (const route of ['/simulation', '/planning', '/caisse', '/cloture', '/cake-design', '/transferts']) {
@@ -326,9 +333,12 @@ test('Volet A & B : gardes de rôles maintenues sur /simulation, /planning et /c
 test('accueils différenciés propriétaire et labo', async () => {
   const owner = await (await get('/tableau-de-bord', `patisgest_pilot_session=${demoCookie('amina@patisserie.dz')}`)).text();
   const lab = await (await get('/tableau-de-bord', `patisgest_pilot_session=${demoCookie('sara@patisserie.dz')}`)).text();
-  assert.match(owner, /Santé économique/);
-  assert.match(owner, /Fermeture de la journée/);
-  assert.match(lab, /Stocks à vérifier/);
+  // Le tableau de bord démo est hydraté côté navigateur : le SSR doit déjà
+  // exposer la bonne identité, sans divulguer les données financières au labo.
+  assert.match(owner, /Aïcha/);
+  assert.match(owner, /Propriétaire/);
+  assert.match(lab, /Sara/);
+  assert.match(lab, /Laboratoire/);
   assert.doesNotMatch(lab, /Santé économique|Fermeture de la journée|Ventes aujourd’hui|Produits à renforcer/);
 });
 
@@ -396,7 +406,7 @@ test('vitrine : le slug est validé avant tout accès base', async () => {
   // Un souligné n'est pas un nom DNS valide : le slug doit être refusé
   // AVANT tout accès base (sinon on interroge PostgREST pour rien).
   const res = await get('/vitrine/pas_valide');
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 404);
   assert.match(await res.text(), /Adresse de boutique invalide/);
 });
 

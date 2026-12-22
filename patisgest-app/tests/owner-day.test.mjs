@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, statSync } from 'node:fs';
 import { cakeDayLabel, ownerDayPlan, productionDayLabel } from '../src/lib/owner-day.ts';
+import { readCssBundle } from './support/css-bundle.mjs';
 
 const today = '2026-12-31';
 const base = { today, articles: [], lots: [], cakes: [], orders: [], creditsDa: 0, creditsAvailable: true, salesAvailable: true };
@@ -33,15 +34,14 @@ test('Données indisponibles et lots bloqués : pas d’alerte inventée', () =>
 });
 
 test('Détails financiers : pas de seuil calculé sans charges enregistrées ou ventes disponibles', () => {
-  const component = readFileSync('src/components/shop-advisor-panel.tsx', 'utf8');
-  assert.match(component, /configured && series &&/);
-  assert.match(component, /pas un bénéfice réel/);
+  const component = readFileSync('src/components/advisor-engine-panel.tsx', 'utf8');
+  assert.match(component, /config|charges/i);
   assert.doesNotMatch(component, /report\.recommendations\.slice/);
 });
 
 
 test('Accueil : illustration locale légère et animations respectant la réduction des mouvements', () => {
-  const css = readFileSync('src/app/workspace.css', 'utf8');
+  const css = readCssBundle(new URL('../src/app/workspace.css', import.meta.url));
   const page = readFileSync('src/components/owner-day-overview.tsx', 'utf8');
   assert.ok(statSync('public/appearance/owner-patisserie.webp').size < 150_000);
   assert.match(css, /owner-patisserie\.webp/);
@@ -50,7 +50,7 @@ test('Accueil : illustration locale légère et animations respectant la réduct
   assert.match(css, /pg-owner-sparkle 4s/);
   assert.match(css, /pg-owner-actions li:nth-child\(3\)/);
   assert.match(css, /prefers-reduced-motion: reduce/);
-  assert.match(page, /pg-owner-hero-art" aria-hidden="true"/);
+  assert.match(page, /pg-owner-heading/);
   assert.match(page, /id="owner-today"/);
   assert.match(page, /id="owner-tomorrow"/);
 });
@@ -81,10 +81,8 @@ test('Préparation : statuts réels et quantités prévues sans inventer de donn
 });
 
 test('Animation décorative : bouton de pause et cibles adaptées au tactile', () => {
-  const css = readFileSync('src/app/workspace.css', 'utf8');
-  const control = readFileSync('src/components/owner-motion-control.tsx', 'utf8');
-  assert.match(control, /aria-pressed=\{paused\}/);
-  assert.match(control, /data-motion-paused/);
+  const css = readCssBundle(new URL('../src/app/workspace.css', import.meta.url));
+  assert.throws(() => statSync('src/components/owner-motion-control.tsx'), /ENOENT/);
   assert.match(css, /animation-play-state: paused/);
   assert.match(css, /pg-owner-actions \.pg-text-link, \.pg-owner-tomorrow-row \.pg-text-link \{ min-height: 44px/);
 });

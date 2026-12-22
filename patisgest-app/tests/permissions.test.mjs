@@ -2,15 +2,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ROLES_LABO_VENDEUR_ACTIFS,
+  canAccessDailyProduction,
   canAccessModule,
   canCreateOrEditCakeQuotes,
   canDeleteRecipes,
   canManageCreditsAdmin,
   canManagePrices,
+  canManageStockAlerts,
   canReadAudit,
   canReadCosts,
+  canSeeRawMaterials,
   canSellAtPos,
+  canSwitchShopAccounts,
   canUseCredits,
+  canViewSalesMoney,
   canWrite,
   roleDisponible,
 } from '../src/lib/permissions.ts';
@@ -80,4 +85,26 @@ test('permissions : matrice d’accès aux modules par rôle', () => {
   for (const mod of ['caisse', 'cloture', 'simulation']) {
     assert.equal(canAccessModule('labo', mod), false, `labo ne doit pas accéder à ${mod}`);
   }
+});
+
+test('permissions : seuils d’alerte, production du jour, recettes DA et bascule comptes', () => {
+  assert.equal(canManageStockAlerts('proprietaire'), true);
+  assert.equal(canManageStockAlerts('labo'), true);
+  assert.equal(canManageStockAlerts('vendeur'), false);
+
+  assert.equal(canAccessDailyProduction('proprietaire'), true);
+  assert.equal(canAccessDailyProduction('labo'), true);
+  assert.equal(canAccessDailyProduction('vendeur'), false);
+
+  assert.equal(canViewSalesMoney('proprietaire'), true);
+  assert.equal(canViewSalesMoney('labo'), false);
+  assert.equal(canViewSalesMoney('vendeur'), false);
+
+  assert.equal(canSeeRawMaterials('proprietaire'), true);
+  assert.equal(canSeeRawMaterials('labo'), true);
+  assert.equal(canSeeRawMaterials('vendeur'), false);
+
+  assert.equal(canSwitchShopAccounts('proprietaire'), true);
+  assert.equal(canSwitchShopAccounts('labo'), false);
+  assert.equal(canSwitchShopAccounts('vendeur'), false);
 });

@@ -154,8 +154,10 @@ test("Estimateur coût DA : une estimation incomplète ne publie jamais de prix 
   assert.equal(parseEstimatorDraft({ version: 99 }), null);
 });
 
-test("Estimateur DA : les 3 préréglages algériens donnent des fiches complètes et valides", () => {
-  assert.equal(ESTIMATOR_PRESETS.length, 3);
+test("Estimateur DA : les préréglages algériens donnent des fiches complètes et valides", () => {
+  // Guide Étape 6 : la grille couvre désormais 7 formes (rond, carré, rectangle, cœur,
+  // number cake, pièce montée, unités) — au moins 5 préréglages sont attendus.
+  assert.ok(ESTIMATOR_PRESETS.length >= 5, `préréglages attendus >= 5, reçu ${ESTIMATOR_PRESETS.length}`);
   for (const preset of ESTIMATOR_PRESETS) {
     const moldRes = mouleVersParts(preset.mouleBase, preset.volumePartCm3);
     const cost = computeEstimationDa({

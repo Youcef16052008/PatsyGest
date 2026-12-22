@@ -1,163 +1,25 @@
 import { UI_TEXT_AR_COMPLET } from "./ui-text-ar-complet.ts";
 import { estDonneePure } from "./i18n-data.ts";
+import { NAV_LABELS_EN, UI_TEXT_EN, translateToEn } from "./i18n-en.ts";
+import { REGLES_DYNAMIQUES_AR_CLEAN, UI_TEXT_AR_CLEAN } from "./i18n-ar-clean.ts";
+import { UI_TEXT_AR_COMPLEMENT } from "./i18n-ar-complement.ts";
+import {
+  LOCALE_COOKIE,
+  NAV_LABELS_AR,
+  UI_DICT,
+  readLocale,
+  type Locale,
+} from "./i18n-dict.ts";
 
-export type Locale = "fr" | "ar";
-
-export const LOCALE_COOKIE = "patisgest.lang";
-
-export function readLocale(cookieValue: string | undefined | null): Locale {
-  return cookieValue === "ar" ? "ar" : "fr";
-}
-
-export const NAV_LABELS_AR: Record<string, string> = {
-  "/tableau-de-bord": "الرئيسية",
-  "/caisse": "الصندوق",
-  "/cake-design": "الطلبيات",
-  "/recettes": "الوصفات والتكاليف",
-  "/stocks": "المخزون والمشتريات",
-  "/parametres": "الإعدادات",
-  "/production": "الإنتاج والمخبز",
-  "/achats": "المشتريات والموردون",
-  "/planning": "تخطيط الغد",
-  "/simulation": "محاكاة الأسعار",
-  "/transferts": "التحويلات",
-  "/cloture": "إغلاق صندوق المساء",
-  "/qualite": "الجودة والنظافة",
-  "/tracabilite": "التتبع",
+export {
+  LOCALE_COOKIE,
+  NAV_LABELS_AR,
+  NAV_LABELS_EN,
+  UI_DICT,
+  UI_TEXT_EN,
+  readLocale,
+  type Locale,
 };
-
-export const UI_DICT = {
-  fr: {
-    dir: "ltr" as const,
-    modeSimple: "Mode Simple",
-    modeAvance: "Mode Avancé",
-    logout: "Déconnexion",
-    kitchenTitle: "À préparer aujourd’hui & demain",
-    kitchenSub: "Tablette atelier : uniquement les gâteaux et fournées à sortir — aucun chiffre de caisse affiché.",
-    kitchenBtnNew: "+ Nouveau gâteau / recette & prix",
-    stageTodo: "À préparer",
-    stagePrep: "En préparation",
-    stageBake: "Cuisson / Déco",
-    stageReady: "Prêt boutique ✓",
-    posProducts: "Produits à vendre",
-    posCartTitle: "Ticket en cours",
-    posEmpty: "Panier vide",
-    posPay: "Encaisser",
-    posSimPay: "Simuler la vente",
-    posTotal: "Total à payer",
-    posCreditToggle: "À crédit (Carnet)",
-    posChangeDue: "Monnaie à rendre",
-    dashOwnerKicker: "TABLEAU DE BORD PATRON",
-    dashLaboKicker: "LABORATOIRE",
-    kpiSales: "Ventes du jour",
-    kpiProfit: "Bénéfice estimé (aujourd’hui)",
-    kpiOrders: "Commandes & gâteaux",
-    kpiStock: "Alertes stock",
-    closingTitle: "Fermeture de caisse du jour",
-    ticketTitle: "Dernier ticket",
-    ticketTotal: "TOTAL",
-    ticketPhone: "Tél :",
-    ticketDemo: "DÉMONSTRATION · SANS VALEUR FISCALE",
-    ticketThanks: "Merci de votre visite !",
-    ticketPrint: "Imprimer",
-    ticketSendWhatsApp: "Envoyer reçu WhatsApp",
-    ticketWhatsAppLabel: "Numéro WhatsApp du client",
-    ticketWhatsAppPlaceholder: "WhatsApp client (0550...)",
-    invoiceTitle: "Facture / Bon fournisseur par photo",
-    invoiceSubtitle: "Photographiez le bon papier du grossiste pour l’avoir sous les yeux, collez ou saisissez vos lignes, puis validez l’entrée en stock.",
-    invoicePhoto: "📷 Photographier un bon",
-    invoiceRemovePhoto: "Retirer la photo",
-    invoiceBon: "N° Bon / Facture",
-    invoiceSite: "Site de réception",
-    invoiceSaisie: "Saisie / dictée rapide (1 ligne = Produit + Qté + Prix unitaire DA)",
-    invoicePlaceholder: "Exemple :\nFarine 25 95\nBeurre 10 950\nAmandes 5 1900",
-    invoicePrefill: "Pré-remplir les lignes →",
-    invoiceAddLine: "+ Ajouter une ligne manuelle",
-    invoiceCheck: "Vérification humaine obligatoire avant mise en stock",
-    invoiceTotal: "Total estimé",
-    invoiceArticle: "Article",
-    invoiceRecognized: "reconnu ✓",
-    invoiceToCheck: "à vérifier",
-    invoiceQte: "Quantité",
-    invoicePu: "Prix unit. (DA)",
-    invoiceRemove: "Retirer",
-    invoiceValidate: "Valider & entrer {n} ligne(s) en stock ✓",
-    invoiceSaving: "Enregistrement…",
-    invoiceOcrReading: "Lecture de la photo en cours…",
-    invoiceOcrRetry: "Relancer la lecture",
-    invoiceOcrSuccess: "Photo lue : {n} ligne(s) proposée(s). Vérifiez avant validation.",
-    invoiceOcrEmpty: "Aucun texte reconnu sur cette photo.",
-    invoiceOcrError: "Lecture de la photo impossible.",
-    invoiceOcrTooLarge: "Photo trop volumineuse.",
-    invoiceOcrBadFormat: "Format de photo non pris en charge.",
-    invoiceOcrOffline: "Lecture hors ligne sur le serveur.",
-  },
-  ar: {
-    dir: "rtl" as const,
-    modeSimple: "الوضع البسيط",
-    modeAvance: "الوضع المتقدم",
-    logout: "تسجيل الخروج",
-    kitchenTitle: "للتجهيز اليوم وغداً",
-    kitchenSub: "شاشة المخبز: الحلويات والطلبيات فقط — بدون إظهار أرقام الصندوق.",
-    kitchenBtnNew: "+ حلوى أو وصفة جديدة وسعرها",
-    stageTodo: "قيد الانتظار",
-    stagePrep: "قيد التحضير",
-    stageBake: "الطبخ والتزيين",
-    stageReady: "جاهز للمحل ✓",
-    posProducts: "المنتجات للبيع",
-    posCartTitle: "التذكرة الحالية",
-    posEmpty: "السلة فارغة",
-    posPay: "قبض المبلغ",
-    posSimPay: "تسجيل بيع تجريبي",
-    posTotal: "المجموع للدفع",
-    posCreditToggle: "بالكريدي (الدفتر)",
-    posChangeDue: "الباقي للزبون",
-    dashOwnerKicker: "لوحة تحكم صاحب المحل",
-    dashLaboKicker: "المخبز / المختبر",
-    kpiSales: "مبيعات اليوم",
-    kpiProfit: "الربح التقديري اليوم",
-    kpiOrders: "الطلبيات والحلويات",
-    kpiStock: "تنبيهات المخزون",
-    closingTitle: "إغلاق صندوق اليوم",
-    ticketTitle: "آخر تذكرة",
-    ticketTotal: "المجموع",
-    ticketPhone: "هاتف :",
-    ticketDemo: "عرض توضيحي · بدون قيمة جبائية",
-    ticketThanks: "شكراً لزيارتكم !",
-    ticketPrint: "طباعة",
-    ticketSendWhatsApp: "إرسال الوصل عبر واتساب",
-    ticketWhatsAppLabel: "رقم واتساب العميل",
-    ticketWhatsAppPlaceholder: "واتساب العميل (0550...)",
-    invoiceTitle: "فاتورة / وصل المورد بالصورة",
-    invoiceSubtitle: "التقط صورة الوصل للاحتفاظ بها أمامك، ثم الصق أو اكتب الأسطر وتحقق قبل إدخالها للمخزون.",
-    invoicePhoto: "📷 تصوير وصل",
-    invoiceRemovePhoto: "إزالة الصورة",
-    invoiceBon: "رقم الوصل / الفاتورة",
-    invoiceSite: "موقع الاستلام",
-    invoiceSaisie: "إدخال / إملاء سريع (سطر = منتج + كمية + سعر الوحدة دج)",
-    invoicePlaceholder: "مثال :\nFarine 25 95\nBeurre 10 950\nAmandes 5 1900",
-    invoicePrefill: "تعبئة الأسطر ←",
-    invoiceAddLine: "+ إضافة سطر يدوي",
-    invoiceCheck: "تحقق بشري إلزامي قبل الإدخال للمخزون",
-    invoiceTotal: "المجموع التقديري",
-    invoiceArticle: "المادة",
-    invoiceRecognized: "تم التعرف ✓",
-    invoiceToCheck: "للتحقق",
-    invoiceQte: "الكمية",
-    invoicePu: "سعر الوحدة (دج)",
-    invoiceRemove: "حذف",
-    invoiceValidate: "تأكيد وإدخال {n} سطر إلى المخزون ✓",
-    invoiceSaving: "جارٍ الحفظ…",
-    invoiceOcrReading: "جارٍ قراءة الصورة…",
-    invoiceOcrRetry: "إعادة القراءة",
-    invoiceOcrSuccess: "تمت قراءة الصورة : اقتُرح {عدد} سطرًا. تحقق قبل التأكيد.",
-    invoiceOcrEmpty: "لم يُتعرف على أي نص في هذه الصورة.",
-    invoiceOcrError: "تعذرت قراءة الصورة.",
-    invoiceOcrTooLarge: "الصورة كبيرة جداً.",
-    invoiceOcrBadFormat: "صيغة الصورة غير مدعومة.",
-    invoiceOcrOffline: "قراءة دون اتصال على الخادم.",
-  },
-} as const;
 
 // Dictionnaire FR → AR des surfaces prioritaires B.2 (VAGUE 4).
 // Les clés sont les libellés français exacts du code ; `translateUI` applique
@@ -214,7 +76,7 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Aucun produit trouvé": "لم يُعثر على منتج",
   "Aucun produit à vendre": "لا منتجات للبيع",
   "Aucun site de vente configuré.": "لم يُهيّأ أي موقع بيع.",
-  "Aucun ticket enregistré": "لا توجد تذكرة مسجلة",
+  "Aucun ticket enregistré": "لا يوجد وصل مسجل",
   "Aucune action prioritaire détectée dans les données disponibles.": "لا إجراء ذو أولوية في البيانات المتاحة.",
   "Aucune commande en attente": "لا توجد طلبات قيد الانتظار",
   "Aucune commande prévue demain dans la liste chargée.": "لا طلبات مبرمجة للغد في القائمة المحمّلة.",
@@ -239,11 +101,11 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Café / Pro": "مقهى / محترف",
   "Cafés / Entreprises": "مقاهٍ / مؤسسات",
   "Cahier libre, calculateur de moules et marges": "دفتر حر، حاسبة القوالب والهوامش",
-  "Caisse": "الصندوق",
-  "Caisse et commandes": "الصندوق والطلبات",
-  "Caisse juste ✓ — Aucun écart entre les ventes et le tiroir.": "الصندوق مضبوط ✓ — لا فرق بين المبيعات والدرج.",
-  "Caisse prête !": "الصندوق جاهز !",
-  "Caisse rapide": "الصندوق السريع",
+  "Caisse": "الكاسة",
+  "Caisse et commandes": "الكاسة والطلبات",
+  "Caisse juste ✓ — Aucun écart entre les ventes et le tiroir.": "الكاسة مضبوط ✓ — لا فرق بين المبيعات والدرج.",
+  "Caisse prête !": "الكاسة جاهز !",
+  "Caisse rapide": "الكاسة السريع",
   "Cake": "كيك",
   "Cake Shop & Gâteaux sur mesure": "محل الكيك والحلويات حسب الطلب",
   "Carnet de crédits": "دفتر الديون",
@@ -308,7 +170,7 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Encaisser": "تحصيل",
   "Encaisser acomptes et livraisons": "تحصيل العربونات والتسليمات",
   "Encaisser ce montant": "تحصيل هذا المبلغ",
-  "Encaisser vite et imprimer les tickets": "تحصيل سريع وطباعة التذاكر",
+  "Encaisser vite et imprimer les tickets": "تحصيل سريع وطباعة الوصولات",
   "Enregistrement impossible.": "تعذّر الحفظ.",
   "Enregistrement…": "جارٍ الحفظ…",
   "Enregistrer": "حفظ",
@@ -339,7 +201,7 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Fiches techniques liées aux lots": "بطاقات تقنية مرتبطة بالدفعات",
   "File de ventes à vérifier.": "قائمة مبيعات للتحقق.",
   "Filtrer les crédits": "تصفية الديون",
-  "Fond de caisse du matin (DA)": "رصيد الصندوق صباحاً (دج)",
+  "Fond de caisse du matin (DA)": "رصيد الكاسة صباحاً (دج)",
   "Fournées en cours": "دفعات قيد التحضير",
   "Gâteau entier / Anniversaire": "حلوى كاملة / عيد ميلاد",
   "Gâteaux": "الحلويات",
@@ -394,8 +256,8 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Nouvelle commande gâteau": "طلب حلوى جديد",
   "Objectif de ventes indicatif": "هدف مبيعات إرشادي",
   "Ou créer mes produits à la main": "أو إنشاء منتجاتي يدوياً",
-  "Ouvrir la caisse": "فتح الصندوق",
-  "Ouvrir la caisse →": "فتح الصندوق ←",
+  "Ouvrir la caisse": "فتح الكاسة",
+  "Ouvrir la caisse →": "فتح الكاسة ←",
   "Ouvrir la production": "فتح الإنتاج",
   "Pack importé !": "تم استيراد الحزمة !",
   "Panier client": "سلة العميل",
@@ -403,7 +265,7 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Panier vide": "السلة فارغة",
   "Paramètres financiers de la boutique (calcul du seuil anti-perte)": "الإعدادات المالية للمحل (حساب عتبة تفادي الخسارة)",
   "Passer cette étape": "تجاوز هذه الخطوة",
-  "Pilotage complet Boulangerie, Viennoiserie, Pâtisserie & Cake Shop : seuil de rentabilité, alertes robot anti-perte, caisse et commandes.": "إدارة شاملة للمخبز، المعجنات، الحلويات ومحلات الكيك : عتبة الربحية، تنبيهات مكافحة الخسارة، الصندوق والطلبات.",
+  "Pilotage complet Boulangerie, Viennoiserie, Pâtisserie & Cake Shop : seuil de rentabilité, alertes robot anti-perte, caisse et commandes.": "إدارة شاملة للمخبز، المعجنات، الحلويات ومحلات الكيك : عتبة الربحية، تنبيهات مكافحة الخسارة، الكاسة والطلبات.",
   "Planifier et suivre les fournées": "تخطيط الدفعات ومتابعتها",
   "Planifiez une fabrication depuis Production.": "خطّط لتصنيع من وحدة الإنتاج.",
   "Planning": "الجدول",
@@ -439,7 +301,7 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Renseignez et enregistrez vos charges pour calculer un objectif. Les valeurs proposées sont des exemples à adapter.": "أدخل تكاليفك واحفظها لحساب الهدف. القيم المقترحة أمثلة قابلة للتعديل.",
   "Retrait :": "الاستلام :",
   "Retrouvez le planning de fabrication.": "اطّلع على جدول التصنيع.",
-  "Revenir à la caisse": "العودة إلى الصندوق",
+  "Revenir à la caisse": "العودة إلى الكاسة",
   "Rupture": "نفاد",
   "Rupture, seuil ou date limite": "نفاد، حدّ أدنى أو تاريخ صلاحية",
   "Règlement impossible.": "تعذّر التسوية.",
@@ -448,7 +310,7 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Réglages": "الإعدادات",
   "Saisir le comptage en fin de journée": "إدخال الجرد في نهاية اليوم",
   "Salaires équipe + gérant / mois (DA)": "رواتب الفريق والمدير / الشهر (دج)",
-  "Simulation": "المحاكاة",
+  "Simulation": "حساب الأسعار",
   "Simulation panier": "محاكاة السلة",
   "Site de vente": "موقع البيع",
   "Solder tout": "تسوية الكل",
@@ -468,16 +330,16 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "Tableau de bord": "لوحة التحكم",
   "Tarif à vérifier": "سعر للتحقق",
   "Tarte": "تارت",
-  "Ticket": "تذكرة",
-  "Tickets": "التذاكر",
-  "Tickets du jour": "تذاكر اليوم",
-  "Tiroir caisse": "درج الصندوق",
+  "Ticket": "وصل",
+  "Tickets": "الوصولات",
+  "Tickets du jour": "وصولات اليوم",
+  "Tiroir caisse": "درج الكاسة",
   "Top 5 des produits les plus vendus": "أكثر 5 منتجات مبيعاً",
   "Total attendu dans le tiroir": "المجموع المتوقع في الدرج",
   "Total à encaisser :": "المجموع للتحصيل :",
   "Total à noter au carnet": "المجموع للتسجيل في الدفتر",
   "Total à payer": "المجموع للدفع",
-  "Touchez un ou plusieurs produits : chaque clic ajoute au même ticket client sans effacer le précédent.": "المس منتجاً أو أكثر : كل نقرة تضيف إلى نفس تذكرة العميل دون محو السابقة.",
+  "Touchez un ou plusieurs produits : chaque clic ajoute au même ticket client sans effacer le précédent.": "المس منتجاً أو أكثر : كل نقرة تضيف إلى نفس وصل العميل دون محو السابقة.",
   "Touchez un produit pour l’ajouter au panier. Les quantités vendables tiennent compte des dates limites.": "المس منتجاً لإضافته إلى السلة. الكميات القابلة للبيع تراعي تواريخ الصلاحية.",
   "Tous": "الكل",
   "Tous les stocks sont bons ✓": "كل المخزون سليم ✓",
@@ -543,8 +405,8 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
   "prévu": "مبرمج",
   "prévue": "مبرمجة",
   "prévues": "مبرمجة",
-  "ticket": "تذكرة",
-  "tickets": "تذاكر",
+  "ticket": "وصل",
+  "tickets": "وصولات",
   "une file locale est illisible. Ne l’effacez pas : faites-la vérifier avant de synchroniser.": "قائمة محلية غير مقروءة. لا تمحها : اطلب التحقق منها قبل المزامنة.",
   "· habitués, cafés et entreprises": "· الدائمون، المقاهي والمؤسسات",
   "À préparer": "قيد الانتظار",
@@ -574,8 +436,13 @@ const UI_TEXT_AR_NOYAU: Record<string, string> = {
     "تم تسجيل الرقم. يعتمد استقبال التنبيهات على التهيئة وليس مضموناً.",
 };
 
-/** Dictionnaire complet : couverture générée hors ligne + noyau validé prioritaire. */
-export const UI_TEXT_AR: Record<string, string> = { ...UI_TEXT_AR_COMPLET, ...UI_TEXT_AR_NOYAU };
+/** Dictionnaire complet : couverture générée hors ligne + noyau validé + overrides MSA propres. */
+export const UI_TEXT_AR: Record<string, string> = {
+  ...UI_TEXT_AR_COMPLET,
+  ...UI_TEXT_AR_NOYAU,
+  ...UI_TEXT_AR_CLEAN,
+  ...UI_TEXT_AR_COMPLEMENT,
+};
 
 const MOIS_AR: Record<string, string> = {
   "janvier": "جانفي", "janv.": "جانفي", "février": "فيفري", "févr.": "فيفري",
@@ -598,9 +465,31 @@ const REGLES_DYNAMIQUES: readonly (readonly [RegExp, string])[] = [
   [/^(\d+)\s+dates à vérifier$/u, "$1 تواريخ للتحقق"],
   [/^(\d+)\s+à lancer\.$/u, "$1 للإطلاق."],
   [/^~(\d+(?:[.,]\d+)?)j stock$/u, "مخزون $1 يوم"],
-  [/^(\d+) tickets · encaissé$/u, "$1 تذاكر · محصّلة"],
-  [/^(\d+)\s+ticket\b/u, "$1 تذكرة"],
-  [/^(\d+)\s+tickets\b/u, "$1 تذاكر"],
+  [/^(\d+) tickets · encaissé$/u, "$1 وصولات · محصّلة"],
+  [/^(\d+)\s+éléments?$/u, "$1 عناصر"],
+  [/^Caisse clôturée · (\d+) alertes? stock · ([\d\s\u202f.,]+) (?:DA|دج) de crédits$/u, "الكاسة مغلقة · $1 تنبيهات مخزون · $2 دج ديون"],
+  [/^Matières (\d+) % · (\d+) à revoir$/u, "المواد $1 % · $2 للمراجعة"],
+  [/^(\d+) lots? avec une date limite proche$/u, "$1 دفعة بتاريخ صلاحية قريب"],
+  [/^(\d+) articles? à racheter$/u, "$1 مواد للشراء"],
+  [/^(\d+) articles? en stock bas$/u, "$1 مواد بمخزون منخفض"],
+  [/^(\d+) dates? à regarder$/u, "$1 تواريخ للمراجعة"],
+  [/^(\d+) planifiées? à lancer$/u, "$1 مبرمجة للإطلاق"],
+  [/^\+ (\d+) produits?$/u, "+ $1 منتجات"],
+  [/^(\d+) jours? avant$/u, "قبل $1 أيام"],
+  [/^(\d+) % écoulé sur le stock du jour$/u, "$1 % مستهلك من مخزون اليوم"],
+  [/^(\d+) recettes maison reliées à Production, Caisse & Commandes$/u, "$1 وصفات منزلية مرتبطة بالإنتاج والكاسة والطلبات"],
+  [/^(\d+) pièces? en caisse$/u, "$1 قطعة في الكاسة"],
+  [/^(\d+) pièces?$/u, "$1 قطعة"],
+  [/^(\d+) قطعة en caisse$/u, "$1 قطعة في الكاسة"],
+  [/^Chèque \/ virement ([\d\s\u202f.,]+) (?:DA|دج) ·$/u, "شيك / تحويل $1 دج ·"],
+  [/^(.+) \((acompte reçu)\)$/u, "$1 (الوديعة مستلمة)"],
+  [/^(.+) \((demande)\)$/u, "$1 (طلب)"],
+  [/^(.+) \((devis)\)$/u, "$1 (عرض سعر)"],
+  [/^(.+) \((confirmée)\)$/u, "$1 (مؤكدة)"],
+  [/^(.+) \((prête)\)$/u, "$1 (جاهزة)"],
+  [/^(.+) \((statut à vérifier)\)$/u, "$1 (حالة للتحقق)"],
+  [/^(\d+)\s+ticket\b/u, "$1 وصل"],
+  [/^(\d+)\s+tickets\b/u, "$1 وصولات"],
   [/^Détail du panier \((\d+) produits?\)$/u, "تفاصيل السلة ($1 منتجات)"],
   [/^Voir le panier \((\d+)\)$/u, "عرض السلة ($1)"],
   [/^Retrait :$/u, "الاستلام :"],
@@ -628,16 +517,16 @@ const REGLES_DYNAMIQUES: readonly (readonly [RegExp, string])[] = [
   [/^(\d+)\s+commandes? pour demain$/u, "$1 طلب للغد"],
   [/^Confirmez les quantités et les ingrédients : (\d+) prévus?\.$/u, "تأكد من الكميات والمكونات : $1 مبرمجة."],
   [/^Confirmez les quantités et les ingrédients :$/u, "تأكد من الكميات والمكونات :"],
-  [/^\((\d+) tickets? en attente\)$/u, "($1 تذاكر قيد الانتظار)"],
-  [/^(\d+) ticket enregistré hors-ligne prêt à synchroniser\.$/u, "تذكرة واحدة مسجلة دون اتصال وجاهزة للمزامنة."],
-  [/^(\d+) tickets? enregistrés? hors-ligne prêts? à synchroniser\.$/u, "$1 تذاكر مسجلة دون اتصال وجاهزة للمزامنة."],
+  [/^\((\d+) tickets? en attente\)$/u, "($1 وصولات قيد الانتظار)"],
+  [/^(\d+) ticket enregistré hors-ligne prêt à synchroniser\.$/u, "وصل واحد مسجل دون اتصال وجاهز للمزامنة."],
+  [/^(\d+) tickets? enregistrés? hors-ligne prêts? à synchroniser\.$/u, "$1 وصولات مسجلة دون اتصال وجاهزة للمزامنة."],
   [/^(\d[\d\s\u202f]*(?:[.,]\d+)?)\s+DA restent à encaisser\. Vérifiez les échéances et relancez si besoin\.$/u, "$1 دج تبقى لتحصيلها. تحقق من الآجال وذكّر عند الحاجة."],
   [/^· (TK-[0-9A-F]+)$/u, "· مرجع $1"],
   [/^(DEV-[0-9A-F]+)$/u, "مرجع $1"],
   [/^Site (BC-[0-9A-F]+)$/u, "الموقع $1"],
   [/^([a-f0-9]{8,})$/u, "المعرّف $1"],
   [/^Réception du (\d{4}-\d{2}-\d{2}) \((.+?)\)$/u, "استلام بتاريخ $1 ($2)"],
-  [/^Déjà en OF pour le (\d{4}-\d{2}-\d{2}) : (.+?) \((OF-[0-9A-F]+)\)$/u, "مبرمج بالفعل في أمر التصنيع بتاريخ $1 : $2 ($3)"],
+  [/^Déjà en OF pour le (\d{4}-\d{2}-\d{2}) : (.+?) \((OF-[0-9A-F]+)\)$/u, "مبرمج بالفعل في دفعة تحضير بتاريخ $1 : $2 ($3)"],
   [/^Devis \((.+?)\) → Acompte payé \((.+?)\) → Confirmé \((.+?)\)$/u, "عرض ($1) → العربون مدفوع ($2) → مؤكد ($3)"],
   [/^Ventes comptoir attendues \((\d+) samedis observés\) : (\d+) قطعة$/u, "المبيعات المتوقعة في المحل ($1 سبت ملاحظ) : $2 قطعة"],
   [/^Stock boutique utilisable le (\d{4}-\d{2}-\d{2}) : (.+)$/u, "مخزون المحل المتاح بتاريخ $1 : $2"],
@@ -664,16 +553,32 @@ const REGLES_DYNAMIQUES: readonly (readonly [RegExp, string])[] = [
  * Les chaînes métier inconnues (noms de produits, clients) sont conservées.
  */
 export function translateUI(fr: string, locale: Locale): string {
-  if (locale !== "ar") return fr;
+  if (locale === "fr") return fr;
+  if (locale === "en") return translateToEn(fr);
   // React rend parfois le pluriel en trois nœuds : « 2 », « ticket », « s ».
   if (fr.trim() === "s") return fr.replace("s", "");
   const cle = fr.trim();
-  let out = UI_TEXT_AR[cle] ?? cle;
-  if (out === cle && estDonneePure(cle)) return fr;
+  const cleNorm = cle.replace(/'/g, "’");
+  let out = UI_TEXT_AR[cleNorm] ?? UI_TEXT_AR[cle] ?? cleNorm;
 
-  if (out === cle) {
+  if (out === cleNorm) {
+    for (const [motif, remplacement] of REGLES_DYNAMIQUES_AR_CLEAN) {
+      if (motif.test(cleNorm)) {
+        out = cleNorm.replace(motif, remplacement);
+        break;
+      }
+    }
+  }
+
+  if (out === cleNorm && estDonneePure(cle)) return fr;
+
+  if (out === cleNorm) {
     for (const [motif, remplacement] of REGLES_DYNAMIQUES) {
-      if (motif.test(cle)) {
+      if (motif.test(cleNorm)) {
+        out = cleNorm.replace(motif, remplacement);
+        break;
+      }
+      if (cle !== cleNorm && motif.test(cle)) {
         out = cle.replace(motif, remplacement);
         break;
       }
@@ -687,10 +592,13 @@ export function translateUI(fr: string, locale: Locale): string {
     .replace(/\bkg\b/g, "كغ")
     .replace(/\bml\b/g, "مل")
     .replace(/\bpcs\b/g, "قطعة")
-    .replace(/\bboîte\b/g, "علبة")
+    .replace(/\bboîte\b/gi, "علبة")
     .replace(/\bunité\b/g, "وحدة")
-    .replace(/\bL\b/g, "ل")
-    .replace(/\bg\b/g, "غ");
+    .replace(/\bChèque \/ virement\b/g, "شيك / تحويل")
+    .replace(/\ben caisse\b/g, "في الكاسة")
+    .replace(/\bdu comptoir\b/g, "من المتجر")
+    .replace(/(^|\d\s?)L(?=$|[\s.,;/)])/g, "$1ل")
+    .replace(/(^|\d\s?)g(?=$|[\s.,;/)])/g, "$1غ");
   for (const [mot, ar] of Object.entries(MOIS_AR).sort((a, b) => b[0].length - a[0].length)) {
     const motif = new RegExp(`(^|[^\\p{L}\\p{N}])${echapperRegex(mot)}(?=$|[^\\p{L}\\p{N}])`, "giu");
     out = out.replace(motif, (_tout, avant: string) => `${avant}${ar}`);

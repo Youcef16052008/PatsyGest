@@ -9,7 +9,7 @@ export type NotificationInvitation = "acceptee_smtp_test" | "non_configuree" | "
  * une livraison réelle exige un service SMTP autorisé et une revue distincte.
  */
 export async function notifierInvitationLocale(email: string, env: NodeJS.ProcessEnv = process.env): Promise<NotificationInvitation> {
-  if (!equipeExperimentaleActive(env) || env.PATSYGEST_TEST_INVITATION_EMAIL !== "true") return "non_configuree";
+  if (!equipeExperimentaleActive(env) || (env.PATISGEST_TEST_INVITATION_EMAIL ?? env.PATSYGEST_TEST_INVITATION_EMAIL) !== "true") return "non_configuree";
   if (!/^[a-z0-9][a-z0-9._+-]{0,63}@(?:[a-z0-9-]+\.)*example\.test$/.test(email) || email.length > 254) return "destinataire_refuse";
   const transport = nodemailer.createTransport({
     host: "127.0.0.1", port: 54325, secure: false, ignoreTLS: true,

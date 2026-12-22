@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
+import { EMPTY_OFFLINE_OPS_SNAPSHOT, snapshotOfflineOpsNavigateur, subscribeOfflineOps } from "@/lib/offline-ops-queue";
+import { useOptionalSuitePro } from "./suite-pro-provider";
 import {
   ATTENTE_SERVEUR,
   snapshotAttenteClotureNavigateur,
 } from "@/lib/file-attente-cloture";
 
 export default function NetworkStatusPill({ inline = false }: { inline?: boolean }) {
+  const suite = useOptionalSuitePro();
   const online = useSyncExternalStore(
     (cb) => {
       window.addEventListener("online", cb);
@@ -34,20 +37,24 @@ export default function NetworkStatusPill({ inline = false }: { inline?: boolean
         window.removeEventListener("patisgest-sale-queue", cb);
       };
     },
-    snapshotAttenteClotureNavigateur,
+    () => suite ? snapshotAttenteClotureNavigateur(suite.identity) : ATTENTE_SERVEUR,
     () => ATTENTE_SERVEUR,
   );
-  const queuedCount = attente.tickets;
-  const fileAVerifier = attente.illisible;
+  const ops = useSyncExternalStore(subscribeOfflineOps, snapshotOfflineOpsNavigateur, () => EMPTY_OFFLINE_OPS_SNAPSHOT);
+  const operations = suite?.pending ?? 0;
+  const queuedCount = attente.tickets + operations;
+  const fileAVerifier = Boolean(suite) && (attente.illisible || Boolean(ops.error));
 
   if (online && queuedCount === 0 && !fileAVerifier) {
     if (!inline) return null;
     return (
-      <span className="pg-badge" data-tone="success" title="Connexion Internet active">
+      <span className="pg-badge" data-tone="success" title="Internet fonctionne">
         Connecté ✓
       </span>
     );
   }
+
+  if (inline) return <span role="status" className="pg-badge" data-tone="warning">{!online ? "Sans internet" : "En attente d’envoi"}{queuedCount ? ` · ${queuedCount}` : ""}{fileAVerifier ? " · file à vérifier" : ""}</span>;
 
   if (!online) {
     return (
@@ -57,8 +64,8 @@ export default function NetworkStatusPill({ inline = false }: { inline?: boolean
         data-kind="warning"
       >
         <span>
-          <strong>Mode hors-ligne actif</strong> · Pas d’inquiétude : vos ventes continuent d’être
-          sauvegardées sur cet appareil{queuedCount > 0 ? ` (${queuedCount} ticket${queuedCount > 1 ? "s" : ""} en attente)` : ""}.
+          <strong>Mode hors-ligne actif</strong> · Les opérations validées localement restent
+          sauvegardées sur cet appareil{queuedCount > 0 ? ` (${queuedCount} élément${queuedCount > 1 ? "s" : ""} en attente)` : ""}.
           {fileAVerifier ? " Une file locale est illisible : ne l’effacez pas, faites-la vérifier." : ""}
         </span>
         <Link href="/hors-ligne" className="pg-text-link text-xs">
@@ -75,17 +82,15 @@ export default function NetworkStatusPill({ inline = false }: { inline?: boolean
       data-kind={fileAVerifier ? "warning" : "success"}
     >
       <span>
-        <strong>Connexion rétablie</strong> ·{" "}
+        <strong>Internet est revenu</strong> ·{" "}
         {queuedCount > 0
-          ? `${queuedCount} ticket${queuedCount > 1 ? "s" : ""} enregistré${queuedCount > 1 ? "s" : ""} hors-ligne prêt${queuedCount > 1 ? "s" : ""} à synchroniser.`
+          ? `${queuedCount} élément${queuedCount > 1 ? "s" : ""} enregistré${queuedCount > 1 ? "s" : ""} hors-ligne prêt${queuedCount > 1 ? "s" : ""} à synchroniser.`
           : "une file locale est illisible. Ne l’effacez pas : faites-la vérifier avant de synchroniser."}
         {fileAVerifier && queuedCount > 0
           ? " Une autre file locale est illisible : ne l’effacez pas, faites-la vérifier."
           : ""}
       </span>
-      <Link href="/caisse" className="pg-button text-xs">
-        Synchroniser maintenant →
-      </Link>
+      <div className="flex flex-wrap gap-2">{operations > 0 && suite && <button type="button" className="pg-button text-xs" disabled={suite.syncing} onClick={() => void suite.sync()}>{suite.syncing ? "Envoi en cours…" : `Envoyer ${operations} opération(s) en attente`}</button>}{attente.tickets > 0 && <Link href="/caisse" className="pg-button text-xs">Envoyer les ventes en attente →</Link>}</div>
     </div>
   );
 }

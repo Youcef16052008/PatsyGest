@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
+import { VERSION_SCHEMA_MINIMALE, VERSION_SCHEMA_REQUISE } from "@/lib/schema-version";
+import { purgerTablesTechniques } from "@/lib/purge-technique";
 
 /**
  * Sonde de certification de la pile HÉBERGÉE. Protégée par le secret CRON déjà
@@ -93,38 +95,95 @@ async function handle(request: Request) {
   const premiereLigne = objet(lignesPostgrest[0]);
   const version = Number(premiereLigne.version);
 
-  const storage = await sonder(`${base}/storage/v1/bucket/patsygest-ocr`, {
-    apikey: service,
-    Authorization: `Bearer ${service}`,
-    Accept: "application/json",
-  });
-  const bucket = objet(storage.json);
+  const storageOptional =
+    process.env.PATISGEST_STORAGE_OPTIONAL === "1" ||
+    process.env.PATISGEST_STORAGE_OPTIONAL === "true";
+  const primaryBucket = (process.env.PATISGEST_STORAGE_BUCKET ?? "patisgest-ocr").trim() || "patisgest-ocr";
+  let storage: ReponseSonde = { status: 200, json: null };
+  let bucket: Record<string, unknown> = {};
+  if (!storageOptional) {
+    storage = await sonder(`${base}/storage/v1/bucket/${encodeURIComponent(primaryBucket)}`, {
+      apikey: service,
+      Authorization: `Bearer ${service}`,
+      Accept: "application/json",
+    });
+    bucket = objet(storage.json);
+    if (storage.status !== 200 && primaryBucket !== "patsygest-ocr") {
+      const legacy = await sonder(`${base}/storage/v1/bucket/patsygest-ocr`, {
+        apikey: service,
+        Authorization: `Bearer ${service}`,
+        Accept: "application/json",
+      });
+      if (legacy.status === 200) {
+        storage = legacy;
+        bucket = objet(legacy.json);
+      }
+    }
+  }
+
+  const ROLE_VIEWS = [
+    "labo_articles",
+    "labo_lots",
+    "labo_recette_versions",
+    "labo_ordres_fabrication",
+    "labo_cakes",
+    "labo_bons_commande",
+    "labo_ventes_quantites",
+    "vendeur_lots",
+    "vendeur_ordres_fabrication",
+  ];
+  const roleViewResults = await Promise.all(
+    ROLE_VIEWS.map((vue) =>
+      sonder(`${base}/rest/v1/${vue}?select=*&limit=0`, {
+        apikey: service,
+        Authorization: `Bearer ${service}`,
+        Accept: "application/json",
+      }),
+    ),
+  );
+  const vuesOk = roleViewResults.filter((r) => r.status === 200).length;
 
   const checks: Record<string, Controle> = {
     application: { ok: true, status: 200 },
     auth: { ok: auth.status === 200, status: auth.status },
     postgrest: {
-      ok: postgrest.status === 200 && Number.isFinite(version) && version >= 57,
+      ok: postgrest.status === 200 && Number.isFinite(version) && version >= VERSION_SCHEMA_MINIMALE,
       status: postgrest.status,
-      detail: Number.isFinite(version) ? version : "version-inconnue",
+      detail: Number.isFinite(version) ? `${version}/${VERSION_SCHEMA_REQUISE}` : "version-inconnue",
     },
-    storage: {
-      ok:
-        storage.status === 200 &&
-        bucket.id === "patsygest-ocr" &&
-        bucket.public === false,
-      status: storage.status,
-      detail: bucket.public === false ? "prive" : "non-prive",
+    role_views: {
+      ok: vuesOk === ROLE_VIEWS.length,
+      status: vuesOk === ROLE_VIEWS.length ? 200 : 503,
+      detail: `${vuesOk}/${ROLE_VIEWS.length}`,
     },
+    storage: storageOptional
+      ? { ok: true, status: 200, detail: "optionnel-hostarts-lean" }
+      : {
+          ok:
+            storage.status === 200 &&
+            (bucket.id === primaryBucket || bucket.id === "patsygest-ocr") &&
+            bucket.public === false,
+          status: storage.status,
+          detail: bucket.public === false ? "prive" : "non-prive",
+        },
   };
 
   const ok = Object.values(checks).every((controle) => controle.ok);
+
+  /* Élagage des tables techniques (migration 69). Placé ici parce que cette
+     sonde est déjà appelée par le cron toutes les 30 minutes ET par la
+     garde-veille : c'est le seul battement d'horloge garanti côté hébergé.
+     Il ne change JAMAIS `ok` : un élagage qui échoue est une information,
+     pas une panne de la pile (et une base pas encore migrée renverrait 503). */
+  const purge = await purgerTablesTechniques();
+
   return NextResponse.json(
     {
       ok,
       service: "patisgest",
       scope: "production-hosted",
       checks,
+      purge,
       ts: new Date().toISOString(),
     },
     { status: ok ? 200 : 503, headers: ENTETE_NO_STORE },

@@ -11,7 +11,7 @@
 //      une erreur fiscale.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ecrituresComptables, controleEquilibre, entetesComptables } from '../src/lib/export-comptable.ts';
+import { ecrituresComptables, controleEquilibre, entetesComptables, construireSyntheseG50Centimes } from '../src/lib/export-comptable.ts';
 
 const vente = (o = {}) => ({
   id: 'v1', numero: 'V-001', date: '2026-11-20', site: 'Boutique',
@@ -100,5 +100,5 @@ test('§8.3 : le compte auxiliaire est stable et propre (pas de doublon de casse
 });
 
 test('§8.3 : les en-têtes suivent exactement le format du CDC', () => {
-  assert.deepEqual(entetesComptables, ['date', 'piece', 'compte_auxiliaire', 'ht', 'tva', 'ttc', 'sens', 'anomalie']);
+  assert.deepEqual(entetesComptables, ['date', 'piece', 'compte_auxiliaire', 'ht', 'tva', 'ttc', 'timbre_fiscal', 'sens', 'anomalie']);
 });

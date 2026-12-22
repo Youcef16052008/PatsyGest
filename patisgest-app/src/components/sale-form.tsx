@@ -1,12 +1,16 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import Link from "next/link";
+import ConfirmDialog from "./confirm-dialog";
 import { sellCart, type SaleState } from "@/lib/actions-caisse";
-import { createCreditCloud } from "@/lib/actions-credits";
+import { normalizeDzPhone } from "@/lib/suite-pro-dz";
 import type { CreditAccountType } from "@/lib/credits";
 import type { Etablissement } from "@/lib/etablissement";
-import { isPaymentMode, isValidCartQty, libelleModePaiement, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/pos-cart";
+import { isPaymentMode, isValidCartQty, libelleModePaiement, PAYMENT_MODE_LABELS, summarizeSplitPayment, type PaymentMode } from "@/lib/pos-cart";
 import {
+  countPendingSalesForClient,
+  dateAlgiersIso,
   createQueuedCartSale,
   enqueueSale,
   createSaleQueueStore,
@@ -21,6 +25,7 @@ import {
 import SaleTicket, { type SaleTicketLine } from "./sale-ticket";
 import FormulaireGuide, { champGuide } from "./guide-form";
 import SaleComposer from "./sale-composer";
+import type { RegularCreditCustomer } from "./sale-credit-fields";
 import { Notice } from "./workspace-ui";
 import { useEffect } from "react";
 import { enregistrerCatalogue, enregistrerIdentite, type CatalogueHorsLigne } from "@/lib/catalogue-cache";
@@ -38,6 +43,7 @@ type VenteAffichee = Omit<SaleState, "modePaiement"> & {
   modePaiement: PaymentMode | string;
   at: string;
   etablissement: Etablissement | null;
+  creditNom?: string;
 };
 
 /**
@@ -55,6 +61,10 @@ export default function SaleForm({
   etablissement,
   guide = false,
   guideTermine = false,
+  canProduce = false,
+  role,
+  maxVendorDiscountPct = 0,
+  regularCustomers = [],
   catalogueHorsLigne,
 }: {
   articles: CatalogProduct[];
@@ -65,6 +75,11 @@ export default function SaleForm({
   etablissement?: Etablissement | null;
   guide?: boolean;
   guideTermine?: boolean;
+  canProduce?: boolean;
+  /** Rôle de la session : conditionne le retrait d'une sortie de tiroir. */
+  role?: "proprietaire" | "labo" | "vendeur";
+  maxVendorDiscountPct?: number;
+  regularCustomers?: readonly RegularCreditCustomer[];
   /** NF-02/D5 : de quoi alimenter l'ouverture hors-ligne, étiqueté par compte. */
   catalogueHorsLigne?: {
     clientId: string;
@@ -76,8 +91,13 @@ export default function SaleForm({
   const [msg, setMsg] = useState<Msg | null>(null);
   const [lastSale, setLastSale] = useState<VenteAffichee | null>(null);
   const [cartResetKey, setCartResetKey] = useState(0);
+  const [ticketARetirer, setTicketARetirer] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const [authExpired, setAuthExpired] = useState(false);
   const lock = useRef(false);
+  const pinTicket = useRef<{ fingerprint: string; id: string } | null>(null);
+  const autoSync = useRef<() => void>(() => {});
+  const autoAttempted = useRef(false);
 
   const online = useSyncExternalStore(
     (cb) => {
@@ -122,21 +142,35 @@ export default function SaleForm({
   const store = useMemo(() => createSaleQueueStore({ clientId, authUserId }), [clientId, authUserId]);
   const queueState = useSyncExternalStore(store.subscribe, store.getSnapshot, () => emptyQueueSnapshot);
   const queued = queueState.sales;
+  const queueCounts = useSyncExternalStore(cb=>{window.addEventListener("storage",cb);window.addEventListener("patisgest-sale-queue",cb);return()=>{window.removeEventListener("storage",cb);window.removeEventListener("patisgest-sale-queue",cb);};},()=>{try {const c=countPendingSalesForClient(window.localStorage,clientId,authUserId);return `${c.total}:${c.otherCashiers}:${c.unreadableQueues}`;}catch{return "0:0:0";}},()=>"0:0:0");
+  const [devicePendingTotal, otherCashiersPending, unreadableDeviceQueues] = queueCounts.split(":").map(Number);
 
   /** Synchronise un ticket panier : 'ok' | 'dup' (déjà enregistré) | 'network' | 'business'. */
-  async function trySync(
+  const trySync = useCallback(async (
     sale: QueuedSale,
-  ): Promise<{ status: "ok" | "dup" | "network" | "business"; state: SaleState }> {
+    ownerPin?: string,
+  ): Promise<{ status: "ok" | "dup" | "network" | "business" | "auth"; state: SaleState }> => {
     const lines = queuedSaleLines(sale);
     const fd = new FormData();
-    fd.set("expectedClientId", queueIdentity.clientId);
-    fd.set("expectedAuthUserId", queueIdentity.authUserId);
+    fd.set("expectedClientId", clientId);
+    fd.set("expectedAuthUserId", authUserId);
     fd.set("siteId", sale.siteId);
     fd.set("ticket", sale.ticket);
+    if (sale.loyaltyTelephone) fd.set("loyaltyTelephone", sale.loyaltyTelephone);
+    if (ownerPin) fd.set("ownerPin", ownerPin);
+    if (sale.dateVenteOriginale) fd.set("dateVenteOriginale", sale.dateVenteOriginale);
+    if (sale.credit) { fd.set("creditMode","1"); fd.set("creditNom",sale.credit.nomDebiteur); fd.set("creditTelephone",sale.credit.telephone); fd.set("creditType",sale.credit.typeCompte); }
     fd.set("modePaiement", sale.modePaiement ?? "especes");
+    if (sale.splitDetail) fd.set("paiementMixteDetail", sale.splitDetail);
+    if (sale.discountDa && sale.discountDa > 0) fd.set("remiseAntiGaspiDa", String(sale.discountDa));
+    if (sale.packagingId) fd.set("packagingId", sale.packagingId);
+    if (sale.emballageDa || sale.packagingDa) fd.set("emballageDa", String(sale.emballageDa ?? sale.packagingDa));
+    if (sale.emballageLibelle || sale.packagingLabel) fd.set("emballageLibelle", sale.emballageLibelle ?? sale.packagingLabel ?? "");
+    if (sale.paiementsDetail && sale.paiementsDetail.length > 0) fd.set("paiementsDetailJson", JSON.stringify(sale.paiementsDetail));
+    else if (sale.splitPaymentJson) fd.set("paiementsDetailJson", sale.splitPaymentJson);
     fd.set(
       "lignesJson",
-      JSON.stringify(lines.map((l) => ({ articleId: l.articleId, qte: l.qte }))),
+      JSON.stringify(lines.map((l) => ({ articleId: l.articleId, qte: l.qte, ...(l.puFige != null ? { puFige: l.puFige } : {}), ...(l.prixTtcFige != null ? { prixTtcFige: l.prixTtcFige } : {}) }))),
     );
     let state: SaleState;
     try {
@@ -144,13 +178,14 @@ export default function SaleForm({
     } catch {
       return { status: "network", state: {} };
     }
+    if (state.authExpired || /session (requise|expir)/i.test(state.erreur ?? "")) return {status:"auth",state};
     if (state.duplicate) return { status: "dup", state };
     if (state.succes) return { status: "ok", state };
     if (state.reessayer) return { status: "network", state };
     return { status: "business", state };
-  }
+  }, [clientId, authUserId]);
 
-  function ticketVente(state: SaleState, sale: QueuedSale): VenteAffichee | null {
+  const ticketVente = useCallback((state: SaleState, sale: QueuedSale): VenteAffichee | null => {
     if (!state.ticket) return null;
     const qLines = queuedSaleLines(sale);
     const lines: SaleTicketLine[] =
@@ -162,6 +197,11 @@ export default function SaleForm({
               l.nom,
             qty: l.qty,
             unit: articles.find((a) => a.id === l.articleId)?.unit,
+            // Prix de l'unité, tel qu'il doit apparaître sur le ticket.
+            unitTTC:
+              l.puHT != null && Number.isFinite(Number(l.puHT))
+                ? Math.round(Number(l.puHT) * (1 + Number(l.tva ?? 0) / 100) * 100) / 100
+                : undefined,
             totalTTC: l.totalTTC,
           }))
         : qLines.map((q) => ({ label: q.articleLabel, qty: q.qte, unit: q.unit }));
@@ -171,11 +211,16 @@ export default function SaleForm({
       siteLabel: sale.siteLabel,
       qte: sale.qte,
       lines,
-      modePaiement: state.modePaiement ?? sale.modePaiement ?? "especes",
+      modePaiement: sale.credit
+        ? "À crédit (Carnet)"
+        : sale.splitDetail
+          ? `Paiement mixte · ${sale.splitDetail}`
+          : state.modePaiement ?? sale.modePaiement ?? "especes",
+      ...(sale.credit ? {creditNom:sale.credit.nomDebiteur} : {}),
       at: state.enregistreeA ?? new Date().toISOString(),
       etablissement: etablissement ?? null,
     };
-  }
+  }, [articles, etablissement]);
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -201,6 +246,8 @@ export default function SaleForm({
       return;
     }
 
+    if (creditMode && role === "vendeur" && creditTelephone.replace(/\D/g, "").length < 9) { setMsg({ kind: "err", text: "Un téléphone valide est obligatoire pour le crédit vendeur." }); return; }
+
     let lignes: QueuedSaleLine[] = [];
     const rawJson = String(fd.get("lignesJson") ?? "").trim();
     if (rawJson) {
@@ -213,7 +260,9 @@ export default function SaleForm({
           if (!art || !isValidCartQty(qte)) {
             throw new Error("Vérifiez les quantités du panier.");
           }
-          return { articleId: art.id, articleLabel: art.label, unit: art.unit, qte };
+          const puFige = (role !== "vendeur" || !navigator.onLine) && art.prixHT != null && Number.isFinite(art.prixHT) && art.prixHT > 0 ? art.prixHT : undefined;
+          const prixTtcFige = puFige != null && art.tva != null && Number.isFinite(art.tva) ? Math.round(puFige * (1 + art.tva / 100) * 100) / 100 : undefined;
+          return { articleId: art.id, articleLabel: art.label, unit: art.unit, qte, ...(puFige != null ? { puFige } : {}), ...(prixTtcFige != null ? { prixTtcFige } : {}) };
         });
       } catch (err) {
         setMsg({ kind: "err", text: err instanceof Error ? err.message : "Panier invalide." });
@@ -228,15 +277,62 @@ export default function SaleForm({
         setMsg({ kind: "err", text: "Choisissez un produit, un site et une quantité valide." });
         return;
       }
-      lignes = [{ articleId: art.id, articleLabel: art.label, unit: art.unit, qte }];
+      const puFige = (role !== "vendeur" || !navigator.onLine) && art.prixHT != null && Number.isFinite(art.prixHT) && art.prixHT > 0 ? art.prixHT : undefined;
+      const prixTtcFige = puFige != null && art.tva != null && Number.isFinite(art.tva) ? Math.round(puFige * (1 + art.tva / 100) * 100) / 100 : undefined;
+      lignes = [{ articleId: art.id, articleLabel: art.label, unit: art.unit, qte, ...(puFige != null ? { puFige } : {}), ...(prixTtcFige != null ? { prixTtcFige } : {}) }];
     }
 
+    const ownerPin = role === "vendeur" ? String(fd.get("ownerPin") ?? "").trim() : "";
+    if (ownerPin && !navigator.onLine) { setMsg({ kind: "err", text: "Le code patron ne peut pas être utilisé hors ligne. Reconnectez-vous avant de confirmer." }); return; }
+    const loyaltyRaw = String(fd.get("loyaltyTelephone") ?? "").trim(), loyaltyTelephone = loyaltyRaw ? normalizeDzPhone(loyaltyRaw) : undefined;
+    if (loyaltyRaw && !loyaltyTelephone) { setMsg({kind:"err",text:"Téléphone fidélité invalide (05/06/07… ou +213…)."}); return; }
+    const splitDetail = String(fd.get("paiementMixteDetail") ?? "").trim();
+    const discountRaw = Number(String(fd.get("discountDa") ?? fd.get("remiseAntiGaspiDa") ?? "0"));
+    const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? Math.round(discountRaw * 100) / 100 : undefined;
+    const emballageRaw = Number(String(fd.get("packagingDa") ?? fd.get("emballageDa") ?? "0"));
+    const emballageDa = Number.isFinite(emballageRaw) && emballageRaw > 0 ? Math.round(emballageRaw * 100) / 100 : undefined;
+    const emballageLibelleRaw = String(fd.get("packagingLabel") ?? fd.get("emballageLibelle") ?? "").trim();
+    const paiementsDetailRaw = String(fd.get("splitPaymentJson") ?? fd.get("paiementsDetailJson") ?? "").trim();
+    let paiementsDetail: { mode: string; amountDa: number }[] | undefined;
+    if (paiementsDetailRaw) {
+      try {
+        const parsed = JSON.parse(paiementsDetailRaw);
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed.length <= 4) {
+          paiementsDetail = parsed
+            .map((p) => ({ mode: String(p?.mode ?? ""), amountDa: Number(p?.amountDa) }))
+            .filter((p) => p.mode && Number.isFinite(p.amountDa) && p.amountDa > 0);
+          if (paiementsDetail.length === 0) paiementsDetail = undefined;
+        }
+      } catch { paiementsDetail = undefined; }
+    }
+    // Le résumé lisible du mixte découle du JSON persisté : un seul champ
+    // caché côté composer, un libellé reconstruit ici.
+    const splitSummary =
+      splitDetail ||
+      (paiementsDetail && paiementsDetail.length > 0
+        ? summarizeSplitPayment(paiementsDetail as { mode: PaymentMode; amountDa: number }[])
+        : "");
+    if (role === "vendeur" && creditMode && !navigator.onLine && !regularCustomers.some(c => c.telephone?.replace(/\D/g, "").slice(-9) === creditTelephone.replace(/\D/g, "").slice(-9))) { setMsg({ kind: "err", text: "Client non enregistré : reconnectez-vous et demandez le PIN patron pour le crédit." }); return; }
+    const fingerprint = ownerPin ? JSON.stringify([siteId, lignes, modePaiement, creditMode, creditNom, creditTelephone, creditType, discountDa, emballageDa, emballageLibelleRaw, paiementsDetail, loyaltyTelephone]) : "";
+    const ticket = ownerPin && pinTicket.current?.fingerprint === fingerprint ? pinTicket.current.id : crypto.randomUUID();
+    if (ownerPin) pinTicket.current = { fingerprint, id: ticket };
     const sale = createQueuedCartSale({
-      ticket: crypto.randomUUID(),
+      ticket,
       siteId,
       siteLabel,
       lignes,
-      modePaiement,
+      dateVenteOriginale: !navigator.onLine ? dateAlgiersIso() : undefined,
+      // Un paiement mixte se synchronise sous « especes » (contrainte SQL
+      // ventes_mode_paiement_valid) ; le détail reste attaché au ticket.
+      modePaiement: splitSummary ? "especes" : modePaiement,
+      ...(splitSummary ? { splitDetail: splitSummary } : {}),
+      ...(discountDa ? { discountDa } : {}),
+      ...(emballageDa ? { emballageDa, packagingDa: emballageDa } : {}),
+      ...(String(fd.get("packagingId") ?? "").trim() ? { packagingId: String(fd.get("packagingId")) } : {}),
+      ...(emballageLibelleRaw ? { emballageLibelle: emballageLibelleRaw, packagingLabel: emballageLibelleRaw } : {}),
+      ...(paiementsDetail ? { paiementsDetail, splitPaymentJson: JSON.stringify(paiementsDetail) } : {}),
+      loyaltyTelephone: loyaltyTelephone ?? undefined,
+      ...(creditMode ? {credit:{nomDebiteur:creditNom,telephone:creditTelephone,typeCompte:creditType}} : {}),
     });
 
     lock.current = true;
@@ -246,26 +342,21 @@ export default function SaleForm({
         await store.transact(async (queue) => {
           const current = queue.read();
           if (guide && current.length > 0) throw new Error("Synchronisez d'abord les tickets en attente.");
-          queue.write(enqueueSale(current, sale));
-          stored = true;
-          setMsg({ kind: "info", text: "Ticket conservé localement — synchronisation…" });
-          const { status, state } = await trySync(sale);
+          if (!ownerPin) { queue.write(enqueueSale(current, sale)); stored = true; }
+          setMsg({ kind: "info", text: ownerPin ? "Vérification du code et synchronisation en ligne…" : "Ticket conservé localement — synchronisation…" });
+          const { status, state } = await trySync(sale, ownerPin);
           if (status === "ok" || status === "dup") {
             // Chaque retrait est persistant immédiatement, sous le même verrou.
-            queue.write(removeSale(queue.read(), sale.ticket));
+            if (!ownerPin) queue.write(removeSale(queue.read(), sale.ticket));
+            if (ownerPin) pinTicket.current = null;
+            window.dispatchEvent(new Event("patisgest-suite-refresh"));
             const ticket = ticketVente(state, sale);
             if (ticket) {
-              if (creditMode) ticket.modePaiement = "À crédit (Carnet)";
+              if (creditMode) {
+                ticket.modePaiement = "À crédit (Carnet)";
+                ticket.creditNom = creditNom;
+              }
               setLastSale(ticket);
-            }
-            if (creditMode && status === "ok" && (state.totalTTC ?? 0) > 0) {
-              await createCreditCloud({
-                nomDebiteur: creditNom,
-                telephone: creditTelephone,
-                typeCompte: creditType,
-                montantTotalDa: state.totalTTC ?? 0,
-                note: `Caisse ${state.numero ?? ""} · ${lignes.map((l) => `${l.articleLabel} × ${l.qte}`).join(", ")}`.slice(0, 280),
-              });
             }
             setMsg({ kind: "ok", text: status === "dup" ? "Ticket déjà enregistré." :
               creditMode
@@ -273,10 +364,13 @@ export default function SaleForm({
                 : (state.manquant ?? 0) > 0
                   ? `Ticket enregistré (${lignes.length} produit(s), ${PAYMENT_MODE_LABELS[modePaiement]}). Stock manquant : ${quantite(state.manquant ?? 0)}.`
                   : `Ticket enregistré (${lignes.length} produit(s), ${PAYMENT_MODE_LABELS[modePaiement]}).` });
+          } else if (status === "auth") {
+            setAuthExpired(true);
+            setMsg({kind:"err",text:"Session expirée : ticket conservé sur cet appareil. Reconnectez-vous pour le synchroniser."});
           } else if (status === "network") {
-            setMsg({ kind: "info", text: "Résultat inconnu : ticket conservé localement. Vérifiez puis synchronisez avec le même compte au retour du réseau." });
+            setMsg({ kind: "info", text: ownerPin ? "Résultat inconnu : aucun code n’a été stocké. Vérifiez l’historique, puis réessayez avec le même ticket et le code si nécessaire." : "Résultat inconnu : ticket conservé localement. Vérifiez puis synchronisez avec le même compte au retour du réseau." });
           } else {
-            setMsg({ kind: "err", text: `${state.erreur ?? "Vente refusée."} Ticket conservé en attente de vérification.` });
+            setMsg({ kind: "err", text: `${state.erreur ?? "Vente refusée."}${ownerPin ? " Aucun code n’a été conservé. Corrigez le ticket avant de réessayer." : " Ticket conservé en attente de vérification."}` });
           }
         });
       } catch (err) {
@@ -286,7 +380,7 @@ export default function SaleForm({
       } finally {
         // Dès qu'un ticket est durable, ne pas conserver le panier prérempli :
         // une nouvelle soumission générerait un autre UUID pour la même vente.
-        if (stored) {
+        if (stored || (ownerPin && pinTicket.current === null)) {
           formulaire.reset();
           setCartResetKey((k) => k + 1);
         }
@@ -295,22 +389,27 @@ export default function SaleForm({
     });
   }
 
-  function syncAll() {
-    if (lock.current || queued.length === 0 || queueState.error) return;
+  const syncAll = useCallback(() => {
+    if (lock.current || queueState.error) return;
+    const currentQueued = store.getSnapshot().sales;
+    if (currentQueued.length === 0) return;
     lock.current = true;
-    setMsg({ kind: "info", text: `Synchronisation de ${queued.length} ticket(s)…` });
+    setMsg({ kind: "info", text: `Synchronisation de ${currentQueued.length} ticket(s)…` });
     startTransition(async () => {
       try {
         await store.transact(async (queue) => {
           let ok = 0, dup = 0;
           const errs: string[] = [];
           let stopped = false;
+          let sessionExpired = false;
           let firstOk: VenteAffichee | null = null;
           for (const sale of queue.read()) {
             const { status, state } = await trySync(sale);
+            if (status === "auth") { sessionExpired = true; break; }
             if (status === "network") { stopped = true; break; }
             if (status === "ok" || status === "dup") {
               queue.write(removeSale(queue.read(), sale.ticket));
+              window.dispatchEvent(new Event("patisgest-suite-refresh"));
               if (status === "ok") ok++; else dup++;
               firstOk ??= ticketVente(state, sale);
             } else {
@@ -319,6 +418,8 @@ export default function SaleForm({
             }
           }
           if (firstOk) setLastSale(firstOk);
+          if (sessionExpired) {setAuthExpired(true);setMsg({kind:"err",text:"Session expirée : vos tickets hors-ligne sont conservés. Reconnectez-vous pour terminer la synchronisation."});return;}
+          setAuthExpired(false);
           const parts: string[] = [];
           if (ok) parts.push(`${ok} synchronisé(s)`);
           if (dup) parts.push(`${dup} déjà enregistré(s)`);
@@ -330,10 +431,26 @@ export default function SaleForm({
         setMsg({ kind: "err", text: "Synchronisation interrompue ou stockage indisponible. Vérifiez l'historique et la file avant de reprendre." });
       } finally { lock.current = false; }
     });
-  }
+  }, [queueState.error, store, trySync, ticketVente]);
+
+  useEffect(() => { autoSync.current = syncAll; });
+  useEffect(() => {
+    if (guide || !online || queued.length === 0) { autoAttempted.current = false; return; }
+    if (!autoAttempted.current) { autoAttempted.current = true; const timer=window.setTimeout(()=>autoSync.current(),150); return()=>window.clearTimeout(timer); }
+  }, [online, queued.length, store, guide]);
+  useEffect(()=>{if(guide)return;const onOnline=()=>{if(!queueState.error && store.getSnapshot().sales.length>0) syncAll();};window.addEventListener("online",onOnline);return()=>window.removeEventListener("online",onOnline);},[guide,queueState.error,store,syncAll]);
 
   function retirerTicket(ticket: string) {
-    if (lock.current || !window.confirm("Vérifiez d'abord l'historique de caisse. Le résultat peut déjà être enregistré. Retirer ce ticket de la file locale ?")) return;
+    if (lock.current) return;
+    // La confirmation est rendue dans le DOM (ConfirmDialog) : `window.confirm`
+    // est bloqué en PWA/kiosque et laisserait la file locale sans issue.
+    setTicketARetirer(ticket);
+  }
+
+  function confirmerRetraitTicket() {
+    const ticket = ticketARetirer;
+    setTicketARetirer(null);
+    if (!ticket || lock.current) return;
     lock.current = true;
     startTransition(async () => {
       try {
@@ -418,6 +535,10 @@ export default function SaleForm({
             stock={stock}
             expiredStock={expiredStock}
             scopeKey={queueIdentity.clientId}
+            canProduce={canProduce}
+            role={role}
+            maxVendorDiscountPct={maxVendorDiscountPct}
+            regularCustomers={regularCustomers}
             onSubmit={onSubmit}
             busy={pending || !!queueState.error}
             status={
@@ -429,7 +550,10 @@ export default function SaleForm({
             }
           />
         ))}
-      {!online && <Notice kind="warning">La vente n’est pas confirmée tant que le serveur ne l’a pas acceptée. Le prix appliqué peut changer avant synchronisation ; vérifiez le ticket final.</Notice>}
+      {authExpired && <div role="alert" className="pg-notice flex flex-wrap items-center justify-between gap-3" data-kind="error"><span>Session expirée : vos ventes hors-ligne sont conservées sur cet appareil.</span><Link href="/connexion" className="pg-button text-xs">Se reconnecter pour synchroniser</Link></div>}
+      {devicePendingTotal > 0 && <Notice kind="warning"><strong>{devicePendingTotal} vente(s) en attente sur cet appareil.</strong>{otherCashiersPending>0 ? ` ${otherCashiersPending} ticket(s) d’un autre caissier : faites-le se reconnecter avant la clôture.` : " Synchronisation au retour du réseau ou via le bouton ci-dessous."}</Notice>}
+      {unreadableDeviceQueues > 0 && <Notice kind="error">{unreadableDeviceQueues} file(s) illisible(s) sur cet appareil. Ne videz pas le navigateur avant vérification.</Notice>}
+      {!online && <Notice kind="warning">La vente n’est pas confirmée tant que le serveur ne l’a pas acceptée. Les prix affichés sont conservés pour la reprise ; un écart nécessite la validation du patron.</Notice>}
       {queueState.error && <Notice kind="error">{queueState.error}</Notice>}
       {queueState.legacy && <Notice kind="warning">Une ancienne file non attribuée à un compte existe sur cet appareil. Elle n’est ni effacée ni synchronisée automatiquement. Faites vérifier son contenu avant toute reprise.</Notice>}
       {msg && (
@@ -476,6 +600,7 @@ export default function SaleForm({
 
       {lastSale && (
         <SaleTicket
+          scopeKey={queueIdentity.clientId}
           data={{
             numero: lastSale.numero,
             articleLabel: lastSale.articleLabel,
@@ -485,12 +610,28 @@ export default function SaleForm({
             modePaiement: lastSale.modePaiement,
             totalHT: lastSale.totalHT ?? 0,
             totalTTC: lastSale.totalTTC ?? 0,
+            timbreFiscalDa: lastSale.timbreFiscalDa,
+            discountDa: lastSale.discountDa,
+            packagingDa: lastSale.packagingDa,
+            packagingLabel: lastSale.packagingLabel,
+            splitDetails: lastSale.splitDetails,
             lots: lastSale.lots ?? [],
             at: lastSale.at,
             etablissement: lastSale.etablissement,
+            scopeKey: queueIdentity.clientId,
           }}
         />
       )}
+      <ConfirmDialog
+        open={ticketARetirer !== null}
+        destructif
+        titre="Retirer ce ticket de la file locale ?"
+        message="Vérifiez d’abord l’historique de caisse : le ticket peut déjà être enregistré côté serveur. Ce retrait ne touche que la file locale du poste."
+        libelleConfirmer="Retirer de la file"
+        libelleAnnuler="Garder la file"
+        onConfirm={confirmerRetraitTicket}
+        onCancel={() => setTicketARetirer(null)}
+      />
     </div>
   );
 }

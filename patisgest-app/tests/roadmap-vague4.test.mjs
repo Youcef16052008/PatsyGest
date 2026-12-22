@@ -118,8 +118,8 @@ test('B.2 : le dictionnaire étendu couvre les dashboards et le harnais DOM est 
   for (const fichier of ['../src/components/demo-dashboard.tsx', '../src/components/demo-module.tsx']) {
     assert.match(await lire(fichier), /useTranslator/, `${fichier} : coquille non traduite`);
   }
-  const layout = await lire('../src/app/(app)/layout.tsx');
-  assert.match(layout, /LanguageToggle/, 'bascule de langue absente du layout');
+  const parametres = await lire('../src/app/(app)/parametres/page.tsx');
+  assert.match(parametres, /LanguageSelector/, 'sélecteur de langue absent des paramètres');
 });
 
 test('B.4 : le parseur pré-remplit des lignes sans jamais les enregistrer tout seul', () => {
@@ -150,15 +150,16 @@ test('B.4 : photo, validation humaine et entrée en stock explicite sont dans le
   for (const motif of [
     'accept="image/*"',
     'capture="environment"',
-    'compressImageFileToDataUrl',
-    'photoPreview',
-    '<Image',
-    'parseSupplierInvoiceText',
-    't.invoiceCheck',
-    'lines.length > 0',
-    'validateAllIntoStock',
-    'receiveLot',
-    'onDemoReceiveLines',
+    '/api/invoice-ocr',
+    'prepareDocumentForLocalOcr',
+    'parseNaturalDeliveryText',
+    'parseOcrTextToAnalyzedDocument',
+    'validateStockEntries',
+    'validateExpenseBill',
+    'autoStockFromDocumentAction',
+    'createExpenseBillAction',
+    'onDemoAutoStock',
+    'onDemoRecordExpense',
   ]) {
     assert.ok(composant.includes(motif), `contrat B.4 absent : ${motif}`);
   }
@@ -168,18 +169,24 @@ test('B.4 : photo, validation humaine et entrée en stock explicite sont dans le
 });
 
 test('Migration D : pack DZ, filtres TVA et RPC SQL 57 sont cohérents', async () => {
-  assert.equal(PACK_PATISSERIE_DZ.length, 24);
-  assert.equal(new Set(PACK_PATISSERIE_DZ.map((x) => x.code)).size, 24);
-  assert.equal(filterPackByActivityAndVat('mixte', 'ifu_0').length, 24);
-  assert.equal(filterPackByActivityAndVat('boulangerie', 'ifu_0').length, 13);
-  assert.equal(filterPackByActivityAndVat('patisserie', 'ifu_0').length, 15);
-  assert.equal(filterPackByActivityAndVat('cake_shop', 'ifu_0').length, 10);
+  assert.equal(PACK_PATISSERIE_DZ.length, 35);
+  assert.equal(new Set(PACK_PATISSERIE_DZ.map((x) => x.code)).size, 35);
+  assert.equal(filterPackByActivityAndVat('mixte', 'ifu_0').length, 35);
+  assert.equal(filterPackByActivityAndVat('boulangerie', 'ifu_0').length, 17);
+  assert.equal(filterPackByActivityAndVat('patisserie', 'ifu_0').length, 19);
+  assert.equal(filterPackByActivityAndVat('cake_shop', 'ifu_0').length, 11);
   assert.equal(filterPackByActivityAndVat('mixte', 'ifu_0').every((x) => x.tva === 0), true);
   const reel = filterPackByActivityAndVat('mixte', 'reel_dz');
   assert.equal(reel.find((x) => x.code === 'PF-PCM')?.tva, 9);
   assert.equal(reel.find((x) => x.code === 'PF-PCM')?.pvHt, 45.87);
+  // 74/76 distinguent les produits subventionnés des produits améliorés/libres.
   assert.equal(reel.find((x) => x.code === 'PF-BAG')?.tva, 0);
   assert.equal(reel.find((x) => x.code === 'PF-BAG')?.pvHt, 15);
+  assert.equal(reel.find((x) => x.code === 'PF-BGO')?.pvHt, 10);
+  assert.equal(reel.find((x) => x.code === 'MP-FAR')?.tva, 9);
+  assert.equal(reel.find((x) => x.code === 'MP-FAR')?.pvHt, 87.16);
+  assert.equal(reel.find((x) => x.code === 'MP-FSB')?.tva, 0);
+  assert.equal(reel.find((x) => x.code === 'MP-FSB')?.pvHt, 20);
 
   const sql = await lire('../supabase/57-onboarding-pack-dz-rpc.sql');
   assert.match(sql, /create or replace function public\.importer_pack_patisserie_dz/);
@@ -187,9 +194,18 @@ test('Migration D : pack DZ, filtres TVA et RPC SQL 57 sont cohérents', async (
   assert.match(sql, /Reserve au proprietaire/);
   assert.match(sql, /on conflict \(client_id, code\) do nothing/);
   assert.match(sql, /values \(1, 57\)/);
+  const sql68 = await lire('../supabase/68-solidification-backend-et-bases.sql');
   for (const item of PACK_PATISSERIE_DZ) {
-    assert.ok(sql.includes(`'${item.code}'`), `code absent de la RPC SQL : ${item.code}`);
+    assert.ok(sql68.includes(`'${item.code}'`), `code absent de la RPC SQL : ${item.code}`);
   }
+  // La 57/66 sont figées : les migrations 74/76 distinguent les articles subventionnés des articles libres.
+  const sql66 = await lire('../supabase/66-durcissement-zero-papier-dz.sql');
+  assert.match(sql66, /'PF-BAG', 'Baguette traditionnelle', 'produit', 'pcs', 40, 10,/);
+  assert.match(sql66, /'MP-FAR', 'Farine pâtissière \/ boulangère', 'matiere', 'kg', 25, 20,/);
+  const sql76 = await lire('../supabase/76-patch-pre-pilote.sql');
+  assert.match(sql76, /'PF-BGO', 'Baguette ordinaire \(subventionnée\)', 'produit', 'pcs', 100, 10, 0,/);
+  assert.match(sql76, /'MP-FSB', 'Farine subventionnée \(sac 50 kg\)', 'matiere', 'kg', 100, 20, 0,/);
+  assert.match(sql76, /'MP-FAR', 'Farine libre T45 \/ T55 pâtissière', 'matiere', 'kg', 25, 95, 9,/);
   const manifeste = JSON.parse(await lire('../migrations/repetition.json'));
   const entree = manifeste.main_hors_serie.find((x) => x.file === '57-onboarding-pack-dz-rpc.sql');
   assert.ok(entree, 'migration 57 absente du manifeste');
@@ -197,6 +213,6 @@ test('Migration D : pack DZ, filtres TVA et RPC SQL 57 sont cohérents', async (
     entree.sha256,
     createHash('sha256').update(await readFile(new URL('../supabase/57-onboarding-pack-dz-rpc.sql', import.meta.url))).digest('hex'),
   );
-  assert.equal(chaineDeploiement().length, 57);
-  assert.equal(chaineDeploiement().at(-1), '58-durcissement-forensique-prod.sql');
+  assert.equal(chaineDeploiement().length, 83);
+  assert.equal(chaineDeploiement().at(-1), '84-verrouillage-pilote-pin-flow-export.sql');
 });

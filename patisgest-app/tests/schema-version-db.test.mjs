@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { verifierVersionSchema, VERSION_SCHEMA_REQUISE } from '../src/lib/schema-version.ts';
+import { verifierVersionSchema, VERSION_SCHEMA_REQUISE, VERSION_SCHEMA_MINIMALE } from '../src/lib/schema-version.ts';
 
 const sql = () => readFile(new URL('../supabase/35-version-schema-app.sql', import.meta.url), 'utf8');
 
@@ -45,14 +45,18 @@ test('F-19 migration 35 : lecture réservée aux authentifiés, pas d’écritur
 });
 
 test('F-19 vérification application : absent, ancien, à jour', () => {
-  assert.equal(VERSION_SCHEMA_REQUISE, 37);
+  assert.equal(VERSION_SCHEMA_REQUISE, 84);
+  assert.equal(VERSION_SCHEMA_MINIMALE, 84);
   assert.equal(verifierVersionSchema(null, { code: '42P01' }).ok, false);
   assert.equal(verifierVersionSchema(null, null).ok, false);
-  const ancien = verifierVersionSchema({ version: 35 }, null);
+  const ancien = verifierVersionSchema({ version: 66 }, null);
   assert.equal(ancien.ok, false);
   assert.equal(ancien.raison, 'ancien');
-  assert.match(ancien.message, /35.*37/);
-  assert.deepEqual(verifierVersionSchema({ version: 37 }, null), { ok: true, version: 37 });
-  assert.equal(verifierVersionSchema({ version: 36 }, null).ok, false, '36 seul ne suffit plus');
-  assert.equal(verifierVersionSchema({ version: 38 }, null).ok, true);
+  assert.match(ancien.message, /66.*84/);
+  assert.equal(verifierVersionSchema({ version: 77 }, null).ok, false);
+  const v83 = verifierVersionSchema({ version: 83 }, null);
+  assert.equal(v83.ok, false);
+  assert.equal(v83.raison, 'ancien');
+  assert.match(v83.message, /83.*84/);
+  assert.equal(verifierVersionSchema({ version: 84 }, null, VERSION_SCHEMA_MINIMALE).ok, true);
 });

@@ -45,7 +45,7 @@ export async function addTask(_prev: JournalState, formData: FormData): Promise<
     revalidatePath("/planning");
     return { succes: `Tâche ajoutée — ${input.tache}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -67,7 +67,7 @@ export async function toggleTask(_prev: JournalState, formData: FormData): Promi
     revalidatePath("/planning");
     return { succes: input.fait ? "Tâche marquée faite." : "Tâche remise à faire." };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -94,7 +94,7 @@ export async function createRestockRequestReal(_prev: JournalState, formData: Fo
     });
     if (error) {
       if (error.code === "PGRST202" || error.code === "42883") {
-        return { erreur: "Les demandes de réassort nécessitent l’application de la migration SQL 21 sur Supabase." };
+        return { erreur: "Les demandes de réassort ne sont pas encore disponibles sur cet espace." };
       }
       return { erreur: mapError(error) };
     }
@@ -103,7 +103,7 @@ export async function createRestockRequestReal(_prev: JournalState, formData: Fo
     revalidatePath("/production");
     return { succes: `Demande transmise au labo : ${r?.produit ?? "produit"} × ${r?.qte ?? input.qte} pour le ${r?.date_cible ?? input.dateCible}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -165,7 +165,7 @@ export async function validateTomorrowLineReal(_prev: JournalState, formData: Fo
     }
     return { succes: `OF ${r?.numero ?? ""} validé pour le ${datePrevue} (${qte} prévus, besoins figés).` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -187,6 +187,6 @@ export async function cancelRestockRequestReal(_prev: JournalState, formData: Fo
     revalidatePath("/production");
     return { succes: "Demande de réassort annulée." };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

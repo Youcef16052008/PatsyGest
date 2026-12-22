@@ -23,9 +23,12 @@ test('entrées invalides refusées', () => {
   assert.throws(() => tauxHoraireDepuisJournee(3200, 0), RangeError);
 });
 
-test('modes de paiement : espèces et chèque/virement seulement ; carte non reconnue', () => {
-  assert.deepEqual([...PAYMENT_MODES_SAISIE], ['especes', 'cheque_virement']);
-  assert.equal(isPaymentMode('carte'), false);
-  assert.equal(libelleModePaiement('carte'), 'Non précisé');
+test('modes de paiement DZ (migration 66) : espèces, CIB/Edahabia, BaridiMob, chèque/virement', () => {
+  assert.deepEqual([...PAYMENT_MODES_SAISIE], ['especes', 'carte', 'mobile', 'cheque_virement']);
+  assert.equal(isPaymentMode('carte'), true);
+  assert.equal(isPaymentMode('mobile'), true);
+  assert.equal(isPaymentMode('crypto'), false);
+  assert.equal(libelleModePaiement('carte'), 'Carte CIB / Edahabia');
+  assert.equal(libelleModePaiement('crypto'), 'Non précisé');
   assert.equal(libelleModePaiement('especes'), 'Espèces');
 });

@@ -22,9 +22,9 @@ registerHooks({
       return { url: stubs, shortCircuit: true };
     }
     // `server-only` est une garde de bundler (elle n'existe que pour faire
-    // échouer un import côté client). Dans un test Node, elle n'a pas de paquet
-    // installé : on la neutralise explicitement plutôt que d'installer une
-    // dépendance factice qui masquerait un vrai import client par erreur.
+    // échouer un import côté client). Les tests Node exécutent du code serveur
+    // sans la condition d'export `react-server` : on neutralise donc ce marqueur
+    // dans le harnais, tandis que Next le résout normalement au build.
     if (specifier === 'server-only') {
       return { url: 'data:text/javascript,export default undefined;', shortCircuit: true };
     }
@@ -50,3 +50,14 @@ registerHooks({
     }
   },
 });
+
+// Horloge boutique figée pour toute la suite `npm test` : chaque fichier de
+// test tourne dans son processus et `--import` y rejoue ce module, donc un
+// seul appel couvre les ~1000 tests. `sell`, `transferStock`, `startProduction`
+// et `recipeCost` jugent la péremption à la date du jour et le seed porte des
+// DLC 2027 fixes — sans ce verrou, la suite exploserait en janvier 2027.
+// Import dynamique : les résolveurs ci-dessus doivent exister avant de
+// charger du TypeScript applicatif. Production et démo non affectées
+// (verrou `null` = horloge réelle, voir `__setTodayForTests`).
+const { __setTodayForTests } = await import('../../src/lib/patisgest-store.ts');
+__setTodayForTests('2026-11-15');

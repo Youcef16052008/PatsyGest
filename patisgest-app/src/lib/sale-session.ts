@@ -28,6 +28,7 @@ export function sameSaleReplay(
   if (stored.mode_paiement !== requested.modePaiement || !Array.isArray(stored.lignes)) return false;
   const existing = new Map<string, number>();
   for (const line of stored.lignes) {
+    if (line && typeof line === "object" && (line.type === "remise" || line.type === "emballage")) continue;
     if (!line || typeof line !== "object" || typeof line.articleId !== "string" || existing.has(line.articleId)) return false;
     const qty = Number(line.qty);
     if (!Number.isFinite(qty) || qty <= 0) return false;

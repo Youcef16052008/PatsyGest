@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { logout } from "@/lib/actions-auth";
 import { oublierDonneesLocalesDeSession } from "@/lib/deconnexion-locale";
 
@@ -28,24 +28,21 @@ export default function ClientLogout({
   ariaLabel?: string;
   title?: string;
 }) {
-  const [pending, startTransition] = useTransition();
+  function effacerAvantDeconnexion() {
+    // Le nettoyage reste synchrone et ne doit jamais empêcher la soumission.
+    oublierDonneesLocalesDeSession();
+  }
 
   return (
-    <button
-      type="button"
-      className={className}
-      aria-label={ariaLabel}
-      title={title}
-      disabled={pending}
-      onClick={() => {
-        oublierDonneesLocalesDeSession();
-        startTransition(() => {
-          // `logout()` redirige : l'action ne rend donc pas la main ici.
-          void logout();
-        });
-      }}
-    >
-      {children}
-    </button>
+    <form action={logout} onSubmit={effacerAvantDeconnexion} style={{ display: "contents" }}>
+      <button
+        type="submit"
+        className={className}
+        aria-label={ariaLabel}
+        title={title}
+      >
+        {children}
+      </button>
+    </form>
   );
 }

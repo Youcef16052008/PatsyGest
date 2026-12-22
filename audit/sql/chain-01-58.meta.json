@@ -1,0 +1,83 @@
+{
+  "fichiers": 83,
+  "marqueurs": 83,
+  "bytes": 1407198,
+  "parts": 12,
+  "replay_patches": 5,
+  "sha256": "bee3eb65010aff92e379879bb9692ade462abb3e101c1800f0daf77ac7f1fea7",
+  "md5": "3e49df9af68a071c96d93f72d02f14c2",
+  "chunks": [
+    {
+      "part": 1,
+      "file": "chunks/part-01.sql",
+      "bytes": 117328,
+      "sha256": "efb5f496c8eacb83c9ea52d7872ffa0d02685178d9e87fc1e13aa80ae3d9b4f5"
+    },
+    {
+      "part": 2,
+      "file": "chunks/part-02.sql",
+      "bytes": 117223,
+      "sha256": "589f259b1837114826ef2a544daf6038a00a99772e4a2d44c0aff69875290f88"
+    },
+    {
+      "part": 3,
+      "file": "chunks/part-03.sql",
+      "bytes": 117286,
+      "sha256": "4998706302c99fc6ebadc4128f72b0ba1fea2f148f0c1608ab2c1cb4a8c449c9"
+    },
+    {
+      "part": 4,
+      "file": "chunks/part-04.sql",
+      "bytes": 117301,
+      "sha256": "1febadee610132e8a2f92044b0d95e9b176ba87f4d927452df87002eda062de9"
+    },
+    {
+      "part": 5,
+      "file": "chunks/part-05.sql",
+      "bytes": 117210,
+      "sha256": "ec2f5068902cc21cdbce45b7a33b97649c70162d78208fc2a5bb58d6ed882327"
+    },
+    {
+      "part": 6,
+      "file": "chunks/part-06.sql",
+      "bytes": 117305,
+      "sha256": "d194ac95e95048b1ec7a7feb4456c215a2b1359fc52cfaa3d0c9de24d8ce588c"
+    },
+    {
+      "part": 7,
+      "file": "chunks/part-07.sql",
+      "bytes": 117216,
+      "sha256": "019ac6cca1229b8292ecc50d69bd170e5b9fd14ae70088f2c762a25642fe592c"
+    },
+    {
+      "part": 8,
+      "file": "chunks/part-08.sql",
+      "bytes": 117312,
+      "sha256": "2c63fac08247e5e9a37f55cc974239150ec50a0f00530503b6193af9eaba1c87"
+    },
+    {
+      "part": 9,
+      "file": "chunks/part-09.sql",
+      "bytes": 117321,
+      "sha256": "79b9c3895ec7184deee2de9e5d96041af2d32268086cc65831e8c31613fd9002"
+    },
+    {
+      "part": 10,
+      "file": "chunks/part-10.sql",
+      "bytes": 117212,
+      "sha256": "a9d3a20e740249a2180216b0e287c1ae7393165f0ea9d91b1d8600f9cf520ed2"
+    },
+    {
+      "part": 11,
+      "file": "chunks/part-11.sql",
+      "bytes": 117306,
+      "sha256": "7159f00116db77950c9e4e22beef14f82c662a4d84b51cd64dec9f1e3c9c4457"
+    },
+    {
+      "part": 12,
+      "file": "chunks/part-12.sql",
+      "bytes": 117178,
+      "sha256": "95855b54dc36a94ce632a9847600dca0efbb6a8daa174947d43f9955f3ac9338"
+    }
+  ]
+}

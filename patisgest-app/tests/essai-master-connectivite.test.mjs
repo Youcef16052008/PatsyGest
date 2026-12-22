@@ -105,12 +105,17 @@ test("Wave B : verrouillage permanent hors-ligne après expiration et sur recul 
   const mergedLocked = mergeAnchorsStrictest([wipedStore, expired.anchor, null]);
   assert.equal(mergedLocked?.lockedPermanent, true);
 
+  const unsigned = { ...expired.anchor, statut: "paye", licenseVersion: 2, lockedPermanent: false, lockReason: null };
+  assert.equal(mergeAnchorsStrictest([expired.anchor, unsigned])?.statut, "essai", "une ancre payée sans signature ne peut pas lever le verrou");
+  const signed = signTrialLicense({ clientId: expired.anchor.scopeId, clientNom: expired.anchor.clientNom, statut: "paye", trialDays: 90, startedAtMs: t0, expiresAtMs: t0 + 90 * 86_400_000, issuedAtMs: t0, licenseVersion: 2 });
   const paidAnchor = {
     ...expired.anchor,
     statut: "paye",
     licenseVersion: 2,
     lockedPermanent: false,
     lockReason: null,
+    token: signed.token,
+    publicJwk: signed.publicJwk,
   };
   const mergedPaid = mergeAnchorsStrictest([expired.anchor, paidAnchor]);
   assert.equal(mergedPaid?.statut, "paye");

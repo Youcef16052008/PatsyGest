@@ -19,11 +19,8 @@ import assert from "node:assert/strict";
  */
 
 /*
- * Depuis l'arrivée du mode « tout gratuit » (licence-mode.ts), l'essai est
- * ÉTEINT par défaut : `modeGratuit()` est vrai tant que
- * `PATISGEST_MODE_GRATUIT` n'est pas explicitement désactivé. Or ce fichier
- * teste précisément le verrou d'essai : il doit donc rouvrir l'abonnement.
- *
+ * RT-07 : le mode gratuit est un opt-in et l'essai est actif par défaut.
+ * Ce fichier fixe explicitement le mode payant pour tester le verrou d'essai.
  * `essaiActif()` = !modeGratuit() et lit `NEXT_PUBLIC_PATISGEST_MODE_GRATUIT`
  * (seule variable disponible côté serveur comme côté navigateur).
  */

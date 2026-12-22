@@ -11,7 +11,7 @@ export function equipeExperimentaleActive(env: NodeJS.ProcessEnv = process.env):
   // renvoyait une 404 et le test d'intégration échouait. La garde utile est « une
   // vraie valeur Vercel ferme le module » ; une chaîne vide n'en est pas une.
   const vercel = (env.VERCEL_ENV ?? "").trim();
-  if (env.NODE_ENV !== "development" || vercel !== "" || env.PATSYGEST_EQUIPE_EXPERIMENTAL !== "true") return false;
+  if (env.NODE_ENV !== "development" || vercel !== "" || (env.PATISGEST_EQUIPE_EXPERIMENTAL ?? env.PATSYGEST_EQUIPE_EXPERIMENTAL) !== "true") return false;
   try {
     const url = new URL(env.NEXT_PUBLIC_SUPABASE_URL ?? "");
     return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)

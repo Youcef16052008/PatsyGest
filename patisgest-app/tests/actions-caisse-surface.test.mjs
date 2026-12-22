@@ -38,7 +38,7 @@ test('l’inventaire de surface reflète exactement les actions de actions-caiss
   const inventaire = JSON.parse(lire('tests/inventaire-surface.json'));
   const liste = inventaire.actions['src/lib/actions-caisse.ts'];
   assert.ok(Array.isArray(liste), 'entrée d’inventaire manquante');
-  assert.deepEqual([...liste].sort(), ['createAvoir', 'importZReal', 'sellCart']);
+  assert.deepEqual([...liste].sort(), ['chargerSyntheseJourCaisseAction', 'configurerSecuriteCaisseAction', 'createAvoir', 'importZReal', 'sellCart']);
   const src = lire('src/lib/actions-caisse.ts');
   const reels = [...src.matchAll(/export\s+async\s+function\s+(\w+)/g)].map((m) => m[1]).sort();
   assert.deepEqual(reels, [...liste].sort(), 'inventaire et exports divergent');

@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { cookies } from "next/headers";
 import { APPEARANCE_COOKIE, modeActif, readAppearance } from "@/lib/appearance";
-import { LOCALE_COOKIE, readLocale } from "@/lib/i18n";
+import { LOCALE_COOKIE, readLocale } from "@/lib/i18n-dict";
 import { lireLangueProfil } from "@/lib/locale-profil";
 import { AppearanceProvider } from "@/components/appearance";
 import { LocaleProvider } from "@/components/locale-provider";
@@ -24,8 +24,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#6d28d9" },
-    { media: "(prefers-color-scheme: dark)", color: "#1e1b4b" },
+    { media: "(prefers-color-scheme: light)", color: "#1F513B" },
+    { media: "(prefers-color-scheme: dark)", color: "#111613" },
   ],
   width: "device-width",
   initialScale: 1,

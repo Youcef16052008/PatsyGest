@@ -1,7 +1,9 @@
 "use client";
+import {CakeDzMetaBar,CakeDzMorningAndSeasonPanel} from './cake-dz-tools';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { assignCakeProduction, createCake, payCake, advanceCake, setCakeTask, cakeTotals, moneyToCents, type CakeStatus, type State } from '@/lib/patisgest-store';
+import { assignCakeProduction, createCake, payCake, advanceCake, setCakeTask, cakeTotals, moneyToCents, updateCake, deleteCake, type CakeStatus, type State } from '@/lib/patisgest-store';
+import { EditPanel } from './demo-crud';
 import { clearEstimatorDraft, loadEstimatorDraft, type EstimatorDraft } from '@/lib/portion-estimator';
 import { whatsappOrderUrl } from '@/lib/whatsapp';
 import { compareCakePriority } from '@/lib/cake-priority';
@@ -12,7 +14,7 @@ const money=(cents:number)=>new Intl.NumberFormat('fr-DZ',{maximumFractionDigits
 const STATUTS:Record<CakeStatus,[string,string]>={devis:['Devis','عرض'],acompte:['Acompte reçu','تسبيق مستلم'],confirme:['Confirmé','مؤكدة'],produit:['Prêt','واجدة'],livre:['Livré','تسلّمت'],annule:['Annulé','ملغاة']};
 const dateFr=(d:string)=>{const v=new Date(`${d}T12:00:00`);return Number.isNaN(v.getTime())?d:v.toLocaleDateString('fr-FR',{day:'2-digit',month:'short',year:'numeric'});};
 type Props={data:State; save:(state:State)=>boolean; notify:(message:string)=>void; canCreateOrEditQuotes?:boolean; role?:'proprietaire'|'labo'|'vendeur'};
-function act(next:()=>State,props:Props,success:string) {try {if(props.save(next())) props.notify(success);} catch(err){props.notify(err instanceof Error?err.message:'Opération impossible.');}}
+function act(next:()=>State,props:Props,success:string):boolean {try {if(props.save(next())) {props.notify(success);return true;}} catch(err){props.notify(err instanceof Error?err.message:'Opération impossible.');} return false;}
 
 /**
  * Démonstration « Commandes & Gâteaux » — même logique que l'écran réel :
@@ -29,6 +31,7 @@ export function CakeOperations(props:Props) {
   const [priceVal,setPriceVal]=useState('');
   const [notesVal,setNotesVal]=useState('');
   const [payId,setPayId]=useState('');
+  const [cancelId,setCancelId]=useState<string|null>(null);
 
   function applyDraft(){
     if(!draft) return;
@@ -61,6 +64,7 @@ export function CakeOperations(props:Props) {
         </div>
         <span className="pg-badge"><Tr fr={fr} ar={ar}/></span>
       </div>
+      <CakeDzMetaBar scopeKey="demo" cakeId={c.id} client={c.client} phone={c.telephone} numero={c.numero} eventDate={c.eventDate} parts={c.portions} totalDa={c.priceCents/100} paidDa={t.paid/100} resteDa={t.balance/100} hideMoney={isLabo} readOnly={isLabo}/>
       {!isLabo && (
         <div className="pg-cake-money">
           <div><small><Tr fr="Prix" ar="السعر"/></small><b>{money(c.priceCents)}</b></div>
@@ -78,7 +82,7 @@ export function CakeOperations(props:Props) {
           {!isLabo && c.status==='acompte' && <button className="pg-button" onClick={()=>act(()=>advanceCake(data,c.id,'confirme'),props,'Commande confirmée.')}><Icon name="check" size={16}/> <Tr fr="Confirmer" ar="أكّد"/></button>}
           {(isLabo || canCreateOrEditQuotes) && c.status==='confirme' && <button className="pg-button" onClick={()=>act(()=>advanceCake(data,c.id,'produit'),props,'Commande marquée prête.')}><Icon name="cake" size={16}/> <Tr fr="Gâteau prêt" ar="الحلوة واجدة"/></button>}
           {!isLabo && c.status==='produit' && <button className="pg-button" disabled={t.balance>0} title={t.balance>0?'Reste à payer avant de livrer':undefined} onClick={()=>act(()=>advanceCake(data,c.id,'livre'),props,'Commande livrée / soldée.')}><Icon name="check" size={16}/> <Tr fr="Livré" ar="تسلّمت"/></button>}
-          {wa && <a href={wa} target="_blank" rel="noopener noreferrer" className="pg-button pg-button-secondary">WhatsApp</a>}
+          {!isLabo && wa && <a href={wa} target="_blank" rel="noopener noreferrer" className="pg-button pg-button-secondary">WhatsApp</a>}
         </div>
       )}
       {payId===c.id && (
@@ -90,13 +94,26 @@ export function CakeOperations(props:Props) {
       <details className="pg-cake-details">
         <summary><Tr fr="Plus" ar="زيادة"/></summary>
         <div className="pg-cake-details-body">
+          {canCreateOrEditQuotes && ['devis','acompte','confirme'].includes(c.status) && (
+            <EditPanel title={<Tr fr="Modifier la commande" ar="عدّل الطلبية"/>} onDelete={()=>act(()=>deleteCake(data,c.id),props,'Commande supprimée.')} deleteLabel="Supprimer cette commande">
+              {(close)=><form onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);if(act(()=>updateCake(data,c.id,{client:String(f.get('client')),telephone:String(f.get('telephone')),eventDate:String(f.get('eventDate')),portions:Number(f.get('portions')),priceCents:moneyToCents(String(f.get('price'))),notes:String(f.get('notes'))}),props,'Commande mise à jour.')) close();}}>
+                <label className="pg-field"><Tr fr="Client" ar="الزبون"/><input name="client" defaultValue={c.client} maxLength={120} required className="pg-input"/></label>
+                <label className="pg-field"><Tr fr="Téléphone" ar="الهاتف"/><input name="telephone" defaultValue={c.telephone} maxLength={32} required className="pg-input"/></label>
+                <label className="pg-field"><Tr fr="Date de l'événement" ar="تاريخ المناسبة"/><input name="eventDate" type="date" defaultValue={c.eventDate} required className="pg-input"/></label>
+                <label className="pg-field"><Tr fr="Parts" ar="الحصص"/><input name="portions" type="number" min="1" max="100000" step="1" defaultValue={c.portions} required className="pg-input"/></label>
+                <label className="pg-field"><Tr fr="Prix (DA)" ar="السعر (دج)"/><input name="price" type="number" min="0" step="0.01" defaultValue={(c.priceCents/100).toFixed(2)} required className="pg-input"/></label>
+                <label className="pg-field pg-edit-wide"><Tr fr="Notes" ar="ملاحظات"/><input name="notes" defaultValue={c.notes} maxLength={500} className="pg-input"/></label>
+                <button className="pg-button"><Tr fr="Enregistrer" ar="سجّل"/></button>
+              </form>}
+            </EditPanel>
+          )}
           {canCreateOrEditQuotes && !['livre','annule'].includes(c.status) && (
-            <button className="pg-button pg-button-secondary pg-danger" onClick={()=>{if(window.confirm('Annuler cette commande ? Aucun remboursement automatique.')) act(()=>advanceCake(data,c.id,'annule'),props,'Commande annulée.');}}><Tr fr="Annuler la commande" ar="ألغي الطلبية"/></button>
+            cancelId === c.id ? <span><span>Aucun remboursement automatique. </span><button className="pg-button pg-danger" onClick={()=>{act(()=>advanceCake(data,c.id,'annule'),props,'Commande annulée.');setCancelId(null);}}>Confirmer</button><button className="pg-button pg-button-secondary" onClick={()=>setCancelId(null)}>Annuler</button></span> : <button className="pg-button pg-button-secondary pg-danger" onClick={()=>setCancelId(c.id)}><Tr fr="Annuler la commande" ar="ألغي الطلبية"/></button>
           )}
           {!c.recipeId && canCreateOrEditQuotes && ['devis','acompte'].includes(c.status) && (
             <form onSubmit={e=>assign(e,c.id)} className="pg-cake-assign">
               <p className="pg-help"><Tr fr="Ancienne commande : choisissez la recette avant de confirmer." ar="طلبية قديمة : اختر الوصفة قبل التأكيد."/></p>
-              <label className="pg-field"><Tr fr="Quel gâteau ?" ar="أشمن حلوة ؟"/><select name="recipeId" required defaultValue="" className="pg-input"><option value="">Choisir</option>{data.recipes.filter(r=>r.versions.length).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+              <label className="pg-field"><Tr fr="Quel gâteau ?" ar="أشمن حلوة ؟"/><select name="recipeId" required defaultValue="" className="pg-input"><option value="">Choisir</option>{data.recipes.filter(r=>r.versions.length && data.articles.some(a=>a.id===r.productId && a.niveau==="produit" && a.origine!=="revente")).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
               <label className="pg-field"><Tr fr="Combien ?" ar="قداش ؟"/><input name="productionQty" type="number" min="0.001" max="100000000" step="0.001" required className="pg-input"/></label>
               <button className="pg-button"><Tr fr="Associer" ar="اربط"/></button>
             </form>
@@ -121,6 +138,8 @@ export function CakeOperations(props:Props) {
   const termines=tries.filter(c=>['livre','annule'].includes(c.status));
 
   return <div className="pg-stack">
+    <CakeDzMorningAndSeasonPanel scopeKey="demo" hideMoney={isLabo} cakes={data.cakes.map(c=>{const t=cakeTotals(c);return {id:c.id,client:c.client,eventDate:c.eventDate,portions:c.portions,totalDa:c.priceCents/100,paidDa:t.paid/100,balanceDa:t.balance/100,status:c.status};})}/>
+    {canCreateOrEditQuotes && !data.recipes.some(r => r.versions.length && data.articles.some(a => a.id === r.productId && a.niveau === "produit" && a.origine !== "revente")) && <section className="pg-card pg-card-pad"><h2>Aucune recette — commandes maison en pause</h2><p>Créez une recette avant de préparer un nouveau gâteau.</p><Link href="/recettes" className="pg-button">Créer une recette</Link></section>}
     {draft && canCreateOrEditQuotes && (
       <div className="pg-cake-draft">
         <span><b><Tr fr="Un calcul vous attend :" ar="عندك حساب واجد :"/></b> {draft.modeleNom} · {draft.parts} <Tr fr="parts" ar="حصة"/> · {draft.formatLabel}{!draft.coutIncomplet&&draft.prixHtPropose!=null?` · ${draft.prixHtPropose.toLocaleString('fr-DZ')} DA`:' · coût partiel'}</span>
@@ -131,7 +150,7 @@ export function CakeOperations(props:Props) {
       </div>
     )}
 
-    {canCreateOrEditQuotes ? (
+    {canCreateOrEditQuotes && data.recipes.some(r => r.versions.length && data.articles.some(a => a.id === r.productId && a.niveau === "produit" && a.origine !== "revente")) ? (
       <section className="pg-card pg-card-pad">
         <div className="pg-card-head">
           <div>
@@ -148,7 +167,7 @@ export function CakeOperations(props:Props) {
             <label className="pg-field"><Tr fr="Date de retrait" ar="تاريخ السحب"/><input name="eventDate" type="date" min="2000-01-04" required className="pg-input"/></label>
             <label className="pg-field"><Tr fr="Nombre de parts" ar="عدد الحصص"/><input name="portions" type="number" min="1" max="10000" step="1" value={portionsVal} onChange={e=>setPortionsVal(e.target.value)} required className="pg-input"/></label>
             <label className="pg-field"><Tr fr="Prix total (DA)" ar="السعر الكلي (دج)"/><input name="price" type="number" min="0.01" max="1000000000" step="0.01" value={priceVal} onChange={e=>setPriceVal(e.target.value)} required className="pg-input" placeholder="4500"/></label>
-            <label className="pg-field"><Tr fr="Quel gâteau ?" ar="أشمن حلوة ؟"/><select name="recipeId" required className="pg-input" defaultValue=""><option value="">Choisir</option>{data.recipes.filter(r=>r.versions.length>0).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+            <label className="pg-field"><Tr fr="Quel gâteau ?" ar="أشمن حلوة ؟"/><select name="recipeId" required className="pg-input" defaultValue=""><option value="">Choisir</option>{data.recipes.filter(r=>r.versions.length>0 && data.articles.some(a=>a.id===r.productId && a.niveau==="produit" && a.origine!=="revente")).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
             <label className="pg-field"><Tr fr="Combien ?" ar="قداش ؟"/><input name="productionQty" type="number" min="0.001" max="100000000" step="0.001" defaultValue="1" required className="pg-input"/></label>
             <label className="pg-field pg-cake-wide"><Tr fr="Heure de retrait, inscription, thème…" ar="وقت السحب، الكتابة، الثيم…"/><input name="notes" placeholder="Ex : retrait 15h · Joyeux anniversaire" maxLength={500} value={notesVal} onChange={e=>setNotesVal(e.target.value)} className="pg-input"/></label>
             <details className="pg-cake-more pg-cake-wide">
@@ -187,7 +206,7 @@ export function CakeOperations(props:Props) {
       {termines.length>0 && (
         <details className="pg-cake-more pg-cake-done">
           <summary><Tr fr="Terminés et annulés" ar="المنتهية والملغاة"/> ({termines.length})</summary>
-          <ul className="pg-cake-done-list">{termines.map(c=><li key={c.id}><b>{c.client}</b> · {dateFr(c.eventDate)} · {money(c.priceCents)}<span className="pg-badge"><Tr fr={STATUTS[c.status][0]} ar={STATUTS[c.status][1]}/></span></li>)}</ul>
+          <ul className="pg-cake-done-list">{termines.map(c=><li key={c.id}><b>{c.client}</b> · {dateFr(c.eventDate)} {!isLabo && <>· {money(c.priceCents)}</>}<span className="pg-badge"><Tr fr={STATUTS[c.status][0]} ar={STATUTS[c.status][1]}/></span></li>)}</ul>
         </details>
       )}
     </section>

@@ -1,4 +1,5 @@
 import { estLotEligible, plusJours, type StockArticle, type StockLot, type VentesJour } from './workspace-data.ts';
+import { extractSalePaymentBreakdown } from './daily-cash-truth.ts';
 
 /**
  * Un seul passage sur les lots, puis lecture par article : le calcul reste O(A+L)
@@ -36,9 +37,12 @@ export function dashboardInsights(series: VentesJour[] | null, articles: StockAr
 }
 
 export type DashboardSale = {
+  ticketCount?: number;
   date: string;
   totalTTC?: number;
   modePaiement?: string | null;
+  paiementsDetail?: unknown;
+  venteACredit?: boolean;
   lignes: { articleId: string; qty: number; totalTTC?: number }[];
 };
 
@@ -125,7 +129,9 @@ export type TodayCashSummary = {
   totalDa: number;
   cashDa: number;
   cardDa: number;
+  mobileDa?: number;
   transferDa: number;
+  creditDa?: number;
   tickets: number;
 };
 
@@ -134,23 +140,36 @@ export function computeCashSummary(sales: DashboardSale[] | null, today: string)
   let total = 0;
   let cash = 0;
   let card = 0;
+  let mobile = 0;
   let transfer = 0;
+  let credit = 0;
   let tickets = 0;
   for (const s of sales) {
     if (s.date.slice(0, 10) !== today) continue;
-    const t = Math.round((Number(s.totalTTC ?? 0) + Number.EPSILON) * 100);
+    const rawTtc = Number(s.totalTTC ?? 0);
+    const t = Math.round((rawTtc + Number.EPSILON) * 100);
     if (!Number.isFinite(t) || t < 0) continue;
     total += t;
-    tickets += 1;
-    if (s.modePaiement === "carte") card += t;
-    else if (s.modePaiement === "cheque_virement") transfer += t;
-    else cash += t;
+    tickets += s.ticketCount ?? 1;
+    const bd = extractSalePaymentBreakdown({
+      totalTtc: rawTtc,
+      modePaiement: s.modePaiement,
+      paiementsDetail: s.paiementsDetail,
+      venteACredit: s.venteACredit,
+    });
+    cash += Math.round((bd.especes + Number.EPSILON) * 100);
+    card += Math.round((bd.carte + Number.EPSILON) * 100);
+    mobile += Math.round((bd.mobile + Number.EPSILON) * 100);
+    transfer += Math.round((bd.chequeVirement + Number.EPSILON) * 100);
+    credit += Math.round((bd.credit + Number.EPSILON) * 100);
   }
   return {
     totalDa: total / 100,
     cashDa: cash / 100,
     cardDa: card / 100,
+    ...(mobile > 0 ? { mobileDa: mobile / 100 } : {}),
     transferDa: transfer / 100,
+    ...(credit > 0 ? { creditDa: credit / 100 } : {}),
     tickets,
   };
 }

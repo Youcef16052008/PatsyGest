@@ -75,7 +75,7 @@ after(async () => {
 
 test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et déduction tiroir vendeur', async () => {
   const { db, version } = etat;
-  assert.equal(version, 58);
+  assert.ok(version >= 69, "la chaîne active doit atteindre au moins la migration 69");
 
   // Vérifier la présence structurelle du verrou FOR UPDATE et pg_advisory_xact_lock dans les définitions compilées
   const defs = await db.query(`
@@ -113,11 +113,12 @@ test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et
         [vente.sale_id, ART_2],
       ),
     ),
-    /Reserve au comptoir|non autorise/i,
+    /reservee au proprietaire|non autorise/i,
   );
 
-  // Rembourser le 2e article du ticket (ART_2, 0.3334 kg) — impossible avant migration 58 !
-  const avoir2 = await commeRole(db, A_VEND, async () => {
+  await assert.rejects(commeRole(db, A_VEND, () => db.query(`select public.enregistrer_avoir_article($1::uuid, 'destruction', 'Refus vendeur', 0.1, $2::uuid)`, [vente.sale_id, ART_2])), /reservee au proprietaire/i);
+  // Rembourser le 2e article du ticket (ART_2, 0.3334 kg) — le propriétaire seul depuis 72.
+  const avoir2 = await commeRole(db, A_PROP, async () => {
     const r = await db.query(
       `select public.enregistrer_avoir_article($1::uuid, 'remise_en_stock', 'Client change d avis', 0.3334, $2::uuid) as res`,
       [vente.sale_id, ART_2],
@@ -134,13 +135,13 @@ test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et
 
   // Un 2e avoir sur le même article ART_2 doit être rejeté (plafond atteint)
   await assert.rejects(
-    commeRole(db, A_VEND, () =>
+    commeRole(db, A_PROP, () =>
       db.query(
         `select public.enregistrer_avoir_article($1::uuid, 'destruction', 'Double avoir', 0.1, $2::uuid)`,
         [vente.sale_id, ART_2],
       ),
     ),
-    /superieure a la quantite vendue/i,
+    /superieure a la quantite vendue|superieure au reste de la vente/i,
   );
 
   // Clôture tiroir aveugle vendeur : doit déduire l'avoir espèces (3.97 DA) des ventes espèces (241.97 DA) => attendu = 238.00 DA
@@ -346,10 +347,24 @@ test('Unit : rate-limiter, sémaphore de concurrence et extraction IP', () => {
   r2();
   assert.equal(sem.inFlight(), 0);
 
+  // S04-F002 : l'en-tête `x-forwarded-for` est une LISTE « déclaratif,
+  // …, pair le plus proche ». Seule la DERNIÈRE entrée est ajoutée par le
+  // proxy : les précédentes viennent du client et sont falsifiables.
   const ip = extractClientIpFromHeaders({
-    get: (k) => (k === 'x-forwarded-for' ? '197.200.1.5, 10.0.0.1' : null),
+    get: (k) => (k === 'x-forwarded-for' ? '1.2.3.4, 197.200.1.5' : null),
   });
   assert.equal(ip, '197.200.1.5');
+  // Une valeur forgée à gauche ne change plus l'identité retenue.
+  const forge = extractClientIpFromHeaders({
+    get: (k) => (k === 'x-forwarded-for' ? '9.9.9.9, 197.200.1.5' : null),
+  });
+  assert.equal(forge, ip);
+  // Les en-têtes de plateforme priment sur tout `x-forwarded-for`.
+  const vercel = extractClientIpFromHeaders({
+    get: (k) => (k === 'x-vercel-forwarded-for' ? '198.51.100.7'
+      : k === 'x-forwarded-for' ? '9.9.9.9' : null),
+  });
+  assert.equal(vercel, '198.51.100.7');
 });
 
 test('Unit : validation des magic bytes OCR (PNG/JPEG/WebP vs contenu falsifié)', () => {
@@ -434,7 +449,10 @@ test('Unit : next.config.ts configure les en-têtes de sécurité (dev & prod)',
     assert.equal(prodMap['X-Content-Type-Options'], 'nosniff');
     assert.equal(prodMap['X-Frame-Options'], 'DENY');
     assert.match(prodMap['Strict-Transport-Security'], /max-age=31536000/);
-    assert.match(prodMap['Content-Security-Policy'], /frame-ancestors 'none'/);
+    // S17-F003 : la CSP a quitté ce fichier. Une politique statique
+    // s'intersecterait avec celle du proxy et bloquerait les scripts à nonce.
+    assert.equal(prodMap['Content-Security-Policy'], undefined,
+      'la CSP doit être émise par proxy.ts, avec un nonce par réponse');
   } finally {
     process.env.NODE_ENV = prevEnv;
   }

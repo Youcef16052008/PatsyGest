@@ -34,6 +34,10 @@ const paths = {
 };
 export type IconName = keyof typeof paths;
 
-export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
-  return <svg aria-hidden="true" className="pg-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
+const DIRECTIONAL_ICONS = new Set<IconName>(["arrow", "chevron", "logout"]);
+
+export function Icon({ name, size = 20, className = "" }: { name: IconName; size?: number; className?: string }) {
+  const rtlClass = DIRECTIONAL_ICONS.has(name) ? " pg-rtl-flip" : "";
+  const extraClass = className ? ` ${className}` : "";
+  return <svg aria-hidden="true" className={`pg-icon${rtlClass}${extraClass}`} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }

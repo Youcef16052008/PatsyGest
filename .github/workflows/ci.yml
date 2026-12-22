@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_b2_production:
+        description: "Activer explicitement les mesures et sondes de production B.2"
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -35,6 +41,8 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       PATSYGEST_PG_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres
+      PATSYGEST_ASSISTANT_DISPOSABLE_PG: '1'
+      PATSYGEST_FLOW_DISPOSABLE_PG: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -43,11 +51,33 @@ jobs:
           cache: npm
           cache-dependency-path: patisgest-app/package-lock.json
       - run: npm ci
+      - name: Préparer et vérifier les modèles OCR (tessdata)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run prepare:tessdata && npm run check:tessdata
+      - name: Vérifier l'intégrité de la chaîne SQL (01..84)
+        run: npm run build:chain -- --check
       - run: npm audit --omit=dev
       - run: npm run typecheck
-      - run: npm run lint
+      - run: npm run lint -- --max-warnings=0
+      - name: Suite Pro DZ · trois suites métier (24 tests)
+        run: npm run test:suite-pro
       # Comprend les tests PGlite et ceux de concurrence; aucun ne certifie le pilote.
-      - run: npm test
+      - name: Tests applicatifs
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/tests-app.log"
+      - name: Diagnostic des tests applicatifs
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/tests-app.log" ]; then
+            grep -A 16 '^not ok' "$RUNNER_TEMP/tests-app.log" | head -100 | while IFS= read -r line; do
+              line=${line//'%'/'%25'}; line=${line//$'\r'/'%0D'}; line=${line//$'\n'/'%0A'}
+              echo "::error::$line"
+            done || true
+          fi
       - name: Build sans accès ni secrets de production
         run: npm run build
         env:
@@ -57,6 +87,122 @@ jobs:
         working-directory: .
         run: node --test design-studio/tests/*.test.mjs
 
+  suite-pro-demo:
+    name: Suite Pro DZ et assistant · parcours démo bureau et mobile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: patisgest-app
+    # Aucune clé ni base distante : la démo est explicitement activée en dev.
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      PATISGEST_DEMO_MODE: 'true'
+      PATISGEST_DEMO_E2E: 'true'
+      PATSYGEST_E2E_BASE: http://127.0.0.1:3418
+      NEXT_PUBLIC_SUPABASE_URL: ''
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
+      SUPABASE_SERVICE_ROLE_KEY: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.22.3'
+          cache: npm
+          cache-dependency-path: patisgest-app/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Démarrer la démo locale sans accès distant
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATISGEST_DEMO_SECRET="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')"
+          nohup node node_modules/next/dist/bin/next dev -p 3418 -H 0.0.0.0 > "$RUNNER_TEMP/suite-pro-app.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/suite-pro-app.pid"
+          for _ in $(seq 1 90); do
+            if curl -fsS "$PATSYGEST_E2E_BASE/connexion" > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::La démo Suite Pro n'a pas démarré"
+          tail -70 "$RUNNER_TEMP/suite-pro-app.log"
+          exit 1
+      - name: Tester les parcours Suite Pro et PâtiAssistant
+        shell: bash
+        run: |
+          set -o pipefail
+          { npm run test:e2e:suite-pro && node --test --test-concurrency=1 tests/e2e/pati-assistant-demo.spec.mjs; } 2>&1 | tee /tmp/e2e-suite-pro.log
+      # Les journeaux Actions peuvent être inaccessibles (réseau) : on recopie
+      # l'essentiel des échecs en annotations de workflow, lisibles via l'API
+      # GitHub (check-runs/{id}/annotations), plus le journal du serveur démo.
+      - name: Diagnostic des échecs E2E (annotations)
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          def enc(text):
+              return text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+
+          path = '/tmp/e2e-suite-pro.log'
+          text = ''
+          if os.path.exists(path):
+              with open(path, encoding='utf-8', errors='replace') as fh:
+                  text = fh.read()
+          lines = text.splitlines()
+
+          # Blocs d'échec node:test (TAP) : tout le contenu indenté sous « not ok ».
+          failures = []
+          i = 0
+          while i < len(lines):
+              if lines[i].startswith('not ok'):
+                  block = []
+                  j = i + 1
+                  while j < len(lines):
+                      l = lines[j]
+                      if l and not l[0].isspace():
+                          break
+                      if l.strip():
+                          block.append(l.strip())
+                      j += 1
+                  failures.append((lines[i], block))
+                  i = j
+              else:
+                  i += 1
+
+          KEEP = re.compile(r'location|failureType|^code:|error|Error|expected|actual|[Tt]imeout|waiting|violation|resolved|strict|Locator|locator|assert|TestingLibrary|⚠|✘|❯')
+          emitted = 0
+          for name, block in failures[:4]:
+              kept = [b for b in block if KEEP.search(b)][:24]
+              message = name[:300] + chr(10) + chr(10).join(kept)[:1700]
+              print(f'::error::Échec E2E — {enc(message)}')
+              emitted += 1
+          if emitted == 0:
+              tail = chr(10).join(lines[-30:])[:1500]
+              print(f'::error::E2E sans bloc TAP exploitable — fin du journal :{chr(10)}{enc(tail)}')
+
+          summary = [l for l in lines if re.match(r'^# (tests|pass|fail|cancelled|skipped) ', l)]
+          if summary:
+              print(f"::warning::node:test — {enc('; '.join(s[2:] for s in summary))}")
+
+          app_log = os.path.join(os.environ.get('RUNNER_TEMP', '/tmp'), 'suite-pro-app.log')
+          if os.path.exists(app_log):
+              with open(app_log, encoding='utf-8', errors='replace') as fh:
+                  app_lines = fh.read().splitlines()
+              interesting = [l for l in app_lines if re.search(r'Error|error|⨯|Warning|warn|hydrat|Unhandled|Failed|failed', l)]
+              if interesting:
+                  print(f"::warning::Serveur démo (extraits) — {enc(chr(10).join(interesting[-10:])[:1500])}")
+          PY
+      - name: Journal de la démo
+        if: failure()
+        run: tail -100 "$RUNNER_TEMP/suite-pro-app.log" || true
+      - name: Arrêter la démo
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/suite-pro-app.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/suite-pro-app.pid")" 2>/dev/null || true
+          fi
+
   isolated-integration:
     name: Auth et PostgREST isolés · ${{ matrix.schema }}
     runs-on: ubuntu-latest
@@ -64,7 +210,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        schema: [historique, vitrine]
+        schema: [historique, vitrine, active-68, onboarding-78]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -92,13 +238,34 @@ jobs:
         working-directory: patisgest-app
         env:
           PATSYGEST_TEST_VITRINE: ${{ matrix.schema == 'vitrine' && 'yes' || 'no' }}
+          PATSYGEST_SCHEMA_TEST: ${{ matrix.schema }}
         run: |
           set -euo pipefail
           set -a
           source "$RUNNER_TEMP/supabase-test.env"
           set +a
           export PATSYGEST_DISPOSABLE=yes
-          node --test tests/integration/auth-postgrest.mjs
+          test_file=tests/integration/auth-postgrest.mjs
+          if [ "$PATSYGEST_SCHEMA_TEST" = active-68 ]; then
+            # Une vraie chaîne principale jusqu’à 78 (dont la RPC 68), dans une pile distincte.
+            node tests/e2e/bootstrap-ci.mjs
+            test_file=tests/integration/auth-caisse-68.mjs
+          elif [ "$PATSYGEST_SCHEMA_TEST" = onboarding-78 ]; then
+            # Base vierge distincte : chaîne 01→78 et parcours onboarding complet.
+            test_file=tests/integration/onboarding-postgrest.mjs
+          fi
+          # Conserver le diagnostic dans les annotations même si les logs
+          # détaillés du runner ne sont pas accessibles depuis le poste de revue.
+          if ! node --test "$test_file" > "$RUNNER_TEMP/auth-postgrest.log" 2>&1; then
+            cat "$RUNNER_TEMP/auth-postgrest.log"
+            while IFS= read -r line; do
+              line="${line//'%'/'%25'}"
+              line="${line//$'\r'/'%0D'}"
+              echo "::error title=Auth PostgREST::$line"
+            done < <(tail -70 "$RUNNER_TEMP/auth-postgrest.log")
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/auth-postgrest.log"
       - name: Détruire la pile locale
         if: always()
         shell: bash
@@ -109,16 +276,16 @@ jobs:
   parcours-e2e:
     name: Parcours Playwright · ${{ matrix.spec }}
     # Déclenchement manuel (`workflow_dispatch`) sur pile Supabase CLI jetable :
-    # démarre Auth + PostgREST + PostgreSQL locaux, applique la chaîne 01..53,
+    # démarre Auth + PostgREST + PostgreSQL locaux, applique la chaîne complète,
     # crée les comptes Auth de test + seed E2E, construit et démarre `next start`,
-    # puis exécute les 4 parcours Playwright dans Chromium headless.
+    # puis exécute les parcours Playwright dans Chromium headless.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        spec: [caisse, stock, transfert, vitrine]
+        spec: [caisse, stock, transfert, vitrine, pati-assistant-cloud, flow-role-privacy]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       PATSYGEST_E2E_BASE: http://127.0.0.1:3416
@@ -180,6 +347,9 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
           export SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
           export VITRINE_SECRET_ANTI_ABUS="ci-e2e-disposable-vitrine-anti-abus-secret-32chars"
+          if [ "${{ matrix.spec }}" = "pati-assistant-cloud" ]; then
+            export PATISGEST_ASSISTANT_CREDIT_V68_WRITES=1
+          fi
           nohup npm run start -- -p 3416 > "$RUNNER_TEMP/app.log" 2>&1 &
           for _ in $(seq 1 60); do
             if curl -fsS "$PATSYGEST_E2E_BASE/api/health" > /dev/null; then exit 0; fi
@@ -197,6 +367,7 @@ jobs:
           source "$RUNNER_TEMP/supabase-e2e.env"
           set +a
           export PATSYGEST_PG_URL="$DB_URL"
+          export PATSYGEST_DISPOSABLE=yes
           set +e
           node --test "tests/e2e/${{ matrix.spec }}.spec.mjs" 2>&1 | tee "$RUNNER_TEMP/e2e-result.txt"
           result=${PIPESTATUS[0]}
@@ -220,7 +391,8 @@ jobs:
 
   b2-mesures:
     name: Mesures B.2 (Chromium FCP, AR/RTL, Accessibilité, Charge, Sondes)
-    if: github.event_name == 'workflow_dispatch'
+    # Inclut des requêtes de charge sur la production : opt-in explicite.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_b2_production == true
     needs: [quality]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -266,5 +438,5 @@ jobs:
         env:
           APP_URL: https://patsy-gest.vercel.app
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CERT_EXPECTED_SCHEMA_VERSION: '57'
+          CERT_EXPECTED_SCHEMA_VERSION: '84'
         run: node scripts/observabilite-sondes.mjs

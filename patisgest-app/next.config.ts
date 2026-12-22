@@ -1,26 +1,34 @@
-import fs from "node:fs";
-import path from "node:path";
 import type { NextConfig } from "next";
 
-// Lorsque l'application est lancée depuis la racine du dépôt (workspace npm),
-// charger un éventuel `.env.local` ou `.env` racine en repli sans jamais
-// écraser `process.env` ni `patisgest-app/.env.local`.
-for (const envName of [".env.local", ".env"]) {
-  const rootEnvPath = path.resolve(process.cwd(), "..", envName);
-  if (fs.existsSync(rootEnvPath) && typeof process.loadEnvFile === "function") {
-    process.loadEnvFile(rootEnvPath);
-  }
-}
+const allowedDevOrigins = [
+  ...(process.env.E2B_SANDBOX_ID
+    ? [`3000-${process.env.E2B_SANDBOX_ID}.e2b.app`]
+    : []),
+  ...(process.env.NG_ALLOWED_HOSTS
+    ? process.env.NG_ALLOWED_HOSTS.split(",").map((h) => h.trim()).filter(Boolean)
+    : []),
+];
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Les scripts du dépôt lancent Next depuis patisgest-app (deux lockfiles).
+  // process.cwd() fonctionne aussi lors de l'import ESM des tests Node.
+  turbopack: { root: process.cwd() },
   // L'Edge local n'expose pas forcément VERCEL_ENV à l'exécution : figer ce
   // booléen non secret à la compilation, en plus du contrôle côté serveur.
   env: {
     PATISGEST_PREVIEW_BLOCKED: process.env.VERCEL_ENV === "preview" ? "1" : "0",
-    // Mode « tout gratuit » : pas d'essai, pas de verrouillage, pas de paiement
-    // tant que l'abonnement n'est pas ouvert. Piloté par `lib/licence-mode.ts`.
-    NEXT_PUBLIC_PATISGEST_MODE_GRATUIT: process.env.PATISGEST_MODE_GRATUIT ?? "1",
+    // Drapeau non secret figé : jamais de promotion d'un build relié au test.
+    PATISGEST_ISOLATED_TEST_BUILD: process.env.VERCEL_ENV === "preview" &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
+    PATISGEST_ISOLATED_TEST_ENABLED: process.env.VERCEL_ENV === "preview" &&
+      process.env.PATISGEST_ISOLATED_TEST_PREVIEW === "1" &&
+      process.env.VERCEL_GIT_COMMIT_REF === "arena/265d0f29-patsygest" &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
+    // RT-07 : le mode gratuit est un opt-in explicite. La variable publique
+    // est aussi disponible côté navigateur ; conserver le nom serveur historique.
+    NEXT_PUBLIC_PATISGEST_MODE_GRATUIT:
+      process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT ?? process.env.PATISGEST_MODE_GRATUIT ?? "0",
   },
   devIndicators: false,
   // Tesseract.js doit rester un paquet Node externe : le worker WASM et les
@@ -39,13 +47,8 @@ const nextConfig: NextConfig = {
     // limite de 4,5 Mo du corps de requête sur l'hébergement de production.
     serverActions: { bodySizeLimit: "4.25mb" },
   },
-  // Allow AI Studio preview and sandbox dev hosts to reach development resources.
-  allowedDevOrigins: [
-    "*.run.app",
-    ...(process.env.E2B_SANDBOX_ID
-      ? [`3000-${process.env.E2B_SANDBOX_ID}.e2b.app`]
-      : []),
-  ],
+  // Allow sandbox and AI Studio preview hosts to reach development resources.
+  allowedDevOrigins: ["localhost", "127.0.0.1", "*.run.app", "*.e2b.app", ...allowedDevOrigins],
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
     const securityHeaders = [
@@ -56,10 +59,6 @@ const nextConfig: NextConfig = {
         ? [
             { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
             { key: "X-Frame-Options", value: "DENY" },
-            {
-              key: "Content-Security-Policy",
-              value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
-            },
           ]
         : []),
     ];
@@ -67,6 +66,14 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: securityHeaders,
+      },
+      {
+        source: "/vitrine/suivi/:path*",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "private, no-store, max-age=0" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
       },
     ];
   },

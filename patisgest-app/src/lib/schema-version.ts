@@ -3,8 +3,17 @@
  * que celui qu'elle attend. Pur (sans Supabase) pour être testable.
  */
 
-/** Version de schéma attendue par ce build (migrations 35, 36, 37 et suivantes). */
-export const VERSION_SCHEMA_REQUISE = 37;
+/**
+ * Version de schéma attendue par ce build.
+ *
+ * Doit suivre la dernière migration livrée : la vérification de démarrage
+ * existait depuis la 37 mais n'a jamais été mise à jour, si bien qu'une base
+ * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
+ * migrations 38 à 59 n'étaient jamais exigés.
+ */
+export const VERSION_SCHEMA_REQUISE = 84;
+/** La migration 84 isole le PIN patron et active bcrypt avec verrouillage anti-bruteforce. */
+export const VERSION_SCHEMA_MINIMALE = 84;
 
 export type VerificationSchema =
   | { ok: true; version: number }

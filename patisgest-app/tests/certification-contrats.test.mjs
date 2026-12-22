@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { VERSION_SCHEMA_REQUISE } from '../src/lib/schema-version.ts';
 
 const APP_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const lire = (chemin) => readFileSync(new URL(chemin, import.meta.url), 'utf8');
@@ -20,8 +21,8 @@ const routeOcr = lire('../src/app/api/invoice-ocr/route.ts');
 const routePile = lire('../src/app/api/health/stack/route.ts');
 const serveurOcr = lire('../src/lib/ocr-server.ts');
 const paquet = JSON.parse(lire('../package.json'));
-const chaine = lireBytes('../../audit/sql/chain-01-57.sql');
-const meta = JSON.parse(lire('../../audit/sql/chain-01-57.meta.json'));
+const chaine = lireBytes('../../audit/sql/chain-01-58.sql');
+const meta = JSON.parse(lire('../../audit/sql/chain-01-58.meta.json'));
 
 test('VAGUE 6 : la chaîne SQL et ses 12 fragments sont déterministes et sûrs', () => {
   const sortie = execFileSync(process.execPath, ['scripts/construire-chaine-sql.mjs', '--check'], {
@@ -29,14 +30,15 @@ test('VAGUE 6 : la chaîne SQL et ses 12 fragments sont déterministes et sûrs'
     encoding: 'utf8',
   });
   assert.match(sortie, /CHECK OK/u);
-  assert.equal(meta.fichiers, 57);
-  assert.equal(meta.marqueurs, 57);
+  assert.equal(meta.fichiers, 83);
+  assert.equal(meta.marqueurs, 83);
   assert.equal(meta.parts, 12);
   assert.equal(meta.bytes, chaine.length);
   assert.equal(meta.sha256, sha256(chaine));
   const texteChaine = chaine.toString('utf8');
-  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 57);
-  assert.match(texteChaine, /values \(1, 58\)/u);
+  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 83);
+  assert.match(texteChaine, /values \(1, 70\)/u);
+  assert.match(texteChaine, /values\s*\(1,\s*78\)/u);
   assert.equal(meta.replay_patches, 5, 'correctifs de rejouabilité absents du manifeste');
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1/u);
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS agent_id uuid/u);
@@ -76,6 +78,23 @@ test('VAGUE 6 : le workflow de certification est le seul déclenchement manuel a
   assert.ok(!certification.includes('workflow_dispatch') || certification.includes('on:\n  workflow_dispatch:'));
 });
 
+test('VAGUE 6 : certification et sondes exigent le schéma courant', () => {
+  const scriptHosted = lire('../scripts/certification-production.mjs');
+  const scriptSondes = lire('../scripts/observabilite-sondes.mjs');
+  const workflowCi = lire('../../.github/workflows/ci.yml');
+  const workflowSondes = lire('../../.github/workflows/observabilite-sondes.yml');
+  for (const workflow of [certification, workflowCi, workflowSondes]) {
+    assert.match(
+      workflow,
+      new RegExp(`CERT_EXPECTED_SCHEMA_VERSION:\\s*['\"]${VERSION_SCHEMA_REQUISE}['\"]`),
+      'Un workflow laisse une ancienne version minimale',
+    );
+  }
+  assert.ok(scriptHosted.includes(`CERT_EXPECTED_SCHEMA_VERSION ?? "${VERSION_SCHEMA_REQUISE}"`));
+  assert.ok(scriptSondes.includes(`CERT_EXPECTED_SCHEMA_VERSION ?? "${VERSION_SCHEMA_REQUISE}"`));
+  assert.match(scriptSondes, new RegExp(`expectedSchema = ${VERSION_SCHEMA_REQUISE}\\b`));
+});
+
 test('VAGUE 6 : rollback préparé, jamais exécuté automatiquement', () => {
   assert.match(rollback, /workflow_dispatch:/u);
   assert.match(rollback, /dpl_5Adbh8YbYDYjUyYP1fzy26jfsdy3/u);
@@ -102,8 +121,11 @@ test('VAGUE 6 : OCR serveur, tracing, i18n et sonde de pile sont câblés', () =
   assert.match(serveurOcr, /workerBlobURL: false/u);
   assert.match(parseur, /options\?\.ocr/u);
   assert.match(composant, /\/api\/invoice-ocr/u);
-  assert.match(composant, /ocr: true/u);
-  assert.match(composant, /t\.invoiceOcrReading/u);
+  assert.match(composant, /prepareDocumentForLocalOcr/u);
+  assert.doesNotMatch(composant, /\/api\/analyze-document-photo/u);
+  assert.match(composant, /createExpenseBillAction/u);
+  assert.match(composant, /autoStockFromDocumentAction/u);
+  assert.doesNotMatch(composant, /catalog\[0\]\?\.id/u);
   assert.match(routeOcr, /runtime = "nodejs"/u);
   assert.match(routeOcr, /getSessionContext/u);
   assert.match(routeOcr, /recognizeInvoiceImage/u);

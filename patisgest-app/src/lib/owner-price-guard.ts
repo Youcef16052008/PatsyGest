@@ -1,10 +1,59 @@
-export type PriceAlertTargetType = "recette_libre" | "article" | "cake" | "nouveau_produit";
+export type PriceAlertTargetType =
+  | "recette_libre"
+  | "article"
+  | "cake"
+  | "nouveau_produit"
+  | "sortie_tiroir"
+  | "vente"
+  | "credit";
 export type PriceAlertProductCategory = "gateau_entier" | "tarte" | "cake" | "recette" | "viennoiserie" | "autre";
 export type OwnerAlertStatus = "en_attente" | "approuve" | "corrige" | "bloque";
+export type OwnerAlertType =
+  | "nouveau_prix_employe"
+  | "prix_trop_bas"
+  | "sortie_tiroir_vendeur"
+  | "remise_vendeur"
+  | "ecart_prix_vendeur"
+  | "credit_vendeur";
+
+export const OWNER_ALERT_TYPES: readonly OwnerAlertType[] = [
+  "nouveau_prix_employe",
+  "prix_trop_bas",
+  "sortie_tiroir_vendeur",
+  "remise_vendeur",
+  "ecart_prix_vendeur",
+  "credit_vendeur",
+] as const;
+
+export function normalizeOwnerAlertType(raw: string | null | undefined): OwnerAlertType {
+  if (raw && (OWNER_ALERT_TYPES as readonly string[]).includes(raw)) {
+    return raw as OwnerAlertType;
+  }
+  return "nouveau_prix_employe";
+}
+
+export function isCashSecurityAlertType(type: OwnerAlertType): boolean {
+  return (
+    type === "sortie_tiroir_vendeur" ||
+    type === "remise_vendeur" ||
+    type === "ecart_prix_vendeur" ||
+    type === "credit_vendeur"
+  );
+}
+
+export const CASH_SECURITY_ALERT_LABELS: Record<
+  Exclude<OwnerAlertType, "nouveau_prix_employe" | "prix_trop_bas">,
+  string
+> = {
+  sortie_tiroir_vendeur: "Sortie tiroir vendeur",
+  remise_vendeur: "Remise vendeur",
+  ecart_prix_vendeur: "Écart prix vendeur",
+  credit_vendeur: "Crédit vendeur",
+};
 
 export type OwnerPriceAlert = {
   id: string;
-  type: "nouveau_prix_employe" | "prix_trop_bas";
+  type: OwnerAlertType;
   severite: "info" | "warning" | "critical";
   cibleType: PriceAlertTargetType;
   cibleId: string;

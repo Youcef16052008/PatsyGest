@@ -1,6 +1,9 @@
 "use client";
 
-import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { logIgnoredError } from "../lib/safe-error";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { saveKitchenStageCloudAction } from "@/lib/actions-cakes";
 import { submitEmployeePriceProposalCloud } from "@/lib/actions-price-alerts";
 import {
   DEMO_OWNER_ALERTS_KEY_PREFIX,
@@ -10,6 +13,11 @@ import {
 } from "@/lib/owner-price-guard";
 import { dateLisible, plusJours, quantite, type ProductionItem } from "@/lib/workspace-data";
 import { useLocale } from "./locale-provider";
+import { LabRestockAlerts, OfflineOperationsPanel } from "./network-ops-suite-panel";
+import { Badge, Button, EmptyState, FeedbackBanner } from "./ui";
+
+import { type KitchenStage } from "@/lib/tomorrow-lab";
+export type { KitchenStage };
 
 export type KitchenCakeItem = {
   id: string;
@@ -19,9 +27,13 @@ export type KitchenCakeItem = {
   portions: number;
   statut: string;
   notes?: string | null;
+  /** Résumé du brief pâtissier (parfums, fourrage, inscription) depuis `cake_dz_metadata.brief_json`. */
+  briefSummary?: string | null;
+  /** Allergies lues directement depuis `cake_dz_metadata.brief_json` en base (Track 2.4). */
+  allergies?: string[];
+  /** Étape d'avancement persistée en base (`cakes.kitchen_stage`). */
+  kitchenStage?: KitchenStage | null;
 };
-
-type KitchenStage = "a_faire" | "en_preparation" | "cuisson_deco" | "pret_boutique";
 
 const STAGE_LABEL: Record<KitchenStage, string> = {
   a_faire: "À préparer",
@@ -30,8 +42,8 @@ const STAGE_LABEL: Record<KitchenStage, string> = {
   pret_boutique: "Prêt boutique ✓",
 };
 
-const STAGE_TONE: Record<KitchenStage, "planned" | "warning" | "success"> = {
-  a_faire: "planned",
+const STAGE_TONE: Record<KitchenStage, "info" | "warning" | "success"> = {
+  a_faire: "info",
   en_preparation: "warning",
   cuisson_deco: "warning",
   pret_boutique: "success",
@@ -58,14 +70,24 @@ export default function KitchenLabScreen({
 }) {
   const tomorrow = plusJours(today, 1);
   const { locale, t } = useLocale();
-  const stageLabels: Record<KitchenStage, string> = locale === "ar"
+  const isAr = locale === "ar";
+  const isEn = locale === "en";
+  const pick = (fr: string, ar: string, en: string) => (isAr ? ar : isEn ? en : fr);
+  const stageLabels: Record<KitchenStage, string> = isAr
     ? {
         a_faire: "قيد الانتظار",
         en_preparation: t.stagePrep,
         cuisson_deco: t.stageBake,
         pret_boutique: t.stageReady,
       }
-    : STAGE_LABEL;
+    : isEn
+      ? {
+          a_faire: "To prepare",
+          en_preparation: t.stagePrep,
+          cuisson_deco: t.stageBake,
+          pret_boutique: t.stageReady,
+        }
+      : STAGE_LABEL;
   const stageStorageKey = `${STAGES_KEY_PREFIX}${scopeKey}`;
   const alertsStorageKey = `${DEMO_OWNER_ALERTS_KEY_PREFIX}${scopeKey}`;
 
@@ -97,28 +119,55 @@ export default function KitchenLabScreen({
     }
   })();
 
+  const router = useRouter();
   const [showPriceForm, setShowPriceForm] = useState(false);
   const [priceFeedback, setPriceFeedback] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [stageError, setStageError] = useState("");
   const [ordersLimit, setOrdersLimit] = useState(8);
+  const [dbStages, setDbStages] = useState<Record<string, KitchenStage>>({});
 
-  function setStage(itemId: string, nextStage: KitchenStage) {
+  // Track 2.4 : synchronisation automatique Comptoir ↔ Labo toutes les 30 secondes en mode Supabase.
+  useEffect(() => {
+    if (mode !== "supabase") return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      router.refresh();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [mode, router]);
+
+  function setStage(targetType: "cake" | "of", targetId: string, nextStage: KitchenStage) {
+    const itemId = `${targetType}-${targetId}`;
+    setDbStages((prev) => ({ ...prev, [itemId]: nextStage }));
     try {
       const next = { ...stages, [itemId]: nextStage };
       window.localStorage.setItem(stageStorageKey, JSON.stringify(next));
       window.dispatchEvent(new Event("patisgest-kitchen-stages"));
       setStageError("");
-    } catch {
-      setStageError("Impossible d’enregistrer ce repère sur cet appareil.");
+    } catch (ignoredErr) {
+      logIgnoredError("kitchen-lab-screen", ignoredErr);
+    }
+    if (mode === "supabase") {
+      void saveKitchenStageCloudAction({ targetType, targetId, stage: nextStage }).then((res) => {
+        if (!res.ok) {
+          setStageError(res.erreur ?? "Impossible d’enregistrer l’étape au serveur.");
+        }
+      });
     }
   }
 
-  function currentStage(itemId: string, rawStatut: string): KitchenStage {
-    if (stages[itemId]) return stages[itemId];
+  function currentStage(
+    itemId: string,
+    rawStatut: string,
+    persistedStage?: KitchenStage | null,
+  ): KitchenStage {
+    if (dbStages[itemId]) return dbStages[itemId];
+    if (persistedStage && persistedStage !== "a_faire") return persistedStage;
+    if (mode === "demo" && stages[itemId]) return stages[itemId];
     if (rawStatut === "termine" || rawStatut === "produit" || rawStatut === "livre") return "pret_boutique";
     if (rawStatut === "encours" || rawStatut === "partiel") return "en_preparation";
-    return "a_faire";
+    return persistedStage ?? stages[itemId] ?? "a_faire";
   }
 
   async function handlePriceProposal(e: FormEvent<HTMLFormElement>) {
@@ -152,8 +201,9 @@ export default function KitchenLabScreen({
           const list: OwnerPriceAlert[] = raw ? JSON.parse(raw) : [];
           window.localStorage.setItem(alertsStorageKey, JSON.stringify([alert, ...(Array.isArray(list) ? list : [])]));
           window.dispatchEvent(new Event("patisgest-owner-alerts"));
-        } catch {
+        } catch (ignoredErr) {
           /* ignore */
+          logIgnoredError("kitchen-lab-screen", ignoredErr);
         }
         setPriceFeedback({
           kind: alert.severite === "critical" ? "warning" : "success",
@@ -186,8 +236,8 @@ export default function KitchenLabScreen({
             res.alert?.severite === "critical"
               ? `Prix enregistré (${prixSaisiDa} DA). Le patron a reçu une alerte « prix très bas ».`
               : res.alert
-                ? `Prix de « ${nomProduit} » enregistré et signalé au patron ✓`
-                : `Nouveau produit « ${nomProduit} » enregistré ✓`,
+                ? `Proposition de prix pour « ${nomProduit} » transmise au propriétaire ✓`
+                : `Proposition de prix pour « ${nomProduit} » transmise au propriétaire ✓`,
         });
         e.currentTarget.reset();
         setShowPriceForm(false);
@@ -203,28 +253,44 @@ export default function KitchenLabScreen({
     .slice().sort((a, b) => Number(a.statut === "termine") - Number(b.statut === "termine") || (a.date || "9999").localeCompare(b.date || "9999"));
 
   return (
-    <section className="pg-stack" aria-label="Écran Cuisine et Laboratoire">
+    <section className="pg-stack" aria-label={pick("Écran Cuisine et Laboratoire", "شاشة المطبخ والمخبر", "Kitchen & Lab Display")}>
+      <LabRestockAlerts />
+      <OfflineOperationsPanel />
       <div className="pg-card pg-card-pad flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span className="pg-kicker">MODE ÉCRAN CUISINE / LABO</span>
-          <h2>{t.kitchenTitle}</h2>
+          <span className="pg-kicker">{pick("MODE ÉCRAN CUISINE / LABO", "وضع شاشة المطبخ والمخبر", "KITCHEN LAB DISPLAY MODE")}</span>
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight">{t.kitchenTitle}</h2>
           <p className="pg-muted text-sm">{t.kitchenSub}</p>
         </div>
-        <button
+        <Button
           type="button"
+          variant={showPriceForm ? "secondary" : "primary"}
+          size="pos"
           onClick={() => setShowPriceForm((v) => !v)}
-          className="pg-button"
         >
-          {showPriceForm ? "Fermer" : t.kitchenBtnNew}
-        </button>
+          {showPriceForm ? pick("Fermer", "إغلاق", "Close") : t.kitchenBtnNew}
+        </Button>
       </div>
 
-      <p className="pg-kitchen-local-note">Les repères d’avancement ci-dessous sont enregistrés uniquement sur cet appareil. Ils ne modifient pas le statut officiel des commandes ou des fournées.</p>
-      {stageError && <p className="pg-notice" data-kind="error" role="alert">{stageError}</p>}
+      <p className="text-[11px] pg-muted">
+        En mode local, ces repères ne modifient pas le statut officiel : la base reste la source de vérité.
+      </p>
+      <p className="pg-kitchen-local-note">
+        {mode === "supabase"
+          ? pick(
+              "Synchronisé en base Comptoir ↔ Labo (actualisation automatique toutes les 30 s).",
+              "متزامن مباشرة بين الكاشير والمخبر (تحديث تلقائي كل 30 ثانية).",
+              "Live synced between Counter POS and Kitchen Lab (auto-refreshes every 30 s).",
+            )
+          : pick(
+              "Mode démonstration : les repères d’avancement sont enregistrés uniquement sur cet appareil.",
+              "وضع تجريبي: يتم حفظ مراحل التقدم محلياً على هذا الجهاز.",
+              "Demo mode: stage progress is saved locally on this device.",
+            )}
+      </p>
+      {stageError && <FeedbackBanner tone="error">{stageError}</FeedbackBanner>}
       {priceFeedback && (
-        <div className="pg-notice" data-kind={priceFeedback.kind}>
-          {priceFeedback.text}
-        </div>
+        <FeedbackBanner tone={priceFeedback.kind}>{priceFeedback.text}</FeedbackBanner>
       )}
 
       {showPriceForm && (
@@ -252,16 +318,16 @@ export default function KitchenLabScreen({
             </label>
             <label className="pg-field">
               Prix proposé (DA) *
-              <input name="prix" type="number" min={1} step="any" required placeholder="Ex : 2200" className="pg-input" />
+              <input name="prix" type="number" min={1} step="any" required placeholder="Ex : 2200" className="pg-input tabular-nums" />
             </label>
             <label className="pg-field sm:col-span-2">
               Coût matières estimé (DA, optionnel)
-              <input name="cout" type="number" min={0} step="any" placeholder="Ex : 950 (aide à détecter un prix trop bas)" className="pg-input" />
+              <input name="cout" type="number" min={0} step="any" placeholder="Ex : 950 (aide à détecter un prix trop bas)" className="pg-input tabular-nums" />
             </label>
             <div className="sm:col-span-2 flex items-end">
-              <button type="submit" disabled={busy} className="pg-button">
+              <Button type="submit" variant="primary" size="pos" loading={busy}>
                 {busy ? "Envoi…" : "Enregistrer & notifier le patron"}
-              </button>
+              </Button>
             </div>
           </div>
         </form>
@@ -271,45 +337,117 @@ export default function KitchenLabScreen({
         <div className="pg-card pg-card-pad pg-stack">
           <div className="pg-card-head">
             <div>
-              <h3>Gâteaux sur commande (Aujourd’hui &amp; Demain)</h3>
-              <p>{dateLisible(today)} &amp; {dateLisible(tomorrow)}</p>
+              <h3 className="text-lg font-bold">
+                {pick("Gâteaux sur commande (Aujourd’hui & Demain)", "طلبيات الكيك (اليوم وغداً)", "Custom Cakes (Today & Tomorrow)")}
+              </h3>
+              <p className="tabular-nums">{dateLisible(today)} &amp; {dateLisible(tomorrow)}</p>
             </div>
-            {cakes !== null && <span className="pg-badge" data-tone="planned">
-              {todayCakes.length + tomorrowCakes.length} commande(s)
-            </span>}
+            {cakes !== null && (
+              <Badge tone={todayCakes.length > 0 ? "warning" : "info"}>
+                {todayCakes.length + tomorrowCakes.length} {pick("commande(s)", "طلبية", "order(s)")}
+              </Badge>
+            )}
           </div>
 
           {cakes === null ? (
-            <p className="pg-notice" data-kind="warning" role="status">Les commandes ne sont pas disponibles ou la liste est incomplète.</p>
+            <FeedbackBanner tone="warning">
+              {pick(
+                "Les commandes ne sont pas disponibles ou la liste est incomplète.",
+                "الطلبيات غير متوفرة حالياً أو القائمة غير مكتملة.",
+                "Orders are currently unavailable or incomplete.",
+              )}
+            </FeedbackBanner>
           ) : todayCakes.length + tomorrowCakes.length === 0 ? (
-            <p className="text-sm pg-muted">Aucun gâteau sur commande prévu aujourd’hui ou demain.</p>
+            <EmptyState
+              compact
+              title={pick("Aucun gâteau sur commande", "لا توجد طلبيات كيك", "No custom cake orders")}
+              description={pick(
+                "Aucun gâteau sur commande prévu aujourd’hui ou demain.",
+                "لا توجد طلبيات كيك مبرمجة اليوم أو غداً.",
+                "No custom cakes scheduled for today or tomorrow.",
+              )}
+            />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {[...todayCakes, ...tomorrowCakes].map((c) => {
-                const st = currentStage(`cake-${c.id}`, c.statut);
+                const st = currentStage(`cake-${c.id}`, c.statut, c.kitchenStage);
+                const allergies = c.allergies ?? [];
+                const isToday = c.eventDate === today;
                 return (
-                  <article key={c.id} className="rounded-xl border p-3.5 space-y-2.5" style={{ background: "var(--pg-subtle)" }}>
+                  <article
+                    key={c.id}
+                    className={`rounded-2xl border-2 p-4 space-y-3 transition-colors ${
+                      st === "pret_boutique"
+                        ? "border-[var(--pg-ok-line)] bg-[var(--pg-ok-bg)]/40"
+                        : isToday
+                          ? "border-[var(--pg-warn-line)] bg-[var(--pg-subtle)]"
+                          : "border-[var(--pg-border)] bg-[var(--pg-subtle)]"
+                    }`}
+                  >
+                    {/* 1. Bandeau horaire / échéance + statut (lisible à 2m) */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <strong className="text-base">{c.client} · {c.portions} parts</strong>
-                        <span className="block text-xs pg-muted">
-                          {c.eventDate === today ? "AUJOURD’HUI" : "DEMAIN"} · {c.numero}
-                          {c.notes ? ` · ${c.notes}` : ""}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone={isToday ? "warning" : "neutral"}>
+                          {isToday ? pick("AUJOURD’HUI", "اليوم", "TODAY") : pick("DEMAIN", "غداً", "TOMORROW")}
+                        </Badge>
+                        <span className="font-mono text-xs font-semibold text-[var(--pg-muted)] tabular-nums">
+                          {c.numero}
                         </span>
                       </div>
-                      <span className="pg-badge" data-tone={STAGE_TONE[st]}>
-                        {stageLabels[st]}
+                      <Badge tone={STAGE_TONE[st]}>{stageLabels[st]}</Badge>
+                    </div>
+
+                    {/* 2. Produit / client + nombre de parts bien visible */}
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <strong className="text-lg sm:text-xl font-bold leading-snug text-[var(--pg-ink)]">
+                        {c.client}
+                      </strong>
+                      <span className="rounded-lg bg-[var(--pg-surface)] border border-[var(--pg-border)] px-2.5 py-1 text-base font-extrabold text-[var(--pg-ink)] tabular-nums">
+                        {c.portions} {pick("parts", "قطعة", "servings")}
                       </span>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+
+                    {/* 3. Alerte allergie rouge à contraste maximal impossible à rater à 2m */}
+                    {allergies.length > 0 && (
+                      <div
+                        role="alert"
+                        data-testid={`kitchen-allergy-badge-${c.id}`}
+                        className="rounded-xl border-2 border-red-900 bg-red-700 px-3.5 py-2.5 text-sm sm:text-base font-extrabold text-white tracking-wide shadow-sm"
+                      >
+                        ⚠ {pick("ALLERGIES STRICTES :", "حساسية خطيرة :", "STRICT ALLERGIES:")} {allergies.join(" · ")}
+                      </div>
+                    )}
+
+                    {/* 4. Parfums, fourrage, inscription et notes atelier */}
+                    {(c.briefSummary || c.notes) && (
+                      <div className="rounded-xl border-s-4 border-[var(--pg-accent)] bg-[var(--pg-surface)] px-3.5 py-2.5 space-y-1">
+                        {c.briefSummary && (
+                          <p className="text-sm sm:text-base font-semibold text-[var(--pg-ink)] leading-snug">
+                            {c.briefSummary}
+                          </p>
+                        )}
+                        {c.notes && (
+                          <p className="text-sm text-[var(--pg-muted)] leading-snug">
+                            {c.notes}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 5. Boutons tactiles KDS >= 48px */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                       {(["en_preparation", "cuisson_deco", "pret_boutique"] as KitchenStage[]).map((target) => (
                         <button
                           key={target}
                           type="button"
-                          onClick={() => setStage(`cake-${c.id}`, target)}
+                          onClick={() => setStage("cake", c.id, target)}
                           aria-pressed={st === target}
                           aria-label={`${stageLabels[target]} · ${c.client}`}
-                          className={st === target ? "pg-button text-xs" : "pg-button pg-button-secondary text-xs"}
+                          className={
+                            st === target
+                              ? "pg-button min-h-12 w-full justify-center text-sm font-bold"
+                              : "pg-button pg-button-secondary min-h-12 w-full justify-center text-sm font-semibold"
+                          }
                         >
                           {stageLabels[target]}
                         </button>
@@ -325,44 +463,76 @@ export default function KitchenLabScreen({
         <div className="pg-card pg-card-pad pg-stack">
           <div className="pg-card-head">
             <div>
-              <h3>Fournées &amp; préparations atelier</h3>
-              <p>Cochez l’avancement au fur et à mesure</p>
+              <h3 className="text-lg font-bold">
+                {pick("Fournées & préparations atelier", "دفعات الإنتاج والتحضيرات", "Lab Batches & Prep")}
+              </h3>
+              <p>{pick("Cochez l’avancement au fur et à mesure", "حدّث حالة التقدم خطوة بخطوة", "Tap each stage as batches progress")}</p>
             </div>
-            {orders !== null && <span className="pg-badge" data-tone="planned">
-              {activeOrders.length} fournée(s)
-            </span>}
+            {orders !== null && (
+              <Badge tone="info">{activeOrders.length} {pick("fournée(s)", "دفعة", "batch(es)")}</Badge>
+            )}
           </div>
 
           {orders === null ? (
-            <p className="pg-notice" data-kind="warning" role="status">Les fournées ne sont pas disponibles pour le moment.</p>
+            <FeedbackBanner tone="warning">
+              {pick("Les fournées ne sont pas disponibles pour le moment.", "دفعات الإنتاج غير متوفرة حالياً.", "Production batches are currently unavailable.")}
+            </FeedbackBanner>
           ) : activeOrders.length === 0 ? (
-            <p className="text-sm pg-muted">Aucune fournée planifiée pour le moment.</p>
+            <EmptyState
+              compact
+              title={pick("Aucune fournée planifiée", "لا توجد دفعات مبرمجة", "No scheduled batches")}
+              description={pick("Aucune fournée planifiée pour le moment.", "لا توجد دفعات إنتاج مبرمجة حالياً.", "No production batches are scheduled right now.")}
+            />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {activeOrders.slice(0, ordersLimit).map((o) => {
                 const st = currentStage(`of-${o.id}`, o.statut);
+                const isToday = o.date === today;
                 return (
-                  <article key={o.id} className="rounded-xl border p-3.5 space-y-2.5" style={{ background: "var(--pg-subtle)" }}>
+                  <article
+                    key={o.id}
+                    className={`rounded-2xl border-2 p-4 space-y-3 transition-colors ${
+                      st === "pret_boutique"
+                        ? "border-[var(--pg-ok-line)] bg-[var(--pg-ok-bg)]/40"
+                        : "border-[var(--pg-border)] bg-[var(--pg-subtle)]"
+                    }`}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <strong className="text-base">{o.title}</strong>
-                        <span className="block text-xs pg-muted">
-                          Quantité : <b>{quantite(o.planned)}</b> · {o.date ? dateLisible(o.date) : "Atelier"}
-                        </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone={isToday ? "warning" : "neutral"}>
+                          {isToday ? pick("AUJOURD’HUI", "اليوم", "TODAY") : o.date ? dateLisible(o.date) : pick("Atelier", "المخبر", "Lab")}
+                        </Badge>
+                        {o.numero && (
+                          <span className="font-mono text-xs font-semibold text-[var(--pg-muted)] tabular-nums">
+                            {o.numero}
+                          </span>
+                        )}
                       </div>
-                      <span className="pg-badge" data-tone={STAGE_TONE[st]}>
-                        {stageLabels[st]}
+                      <Badge tone={STAGE_TONE[st]}>{stageLabels[st]}</Badge>
+                    </div>
+
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <strong className="text-lg sm:text-xl font-bold leading-snug text-[var(--pg-ink)]">
+                        {o.title}
+                      </strong>
+                      <span className="rounded-lg bg-[var(--pg-surface)] border border-[var(--pg-border)] px-2.5 py-1 text-base font-extrabold text-[var(--pg-ink)] tabular-nums">
+                        × {quantite(o.planned)}
                       </span>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                       {(["en_preparation", "cuisson_deco", "pret_boutique"] as KitchenStage[]).map((target) => (
                         <button
                           key={target}
                           type="button"
-                          onClick={() => setStage(`of-${o.id}`, target)}
+                          onClick={() => setStage("of", o.id, target)}
                           aria-pressed={st === target}
                           aria-label={`${stageLabels[target]} · ${o.title} · ${o.numero}`}
-                          className={st === target ? "pg-button text-xs" : "pg-button pg-button-secondary text-xs"}
+                          className={
+                            st === target
+                              ? "pg-button min-h-12 w-full justify-center text-sm font-bold"
+                              : "pg-button pg-button-secondary min-h-12 w-full justify-center text-sm font-semibold"
+                          }
                         >
                           {stageLabels[target]}
                         </button>
@@ -371,7 +541,17 @@ export default function KitchenLabScreen({
                   </article>
                 );
               })}
-              {activeOrders.length > ordersLimit && <button type="button" className="pg-button pg-button-secondary" onClick={() => setOrdersLimit((limit) => limit + 8)}>Afficher plus de fournées ({activeOrders.length - ordersLimit} restantes)</button>}
+              {activeOrders.length > ordersLimit && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="pos"
+                  className="w-full"
+                  onClick={() => setOrdersLimit((limit) => limit + 8)}
+                >
+                  Afficher plus de fournées ({activeOrders.length - ordersLimit} restantes)
+                </Button>
+              )}
             </div>
           )}
         </div>

@@ -79,19 +79,24 @@ test('B-008 : la table n’est lisible ni par anon ni par authentifié', async (
   } finally { await db.close(); }
 });
 
-test('B-008 : anon peut appeler la vérification par source (exposition voulue)', async () => {
+test('S04-F001 : anon ne peut plus appeler la vérification par source', async () => {
   const db = await chargerTout();
   try {
+    // Avant la 59, `anon` pouvait appeler cette RPC directement : le plafond
+    // par source devenait facultatif, l'appelant choisissait sa `p_source`.
     const r = (await db.query(`select has_function_privilege('anon','public.patisgest_verifier_source_vitrine(text,text)','execute') as v`)).rows[0];
-    assert.equal(r.v, true);
+    assert.equal(r.v, false);
+    const d = (await db.query(`select has_function_privilege('anon','public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)','execute') as v`)).rows[0];
+    assert.equal(d.v, false);
   } finally { await db.close(); }
 });
 
-test('B-008 : plafond global relevé à 300 ; migration rejouable', async () => {
+test('B-008 : plafond global configurable 120 par défaut ; migration rejouable', async () => {
   const db = await chargerTout();
   try {
     const def = (await db.query(`select pg_get_functiondef('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)'::regprocedure) as d`)).rows[0].d;
-    assert.match(def, /if v_flux >= 300 then/);
+    assert.match(def, /if v_flux >= v_max_flux then/);
+    assert.match(def, /v_max_flux int := 120/);
     assert.doesNotMatch(def, /if v_flux >= 30 then/);
     await db.exec(await readFile(new URL(`../supabase/${cheminMigration('38-anti-abus-vitrine-source.sql')}`, import.meta.url), 'utf8'));
     // Intention du test : la 38 est rejouable sur son propre périmètre. La version

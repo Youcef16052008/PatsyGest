@@ -1,3 +1,4 @@
+import { logIgnoredError } from "./safe-error.ts";
 import { createECDH, createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 
 export const TRIAL_DURATION_MIN_DAYS = 60;
@@ -77,8 +78,9 @@ function deriveDeterministicP256Jwk(seed: string): { privateJwk: EcJwk; publicJw
         const privateJwk: EcJwk = { ...publicJwk, d: dB64 };
         return { privateJwk, publicJwk };
       }
-    } catch {
+    } catch (ignoredErr) {
       // Retry with next counter if scalar out of curve order.
+      logIgnoredError("trial-crypto", ignoredErr);
     }
   }
   throw new Error("Impossible de dériver la clé de licence ECDSA P-256.");

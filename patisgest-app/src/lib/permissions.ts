@@ -110,6 +110,18 @@ export function canDeleteRecipes(role: Role): boolean {
 }
 
 /**
+ * Suppression d'une sortie de tiroir (achat marché, avance ouvrier, retrait).
+ *
+ * Une sortie de tiroir retire de l'espèces attendues à la clôture : c'est la
+ * porte ouverte à l'effacement d'un manquant. Le vendeur peut en CRÉER une
+ * (il paie le boulanger), jamais la retirer — seule la correction par le
+ * propriétaire est acceptée, et elle reste tracée (migration 66).
+ */
+export function canDeleteDrawerCashOut(role: Role): boolean {
+  return role === "proprietaire";
+}
+
+/**
  * Rôles labo et vendeur activés avec leurs vues sécurisées sans colonnes financières
  * réconciliées dans `supabase/50-roles-permissions-vues.sql`.
  */
@@ -124,5 +136,30 @@ export function roleDisponible(role: Role): boolean {
  * NF-10 : qui peut lire le journal d'audit du tenant (propriétaire uniquement).
  */
 export function canReadAudit(role: Role): boolean {
+  return role === "proprietaire";
+}
+
+/** Propriétaire et labo règlent les seuils d'alerte et minimums en stock/achats. */
+export function canManageStockAlerts(role: Role): boolean {
+  return role === "proprietaire" || role === "labo";
+}
+
+/** La mise en production du jour (gâteaux, tartes, fournées) est réservée au propriétaire et au labo. */
+export function canAccessDailyProduction(role: Role): boolean {
+  return role === "proprietaire" || role === "labo";
+}
+
+/** Les recettes/CA en dinars de la boutique sont réservés au propriétaire seul. */
+export function canViewSalesMoney(role: Role): boolean {
+  return role === "proprietaire";
+}
+
+/** Le vendeur ne voit que le stock des produits finis en boutique (jamais les matières premières labo). */
+export function canSeeRawMaterials(role: Role): boolean {
+  return role === "proprietaire" || role === "labo";
+}
+
+/** Seul le propriétaire peut basculer directement vers les comptes labo/vendeur de ses boutiques. */
+export function canSwitchShopAccounts(role: Role): boolean {
   return role === "proprietaire";
 }

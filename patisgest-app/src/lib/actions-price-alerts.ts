@@ -5,6 +5,7 @@ import { getSessionContext } from "./auth";
 import { messageUtilisateur } from "./erreurs-db";
 import {
   evaluateEmployeePriceSubmission,
+  normalizeOwnerAlertType,
   type OwnerAlertStatus,
   type OwnerPriceAlert,
   type PriceAlertProductCategory,
@@ -34,7 +35,7 @@ type AlertRow = {
 function mapRow(r: AlertRow): OwnerPriceAlert {
   return {
     id: r.id,
-    type: r.type === "prix_trop_bas" ? "prix_trop_bas" : "nouveau_prix_employe",
+    type: normalizeOwnerAlertType(r.type),
     severite: r.severite === "critical" ? "critical" : r.severite === "info" ? "info" : "warning",
     cibleType: (r.cible_type as PriceAlertTargetType) || "nouveau_produit",
     cibleId: r.cible_id ?? "",
@@ -153,13 +154,27 @@ export async function resolveOwnerPriceAlertCloud(
   const ctx = await getSessionContext();
   if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
   if (!estProprietaireSeul(ctx.role)) return { ok: false, erreur: "Réservé au propriétaire." };
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(alertId ?? "").trim())) {
+    return { ok: false, erreur: "Alerte invalide." };
+  }
+  if (!["approuve", "corrige", "bloque"].includes(decision)) {
+    return { ok: false, erreur: "Décision invalide." };
+  }
+  let cleanPrix: number | null = null;
+  if (decision === "corrige") {
+    const num = Number(nouveauPrixDa);
+    if (!Number.isFinite(num) || num <= 0 || num > 100_000_000) {
+      return { ok: false, erreur: "Nouveau prix invalide." };
+    }
+    cleanPrix = Math.round(num * 100) / 100;
+  }
 
   try {
     const db = await createClient();
     const { error } = await db.rpc("traiter_alerte_prix_patron", {
-      p_alerte_id: alertId,
+      p_alerte_id: alertId.trim(),
       p_decision: decision,
-      p_nouveau_prix: decision === "corrige" ? nouveauPrixDa : null,
+      p_nouveau_prix: cleanPrix,
     });
     if (error) return { ok: false, erreur: messageUtilisateur(error, "Décision refusée") };
     revalidatePath("/tableau-de-bord");

@@ -14,6 +14,8 @@
 //  - les RPC `equipe_*` et `patisgest_tous_sites_autorises` : fonctionnalité
 //    expérimentale locale (`equipeExperimentaleActive`) ou appel réservé aux
 //    rôles non-propriétaire — précisément les rôles masqués ci-dessus.
+//  - les quatre RPC assistant en brouillon : exclues uniquement lorsque leurs
+//    flags explicites sont absents ; activation => présence dans la chaîne exigée.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
@@ -104,7 +106,30 @@ test('F-19 matrice application × schéma : tout objet lu existe dans la chaîne
   const tablesLabo = [...litterales].filter((t) => /^(labo|vendeur)_/.test(t)).sort();
   const tablesDeployees = [...litterales].sort();
   const rpcsEquipe = [...rpcs].filter((r) => r.startsWith('equipe_')).sort();
-  const rpcsHorsChemin = [...rpcsEquipe].sort();
+  // Les brouillons assistant sont strictement désactivés par défaut. Si un flag
+  // est activé, l'exception disparaît et la RPC doit exister dans les migrations.
+  // Les tests de Server Actions vérifient séparément que chaque flag ferme
+  // l'accès avant toute requête et qu'aucun repli non idempotent n'est utilisé.
+  const assistant = [
+    ['pati_encaisser_credit', 'PATISGEST_ASSISTANT_CREDIT_WRITES', 'confirmPatiCreditAction'],
+    ['pati_receptionner_lot', 'PATISGEST_ASSISTANT_STOCK_WRITES', 'confirmPatiStockAction'],
+    ['pati_declarer_perte', 'PATISGEST_ASSISTANT_LOSS_WRITES', 'confirmPatiLossAction'],
+    ['pati_terminer_of', 'PATISGEST_ASSISTANT_PRODUCTION_WRITES', 'confirmPatiProductionAction'],
+  ];
+  const assistantSource = await readFile(new URL('../src/lib/assistant/actions-assistant.ts', import.meta.url), 'utf8');
+  const legacySource = await readFile(new URL('../src/lib/assistant/legacy-actions.ts', import.meta.url), 'utf8');
+  for (const [rpc, flag, action] of assistant) {
+    assert.ok(rpcs.has(rpc), `RPC assistant absente de l'inventaire : ${rpc}`);
+    const start = assistantSource.indexOf(`export async function ${action}(`);
+    const end = assistantSource.indexOf('\nexport async function ', start + 1);
+    const body = assistantSource.slice(start, end < 0 ? undefined : end);
+    const legacyStart = legacySource.indexOf(`export async function ${action}(`);
+    const legacyEnd = legacySource.indexOf('\nexport async function ', legacyStart + 1);
+    const legacyBody = legacySource.slice(legacyStart, legacyEnd < 0 ? undefined : legacyEnd);
+    assert.ok(start >= 0 && body.includes(`process.env.${flag} !== "1"`), `Garde ${flag} absente de ${action}`);
+    assert.ok(legacyStart >= 0 && legacyBody.includes(`process.env.${flag} !== "1"`) && legacyBody.indexOf(`process.env.${flag}`) < legacyBody.indexOf(`.rpc("${rpc}"`), `Garde ${flag} après l'appel ${rpc}`);
+  }
+  const rpcsHorsChemin = [...rpcsEquipe, ...assistant.filter(([, flag]) => process.env[flag] !== '1').map(([rpc]) => rpc)].sort();
   const rpcsDeployees = [...rpcs].filter((r) => !rpcsHorsChemin.includes(r)).sort();
 
   const { db, relations, fonctions } = await schemaDeploye();
@@ -129,7 +154,7 @@ test('F-19 matrice application × schéma : tout objet lu existe dans la chaîne
   }
 });
 
-test('F-19 matrice : les 9 vues labo/vendeur sont présentes dans la chaîne déployée', async () => {
+test('F-19 matrice : les 10 vues labo/vendeur sont présentes dans la chaîne déployée', async () => {
   const { db, relations } = await schemaDeploye();
   try {
     const vuesLabo = [...relations].filter((r) => /^(labo|vendeur)_/.test(r)).sort();
@@ -143,6 +168,7 @@ test('F-19 matrice : les 9 vues labo/vendeur sont présentes dans la chaîne dé
       'labo_ventes_quantites',
       'vendeur_lots',
       'vendeur_ordres_fabrication',
+      'vendeur_ventes',
     ]);
   } finally {
     await db.close();

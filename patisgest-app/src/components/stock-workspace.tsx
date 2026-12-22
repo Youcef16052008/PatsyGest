@@ -2,6 +2,8 @@ import "server-only";
 import { canReadCosts, canWrite, type SessionContext } from "@/lib/auth";
 import { articleAffiche, lireArticles, lireLots, lireSites, type WorkspaceDB } from "@/lib/workspace-read";
 import { jourLocal } from "@/lib/workspace-data";
+import StockColisageInventoryPanel from "./stock-colisage-inventory-panel";
+import { appliquerInventairePhysiqueAction, receiveColisage } from "@/lib/actions-stock";
 import { allergenesDerives, verifierDeclaration } from "@/lib/allergenes";
 import type { LabelIngredient, LabelLot } from "@/lib/label-model";
 import StockWriteForms from "./stock-write-forms";
@@ -16,7 +18,17 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
   const { clientId } = ctx;
   const peutEcrire = canWrite(ctx.role);
   const [articles, lots, sites, fournisseurs, recettes] = await Promise.all([
-    ctx.role === "labo" ? db.from("labo_articles").select("id, nom, code, niveau, unite, seuil, allergenes, traces").eq("client_id",clientId).order("nom").limit(1000).then(r=>r.error ? null : (r.data??[]).map(a=>({...a,pv_ht:0,tva:0}))) : lireArticles(db, clientId), lireLots(db, clientId, ctx.role), lireSites(db, clientId),
+    ctx.role === "labo"
+      ? (async () => {
+          let r = await db.from("labo_articles").select("id, nom, code, niveau, unite, seuil, alerte_jours, allergenes, traces, origine").eq("client_id", clientId).order("nom").limit(1000);
+          if (r.error && (r.error.code === "42703" || r.error.code === "PGRST204")) {
+            r = await db.from("labo_articles").select("id, nom, code, niveau, unite, seuil, allergenes, traces, origine").eq("client_id", clientId).order("nom").limit(1000) as typeof r;
+          }
+          return r.error ? null : (r.data ?? []).map((a) => ({ ...a, pv_ht: 0, tva: 0 }));
+        })()
+      : lireArticles(db, clientId),
+    lireLots(db, clientId, ctx.role),
+    lireSites(db, clientId),
     peutEcrire ? db.from("fournisseurs").select("id, nom").eq("client_id", clientId).order("nom") : null,
     peutEcrire && canReadCosts(ctx.role)
       ? db.from("recette_familles").select("id, produit_id, recette_versions!inner(id, ingredients)").eq("client_id", clientId).eq("recette_versions.active", true)
@@ -42,21 +54,50 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
   }
 
   const today = jourLocal();
-  const mappedArticles = articles?.map(articleAffiche) ?? null;
+  // L'inventaire physique inclut les lots bloqués, périmés et congelés présents sur le site.
+  const quantitesPhysiques: Record<string, Record<string, number>> = {};
+  for (const lot of lots ?? []) {
+    if (!(lot.qte > 0)) continue;
+    const byArticle = quantitesPhysiques[lot.siteId] ??= {};
+    byArticle[lot.articleId] = Math.round(((byArticle[lot.articleId] ?? 0) + lot.qte) * 10000) / 10000;
+  }
+  const siteInventaire = (sites ?? []).find(s => s.type === "laboratoire") ?? (sites ?? [])[0];
+  const coutsUnitaires = ctx.role !== "labo"
+    ? Object.fromEntries(((articles ?? []).map((a) => [a.id, Number((a as { pu_moyen?: unknown }).pu_moyen ?? 0)]) as [string, number][]))
+    : {};
+  const recipeProductIds = new Set((recettes?.data ?? []).map(r => r.produit_id));
+  const mappedArticles = articles?.map(a => ({ ...articleAffiche(a), ...(recipeProductIds.has(a.id) ? { origine: "recette" as const } : {}) })) ?? null;
 
   return <>
     <PageIntro title={ctx.role === "vendeur" ? "Ce qu’il y a en boutique" : "Mes stocks"} label="Inventaire" description={ctx.role === "vendeur" ? "Regardez ce qui reste, et demandez au labo ce qui manque." : "Ce qui reste, ce qui manque, et ce qui vient d’arriver. Trois choses, rien de plus."}/>
     <div className="pg-stack">
       {peutEcrire && <div id="gerer-stocks" className="pg-stack">
-        <Disclosure title="Importer une facture / bon fournisseur (photo)" description="Prenez-la en photo : les lignes sont recopiées, vous vérifiez, puis ça entre en stock." icon="store">
+        <Disclosure title="Scanner OCR local : bons fournisseurs, contrats & factures" description="100 % local (téléphone & PC, sans IA) : restaure la photo, lit le texte exact et ajoute automatiquement les matières au stock." icon="store">
           <InvoicePhotoIntake
             mode="supabase"
-            articles={(articles ?? []).map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}
+            hidePricingAndBills
+            catalog={(articles ?? []).map((a) => ({ id: a.id, nom: a.nom, unite: a.unite }))}
             sites={(sites ?? []).map((s) => ({ id: s.id, label: s.label }))}
           />
         </Disclosure>
         <StockWriteForms role={ctx.role} articles={(articles ?? []).map(a => ({ id: a.id, label: `${a.nom} · ${a.code}`, unite: a.unite }))}
           sites={sites ?? []} fournisseurs={(fournisseurs?.data ?? []).map(f => ({ id: f.id, label: f.nom }))}/>
+        <StockColisageInventoryPanel
+          articles={(articles ?? []).map((a) => ({
+            id: a.id,
+            nom: a.nom,
+            unite: a.unite,
+            theoriq: lots ? Math.round((quantitesPhysiques[siteInventaire?.id ?? ""]?.[a.id] ?? 0) * 10000) / 10000 : undefined,
+            coutUnitaireDa: Math.round((coutsUnitaires[a.id] ?? 0) * 100) / 100,
+          }))}
+          canViewMoney={ctx.role !== "labo"}
+          today={today}
+          sites={sites ?? []}
+          theoreticalBySite={lots ? quantitesPhysiques : undefined}
+          scopeKey={`${ctx.clientId}:${ctx.authUserId}:${ctx.role}`}
+          onApplyInventory={lots && sites ? appliquerInventairePhysiqueAction.bind(null, {}) : undefined}
+          onReceive={receiveColisage.bind(null, ctx.clientId, ctx.authUserId, siteInventaire?.id ?? "")}
+        />
         {produits.length > 0 && (
           <Disclosure title="Photos des gâteaux" description="Une photo par gâteau : elle s’affiche sur la caisse tactile." icon="cake">
             <ProductPhotoPicker
@@ -67,14 +108,13 @@ export default async function StockWorkspace({ ctx, db, filtre }: { ctx: Session
           </Disclosure>
         )}
         {produits.length > 0 && ctx.role !== "labo" && <Disclosure title="Étiquettes des produits" description="Ingrédients, allergènes, numéro de lot et date." icon="print">
-          {recettes?.error || !lots ? <Notice kind="warning">Les recettes ou les lots n’ont pas pu être chargés. Vérifiez la connexion avant de préparer des étiquettes.</Notice> :
+          {recettes?.error || !lots ? <Notice kind="warning">Recettes ou lots indisponibles.</Notice> :
             <LabelMaker produits={produits} recipes={ingredients} lots={lotsParProduit} allergenes={allergenes}/>}
         </Disclosure>}
-        {ctx.role === "labo" && <Notice kind="warning">Les étiquettes avec ingrédients ne sont pas encore disponibles en vue laboratoire.</Notice>}
       </div>}
       {ctx.role === "labo" && !articles
         ? <Notice kind="error">Le stock n&apos;est pas disponible sur cette installation : le module de confidentialité par rôle n&apos;a pas été appliqué en base. Le propriétaire peut lire les articles et les lots normalement.</Notice>
-        : <StockList key={filtre ?? "tous"} articles={mappedArticles} lots={lots} sites={sites} today={today} filtre={filtre}/>}
+        : <StockList key={filtre ?? "tous"} articles={mappedArticles} lots={lots} sites={sites} today={today} filtre={filtre} canEditAlerts={peutEcrire} sellerMode={ctx.role === "vendeur"} mode="supabase" scopeKey={clientId}/>}
       {ctx.role === "vendeur" && (
         <RestockRequestQuickForm
           mode="supabase"

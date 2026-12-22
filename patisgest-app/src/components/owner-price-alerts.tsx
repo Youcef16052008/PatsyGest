@@ -1,10 +1,13 @@
 "use client";
 
+import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, useSyncExternalStore, useTransition } from "react";
 import { resolveOwnerPriceAlertCloud } from "@/lib/actions-price-alerts";
 import { FREE_RECIPES_KEY_PREFIX, type FreeRecipe } from "@/lib/free-recipes";
 import {
   DEMO_OWNER_ALERTS_KEY_PREFIX,
+  isCashSecurityAlertType,
+  CASH_SECURITY_ALERT_LABELS,
   resolveOwnerPriceAlert,
   type OwnerPriceAlert,
 } from "@/lib/owner-price-guard";
@@ -86,8 +89,9 @@ export default function OwnerPriceAlerts({
           }
         }
       }
-    } catch {
+    } catch (ignoredErr) {
       /* ignore */
+      logIgnoredError("owner-price-alerts", ignoredErr);
     }
   }
 
@@ -112,7 +116,7 @@ export default function OwnerPriceAlerts({
           kind: "success",
           text:
             decision === "approuve"
-              ? `Prix de « ${alert.nomProduit} » approuvé (${dinars(alert.prixSaisiDa, false)}).`
+              ? isCashSecurityAlertType(alert.type) ? "Alerte caisse vérifiée ✓" : `Prix de « ${alert.nomProduit} » approuvé (${dinars(alert.prixSaisiDa, false)}).`
               : decision === "corrige"
                 ? `Prix de « ${alert.nomProduit} » corrigé à ${dinars(correctedVal ?? 0, false)}.`
                 : `Tarif de « ${alert.nomProduit} » bloqué.`,
@@ -136,7 +140,7 @@ export default function OwnerPriceAlerts({
           kind: "success",
           text:
             decision === "approuve"
-              ? `Prix de « ${alert.nomProduit} » validé ✓`
+              ? isCashSecurityAlertType(alert.type) ? "Alerte caisse vérifiée ✓" : `Prix de « ${alert.nomProduit} » validé ✓`
               : decision === "corrige"
                 ? `Prix corrigé à ${dinars(correctedVal ?? 0, false)} ✓`
                 : `Tarif bloqué ✓`,
@@ -146,6 +150,8 @@ export default function OwnerPriceAlerts({
   }
 
   const criticalCount = pendingAlerts.filter((a) => a.severite === "critical").length;
+  const cashAlerts = pendingAlerts.filter(a => isCashSecurityAlertType(a.type));
+  const priceAlerts = pendingAlerts.filter(a => !isCashSecurityAlertType(a.type));
 
   return (
     <section
@@ -157,10 +163,10 @@ export default function OwnerPriceAlerts({
         <div>
           <span className="pg-kicker">CONTRÔLE PATRON · PRIX ÉQUIPE</span>
           <h2>
-            {pendingAlerts.length} prix saisi{pendingAlerts.length > 1 ? "s" : ""} à vérifier
+            {priceAlerts.length > 0 && `${priceAlerts.length} prix saisi${priceAlerts.length > 1 ? "s" : ""} à vérifier`}{priceAlerts.length > 0 && cashAlerts.length > 0 && " · "}{cashAlerts.length > 0 && `${cashAlerts.length} alerte${cashAlerts.length > 1 ? "s" : ""} caisse`}
           </h2>
           <p>
-            Votre équipe peut proposer un prix sans bloquer le travail — vous êtes immédiatement averti pour valider ou corriger.
+            Vérifiez les prix proposés par votre équipe et les événements sensibles de la caisse.
           </p>
         </div>
         {criticalCount > 0 && (
@@ -177,7 +183,14 @@ export default function OwnerPriceAlerts({
       )}
 
       <div className="space-y-3">
-        {pendingAlerts.map((a) => (
+        {cashAlerts.map(a => (
+          <article key={a.id} className="rounded-xl border p-4 space-y-2" style={{ background: "var(--pg-warn-bg)", borderColor: "var(--pg-warn-ink)" }}>
+            <strong>{CASH_SECURITY_ALERT_LABELS[a.type as keyof typeof CASH_SECURITY_ALERT_LABELS]}</strong>
+            <p>{a.message}</p><p className="pg-help">{a.nomProduit} · {a.auteurNom}</p>
+            <button type="button" className="pg-button pg-button-secondary text-xs" disabled={pending} onClick={() => handleDecision(a, "approuve")}>Marquer comme vérifié</button>
+          </article>
+        ))}
+        {priceAlerts.map((a) => (
           <article
             key={a.id}
             className="rounded-xl border p-4 space-y-3"
@@ -197,7 +210,7 @@ export default function OwnerPriceAlerts({
                 </div>
                 <p className="mt-1 text-sm font-semibold">{a.message}</p>
               </div>
-              <div className="text-right">
+              <div className="text-end">
                 <strong className="text-lg block">{dinars(a.prixSaisiDa, false)}</strong>
                 {a.coutEstimeDa != null && (
                   <span className="text-xs pg-muted block">
