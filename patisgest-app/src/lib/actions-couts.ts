@@ -680,7 +680,7 @@ export async function updateRawMaterialPurchasePriceAction(
           erreur: "Votre espace doit être mis à jour pour recalculer les coûts et les prix.",
         };
       }
-      if (error.code === "P0001") return { erreur: error.message };
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
       return { erreur: messageUtilisateur(error, "Mise à jour du coût matière refusée") };
     }
 

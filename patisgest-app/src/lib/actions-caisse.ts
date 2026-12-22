@@ -216,7 +216,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
 
     const { data, error, status } = rpcRes;
     if (error) {
-      if (error.code === "P0001") return { erreur: error.message };
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
       if (error.code === "42501") {
         if (/remise|pin|prix|cr[eé]dit|sortie|plafond/i.test(error.message ?? "")) {
           return { erreur: error.message };
@@ -403,7 +403,7 @@ export async function importZReal(_prev: SaleState, formData: FormData): Promise
       p_confirm: confirm,
     });
     if (error) {
-      if (error.code === "P0001") return { erreur: error.message };
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
       if (error.code === "42501") return { erreur: "Votre rôle n'autorise pas cet import." };
       if (error.code === "23505") return { erreur: "Ce Z a déjà été importé pour cette caisse et cette date." };
       return { erreur: messageUtilisateur(error, "Import refusé") };
@@ -500,7 +500,7 @@ export async function createAvoir(_prev: AvoirState, formData: FormData): Promis
     }
     const { data, error } = rpcRes;
     if (error) {
-      if (error.code === "P0001") return { erreur: error.message };
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
       if (error.code === "42501") return { erreur: "Votre rôle n'autorise pas cette opération." };
       return { erreur: messageUtilisateur(error, "Avoir refusé") };
     }
@@ -647,7 +647,7 @@ export async function configurerSecuriteCaisseAction(
       if (error.code === "42501") {
         return { erreur: "Configuration sécurité caisse réservée au propriétaire." };
       }
-      if (error.code === "P0001") return { erreur: error.message };
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
       return { erreur: messageUtilisateur(error, "Configuration sécurité caisse refusée") };
     }
 

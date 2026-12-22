@@ -60,8 +60,8 @@ test('H18-01/H20-02 : le manifeste 01→78 a un test actif, sans todo 01→43', 
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  // La chaîne active compte 82 fichiers, sans le seed, jusqu'à la migration 83.
-  assert.equal(chaine.length, 82);
+  // La chaîne active compte 83 fichiers, sans le seed, jusqu'à la migration 84.
+  assert.equal(chaine.length, 83);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '83-phase5-m16-qodra-flow-unification.sql');
+  assert.equal(chaine.at(-1), '84-verrouillage-pilote-pin-flow-export.sql');
 });

@@ -147,6 +147,40 @@ test('H12-11 : export comptable complet, BOM et en-têtes', async () => {
   assert.match(corps, /AV-1/);
 });
 
+test('G50 préparatoire : route délivre un CSV daté, marqué non déclaratif, et ventilé par taux', async () => {
+  initialiser();
+  etat.sources.ventes = [{
+    id: 'v-mixte', numero: 'V-MIXTE', date_vente: '2026-11-26', site_id: 's1',
+    total_ht: 150, total_ttc: 173.5, lignes: [
+      { tva: 19, ht: 100, ttc: 119 },
+      { tva: 9, ht: 50, ttc: 54.5 },
+    ],
+  }];
+  const reponse = await exportComptable(url('/api/export/comptable?format=g50'));
+  assert.equal(reponse.status, 200);
+  assert.equal(reponse.headers.get('x-patisgest-g50-preparatoire'), '1');
+  assert.equal(reponse.headers.get('x-patisgest-g50-complete'), 'true');
+  const corps = await corpsCsvAvecBom(reponse);
+  assert.match(corps, /taux_tva_pct;base_ht_centimes;tva_centimes;ttc_centimes;nombre_pieces/);
+  assert.match(corps, /9;5000;450;5450;1/);
+  assert.match(corps, /19;10000;1900;11900;1/);
+});
+
+test('G50 préparatoire : route refuse une pièce multi-taux partiellement ventilée', async () => {
+  initialiser();
+  etat.sources.ventes = [{
+    id: 'v-incomplete', numero: 'V-INCOMPLETE', date_vente: '2026-11-26', site_id: 's1',
+    total_ht: 150, total_ttc: 173.5, lignes: [
+      { tva: 19, ht: 100, ttc: 119 },
+      { tva: 9, ttc: 54.5 },
+    ],
+  }];
+  const reponse = await exportComptable(url('/api/export/comptable?format=g50'));
+  assert.equal(reponse.status, 409);
+  assert.equal(reponse.headers.get('content-type')?.includes('text/csv'), false);
+  assert.match((await reponse.json()).erreur, /ventilation TVA fiable/i);
+});
+
 test('H12-11 : 20 001 avoirs donnent 413 au lieu d’un fichier partiel', async () => {
   initialiser();
   etat.sources.ventes = ventesEquilibrees();

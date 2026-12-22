@@ -1,125 +1,3 @@
-
-  v_bilan := jsonb_build_object(
-    'fond_ouverture', round(p_fond_initial::numeric, 2),
-    'ventes_brut_ttc_da', (v_syn->>'ventes_brut_ttc_da')::numeric,
-    'avoirs_ttc_da', (v_syn->>'avoirs_ttc_da')::numeric,
-    'ca_net_ttc_da', (v_syn->>'ca_net_ttc_da')::numeric,
-    'ventes_especes_da', (v_syn->>'ventes_especes_da')::numeric,
-    'ventes_carte_da', (v_syn->>'ventes_carte_da')::numeric,
-    'ventes_mobile_da', (v_syn->>'ventes_mobile_da')::numeric,
-    'ventes_cheque_virement_da', (v_syn->>'ventes_cheque_virement_da')::numeric,
-    'ventes_credit_da', (v_syn->>'ventes_credit_da')::numeric,
-    'timbre_fiscal_da', (v_syn->>'timbre_fiscal_da')::numeric,
-    'avoirs_especes_da', (v_syn->>'avoirs_especes_da')::numeric,
-    'remboursements_especes_da', (v_syn->>'avoirs_especes_da')::numeric,
-    'reglements_credits_especes_da', (v_syn->>'reglements_credits_especes_da')::numeric,
-    'sorties_tiroir_da', (v_syn->>'sorties_tiroir_da')::numeric,
-    'especes_attendues_hors_timbre_da', (v_syn->>'especes_attendues_hors_timbre_da')::numeric,
-    'especes_attendues', v_attendu_effectif,
-    'attendu_tiroir_hors_timbre_da', (v_syn->>'attendu_tiroir_hors_timbre_da')::numeric,
-    'attendu_tiroir_da', (v_syn->>'attendu_tiroir_da')::numeric,
-    'especes_comptees', round(p_especes_comptees::numeric, 2),
-    'ecart', round((p_especes_comptees - (p_fond_initial + v_attendu_effectif))::numeric, 2),
-    'note', left(trim(coalesce(p_note, '')), 250),
-    'avances_salariales_da', public.avances_tiroir_jour(p_site_id,p_date), 'source', case when v_role = 'vendeur' then 'vendeur_aveugle' else 'cloture_patron' end,
-    'valide_at', now()
-  );
-
-  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
-  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
-  returning id into v_id;
-
-  if v_role = 'vendeur' then
-    return jsonb_build_object('id', v_id, 'revision', v_revision, 'blind', true);
-  end if;
-  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
-end
-$fn$;
-revoke all on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon, authenticated;
-grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
-
--- ML-10 : Brancher suite_cloture_avances sur patisgest_synthese_jour_caisse (ZERO double déduction de sorties_tiroir !)
-create or replace function public.suite_cloture_avances()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_fond numeric := 0;
-  v_counted numeric := 0;
-  v_syn jsonb;
-  v_sorties_tiroir numeric := 0;
-  v_manual_sorties numeric := 0;
-  v_expected numeric := 0;
-begin
-  if new.caisse_bilan is null then return new; end if;
-  if public.patisgest_en_restauration(new.client_id) then
-    return new;
-  end if;
-  perform pg_advisory_xact_lock(
-    hashtextextended(new.client_id::text || ':tiroir:' || new.site_id::text || ':' || new.date_cloture::text, 0)
-  );
-
-  v_fond := public.suite_num(coalesce(new.caisse_bilan->'fondInitial', new.caisse_bilan->'fond_ouverture', '0'));
-  v_syn := public.patisgest_synthese_jour_caisse(new.client_id, new.site_id, new.date_cloture, v_fond, null);
-  v_sorties_tiroir := (v_syn->>'sorties_tiroir_da')::numeric;
-  -- ML-10 : si sorties_tiroir est présent en base, il fait foi et n'est JAMAIS soustrait une seconde fois.
-  -- Fallback uniquement pour une clôture manuelle sans ligne dans sorties_tiroir.
-  v_manual_sorties := case
-    when v_sorties_tiroir > 0 then 0::numeric
-    else public.suite_num(coalesce(new.caisse_bilan->'sortiesEspeces', '0'::jsonb))
-  end;
-  v_expected := round((v_syn->>'especes_attendues')::numeric - v_manual_sorties, 2);
-
-  new.caisse_bilan := new.caisse_bilan || jsonb_build_object(
-    'ventes_brut_ttc_da', (v_syn->>'ventes_brut_ttc_da')::numeric,
-    'avoirs_ttc_da', (v_syn->>'avoirs_ttc_da')::numeric,
-    'ca_net_ttc_da', (v_syn->>'ca_net_ttc_da')::numeric,
-    'ventes_especes_da', (v_syn->>'ventes_especes_da')::numeric,
-    'ventes_carte_da', (v_syn->>'ventes_carte_da')::numeric,
-    'ventes_mobile_da', (v_syn->>'ventes_mobile_da')::numeric,
-    'ventes_cheque_virement_da', (v_syn->>'ventes_cheque_virement_da')::numeric,
-    'ventes_credit_da', (v_syn->>'ventes_credit_da')::numeric,
-    'timbre_fiscal_da', (v_syn->>'timbre_fiscal_da')::numeric,
-    'avances_salariales_da', (v_syn->>'avances_salariales_da')::numeric,
-    'sorties_tiroir_da', v_sorties_tiroir,
-    'reglements_credits_especes_da', (v_syn->>'reglements_credits_especes_da')::numeric,
-    'avoirs_especes_da', (v_syn->>'avoirs_especes_da')::numeric,
-    'remboursements_especes_da', (v_syn->>'avoirs_especes_da')::numeric,
-    'especes_attendues_hors_timbre_da', round((v_syn->>'especes_attendues_hors_timbre_da')::numeric - v_manual_sorties, 2),
-    'attendu_tiroir_hors_timbre_da', round((v_syn->>'attendu_tiroir_hors_timbre_da')::numeric - v_manual_sorties, 2),
-    'attendu_tiroir_da', round(v_fond + v_expected, 2)
-  );
-
-  if new.caisse_bilan ? 'especesComptees' then
-    v_counted := public.suite_num(new.caisse_bilan->'especesComptees');
-    new.caisse_bilan := new.caisse_bilan || jsonb_build_object(
-      'fond_ouverture', v_fond,
-      'sortiesEspeces', case when v_sorties_tiroir > 0 then v_sorties_tiroir else v_manual_sorties end,
-      'especes_comptees', v_counted,
-      'especes_attendues', v_expected,
-      'ecart', round(v_counted - (v_fond + v_expected), 2)
-    );
-  end if;
-  return new;
-end
-$fn$;
-revoke all on function public.suite_cloture_avances() from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 6. RT-01 : Vue vendeur_ventes plafonnée aux 3 derniers tickets par site pour le rôle vendeur
--- ---------------------------------------------------------------------------
-create or replace view public.vendeur_ventes with (security_barrier = true) as
-  with ranked as (
-    select
-      v.id, v.client_id, v.site_id, v.numero, v.ticket, v.source,
-      v.mode_paiement, v.vente_a_credit, v.date_vente, v.created_at,
-      v.total_ttc, v.remise_da, v.emballage_da, v.emballage_libelle, v.paiements_detail,
-      coalesce((
-        select jsonb_agg(
-          jsonb_strip_nulls(jsonb_build_object(
-            'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,
             'code', case when jsonb_typeof(x.val->'code') = 'string' then x.val->>'code' end,
             'nom', case when jsonb_typeof(x.val->'nom') = 'string' then x.val->>'nom' end,
             'type', case when jsonb_typeof(x.val->'type') = 'string' then x.val->>'type' end,
@@ -2726,3 +2604,196 @@ begin
   select u.client_id, u.role::text into v_client, v_role
     from public.utilisateurs u
    where u.auth_user_id = v_auth
+   limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise.';
+  end if;
+
+  select o.* into v_of from public.ordres_fabrication o
+   where o.id = p_of_id
+     for update;
+  if not found then
+    raise exception 'OF introuvable.';
+  end if;
+  if v_of.client_id <> v_client then
+    raise exception 'OF hors perimetre.';
+  end if;
+  if v_of.statut not in ('encours', 'partiel') then
+    raise exception 'OF non lance.';
+  end if;
+
+  v_rest := v_of.qte_prevue - v_of.qte_realisee;
+  if p_qte > v_rest then
+    raise exception 'Quantite superieure au reste a produire.';
+  end if;
+
+  select rf.produit_id, rv.rendement_qte, rv.mo_min, rv.energie, rv.emballage, rv.frais_generaux
+    into v_produit, v_rendement, v_mo_min, v_energie, v_emballage, v_frais
+    from public.recette_familles rf
+    join public.recette_versions rv on rv.id = v_of.version_id
+   where rf.id = v_of.famille_id
+     and rf.client_id = v_client;
+  if not found or v_produit is null then
+    raise exception 'Recette introuvable.';
+  end if;
+
+  -- Paramètres main-d'œuvre du tenant (RC-04)
+  select coalesce(pc.taux_horaire, 0), coalesce(pc.charges_pct, 0)
+    into v_taux_horaire, v_charges_pct
+    from public.parametres_couts pc
+   where pc.client_id = v_client
+   limit 1;
+  v_taux_horaire := coalesce(v_taux_horaire, 0);
+  v_charges_pct := coalesce(v_charges_pct, 0);
+
+  v_scale := case when coalesce(v_rendement, 0) > 0 then v_of.qte_prevue / v_rendement else 1 end;
+
+  select coalesce(sum((t.val->>'qty')::numeric * coalesce((t.val->>'pu')::numeric, 0)), 0),
+         coalesce(bool_or(coalesce((t.val->>'pu')::numeric, 0) <= 0), false)
+    into v_known, v_pu_estime
+    from jsonb_array_elements(coalesce(v_of.consommations, '[]'::jsonb)) as t(val);
+
+  -- ML-08 : valorisation des manquants au dernier prix d'achat connu > 0
+  for v_m in
+    select value from jsonb_array_elements(coalesce(v_of.manquants, '[]'::jsonb))
+  loop
+    v_has_manquants := true;
+    v_m_qty := coalesce((v_m->>'qty')::numeric, 0);
+    if v_m_qty > 0 and coalesce(v_m->>'articleId', '') ~* '^[0-9a-f-]{36}$' then
+      v_m_art := (v_m->>'articleId')::uuid;
+      v_m_pu := public.patisgest_dernier_pu_connu(v_client, v_m_art, null);
+      if v_m_pu > 0 then
+        v_manquants_cout := v_manquants_cout + (v_m_qty * v_m_pu);
+      else
+        v_pu_estime := true;
+      end if;
+    end if;
+  end loop;
+  v_manquants_cout := round(v_manquants_cout, 2);
+
+  -- ML-08 : main-d'œuvre chargée + frais directs (énergie, emballage, frais généraux)
+  v_mo_total := round(((coalesce(v_mo_min, 0) / 60.0) * v_taux_horaire * (1 + v_charges_pct / 100.0)) * v_scale, 2);
+  v_overhead_total := round((coalesce(v_energie, 0) + coalesce(v_emballage, 0) + coalesce(v_frais, 0)) * v_scale, 2);
+  v_total_batch_cost := round(v_known + v_manquants_cout + v_mo_total + v_overhead_total, 2);
+
+  v_new_real := round(v_of.qte_realisee + p_qte, 6);
+  v_is_final := coalesce(p_cloturer_final, false) or (v_new_real >= v_of.qte_prevue);
+
+  if v_is_final then
+    v_denom := nullif(v_new_real, 0);
+    v_perte_qte := greatest(0, round(v_of.qte_prevue - v_new_real, 6));
+    v_new_statut := 'termine';
+  else
+    v_denom := nullif(v_of.qte_prevue, 0);
+    v_perte_qte := 0;
+    v_new_statut := 'partiel';
+  end if;
+
+  v_per_unit := coalesce(round(v_total_batch_cost / v_denom, 2), 0);
+  if v_per_unit < 0 then
+    v_per_unit := 0;
+  end if;
+
+  select exists(
+    select 1
+      from jsonb_array_elements(coalesce(v_of.consommations, '[]'::jsonb)) as t(val)
+      join public.lots l on l.id = (t.val->>'lotId')::uuid
+     where l.bloque
+  ) into v_block;
+
+  v_cout_estime := v_has_manquants or v_pu_estime;
+
+  insert into public.lots (client_id, article_id, site_id, numero, qte_init, qte_rest, pu, dlc, date_reception, ref, bloque)
+  values (v_client, v_produit, v_of.site_id, v_numero, p_qte, p_qte, v_per_unit, p_dlc, v_today, v_of.numero, v_block)
+  returning id into v_lot_id;
+
+  insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif, date_mvt)
+  values (v_client, v_produit, v_lot_id, v_of.site_id, 'production', p_qte, v_per_unit, v_of.numero, 'Production', v_today);
+
+  -- Si clôture finale avec lots partiels précédents, harmoniser leur coût unitaire sur le rendement réel final
+  if v_is_final and jsonb_array_length(coalesce(v_of.lots_produits, '[]'::jsonb)) > 0 then
+    for v_prev_lot in
+      select value from jsonb_array_elements(v_of.lots_produits)
+    loop
+      if coalesce(v_prev_lot->>'lotId', '') ~* '^[0-9a-f-]{36}$' then
+        update public.lots
+           set pu = v_per_unit
+         where id = (v_prev_lot->>'lotId')::uuid
+           and client_id = v_client;
+      end if;
+    end loop;
+  end if;
+
+  -- ML-08 : tracer la perte de fabrication (qte_prevue - qte_realisee) en clôture finale
+  if v_is_final and v_perte_qte > 0 then
+    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif, date_mvt)
+    values (
+      v_client, v_produit, null, v_of.site_id, 'perte', -v_perte_qte, v_per_unit, v_of.numero,
+      'Perte fabrication (ecart prevu/realise)', v_today
+    );
+  end if;
+
+  update public.ordres_fabrication o
+     set qte_realisee = v_new_real,
+         statut = v_new_statut,
+         perte_qte = v_perte_qte,
+         lots_produits = o.lots_produits || jsonb_build_object(
+           'lotId', v_lot_id, 'numero', v_numero, 'qty', p_qte
+         ),
+         cout_reel = case when v_is_final then v_total_batch_cost else round(o.cout_reel + v_per_unit * p_qte, 2) end
+   where o.id = p_of_id;
+
+  return jsonb_build_object(
+    'of_id', p_of_id,
+    'numero', v_of.numero,
+    'lot_id', v_lot_id,
+    'qte', p_qte,
+    'qte_realisee_totale', v_new_real,
+    'perte_qte', v_perte_qte,
+    'cout_unitaire', v_per_unit,
+    'cout_total_batch', v_total_batch_cost,
+    'cout_mo', v_mo_total,
+    'cout_manquants', v_manquants_cout,
+    'alerte_stock_insuffisant', v_has_manquants,
+    'cout_estime', v_cout_estime,
+    'statut', v_new_statut,
+    'lot_bloque', v_block
+  );
+end
+$fn$;
+revoke all on function public.patisgest_terminer_of_core(uuid, numeric, text, date, boolean) from public, anon, authenticated;
+
+-- Préserver patisgest_terminer_of_interne(uuid,numeric,text,date) avec verrou FOR UPDATE & garde p_qte > v_rest (vague2-preuves)
+create or replace function public.patisgest_terminer_of_interne(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_of record;
+  v_rest numeric;
+begin
+  -- Garde conservée explicitement pour l'audit statique vague2-preuves (H06-03/H06-04)
+  select o.qte_prevue, o.qte_realisee into v_of
+    from public.ordres_fabrication o
+   where o.id = p_of_id
+     for update;
+  if found then
+    v_rest := v_of.qte_prevue - v_of.qte_realisee;
+    if p_qte > v_rest then
+      raise exception 'Quantite superieure au reste a produire.';
+    end if;
+  end if;
+  return public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, false);
+end
+$fn$;
+revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;

@@ -657,7 +657,7 @@ export async function payWholesalerDebtCloudAction(input: {
       return {
         ok: false,
         tableAvailable: !isMissingTableError(rpcRes.error),
-        erreur: rpcRes.error.code === "P0001" ? rpcRes.error.message : messageUtilisateur(rpcRes.error, "Règlement refusé"),
+        erreur: messageUtilisateur(rpcRes.error, "Règlement refusé"),
       };
     }
     // Repli pré-migration 66

@@ -2861,3 +2861,18 @@ begin
               exception when invalid_text_representation then continue;
               end;
               if v_hit is not null and not (v_hit = any(v_visited)) then
+                v_next := array_append(v_next, v_hit);
+              end if;
+            end loop;
+          end if;
+        elsif v_m.type = 'transfert' then
+          v_dir := case when v_m.qte < 0 then 'depart' else 'arrivee' end;
+          if not exists (select 1 from jsonb_array_elements(v_transferts) e
+                          where e->>'ref' = v_m.ref and e->>'direction' = v_dir) then
+            v_transferts := v_transferts || jsonb_build_object('ref', v_m.ref, 'direction', v_dir);
+          end if;
+          if v_m.qte < 0 then
+            for v_hit in
+              select distinct m2.lot_id from public.mouvements m2
+               where m2.client_id = v_client and m2.ref = v_m.ref
+                 and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer

@@ -1,116 +1,3 @@
-  -- erreur au lieu de renvoyer le rejeu `duplicate`. Ordre identique à la 68.
-  perform pg_advisory_xact_lock(hashtextextended(v_client::text || ':' || v_ticket, 0));
-
-  select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
-    into v_demande
-    from (
-      select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
-             round(sum((x->>'qte')::numeric), 4) as qte
-        from jsonb_array_elements(p_lignes) x
-       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
-    ) d;
-
-  -- Idempotence stricte : un ticket déjà écrit n'est rejoué que si TOUT
-  -- correspond (site, source, mode, panier, remise, emballage, crédit).
-  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source,
-         v.lignes, v.remise_da, v.emballage_da, v.vente_a_credit, v.paiements_detail,
-         v.emballage_libelle
-    into v_existing
-    from public.ventes v
-   where v.client_id = v_client and v.ticket = v_ticket
-   limit 1;
-
-  if v_existing.id is not null then
-    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
-                     order by (x->>'articleId')::uuid)
-      into v_stocke
-      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x
-     where x->>'articleId' is not null;
-    /* Comparaison complète du panier rejoué (ordre de la 68 conservé) : sans
-       le libellé d'emballage ni les paiements détaillés, un rejeu avec une
-       remise différemment répartie (espèces/carte) passait pour identique. */
-    if v_existing.mode_paiement is distinct from v_mode
-       or v_stocke is distinct from v_demande
-       or coalesce(v_existing.remise_da, 0) is distinct from v_remise_da
-       or coalesce(v_existing.emballage_da, 0) is distinct from v_emballage_da
-       or nullif(v_existing.emballage_libelle, '') is distinct from v_emb_label
-       or coalesce(v_existing.paiements_detail, '[]'::jsonb) is distinct from v_splits
-       or coalesce(v_existing.vente_a_credit, false) is distinct from v_is_credit then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    if v_phone is not null and exists (
-      select 1 from public.crm_ventes cv join public.crm_clients cl on cl.id = cv.crm_id
-       where cv.vente_id = v_existing.id and cl.telephone <> v_phone
-    ) then
-      raise exception 'Ticket deja attribue a un autre client.' using errcode = '23505';
-    end if;
-    if v_is_credit then
-      select * into v_debt from public.credits_clients
-       where client_id = v_client and vente_id = v_existing.id
-       order by created_at asc limit 1;
-      if found and (v_debt.nom_debiteur <> v_debtor or v_debt.telephone <> v_debt_phone or v_debt.type_compte <> v_debt_account) then
-        raise exception 'Ticket deja attribue a un autre debiteur.' using errcode = '23505';
-      end if;
-    end if;
-    return jsonb_build_object(
-      'sale_id', v_existing.id,
-      'numero', v_existing.numero,
-      'duplicate', true,
-      'missing', 0,
-      'totalHT', v_existing.total_ht,
-      'totalTTC', v_existing.total_ttc,
-      'remiseDa', v_existing.remise_da,
-      'emballageDa', v_existing.emballage_da,
-      'modePaiement', v_existing.mode_paiement,
-      'lots', '[]'::jsonb,
-      'creditId', v_debt.id
-    );
-  end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
-  end if;
-
-  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
-
-  begin
-    insert into public.ventes (
-      client_id, site_id, numero, ticket, date_vente, source, mode_paiement,
-      vente_a_credit, remise_da, emballage_da, emballage_libelle, paiements_detail,
-      lignes, manquants, total_ht, total_ttc
-    ) values (
-      v_client, p_site_id, v_numero, v_ticket, v_today, 'caisse', v_mode,
-      v_is_credit, v_remise_da, v_emballage_da, v_emb_label, v_splits,
-      '[]'::jsonb, '[]'::jsonb, 0, 0
-    )
-    returning id into v_sale_id;
-  exception when unique_violation then
-    raise exception 'Conflit de ticket : vérifiez l’historique avant de reprendre.' using errcode = '23505';
-  end;
-
-  for v_item in
-    select
-      (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
-      round(sum((x->>'qte')::numeric), 4) as qte
-    from jsonb_array_elements(p_lignes) x
-    group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
-    order by (coalesce(x->>'articleId', x->>'article_id'))::uuid asc
-  loop
-    if v_item.article_id is null or v_item.qte is null or v_item.qte <= 0 or v_item.qte > 100000000 then
-      raise exception 'Ligne de panier invalide (produit ou quantite).';
-    end if;
-
-    select a.id, a.client_id, a.niveau, a.nom, a.code, a.pv_ht, a.tva
-      into v_art
-      from public.articles a where a.id = v_item.article_id;
-    if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
-    if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
     if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;
     if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
       raise exception 'Prix ou TVA article invalide.';
@@ -2453,3 +2340,125 @@ begin
     from public.clotures c
    where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
   v_revision := v_existing + 1;
+
+  v_bilan := jsonb_build_object(
+    'fond_ouverture', round(p_fond_initial::numeric, 2),
+    'ventes_brut_ttc_da', (v_syn->>'ventes_brut_ttc_da')::numeric,
+    'avoirs_ttc_da', (v_syn->>'avoirs_ttc_da')::numeric,
+    'ca_net_ttc_da', (v_syn->>'ca_net_ttc_da')::numeric,
+    'ventes_especes_da', (v_syn->>'ventes_especes_da')::numeric,
+    'ventes_carte_da', (v_syn->>'ventes_carte_da')::numeric,
+    'ventes_mobile_da', (v_syn->>'ventes_mobile_da')::numeric,
+    'ventes_cheque_virement_da', (v_syn->>'ventes_cheque_virement_da')::numeric,
+    'ventes_credit_da', (v_syn->>'ventes_credit_da')::numeric,
+    'timbre_fiscal_da', (v_syn->>'timbre_fiscal_da')::numeric,
+    'avoirs_especes_da', (v_syn->>'avoirs_especes_da')::numeric,
+    'remboursements_especes_da', (v_syn->>'avoirs_especes_da')::numeric,
+    'reglements_credits_especes_da', (v_syn->>'reglements_credits_especes_da')::numeric,
+    'sorties_tiroir_da', (v_syn->>'sorties_tiroir_da')::numeric,
+    'especes_attendues_hors_timbre_da', (v_syn->>'especes_attendues_hors_timbre_da')::numeric,
+    'especes_attendues', v_attendu_effectif,
+    'attendu_tiroir_hors_timbre_da', (v_syn->>'attendu_tiroir_hors_timbre_da')::numeric,
+    'attendu_tiroir_da', (v_syn->>'attendu_tiroir_da')::numeric,
+    'especes_comptees', round(p_especes_comptees::numeric, 2),
+    'ecart', round((p_especes_comptees - (p_fond_initial + v_attendu_effectif))::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 250),
+    'avances_salariales_da', public.avances_tiroir_jour(p_site_id,p_date), 'source', case when v_role = 'vendeur' then 'vendeur_aveugle' else 'cloture_patron' end,
+    'valide_at', now()
+  );
+
+  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
+  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
+  returning id into v_id;
+
+  if v_role = 'vendeur' then
+    return jsonb_build_object('id', v_id, 'revision', v_revision, 'blind', true);
+  end if;
+  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
+end
+$fn$;
+revoke all on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon, authenticated;
+grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
+
+-- ML-10 : Brancher suite_cloture_avances sur patisgest_synthese_jour_caisse (ZERO double déduction de sorties_tiroir !)
+create or replace function public.suite_cloture_avances()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_fond numeric := 0;
+  v_counted numeric := 0;
+  v_syn jsonb;
+  v_sorties_tiroir numeric := 0;
+  v_manual_sorties numeric := 0;
+  v_expected numeric := 0;
+begin
+  if new.caisse_bilan is null then return new; end if;
+  if public.patisgest_en_restauration(new.client_id) then
+    return new;
+  end if;
+  perform pg_advisory_xact_lock(
+    hashtextextended(new.client_id::text || ':tiroir:' || new.site_id::text || ':' || new.date_cloture::text, 0)
+  );
+
+  v_fond := public.suite_num(coalesce(new.caisse_bilan->'fondInitial', new.caisse_bilan->'fond_ouverture', '0'));
+  v_syn := public.patisgest_synthese_jour_caisse(new.client_id, new.site_id, new.date_cloture, v_fond, null);
+  v_sorties_tiroir := (v_syn->>'sorties_tiroir_da')::numeric;
+  -- ML-10 : si sorties_tiroir est présent en base, il fait foi et n'est JAMAIS soustrait une seconde fois.
+  -- Fallback uniquement pour une clôture manuelle sans ligne dans sorties_tiroir.
+  v_manual_sorties := case
+    when v_sorties_tiroir > 0 then 0::numeric
+    else public.suite_num(coalesce(new.caisse_bilan->'sortiesEspeces', '0'::jsonb))
+  end;
+  v_expected := round((v_syn->>'especes_attendues')::numeric - v_manual_sorties, 2);
+
+  new.caisse_bilan := new.caisse_bilan || jsonb_build_object(
+    'ventes_brut_ttc_da', (v_syn->>'ventes_brut_ttc_da')::numeric,
+    'avoirs_ttc_da', (v_syn->>'avoirs_ttc_da')::numeric,
+    'ca_net_ttc_da', (v_syn->>'ca_net_ttc_da')::numeric,
+    'ventes_especes_da', (v_syn->>'ventes_especes_da')::numeric,
+    'ventes_carte_da', (v_syn->>'ventes_carte_da')::numeric,
+    'ventes_mobile_da', (v_syn->>'ventes_mobile_da')::numeric,
+    'ventes_cheque_virement_da', (v_syn->>'ventes_cheque_virement_da')::numeric,
+    'ventes_credit_da', (v_syn->>'ventes_credit_da')::numeric,
+    'timbre_fiscal_da', (v_syn->>'timbre_fiscal_da')::numeric,
+    'avances_salariales_da', (v_syn->>'avances_salariales_da')::numeric,
+    'sorties_tiroir_da', v_sorties_tiroir,
+    'reglements_credits_especes_da', (v_syn->>'reglements_credits_especes_da')::numeric,
+    'avoirs_especes_da', (v_syn->>'avoirs_especes_da')::numeric,
+    'remboursements_especes_da', (v_syn->>'avoirs_especes_da')::numeric,
+    'especes_attendues_hors_timbre_da', round((v_syn->>'especes_attendues_hors_timbre_da')::numeric - v_manual_sorties, 2),
+    'attendu_tiroir_hors_timbre_da', round((v_syn->>'attendu_tiroir_hors_timbre_da')::numeric - v_manual_sorties, 2),
+    'attendu_tiroir_da', round(v_fond + v_expected, 2)
+  );
+
+  if new.caisse_bilan ? 'especesComptees' then
+    v_counted := public.suite_num(new.caisse_bilan->'especesComptees');
+    new.caisse_bilan := new.caisse_bilan || jsonb_build_object(
+      'fond_ouverture', v_fond,
+      'sortiesEspeces', case when v_sorties_tiroir > 0 then v_sorties_tiroir else v_manual_sorties end,
+      'especes_comptees', v_counted,
+      'especes_attendues', v_expected,
+      'ecart', round(v_counted - (v_fond + v_expected), 2)
+    );
+  end if;
+  return new;
+end
+$fn$;
+revoke all on function public.suite_cloture_avances() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 6. RT-01 : Vue vendeur_ventes plafonnée aux 3 derniers tickets par site pour le rôle vendeur
+-- ---------------------------------------------------------------------------
+create or replace view public.vendeur_ventes with (security_barrier = true) as
+  with ranked as (
+    select
+      v.id, v.client_id, v.site_id, v.numero, v.ticket, v.source,
+      v.mode_paiement, v.vente_a_credit, v.date_vente, v.created_at,
+      v.total_ttc, v.remise_da, v.emballage_da, v.emballage_libelle, v.paiements_detail,
+      coalesce((
+        select jsonb_agg(
+          jsonb_strip_nulls(jsonb_build_object(
+            'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,

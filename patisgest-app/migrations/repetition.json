@@ -609,6 +609,12 @@
    "sha256": "9a053a3eb8ef4f33f0f862daf1f4f2cc8dd2ad7543d4065fd77b37f766a4ebcc",
    "hors_fixture_pilote": true,
    "note": "Adaptation phase 5 du playbook au schéma 78 existant, version 83."
+  },
+  {
+   "file": "84-verrouillage-pilote-pin-flow-export.sql",
+   "sha256": "64b09ae661bf689c0a4a091384a442951254cb75ee96cb88dba3676588c65d1b",
+   "hors_fixture_pilote": true,
+   "note": "Migration 84 : isolation PIN patron dans caisse_secrets, bcrypt, verrouillage 15 min après 5 échecs et RPC de statut."
   }
  ],
  "exclus": [

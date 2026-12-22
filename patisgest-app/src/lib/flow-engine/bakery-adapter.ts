@@ -287,7 +287,19 @@ export function buildStockRunwayInputsFromWorkspace(p: {
         usableStock: qty,
         safetyStock: a.seuil,
         confirmedOrdersNeed: 0,
-        avgDailyShowcaseBurn: a.seuil * 0.2,
+        avgDailyShowcaseBurn: (() => {
+          const cutoff = plusJours(p.today, -30);
+          const soldPerDay = p.sales
+            .filter((sale) => sale.date.slice(0, 10) >= cutoff && sale.date.slice(0, 10) <= p.today)
+            .flatMap((sale) => sale.lignes)
+            .filter((line) => line.articleId === a.id)
+            .reduce((sum, line) => sum + Math.max(0, line.qty), 0) / 30;
+          if (soldPerDay > 0) return soldPerDay;
+          // La consommation synthétique est réservée aux données de démonstration et étiquetée.
+          return p.demoState ? a.seuil * 0.2 : 0;
+        })(),
+        confidence: p.sales.some((sale) => sale.date.slice(0, 10) >= plusJours(p.today, -30) && sale.lignes.some((line) => line.articleId === a.id)) ? "reliable" : p.demoState ? "cold_start" : "missing_data",
+        burnSource: p.sales.some((sale) => sale.date.slice(0, 10) >= plusJours(p.today, -30) && sale.lignes.some((line) => line.articleId === a.id)) ? "mouvements_30j" : p.demoState ? "recettes_demo" : "missing_data",
         leadTimeDays: 2,
         unitCostDa: unitCost,
       };

@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 83;
-/** La migration 83 finalise les évolutions Flow après les migrations 79 à 82. */
-export const VERSION_SCHEMA_MINIMALE = 83;
+export const VERSION_SCHEMA_REQUISE = 84;
+/** La migration 84 isole le PIN patron et active bcrypt avec verrouillage anti-bruteforce. */
+export const VERSION_SCHEMA_MINIMALE = 84;
 
 export type VerificationSchema =
   | { ok: true; version: number }

@@ -54,9 +54,9 @@ after(async () => {
   if (etat?.db) await etat.db.close();
 });
 
-test('Hotfix 3.1 SQL : migration 76 préservée, version courante 83 et zéro surcharge ambiguë sur importer_pack_patisserie_dz', async () => {
+test('Hotfix 3.1 SQL : migration 76 préservée, version courante 84 et zéro surcharge ambiguë sur importer_pack_patisserie_dz', async () => {
   const { db, version } = etat;
-  assert.equal(version, 83);
+  assert.equal(version, 84);
 
   const procs = await db.query(`
     select pg_get_function_identity_arguments(p.oid) as args
@@ -179,7 +179,7 @@ test('Hotfix 3.1 UI : B2B masqué quand transferts désactivé et écran Sécuri
 
   // UI Sécurité caisse câblée dans /parametres sans exposer le hash du PIN
   assert.match(paramsPage, /import CashSecuritySettings/);
-  assert.match(paramsPage, /pinConfigure:\s*typeof row\.pin_patron_hash === "string"/);
+  assert.match(paramsPage, /pinConfigure: Boolean\(pinConfigure\)/);
   assert.match(paramsPage, /<CashSecuritySettings\s+initial=\{cashSecurity\}/);
   assert.doesNotMatch(paramsPage, /pin_patron_hash:\s*/);
   assert.match(securityComponent, /configurerSecuriteCaisseAction/);

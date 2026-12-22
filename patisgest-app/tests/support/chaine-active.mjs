@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { chaineDeploiement, cheminMigration } from '../migrations-historique.mjs';
 
 /*
@@ -12,6 +13,8 @@ import { chaineDeploiement, cheminMigration } from '../migrations-historique.mjs
  * un déploiement Supabase ou une base pilote.
  */
 const PREAMBULE = `
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 create role authenticated; create role anon; create role service_role;
 create schema auth; grant usage on schema public,auth to authenticated,anon,service_role;
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
@@ -30,7 +33,7 @@ grant execute on function auth.uid() to authenticated,anon,service_role;`;
  * @returns {Promise<{ db: PGlite, fichiers: string[], version: number }>}
  */
 export async function creerChaineActive(options = {}) {
-  const db = new PGlite();
+  const db = new PGlite({ extensions: { pgcrypto } });
   const fichiers = chaineDeploiement().filter(file => !options.through || file <= options.through);
   try {
     await db.exec(PREAMBULE);

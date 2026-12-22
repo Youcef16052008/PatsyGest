@@ -46,8 +46,8 @@ test('Migration 69 — surface, tiroir, TVA par taux et restauration silencieuse
 
   try {
     assert.ok(version >= 69, 'app_schema_version doit atteindre au moins 69');
-    assert.equal(fichiers.length, 82, 'la chaîne active compte 82 fichiers (seed exclu)');
-    assert.equal(fichiers.at(-1), '83-phase5-m16-qodra-flow-unification.sql');
+    assert.equal(fichiers.length, 83, 'la chaîne active compte 83 fichiers (seed exclu)');
+    assert.equal(fichiers.at(-1), '84-verrouillage-pilote-pin-flow-export.sql');
 
     // Rejeu : la migration est entièrement additive et rejouable telle quelle.
     await db.exec(mig69Sql);

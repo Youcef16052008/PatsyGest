@@ -29,6 +29,7 @@ function periodeParDefaut(): { du: string; au: string } {
 function ExportComptable() {
   const [periode, setPeriode] = useState(periodeParDefaut);
   const lien = `/api/export/comptable?du=${periode.du}&au=${periode.au}`;
+  const lienG50 = `/api/export/comptable?du=${periode.du}&au=${periode.au}&format=g50`;
   return (
     <div className="mt-5 rounded-xl border border-violet-200 bg-violet-50 p-4">
       <h3 className="font-bold text-violet-900">Export comptable</h3>
@@ -63,11 +64,23 @@ function ExportComptable() {
         >
           ⬇ Télécharger l’export comptable
         </a>
+        <a
+          href={lienG50}
+          className="rounded-lg border border-violet-400 bg-white px-3 py-2 text-sm font-semibold text-violet-900 hover:bg-violet-100"
+          aria-label="Télécharger la synthèse préparatoire G50, non déclarative"
+        >
+          ⬇ Synthèse TVA préparatoire G50
+        </a>
       </div>
       <p className="mt-2 text-xs text-violet-700">
         Période par défaut : le mois précédent. Le rattachement aux comptes
         70x/445x doit être validé par votre comptable — nous ne choisissons pas
         votre plan comptable à votre place.
+      </p>
+      <p className="mt-2 text-xs text-violet-700">
+        La synthèse G50 ventile les bases et TVA en centimes par taux. C’est un
+        document préparatoire, pas une déclaration DGI : faites qualifier les
+        bases à 0 % et valider les rubriques par votre comptable avant dépôt.
       </p>
     </div>
   );

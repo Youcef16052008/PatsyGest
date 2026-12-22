@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     const admin = createAdminClient();
     if (!admin) return refus("Restauration indisponible : clé service serveur non configurée.", 503);
     const { data, error } = await admin.rpc("patisgest_restaurer_sauvegarde_admin", { p_dump: dump, p_actor_auth_id: ctx.authUserId, p_allow_fiscal_override: false });
-    if (error) return refus(error.code === "P0001" ? error.message : messageUtilisateur(error, "Restauration refusée"), error.code === "42501" ? 403 : 409);
+    if (error) return refus(messageUtilisateur(error, "Restauration refusée"), error.code === "42501" ? 403 : 409);
     if (!data || typeof data !== "object" || Array.isArray(data)) return refus("Résultat non confirmé. Vérifiez les données avant de réessayer.", 502);
     const res = data as { insere?: unknown; ignore?: unknown };
     if (!compteValide(res.insere) || !compteValide(res.ignore)) return refus("Résultat non confirmé. Vérifiez les données avant de réessayer.", 502);
