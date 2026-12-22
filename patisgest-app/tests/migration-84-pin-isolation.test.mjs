@@ -8,12 +8,12 @@ let db;
 before(async()=>{ db=(await creerChaineActive()).db; await db.query(`insert into public.clients(id,nom) values($1,'Test')`,[C]); await db.query(`insert into auth.users(id,email) values($1,'owner@test')`,[A]); await db.query(`insert into public.utilisateurs(auth_user_id,client_id,nom,email,role) values($1,$2,'Owner','owner@test','proprietaire')`,[A,C]); });
 after(async()=>{ if(db) await db.close(); });
 
-test('migration 84 : refuse un saut depuis un schéma antérieur à 83 sans effet partiel',async()=>{
+test('migration 84 : refuse un saut direct depuis la version 78 sans effet partiel',async()=>{
  const sql=await readFile(new URL('../supabase/84-verrouillage-pilote-pin-flow-export.sql',import.meta.url),'utf8');
- await db.query(`update public.app_schema_version set version=82 where id=1`);
+ await db.query(`update public.app_schema_version set version=78 where id=1`);
  await assert.rejects(()=>db.exec(sql),/schema 83 requis/i);
  await db.exec(`rollback`);
- assert.equal(Number((await db.query(`select version from public.app_schema_version where id=1`)).rows[0].version),82);
+ assert.equal(Number((await db.query(`select version from public.app_schema_version where id=1`)).rows[0].version),78);
  await db.query(`update public.app_schema_version set version=84 where id=1`);
 });
 
