@@ -16,7 +16,8 @@ Ce dossier regroupe l’ensemble de la documentation consolidée, des guides de 
 - [`zero-papier/INDEX-ZERO-PAPIER.md`](zero-papier/INDEX-ZERO-PAPIER.md) : carte du dossier, ordre de lecture, sources de vérité.
 - [`zero-papier/00-SOCLE-TECHNIQUE.md`](zero-papier/00-SOCLE-TECHNIQUE.md) : les trois règles de conception, l'état vérifié, ce qui reste hors code.
 - [`zero-papier/guides/GUIDE-EXPLOITATION-CAISSE.md`](zero-papier/guides/GUIDE-EXPLOITATION-CAISSE.md) : vendre, rendre un avoir, clôturer à l'aveugle, lire un écart.
-- [`zero-papier/guides/GUIDE-ADMINISTRATION-DZ.md`](zero-papier/guides/GUIDE-ADMINISTRATION-DZ.md) : ordre des migrations, sauvegarde, sonde de santé, retour arrière, incidents.
+- [`zero-papier/guides/GUIDE-ADMINISTRATION-DZ.md`](zero-papier/guides/GUIDE-ADMINISTRATION-DZ.md) : guide historique d'exploitation (cible 66).
+- [`zero-papier/guides/DEPLOIEMENT-SCHEMA-84.md`](zero-papier/guides/DEPLOIEMENT-SCHEMA-84.md) : état réel des environnements et porte de déploiement sûre pour la migration 84.
 - [`zero-papier/rapports/NOTE-SCHEMA-V66.md`](zero-papier/rapports/NOTE-SCHEMA-V66.md) : ce que la 66 ajoute, colonne par colonne.
 - [`zero-papier/rapports/NOTE-LIMITES-CONNUES.md`](zero-papier/rapports/NOTE-LIMITES-CONNUES.md) : ce qui n'est pas couvert, et la décision qui le lèverait.
 
