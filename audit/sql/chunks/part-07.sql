@@ -1,7 +1,3 @@
-  );
-
-drop policy if exists charges_factures_insert_staff on public.charges_factures;
-create policy charges_factures_insert_staff on public.charges_factures
   for insert
   with check (
     client_id = public.patisgest_mon_client()
@@ -2802,3 +2798,4 @@ begin
       into v_art
       from public.articles a where a.id = v_item.article_id;
     if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
+    if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;

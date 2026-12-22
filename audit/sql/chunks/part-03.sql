@@ -1,5 +1,3 @@
-  ('cdn', 'assets'),
-  ('static', 'assets'),
   ('assets', 'assets'),
   ('status', 'page de statut'),
   ('support', 'support'),
@@ -2801,3 +2799,5 @@ $migration$;
 -- ===== 45-recettes-libres.sql =====
 -- Migration 44 — Recettes libres (saisie rapide DA multi-appareils)
 -- Additive only. Idempotente et isolée par client_id.
+
+create table if not exists public.recettes_libres (

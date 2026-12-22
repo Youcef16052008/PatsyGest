@@ -1,8 +1,3 @@
-    check (caution_statut in ('none', 'recue', 'rendue', 'retenue'));
-end $$;
-
-drop function if exists public.maj_cake_frais_caution(uuid, numeric, numeric, text);
-drop function if exists public.maj_cake_frais_caution(uuid, numeric, numeric, text, text, uuid);
 
 create or replace function public.maj_cake_frais_caution(
   p_id uuid,
@@ -2711,3 +2706,18 @@ revoke all on function public.terminer_of(uuid, numeric, text, date) from public
 grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
 
 create or replace function public.terminer_of_final(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date,
+  p_cloturer_final boolean default true
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  r jsonb;
+begin
+  r := public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, coalesce(p_cloturer_final, true));

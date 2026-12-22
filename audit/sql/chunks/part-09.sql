@@ -1,7 +1,3 @@
-      coalesce((
-        select jsonb_agg(
-          jsonb_strip_nulls(jsonb_build_object(
-            'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,
             'code', case when jsonb_typeof(x.val->'code') = 'string' then x.val->>'code' end,
             'nom', case when jsonb_typeof(x.val->'nom') = 'string' then x.val->>'nom' end,
             'type', case when jsonb_typeof(x.val->'type') = 'string' then x.val->>'type' end,
@@ -2794,3 +2790,10 @@ begin
   if found then
     v_rest := v_of.qte_prevue - v_of.qte_realisee;
     if p_qte > v_rest then
+      raise exception 'Quantite superieure au reste a produire.';
+    end if;
+  end if;
+  return public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, false);
+end
+$fn$;
+revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;

@@ -1,18 +1,3 @@
-  p_of_id uuid,
-  p_qte numeric,
-  p_numero_lot text,
-  p_dlc date,
-  p_cloturer_final boolean default true
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  r jsonb;
-begin
-  r := public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, coalesce(p_cloturer_final, true));
   if public.patisgest_mon_role() = 'labo' then
     r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants' - 'manquant_valorise';
   end if;
@@ -2765,6 +2750,16 @@ on conflict (id) do update
 -- ===== 84-verrouillage-pilote-pin-flow-export.sql =====
 -- Migration 84 — verrouillage PIN pré-pilote, isolé du modèle clients.
 -- La migration 83 existante est conservée : ce numéro est donc réservé ici au PIN.
+
+do $schema_guard$
+declare v integer;
+begin
+  select version into v from public.app_schema_version where id = 1;
+  if v is null or v not in (83, 84) then
+    raise exception 'Migration 84 refusee : schema 83 requis, schema courant %', coalesce(v, -1);
+  end if;
+end
+$schema_guard$;
 
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;

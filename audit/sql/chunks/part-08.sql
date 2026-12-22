@@ -1,4 +1,3 @@
-    if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
     if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;
     if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
       raise exception 'Prix ou TVA article invalide.';
@@ -2459,3 +2458,7 @@ create or replace view public.vendeur_ventes with (security_barrier = true) as
       v.id, v.client_id, v.site_id, v.numero, v.ticket, v.source,
       v.mode_paiement, v.vente_a_credit, v.date_vente, v.created_at,
       v.total_ttc, v.remise_da, v.emballage_da, v.emballage_libelle, v.paiements_detail,
+      coalesce((
+        select jsonb_agg(
+          jsonb_strip_nulls(jsonb_build_object(
+            'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,

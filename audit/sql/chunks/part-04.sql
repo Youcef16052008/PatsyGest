@@ -1,5 +1,3 @@
-
-create table if not exists public.recettes_libres (
   id uuid primary key default gen_random_uuid(),
   client_id uuid not null references public.clients(id) on delete cascade,
   nom text not null check (char_length(trim(nom)) between 1 and 160),
@@ -2897,3 +2895,5 @@ begin
   if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
               where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
     execute $trace$
+      select public.patisgest_journaliser($1, $2, $3, $4, $5)
+    $trace$ using v_client, 'donnees_personnelles.anonymisation_credit', 'demandes_donnees',

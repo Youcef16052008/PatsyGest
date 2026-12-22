@@ -1,5 +1,3 @@
-      select public.patisgest_journaliser($1, $2, $3, $4, $5)
-    $trace$ using v_client, 'donnees_personnelles.anonymisation_credit', 'demandes_donnees',
                  v_demande, jsonb_build_object('operation', 'ANONYMIZATION');
   end if;
 
@@ -2269,3 +2267,4 @@ declare c uuid; phone text; result jsonb; sale public.ventes%rowtype; customer u
 begin
  c:=public.suite_exiger(array['proprietaire','vendeur'],array['caisse']);
  phone:=regexp_replace(coalesce(p_telephone,''),'[^0-9]','','g');
+ if phone ~ '^0[567][0-9]{8}$' then phone:='213'||substr(phone,2); end if;

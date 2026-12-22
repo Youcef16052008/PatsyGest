@@ -32258,6 +32258,16 @@ on conflict (id) do update
 -- Migration 84 — verrouillage PIN pré-pilote, isolé du modèle clients.
 -- La migration 83 existante est conservée : ce numéro est donc réservé ici au PIN.
 
+do $schema_guard$
+declare v integer;
+begin
+  select version into v from public.app_schema_version where id = 1;
+  if v is null or v not in (83, 84) then
+    raise exception 'Migration 84 refusee : schema 83 requis, schema courant %', coalesce(v, -1);
+  end if;
+end
+$schema_guard$;
+
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
 grant usage on schema extensions to authenticated, service_role;

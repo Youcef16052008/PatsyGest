@@ -2483,3 +2483,5 @@ insert into public.sous_domaines_reserves (nom, raison) values
   ('mail', 'e-mail'),
   ('smtp', 'e-mail'),
   ('ftp', 'transfert de fichiers'),
+  ('cdn', 'assets'),
+  ('static', 'assets'),

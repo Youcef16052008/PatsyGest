@@ -1,10 +1,3 @@
-      raise exception 'Quantite superieure au reste a produire.';
-    end if;
-  end if;
-  return public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, false);
-end
-$fn$;
-revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;
 
 create or replace function public.terminer_of(
   p_of_id uuid,
@@ -2777,3 +2770,8 @@ begin
   end loop;
   alter table public.cakes
     add constraint cakes_caution_statut_check
+    check (caution_statut in ('none', 'recue', 'rendue', 'retenue'));
+end $$;
+
+drop function if exists public.maj_cake_frais_caution(uuid, numeric, numeric, text);
+drop function if exists public.maj_cake_frais_caution(uuid, numeric, numeric, text, text, uuid);
