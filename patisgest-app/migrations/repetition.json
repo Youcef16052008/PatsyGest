@@ -615,6 +615,12 @@
    "sha256": "64b09ae661bf689c0a4a091384a442951254cb75ee96cb88dba3676588c65d1b",
    "hors_fixture_pilote": true,
    "note": "Migration 84 : isolation PIN patron dans caisse_secrets, bcrypt, verrouillage 15 min après 5 échecs et RPC de statut."
+  },
+  {
+   "file": "85-ticket2-antivol-fefo-security.sql",
+   "sha256": "58463026ff89d216861a26afb23ca8372cc8e31a960be98e06e7af51e5f06fd5",
+   "hors_fixture_pilote": true,
+   "note": "Migration 85 : ticket 2 — sorties_tiroir propriétaire unique, FEFO created_at, autorisation sites transferts, security_barrier."
   }
  ],
  "exclus": [

@@ -2876,3 +2876,145 @@ begin
               select distinct m2.lot_id from public.mouvements m2
                where m2.client_id = v_client and m2.ref = v_m.ref
                  and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
+            loop
+              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
+            end loop;
+          end if;
+        end if;
+      end loop;
+    end loop;
+    v_frontier := v_next;
+    v_depth := v_depth + 1;
+  end loop;
+
+  -- Ventes des lots descendants (via leurs mouvements de vente)
+  declare
+    v_desc_ventes jsonb := '[]'::jsonb;
+    v_d uuid;
+  begin
+    for v_d in select unnest(v_visited) loop
+      if v_d = p_lot_id then continue; end if;
+      v_desc_ventes := v_desc_ventes || (select coalesce(jsonb_agg(jsonb_build_object(
+          'ticket', vt.ticket, 'date_vente', vt.date_vente, 'total_ht', vt.total_ht,
+          'code', a.code, 'nom', a.nom)), '[]'::jsonb)
+        from public.mouvements m
+        join public.ventes vt on vt.client_id = m.client_id and vt.ticket = m.ref
+        join public.articles a on a.id = m.article_id
+       where m.client_id = v_client and m.lot_id = v_d and m.type = 'vente');
+    end loop;
+    return jsonb_build_object(
+      'lot', jsonb_build_object(
+        'id', v_lot.id, 'numero', v_lot.numero, 'code', v_lot.code, 'nom', v_lot.nom,
+        'dlc', v_lot.dlc, 'site_id', v_lot.site_id,
+        'bloque', v_lot.bloque, 'bloque_motif', v_lot.bloque_motif),
+      'of_producteur', v_of_prod,
+      'ventes', coalesce(v_ventes, '[]'::jsonb),
+      'of_consigneurs', coalesce(v_of_cons, '[]'::jsonb),
+      'transferts', coalesce(v_transferts, '[]'::jsonb),
+      'descendants', coalesce(v_desc, '[]'::jsonb),
+      'ventes_descendants', coalesce(v_desc_ventes, '[]'::jsonb));
+  end;
+end;
+$$;
+revoke execute on function public.rappel_lot(uuid) from public, anon;
+grant execute on function public.rappel_lot(uuid) to authenticated, service_role;
+
+-- ===== 14-cake-edition-cgv-ticket.sql =====
+-- =====================================================================
+-- Migration 14 — Cake Design complet : édition, preuve CGV, TVA, ticket.
+-- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
+--   * cakes.tva_pct / cgv_accepted_at / cgv_version : TVA configurable et
+--     preuve d'acceptation des CGV horodatée + version
+--   * editer_cake  : édition d'un devis (statut 'devis' uniquement —
+--                    verrouillé ensuite), régénère le rétroplanning
+--   * accepter_cgv : enregistre l'acceptation (tous les rôles, comme
+--                    creer_cake)
+--   * Paiements/transitions : déjà couverts par evoluer_cake (09).
+--   * Ticket imprimable : UI (cake-ticket.tsx, format80 mm).
+-- Rejouable.
+-- =====================================================================
+
+alter table public.cakes add column if not exists tva_pct numeric not null default 0;
+alter table public.cakes add column if not exists cgv_accepted_at timestamptz;
+alter table public.cakes add column if not exists cgv_version text;
+
+create or replace function public.editer_cake(
+  p_id uuid,
+  p_client_nom text,
+  p_telephone text,
+  p_date_event date,
+  p_nb_parts int,
+  p_prix_ht numeric,
+  p_tva_pct numeric,
+  p_notes text,
+  p_options jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  c record;
+  v_opts jsonb := '[]'::jsonb;
+  o jsonb;
+  v_nom text;
+  v_cout numeric;
+  v_min int;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
+  if p_client_nom is null or length(trim(p_client_nom)) < 1 or length(trim(p_client_nom)) > 100 then
+    raise exception 'Nom du client requis (1 a 100 caracteres).';
+  end if;
+  if p_telephone is not null and length(p_telephone) > 40 then
+    raise exception 'Telephone trop long (40 max).';
+  end if;
+  if p_date_event is null or p_date_event < DATE '2000-01-04' then
+    raise exception 'Date d''evenement invalide.';
+  end if;
+  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
+    raise exception 'Nombre de parts invalide (1 a 10000).';
+  end if;
+  if p_prix_ht is null or p_prix_ht <= 0 or p_prix_ht > 100000000000 then
+    raise exception 'Prix HT invalide.';
+  end if;
+  if p_tva_pct is null or p_tva_pct < 0 or p_tva_pct > 100 then
+    raise exception 'TVA invalide (0 a 100).';
+  end if;
+  if coalesce(p_notes, '') <> '' and length(p_notes) > 500 then
+    raise exception 'Notes trop longues (500 max).';
+  end if;
+  if p_options is not null and jsonb_typeof(p_options) = 'array' then
+    if jsonb_array_length(p_options) > 50 then
+      raise exception 'Trop d''options (50 max).';
+    end if;
+    for o in select value from jsonb_array_elements(p_options) loop
+      v_nom := trim(coalesce(o->>'name', ''));
+      v_cout := (o->>'cout')::numeric;
+      v_min := (o->>'minutes')::integer;
+      if v_nom = '' or length(v_nom) > 100 then raise exception 'Option : nom requis (100 max).'; end if;
+      if v_cout is null or v_cout < 0 or v_cout > 1000000000 then
+        raise exception 'Option : cout invalide.';
+      end if;
+      if v_min is null or v_min < 0 or v_min > 100000 then
+        raise exception 'Option : duree invalide.';
+      end if;
+      v_opts := v_opts || jsonb_build_object('name', v_nom, 'cout', v_cout, 'minutes', v_min);
+    end loop;
+  end if;
+
+  select k.* into c from public.cakes k where k.id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if c.client_id <> v_client then raise exception 'Devis hors perimetre.'; end if;
+  if c.statut <> 'devis' then
+    raise exception 'Edition possible uniquement depuis le devis (statut actuel : %).', c.statut;
+  end if;
+
+  update public.cakes k set
