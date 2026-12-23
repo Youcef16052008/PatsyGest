@@ -158,6 +158,8 @@ export function isAuthExpiredFailure(ack: OfflineOpAck): boolean {
   if (ack.ok || !ack.erreur?.trim()) return false;
   const msg = ack.erreur.toLowerCase();
   return (
+    msg.includes("session") ||
+    msg.includes("reconnecter") ||
     msg.includes("reconnectez") ||
     msg.includes("session expir") ||
     msg.includes("session supabase requise") ||
