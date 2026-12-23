@@ -10,7 +10,9 @@ import { parseArticleInput, parseReceptionInput, parseTransferInput } from "./st
 import { convertStockUnitQuantityAndPrice, normalizeStockUnit } from "./document-photo-normalizer";
 import { dateIsoValide, jourLocal } from "./workspace-data";
 
-export type StockState = { erreur?: string; succes?: string };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type StockState = { erreur?: string; succes?: string; duplicate?: boolean };
 
 function message(error: { code?: string | null; message: string }): string {
   if (error.code === "23505") return "Ce code article existe déjà pour votre pâtisserie.";
@@ -23,6 +25,7 @@ function message(error: { code?: string | null; message: string }): string {
 export async function createArticle(_prev: StockState, formData: FormData): Promise<StockState> {
   const ctx = await getSessionContext();
   if (!ctx || !canWrite(ctx.role)) return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
 
   let input;
   try {
@@ -36,26 +39,45 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
   let insertedId: string | null = null;
   try {
     const supabase = await createClient();
-    /* RPC 69 et non un INSERT : c'est la base qui décide qu'un labo ne fixe
-       aucun prix. Faire confiance à `isOwner` et envoyer `pv_ht: 0` côté
-       client laissait la valeur réelle dépendre du formulaire ; le trigger
-       d'alerte de prix, lui, n'a de sens que si un prix a bien été ignoré. */
-    const { data, error } = await supabase
-      .rpc("creer_article_catalogue", {
-        p_code: input.code,
-        p_nom: input.nom,
-        p_niveau: input.niveau,
-        p_unite: input.unite,
-        p_seuil: input.seuil,
-        p_pv_ht: isOwner ? input.pv_ht : 0,
-        p_tva: isOwner ? input.tva : 0,
-        p_allergenes: input.allergenes,
-        p_traces: input.traces,
-        p_origine: input.niveau === "produit" ? "revente" : null,
-      })
-      .single();
-    if (error) return { erreur: message(error) };
-    insertedId = (data as { id?: string } | null)?.id ?? null;
+    const rpcRes = await supabase.rpc("creer_article_catalogue", {
+      p_code: input.code,
+      p_nom: input.nom,
+      p_niveau: input.niveau,
+      p_unite: input.unite,
+      p_seuil: input.seuil,
+      p_pv_ht: isOwner ? input.pv_ht : 0,
+      p_tva: isOwner ? input.tva : 0,
+      p_allergenes: input.allergenes,
+      p_traces: input.traces,
+      p_origine: input.niveau === "produit" ? "revente" : null,
+    });
+    if (rpcRes.error) {
+      if (rpcRes.error.code === "PGRST202" || rpcRes.error.code === "42883") {
+        // Repli pré-migration 68 (sans RETURNING pour labo afin de respecter labo_sans_finance)
+        const fallbackId = crypto.randomUUID();
+        const { error: insErr } = await supabase.from("articles").insert({
+          id: fallbackId,
+          client_id: ctx.clientId,
+          code: input.code,
+          nom: input.nom,
+          niveau: input.niveau,
+          ...(input.niveau === "produit" ? { origine: "revente" } : {}),
+          unite: input.unite,
+          seuil: input.seuil,
+          pv_ht: isOwner ? input.pv_ht : 0,
+          tva: isOwner ? input.tva : 0,
+          allergenes: input.allergenes,
+          traces: input.traces,
+        });
+        if (insErr) return { erreur: message(insErr) };
+        insertedId = fallbackId;
+      } else {
+        if (rpcRes.error.code === "P0001") return { erreur: messageUtilisateur(rpcRes.error, "Opération refusée") };
+        return { erreur: message(rpcRes.error) };
+      }
+    } else {
+      insertedId = (rpcRes.data as { id?: string } | null)?.id ?? null;
+    }
 
     let notifFailed = false;
     if (!isOwner && Number.isFinite(suggestedTtc) && suggestedTtc > 0 && insertedId) {
@@ -102,7 +124,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
     }
     return { succes: `Article « ${input.nom} » créé${!isOwner ? " (sans prix tant que le propriétaire ne l’a pas validé)" : ""}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -110,6 +132,7 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
 export async function receiveLot(_prev: StockState, formData: FormData): Promise<StockState> {
   const ctx = await getSessionContext();
   if (!ctx || !canWrite(ctx.role)) return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
 
   const supabase = await createClient();
   const rawSiteId = String(formData.get("siteId") ?? "").trim();
@@ -138,39 +161,16 @@ export async function receiveLot(_prev: StockState, formData: FormData): Promise
     });
     if (error) return { erreur: message(error) };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 
   revalidatePath("/stocks");
   revalidatePath("/tableau-de-bord");
   revalidatePath("/production");
   revalidatePath("/caisse");
+  revalidatePath("/simulation");
+  revalidatePath("/recettes");
   return { succes: `Lot ${input.numero} réceptionné (${input.qte}).` };
-}
-
-/** Réception du panneau colisage : revalider la session à chaque appel, pas au rendu. */
-export async function receiveColisage(
-  expectedClientId: string,
-  expectedAuthUserId: string,
-  siteId: string,
-  input: { articleId: string; numero: string; qte: number; pu: number; dlc?: string },
-): Promise<{ ok: boolean; message: string }> {
-  const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase" || !canWrite(ctx.role) ||
-      ctx.clientId !== expectedClientId || ctx.authUserId !== expectedAuthUserId) {
-    return { ok: false, message: "Session modifiée ou accès refusé. Actualisez avant de continuer." };
-  }
-  if (!input || typeof input !== "object") return { ok: false, message: "Réception invalide." };
-  const form = new FormData();
-  form.set("siteId", siteId);
-  form.set("articleId", String(input.articleId ?? ""));
-  form.set("numero", String(input.numero ?? ""));
-  form.set("qte", String(input.qte ?? ""));
-  form.set("pu", String(canManagePrices(ctx.role) ? input.pu ?? "" : 0));
-  form.set("dlc", String(input.dlc ?? ""));
-  form.set("ref", "vrac-colisage");
-  const result = await receiveLot({}, form);
-  return result.erreur ? { ok: false, message: result.erreur } : { ok: true, message: result.succes ?? "Lot réceptionné." };
 }
 
 export type TransferState = { erreur?: string; succes?: string };
@@ -188,6 +188,7 @@ export type TransferState = { erreur?: string; succes?: string };
 export async function transferReal(_prev: TransferState, formData: FormData): Promise<TransferState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
   if (!canWrite(ctx.role)) return { erreur: "Réservé aux rôles propriétaire et labo." };
 
   let input;
@@ -239,7 +240,7 @@ export async function transferReal(_prev: TransferState, formData: FormData): Pr
     }
     const { data, error } = rpcRes;
     if (error) {
-      if (error.code === "P0001") return { erreur: error.message };
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
       if (error.code === "42501") return { erreur: "Votre rôle n'autorise pas ce transfert." };
       return { erreur: messageUtilisateur(error, "Transfert refusé") };
     }
@@ -269,7 +270,7 @@ export async function transferReal(_prev: TransferState, formData: FormData): Pr
         (responsableRaw ? ` · responsable : ${responsableRaw}.` : "."),
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -285,6 +286,7 @@ export async function updateArticleAlertAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
   }
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
   const articleId = String(formData.get("articleId") ?? "").trim();
   const seuil = Number(formData.get("seuil"));
   if (!articleId || !Number.isFinite(seuil) || seuil < 0 || seuil > 1e8) {
@@ -308,12 +310,21 @@ export async function updateArticleAlertAction(
       p_alerte_jours: alerteJours,
     });
     if (rpcRes.error) {
-      if (rpcRes.error.code === "42883" || rpcRes.error.code === "PGRST202") return { erreur: "Migration SQL 63 requise pour modifier le seuil en sécurité." };
-      if (rpcRes.error.code === "P0001") return { erreur: rpcRes.error.message };
-      return { erreur: message(rpcRes.error) };
+      // Repli pré-migration 63 : RPC pas encore installée sur la base.
+      if (rpcRes.error.code === "42883" || rpcRes.error.code === "PGRST202") {
+        const { error } = await supabase
+          .from("articles")
+          .update({ seuil: cleanSeuil })
+          .eq("client_id", ctx.clientId)
+          .eq("id", articleId);
+        if (error) return { erreur: message(error) };
+      } else {
+        if (rpcRes.error.code === "P0001") return { erreur: messageUtilisateur(rpcRes.error, "Opération refusée") };
+        return { erreur: message(rpcRes.error) };
+      }
     }
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
   revalidatePath("/stocks");
   revalidatePath("/achats");
@@ -333,19 +344,27 @@ export async function recordDailyProductionAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : la production du jour est réservée au propriétaire et au laboratoire." };
   }
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
+
   const articleId = String(formData.get("articleId") ?? "").trim();
   const rawSiteId = String(formData.get("siteId") ?? "").trim();
   const qty = Number(formData.get("qty"));
   const dlc = String(formData.get("dlc") ?? "").trim();
   const waveSlot = String(formData.get("waveSlot") ?? "").trim().slice(0, 12);
   const deductRaw = String(formData.get("deductRawMaterials") ?? "0") === "1";
-  const datePrevue = String(formData.get("date") ?? "").trim() || jourLocal();
-  if (!dateIsoValide(datePrevue) || (dlc && !dateIsoValide(dlc))) return { erreur: "Date de production ou DLC invalide." };
-  const dateStr = datePrevue.replace(/-/g, "");
-  if (!articleId || !Number.isFinite(qty) || qty <= 0 || qty > 1e6) {
+  const dateRaw = String(formData.get("date") ?? "").trim() || jourLocal();
+  const clientRefRaw = String(formData.get("clientRef") ?? "").trim().slice(0, 64);
+
+  if (!UUID_RE.test(articleId) || !Number.isFinite(qty) || qty <= 0 || qty > 1e6) {
     return { erreur: "Produit ou quantité invalide." };
   }
-  const numero = `PROD-${dateStr}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+  if (!dateIsoValide(dateRaw)) {
+    return { erreur: "Date de production invalide (format AAAA-MM-JJ attendu)." };
+  }
+  if (dlc && !dateIsoValide(dlc)) {
+    return { erreur: "DLC invalide (format AAAA-MM-JJ attendu)." };
+  }
+
   const cleanQty = Math.round(qty * 10000) / 10000;
   try {
     const supabase = await createClient();
@@ -354,78 +373,45 @@ export async function recordDailyProductionAction(
       return { erreur: "Impossible de préparer le site boutique par défaut." };
     }
 
-    // Estimer le coût unitaire réel (uniquement côté propriétaire pour respecter labo_sans_finance)
-    let estimatedUnitCostDa = 0;
-    if (canManagePrices(ctx.role)) {
-      try {
-        const { data: prevLots } = await supabase
-          .from("lots")
-          .select("pu")
-          .eq("client_id", ctx.clientId)
-          .eq("article_id", articleId)
-          .gt("pu", 0)
-          .order("created_at", { ascending: false })
-          .limit(1);
-        const lastPu = Number((prevLots?.[0] as { pu?: number } | undefined)?.pu ?? 0);
-        if (Number.isFinite(lastPu) && lastPu > 0) {
-          estimatedUnitCostDa = Math.round(lastPu * 100) / 100;
-        }
-      } catch {
-        estimatedUnitCostDa = 0;
+    const { data, error } = await supabase.rpc("produire_lot_du_jour", {
+      p_article_id: articleId,
+      p_site_id: siteId,
+      p_qte: cleanQty,
+      p_date_production: dateRaw,
+      p_dlc: dlc || null,
+      p_deduire_matieres: deductRaw,
+      p_wave_slot: waveSlot,
+      p_client_ref: clientRefRaw || null,
+    });
+    if (error) {
+      if (error.code === "PGRST202" || error.code === "42883") {
+        return {
+          erreur: "Votre espace doit être mis à jour pour enregistrer la production du jour.",
+        };
       }
+      if (error.code === "P0001") return { erreur: messageUtilisateur(error, "Opération refusée") };
+      return { erreur: message(error) };
     }
 
-    // La déduction des matières et la création du lot sont une seule transaction.
-    // Ne jamais recevoir un lot sans matières si la fabrication échoue.
-    let producedViaOf = false;
-    if (deductRaw) {
-      if (!dlc) return { erreur: "Une DLC est nécessaire pour la fabrication avec déduction des matières." };
-      const { data: famRows, error: familyError } = await supabase.from("recette_familles")
-        .select("id").eq("client_id", ctx.clientId).eq("produit_id", articleId).limit(1);
-      if (familyError) return { erreur: message(familyError) };
-      const familleId = (famRows?.[0] as { id?: string } | undefined)?.id;
-      if (!familleId) return { erreur: "Une recette active est nécessaire pour déduire les matières." };
-      const verTable = ctx.role === "labo" ? "labo_recette_versions" : "recette_versions";
-      const { data: verRows, error: versionError } = await supabase.from(verTable).select("id")
-        .eq("client_id", ctx.clientId).eq("famille_id", familleId).eq("active", true).limit(1);
-      if (versionError) return { erreur: message(versionError) };
-      const versionId = (verRows?.[0] as { id?: string } | undefined)?.id;
-      if (!versionId) return { erreur: "Une recette active est nécessaire pour déduire les matières." };
-      const { error } = await supabase.rpc("produire_fournee_rapide", {
-        p_version_id: versionId, p_site_id: siteId, p_qte: cleanQty,
-        p_date: datePrevue, p_numero_lot: numero, p_dlc: dlc || null,
-      });
-      if (error) return { erreur: error.code === "P0001" ? error.message : message(error) };
-      producedViaOf = true;
-    }
-
-    if (!producedViaOf) {
-      const refLabel = waveSlot
-        ? `Fournée ${waveSlot} · Production ${dateStr}`
-        : `Production du jour ${dateStr}`;
-      const { error } = await supabase.rpc("receptionner_lot", {
-        p_article_id: articleId,
-        p_site_id: siteId,
-        p_numero: numero,
-        p_qte: cleanQty,
-        p_pu: estimatedUnitCostDa,
-        p_dlc: dlc || null,
-        p_fournisseur_id: null,
-        p_ref: refLabel.slice(0, 80),
-      });
-      if (error) return { erreur: message(error) };
-    }
+    const res = data as { via_of?: boolean; deduit_matieres?: boolean; duplicate?: boolean; numero?: string } | null;
+    const viaOf = Boolean(res?.via_of ?? res?.deduit_matieres);
     revalidatePath("/production");
     revalidatePath("/caisse");
     revalidatePath("/stocks");
     revalidatePath("/tableau-de-bord");
+    if (res?.duplicate) {
+      return {
+        succes: `Fournée ${waveSlot || "du jour"} déjà enregistrée (${res.numero ?? "lot"}) — aucun doublon créé.`,
+        duplicate: true,
+      };
+    }
     return {
-      succes: producedViaOf
+      succes: viaOf
         ? `Fournée ${waveSlot || "du jour"} : ${qty} ajouté(s) en boutique avec déduction FEFO des matières ✓`
-        : `Fournée ${waveSlot || "du jour"} : ${qty} ajouté(s) en boutique (lot ${numero}).`,
+        : `Fournée ${waveSlot || "du jour"} : ${qty} ajouté(s) en boutique (lot ${res?.numero ?? "créé"}).`,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -442,6 +428,7 @@ export async function discardBoutiqueStockAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : le retrait des gâteaux est réservé au propriétaire et au laboratoire." };
   }
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
   const articleId = String(formData.get("articleId") ?? "").trim();
   const siteId = String(formData.get("siteId") ?? "").trim();
   if (!articleId) return { erreur: "Produit introuvable." };
@@ -456,12 +443,26 @@ export async function discardBoutiqueStockAction(
       p_motif: "Invendus / retrait comptoir",
     });
     if (rpcRes.error) {
-      if (rpcRes.error.code === "42883" || rpcRes.error.code === "PGRST202") return { erreur: "Migration SQL 63 requise pour retirer le stock en sécurité." };
-      if (rpcRes.error.code === "P0001") return { erreur: rpcRes.error.message };
-      return { erreur: message(rpcRes.error) };
+      // Repli pré-migration 63 : RPC pas encore installée sur la base.
+      if (rpcRes.error.code === "42883" || rpcRes.error.code === "PGRST202") {
+        let query = supabase
+          .from("lots")
+          .update({ qte_rest: 0, bloque: true })
+          .eq("client_id", ctx.clientId)
+          .eq("article_id", articleId)
+          .gt("qte_rest", 0);
+        if (validSiteId) {
+          query = query.eq("site_id", validSiteId);
+        }
+        const { error } = await query;
+        if (error) return { erreur: message(error) };
+      } else {
+        if (rpcRes.error.code === "P0001") return { erreur: messageUtilisateur(rpcRes.error, "Opération refusée") };
+        return { erreur: message(rpcRes.error) };
+      }
     }
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
   revalidatePath("/production");
   revalidatePath("/caisse");
@@ -502,6 +503,7 @@ export async function autoStockFromDocumentAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
   }
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
 
   const rawItems = String(formData.get("items") ?? "").trim();
   const rawSiteId = String(formData.get("siteId") ?? "").trim();
@@ -509,6 +511,8 @@ export async function autoStockFromDocumentAction(
   const supplierName = String(formData.get("supplierName") ?? "").trim().slice(0, 120);
   const dlcRaw = String(formData.get("dlc") ?? "").trim();
   const sourceLabel = String(formData.get("source") ?? "OCR local").trim().slice(0, 24) || "OCR local";
+  const operationIdRaw = String(formData.get("operationId") ?? "").trim();
+  const operationId = UUID_RE.test(operationIdRaw) ? operationIdRaw : null;
 
   if (dlcRaw && !dateIsoValide(dlcRaw)) {
     return { erreur: "DLC invalide (format AAAA-MM-JJ attendu)." };
@@ -528,8 +532,7 @@ export async function autoStockFromDocumentAction(
         unit: String(x.unit ?? "kg"),
         unitPriceDa: Number(x.unitPriceDa ?? 0),
         matchedArticleId:
-          typeof x.matchedArticleId === "string" &&
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.matchedArticleId.trim())
+          typeof x.matchedArticleId === "string" && UUID_RE.test(x.matchedArticleId.trim())
             ? x.matchedArticleId.trim()
             : null,
         shouldCreateArticle: Boolean(x.shouldCreateArticle),
@@ -551,7 +554,7 @@ export async function autoStockFromDocumentAction(
       return { erreur: "Site de réception introuvable." };
     }
 
-    // Lecture du catalogue existant via la vue autorisée au rôle (évite labo_sans_finance)
+    // Lecture du catalogue existant via la vue autorisée au rôle (pour convertir g -> kg, ml -> L)
     const tableArticles = ctx.role === "labo" ? "labo_articles" : "articles";
     const { data: existingRows } = await supabase
       .from(tableArticles)
@@ -590,71 +593,72 @@ export async function autoStockFromDocumentAction(
       }
     }
 
-    let okCount = 0;
-    let createdCount = 0;
-    const errors: string[] = [];
-
-    for (let i = 0; i < parsedItems.length; i++) {
-      const it = parsedItems[i];
-      const itemUnit = normalizeStockUnit(it.unit);
-      let target = !it.shouldCreateArticle && it.matchedArticleId ? byId.get(it.matchedArticleId) ?? null : null;
-
-      if (!target) {
-        const existingByName = byName.get(normNameKey(it.designation));
-        if (existingByName) {
-          target = existingByName;
-        } else {
-          const newId = crypto.randomUUID();
-          const storageUnit = itemUnit === "g" ? "kg" : itemUnit === "ml" ? "L" : itemUnit;
-          const defaultSeuil = storageUnit === "kg" || storageUnit === "L" ? 5 : 10;
-          const code = `MAT-${newId.slice(0, 6).toUpperCase()}`;
-
-          const { error: insertErr } = await supabase.from("articles").insert({
-            id: newId,
-            client_id: ctx.clientId,
-            code,
-            nom: it.designation,
-            niveau: "matiere",
-            unite: storageUnit,
-            seuil: defaultSeuil,
-            pv_ht: 0,
-            tva: isOwner ? 9 : 0,
-            allergenes: [],
-            traces: [],
-          });
-          if (insertErr) {
-            errors.push(`${it.designation} : ${message(insertErr)}`);
-            continue;
-          }
-          target = { id: newId, nom: it.designation, unite: storageUnit };
-          byId.set(newId, target);
-          byName.set(normNameKey(it.designation), target);
-          createdCount++;
-        }
-      }
-
+    const rpcLines: Array<{
+      designation: string;
+      quantity: number;
+      unit: string;
+      storageUnit: string;
+      unitPriceDa: number;
+      matchedArticleId: string | null;
+      shouldCreateArticle: boolean;
+    }> = [];
+    for (const it of parsedItems) {
+      const rawUnit = String(it.unit ?? "kg").trim();
+      const itemUnit = normalizeStockUnit(rawUnit);
+      const matched =
+        (!it.shouldCreateArticle && it.matchedArticleId ? byId.get(it.matchedArticleId) ?? null : null) ??
+        byName.get(normNameKey(it.designation)) ??
+        null;
+      const storageUnit = matched
+        ? matched.unite
+        : itemUnit === "g"
+          ? "kg"
+          : itemUnit === "ml"
+            ? "L"
+            : itemUnit;
       const rawPu = isOwner && Number.isFinite(it.unitPriceDa) && it.unitPriceDa >= 0 ? it.unitPriceDa : 0;
-      const converted = convertStockUnitQuantityAndPrice(it.quantity, itemUnit, target.unite, rawPu);
-      const numero = `${baseRef}-${i + 1}`.slice(0, 80);
-      const refText = `${sourceLabel} ${supplierName || baseRef}`.trim().slice(0, 80);
-
-      const { error: rpcErr } = await supabase.rpc("receptionner_lot", {
-        p_article_id: target.id,
-        p_site_id: siteId,
-        p_numero: numero,
-        p_qte: converted.quantity,
-        p_pu: converted.unitPriceDa,
-        p_dlc: dlcRaw || null,
-        p_fournisseur_id: fournisseurId,
-        p_ref: refText,
-      });
-
-      if (rpcErr) {
-        errors.push(`${it.designation} : ${message(rpcErr)}`);
-      } else {
-        okCount++;
+      const converted = convertStockUnitQuantityAndPrice(it.quantity, rawUnit, storageUnit, rawPu);
+      if (!converted.valid || converted.incompatible) {
+        return {
+          erreur:
+            converted.error ??
+            `Unité incompatible pour « ${it.designation} » (${rawUnit} → ${storageUnit}).`,
+        };
       }
+      rpcLines.push({
+        designation: it.designation,
+        quantity: converted.quantity,
+        unit: itemUnit,
+        storageUnit,
+        unitPriceDa: converted.unitPriceDa,
+        matchedArticleId: matched?.id ?? it.matchedArticleId,
+        shouldCreateArticle: !matched && it.shouldCreateArticle,
+      });
     }
+
+    const { data: rpcData, error: rpcErr } = await supabase.rpc("auto_stocker_document", {
+      p_site_id: siteId,
+      p_lignes: rpcLines,
+      p_fournisseur_id: fournisseurId,
+      p_base_ref: baseRef,
+      p_source: sourceLabel,
+      p_dlc: dlcRaw || null,
+      p_operation_id: operationId,
+    });
+
+    if (rpcErr) {
+      if (rpcErr.code === "PGRST202" || rpcErr.code === "42883") {
+        return {
+          erreur: "Votre espace doit être mis à jour pour enregistrer les réceptions.",
+        };
+      }
+      if (rpcErr.code === "P0001") return { erreur: messageUtilisateur(rpcErr, "Opération refusée") };
+      return { erreur: message(rpcErr) };
+    }
+
+    const res = rpcData as { ok_count?: number; created_count?: number; duplicate?: boolean } | null;
+    const okCount = Number(res?.ok_count ?? rpcLines.length);
+    const createdCount = Number(res?.created_count ?? 0);
 
     revalidatePath("/stocks");
     revalidatePath("/tableau-de-bord");
@@ -663,15 +667,184 @@ export async function autoStockFromDocumentAction(
     revalidatePath("/achats");
     revalidatePath("/recettes");
 
-    if (errors.length > 0) {
-      return {
-        erreur: `${okCount} lot(s) enregistré(s)${createdCount > 0 ? ` (${createdCount} article(s) créé(s))` : ""}. Erreurs : ${errors.join(" · ")}`,
-      };
+    if (res?.duplicate) {
+      return { succes: `Réception documentaire déjà enregistrée (${okCount} matière(s)) — aucun doublon créé.` };
     }
     return {
       succes: `${okCount} matière(s) ajoutée(s) automatiquement au stock${createdCount > 0 ? ` (dont ${createdCount} nouvel article créé dans le catalogue)` : ""} !`,
     };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
+}
+
+/**
+ * Réception directe par colisage algérien (sacs 25/50 kg, plateaux 30 œufs, cartons 10 kg, bidons 5 L)
+ * en mode Supabase : appelle atomiquement la RPC `receptionner_lot`.
+ */
+export async function receptionnerColisageAction(
+  _prev: StockState,
+  formData: FormData,
+): Promise<StockState> {
+  const ctx = await getSessionContext();
+  if (!ctx || !canWrite(ctx.role)) {
+    return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
+  }
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
+  const articleId = String(formData.get("articleId") ?? "").trim();
+  const rawSiteId = String(formData.get("siteId") ?? "").trim();
+  const qte = Number(formData.get("qte"));
+  const rawPu = Number(formData.get("pu") ?? 0);
+  const sourceUnitRaw = String(formData.get("sourceUnit") ?? "").trim();
+  const fournisseurIdRaw = String(formData.get("fournisseurId") ?? "").trim();
+  const fournisseurId = UUID_RE.test(fournisseurIdRaw) ? fournisseurIdRaw : null;
+  const dlc = String(formData.get("dlc") ?? "").trim();
+  const refLabel = String(formData.get("ref") ?? "Colisage gros").trim().slice(0, 80);
+
+  if (!UUID_RE.test(articleId) || !Number.isFinite(qte) || qte <= 0 || qte > 1e7) {
+    return { erreur: "Article ou quantité de colisage invalide." };
+  }
+  if (dlc && !dateIsoValide(dlc)) {
+    return { erreur: "DLC invalide (format AAAA-MM-JJ attendu)." };
+  }
+  const canPrices = canManagePrices(ctx.role);
+  const inputPu = canPrices && Number.isFinite(rawPu) && rawPu >= 0 ? rawPu : 0;
+  const numero = refLabel.startsWith("VRAC-") ? refLabel : `COL-${jourLocal().replace(/-/g, "")}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+
+  let finalQte = Math.round(qte * 1_000_000) / 1_000_000;
+  let finalPu = Math.round(inputPu * 10000) / 10000;
+  let targetUnitLabel = sourceUnitRaw || "";
+
+  try {
+    const supabase = await createClient();
+    const siteId = await resolveDefaultSiteId(supabase, ctx.clientId, rawSiteId);
+    if (!siteId) return { erreur: "Site de réception introuvable." };
+
+    // ML-03 : convertir la quantité et le PU dans l'unité réelle de stockage `articles.unite`
+    const tableArticles = ctx.role === "labo" ? "labo_articles" : "articles";
+    const { data: artRow, error: artErr } = await supabase
+      .from(tableArticles)
+      .select("unite, nom")
+      .eq("client_id", ctx.clientId)
+      .eq("id", articleId)
+      .maybeSingle();
+    if (artErr) return { erreur: message(artErr) };
+    const storageUnit = String((artRow as { unite?: string } | null)?.unite ?? "").trim();
+    if (storageUnit) {
+      targetUnitLabel = storageUnit;
+      if (sourceUnitRaw) {
+        const conv = convertStockUnitQuantityAndPrice(qte, sourceUnitRaw, storageUnit, inputPu);
+        if (!conv.valid || conv.incompatible) {
+          return {
+            erreur:
+              conv.error ??
+              `Colisage en ${sourceUnitRaw} incompatible avec l’article stocké en ${storageUnit}.`,
+          };
+        }
+        finalQte = conv.quantity;
+        finalPu = canPrices ? conv.unitPriceDa : 0;
+      }
+    }
+
+    const { error } = await supabase.rpc("receptionner_lot", {
+      p_article_id: articleId,
+      p_site_id: siteId,
+      p_numero: numero,
+      p_qte: finalQte,
+      p_pu: finalPu,
+      p_dlc: dlc || null,
+      p_fournisseur_id: fournisseurId,
+      p_ref: refLabel,
+    });
+    if (error) return { erreur: message(error) };
+  } catch {
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
+  }
+
+  revalidatePath("/stocks");
+  revalidatePath("/production");
+  revalidatePath("/caisse");
+  revalidatePath("/tableau-de-bord");
+  return {
+    succes: `Colisage enregistré en stock (${numero} · +${finalQte}${targetUnitLabel ? ` ${targetUnitLabel}` : ""}).`,
+  };
+}
+
+/** Applique le lot complet et idempotent via la migration 76 ; aucun repli par article. */
+export async function appliquerInventairePhysiqueAction(
+  _prev: StockState,
+  formData: FormData,
+): Promise<StockState> {
+  const ctx = await getSessionContext();
+  if (!ctx || !canWrite(ctx.role)) {
+    return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
+  }
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
+
+  const rawAdjustments = String(formData.get("adjustments") ?? "").trim();
+  const rawSiteId = String(formData.get("siteId") ?? "").trim();
+  const operationId = String(formData.get("operationId") ?? "").trim();
+  if (!UUID_RE.test(operationId)) return { erreur: "Référence d’inventaire obligatoire : rouvrez le formulaire." };
+  if (rawSiteId && !UUID_RE.test(rawSiteId)) return { erreur: "Site d’inventaire invalide." };
+
+  let list: { articleId: string; countedQty: number; varianceQty: number }[];
+  try {
+    const parsed: unknown = JSON.parse(rawAdjustments);
+    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 200) return { erreur: "Liste d’ajustements invalide." };
+    list = parsed.map((value: unknown) => {
+      if (!value || typeof value !== "object") throw new Error("Ligne invalide");
+      const row = value as Record<string, unknown>;
+      if (typeof row.articleId !== "string" || !UUID_RE.test(row.articleId.trim()) || typeof row.countedQty !== "number" || !Number.isFinite(row.countedQty) || row.countedQty < 0 || row.countedQty >= 100_000_000 || typeof row.varianceQty !== "number" || !Number.isFinite(row.varianceQty) || row.varianceQty === 0 || Math.abs(row.varianceQty) >= 100_000_000 || Math.abs(Math.round(row.varianceQty * 10000) - row.varianceQty * 10000) > 1e-6) throw new Error("Ligne invalide");
+      return { articleId: row.articleId.trim(), countedQty: row.countedQty, varianceQty: row.varianceQty };
+    });
+  } catch {
+    return { erreur: "Données d’inventaire invalides : vérifiez les articles et les écarts (quatre décimales maximum)." };
+  }
+  if (new Set(list.map(a => a.articleId)).size !== list.length) return { erreur: "Un article ne peut être ajusté qu’une seule fois." };
+
+  try {
+    const supabase = await createClient();
+    let siteId = rawSiteId || null;
+    if (!siteId) {
+      const { data, error } = await supabase.from("sites").select("id,type").eq("client_id", ctx.clientId).limit(10);
+      if (error) return { erreur: "Impossible de vérifier le site d’inventaire." };
+      const sites = (data ?? []) as { id: string; type?: string }[];
+      const labs = sites.filter(s => s.type === "laboratoire");
+      if (labs.length === 1) siteId = labs[0].id;
+      else if (sites.length === 1) siteId = sites[0].id;
+      if (!siteId || !UUID_RE.test(siteId)) return { erreur: "Choisissez le site physique de l’inventaire (aucun site unique)." };
+    }
+    const { data, error } = await supabase.rpc("appliquer_inventaire_physique_lot", {
+      p_site_id: siteId,
+      p_lignes: list.map(adj => ({ articleId: adj.articleId, delta: adj.varianceQty })),
+      p_operation_id: operationId,
+      p_motif: "Inventaire physique",
+    });
+    if (error) {
+      if (error.code === "42883" || error.code === "PGRST202") return { erreur: "Votre espace doit être mis à jour pour enregistrer l’inventaire en une seule fois." };
+      if (error.code === "P0001" || error.code === "23505") return { erreur: messageUtilisateur(error, "Opération refusée") };
+      return { erreur: message(error) };
+    }
+    const result = data && typeof data === "object" ? data as { count?: number | string; duplicate?: boolean } : null;
+    const count = Number(result?.count);
+    if (!result || typeof result.duplicate !== "boolean" || !Number.isInteger(count) || count !== list.length) return { erreur: `Résultat d’inventaire non confirmé. Réessayez avec la même référence (${operationId}).` };
+    revalidatePath("/stocks");
+    revalidatePath("/production");
+    revalidatePath("/caisse");
+    revalidatePath("/tableau-de-bord");
+    return { succes: result.duplicate ? `Inventaire physique déjà enregistré (${count} article(s)) — aucun doublon créé.` : `Inventaire physique enregistré en base : ${count} article(s) réajusté(s) ✓` };
+  } catch {
+    return { erreur: `Connexion interrompue. Vérifiez les stocks et réessayez avec la même référence (${operationId}).` };
+  }
+}
+
+/** Adaptateur du panneau colisage ; les identifiants liés sont comparés à la session serveur. */
+export async function receiveColisage(clientId: string, authUserId: string, siteId: string, input: { articleId: string; numero: string; site: string; qte: number; pu: number; dlc?: string }): Promise<{ ok: boolean; message: string }> {
+  const ctx = await getSessionContext();
+  if (!ctx || ctx.mode !== "supabase" || ctx.clientId !== clientId || ctx.authUserId !== authUserId) return { ok: false, message: "Session modifiée. Reconnectez-vous avant de réceptionner." };
+  const fd = new FormData();
+  fd.set("articleId", input.articleId); fd.set("siteId", siteId); fd.set("qte", String(input.qte)); fd.set("pu", String(input.pu));
+  fd.set("ref", input.numero); if (input.dlc) fd.set("dlc", input.dlc);
+  const res = await receptionnerColisageAction({}, fd);
+  return { ok: !res.erreur, message: res.erreur ?? res.succes ?? "Réception non confirmée." };
 }

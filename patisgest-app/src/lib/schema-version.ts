@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 69;
-/** Les migrations 62–69 sont additives ; ne pas retirer les gardes de sécurité 59–61. */
-export const VERSION_SCHEMA_MINIMALE = 69;
+export const VERSION_SCHEMA_REQUISE = 85;
+/** La migration 85 verrouille les sorties tiroir au propriétaire, rend le FEFO déterministe, verrouille les transferts par site et active security_barrier. */
+export const VERSION_SCHEMA_MINIMALE = 85;
 
 export type VerificationSchema =
   | { ok: true; version: number }

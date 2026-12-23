@@ -20,6 +20,11 @@ const CACHE_ASSETS = `patisgest-assets-${VERSION}`;
 /** Cache de la coquille : une seule page, sans donnée personnelle. */
 const CACHE_COQUILLE = `patisgest-coquille-${VERSION}`;
 const COQUILLE = "/hors-ligne";
+function marquerReponseHorsLigne(response) {
+  const headers = new Headers(response.headers);
+  headers.set("X-PatisGest-Offline", "1");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 function contenuAssetValide(path, response) {
   if (!response.ok || response.type !== "basic" || response.redirected) return false;
@@ -87,16 +92,16 @@ self.addEventListener("fetch", (event) => {
           try {
             const cache = await caches.open(CACHE_COQUILLE);
             const cached = await cache.match(COQUILLE);
-            if (cached) return cached;
+            if (cached) return marquerReponseHorsLigne(cached);
           } catch {
             /* cache indisponible : on tombe sur la réponse d'excuse */
           }
-          return new Response(
+          return marquerReponseHorsLigne(new Response(
             "<!doctype html><meta charset=utf-8><title>Hors-ligne</title>" +
             "<body style='font-family:system-ui;padding:2rem;line-height:1.5'>" +
             "<h1>Pas de réseau</h1><p>Rouvrez l'application dès que la connexion revient.</p></body>",
             { status: 503, headers: { "content-type": "text/html; charset=utf-8" } },
-          );
+          ));
         }
       })());
       return;
@@ -111,7 +116,15 @@ self.addEventListener("fetch", (event) => {
         // Le cache de la coquille est un confort : son échec ne doit pas
         // empêcher de servir la page quand le réseau est là.
         try {
-          if (response.ok && response.type === "basic") {
+          if (
+            response.ok &&
+            response.type === "basic" &&
+            !response.redirected &&
+            (response.headers.get("content-type") || "")
+              .toLowerCase()
+              .includes("text/html") &&
+            response.headers.get("x-patisgest-offline-shell") === "1"
+          ) {
             const cache = await caches.open(CACHE_COQUILLE);
             await cache.put(COQUILLE, response.clone());
           }
@@ -127,15 +140,15 @@ self.addEventListener("fetch", (event) => {
         } catch {
           cached = undefined;
         }
-        if (cached) return cached;
+        if (cached) return marquerReponseHorsLigne(cached);
         // Ni réseau ni cache : une réponse honnête, pas une page blanche.
-        return new Response(
+        return marquerReponseHorsLigne(new Response(
           "<!doctype html><meta charset=utf-8><title>Hors-ligne</title>" +
           "<body style='font-family:system-ui;padding:2rem;line-height:1.5'>" +
           "<h1>Pas de réseau</h1><p>Cet appareil n'a pas encore conservé les données de la caisse. " +
           "Rouvrez l'application dès que la connexion revient.</p></body>",
           { status: 503, headers: { "content-type": "text/html; charset=utf-8" } },
-        );
+        ));
       }
     })());
     return;

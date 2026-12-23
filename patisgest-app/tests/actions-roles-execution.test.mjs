@@ -61,7 +61,7 @@ test('action coûts : le labo et le vendeur sont refusés sans appel base', asyn
     fd.set('produitId', ARTICLE);
     fd.set('qte', '1');
     const r = await ficheCoutReal({}, fd);
-    assert.equal(r.erreur, 'Coûts de revient réservés aux rôles propriétaire et labo.');
+    assert.equal(r.erreur, 'Coûts de revient réservés au propriétaire.');
     assert.deepEqual(client.appels, [], `aucun appel base pour le rôle ${ctx.role}`);
   }
 });
@@ -82,7 +82,7 @@ test('action coûts : l’analyse de hausse est refusée au labo sans appel base
   installer({ session: LABO, client });
   const { analyserHausseMatiereReal } = await import('../src/lib/actions-couts.ts');
   const r = await analyserHausseMatiereReal({}, new FormData());
-  assert.equal(r.erreur, 'Analyse des coûts réservée aux rôles propriétaire et labo.');
+  assert.equal(r.erreur, 'Analyse des coûts réservée au propriétaire.');
   assert.deepEqual(client.appels, []);
 });
 

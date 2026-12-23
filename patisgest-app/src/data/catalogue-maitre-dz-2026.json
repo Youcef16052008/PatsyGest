@@ -1,0 +1,8007 @@
+{
+  "version": "2026.12.dz",
+  "currency": "DA",
+  "priceNotice": {
+    "fr": "Prix de gros indicatifs Algérie 2026 — ajustez automatiquement dès votre première facture.",
+    "ar": "أسعار جملة استرشادية في الجزائر 2026 — تتحدث تلقائياً مع أول فاتورة شراء.",
+    "en": "Indicative Algeria 2026 wholesale prices — auto-updated on your first supplier invoice."
+  },
+  "packs": [
+    {
+      "code": "PM",
+      "fr": "Pâtisserie Moderne",
+      "ar": "حلويات عصرية",
+      "en": "Modern Pastry",
+      "optionalSubPacks": [
+        "PT"
+      ]
+    },
+    {
+      "code": "PT",
+      "fr": "Gâteaux Traditionnels Algériens",
+      "ar": "حلويات تقليدية جزائرية",
+      "en": "Traditional Algerian Pastries",
+      "parentPack": "PM"
+    },
+    {
+      "code": "V",
+      "fr": "Viennoiserie & Salés",
+      "ar": "مخبوزات ومملحات (كرواسون)",
+      "en": "Viennoiserie & Savory"
+    },
+    {
+      "code": "B",
+      "fr": "Boulangerie",
+      "ar": "مخبزة (خبز ومطلوع)",
+      "en": "Bakery"
+    },
+    {
+      "code": "C",
+      "fr": "Cake Shop & Cake Design",
+      "ar": "كيك ديزاين وكيك شوب",
+      "en": "Cake Shop & Cake Design"
+    }
+  ],
+  "counts": {
+    "materials": 93,
+    "baseRecipes": 20,
+    "products": 110,
+    "total": 223
+  },
+  "materials": [
+    {
+      "code": "FAR-01",
+      "category": "farines_semoules",
+      "fr": "Farine boulangère subventionnée (pain ordinaire)",
+      "ar": "فرينة الخبز المدعّمة",
+      "en": "Subsidized Bakery Flour",
+      "brands": [
+        "OAIC",
+        "Sim",
+        "Agrodiv"
+      ],
+      "packLabel": "Sac 25 kg",
+      "packQty": 25,
+      "unit": "kg",
+      "packPriceMinDa": 500,
+      "packPriceMaxDa": 650,
+      "unitPriceDa": 22.0,
+      "isRegulated": true,
+      "volatility": "STABLE",
+      "packs": [
+        "B"
+      ]
+    },
+    {
+      "code": "FAR-02",
+      "category": "farines_semoules",
+      "fr": "Farine pâtissière supérieure T45",
+      "ar": "فرينة الحلويات الممتازة T45",
+      "en": "Pastry Flour T45",
+      "brands": [
+        "Safina",
+        "Sim",
+        "Mama",
+        "La Belle"
+      ],
+      "packLabel": "Sac 25 kg",
+      "packQty": 25,
+      "unit": "kg",
+      "packPriceMinDa": 1450,
+      "packPriceMaxDa": 1750,
+      "unitPriceDa": 64.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "FAR-03",
+      "category": "farines_semoules",
+      "fr": "Farine boulangère / viennoiserie T55",
+      "ar": "فرينة التوريق والمخبوزات T55",
+      "en": "Bakery / Viennoiserie Flour T55",
+      "brands": [
+        "Mama",
+        "Sim",
+        "Safina",
+        "Moula"
+      ],
+      "packLabel": "Sac 25 kg",
+      "packQty": 25,
+      "unit": "kg",
+      "packPriceMinDa": 1100,
+      "packPriceMaxDa": 1450,
+      "unitPriceDa": 52.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "V",
+        "B",
+        "PM"
+      ]
+    },
+    {
+      "code": "FAR-04",
+      "category": "farines_semoules",
+      "fr": "Farine complète T150",
+      "ar": "فرينة القمح الكامل",
+      "en": "Whole Wheat Flour T150",
+      "brands": [
+        "Amour",
+        "Mama",
+        "Dar Lahlou"
+      ],
+      "packLabel": "Sac 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 310,
+      "packPriceMaxDa": 360,
+      "unitPriceDa": 68.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "B"
+      ]
+    },
+    {
+      "code": "SEM-01",
+      "category": "farines_semoules",
+      "fr": "Semoule fine (khobz dar, gâteaux)",
+      "ar": "سميد رقيق",
+      "en": "Fine Semolina",
+      "brands": [
+        "Sim",
+        "Mama",
+        "Amor Benamor",
+        "Moula"
+      ],
+      "packLabel": "Sac 25 kg",
+      "packQty": 25,
+      "unit": "kg",
+      "packPriceMinDa": 925,
+      "packPriceMaxDa": 1000,
+      "unitPriceDa": 38.0,
+      "isRegulated": true,
+      "volatility": "STABLE",
+      "packs": [
+        "B",
+        "PT"
+      ]
+    },
+    {
+      "code": "SEM-02",
+      "category": "farines_semoules",
+      "fr": "Semoule moyenne (makrout, matlouh)",
+      "ar": "سميد متوسط",
+      "en": "Medium Semolina",
+      "brands": [
+        "Sim",
+        "Amor Benamor",
+        "Mama",
+        "Moula"
+      ],
+      "packLabel": "Sac 25 kg",
+      "packQty": 25,
+      "unit": "kg",
+      "packPriceMinDa": 925,
+      "packPriceMaxDa": 1000,
+      "unitPriceDa": 38.0,
+      "isRegulated": true,
+      "volatility": "STABLE",
+      "packs": [
+        "PT",
+        "B"
+      ]
+    },
+    {
+      "code": "SEM-03",
+      "category": "farines_semoules",
+      "fr": "Semoule grosse / demi-grosse (kalb el louz)",
+      "ar": "سميد خشن (قلب اللوز)",
+      "en": "Coarse Semolina",
+      "brands": [
+        "Amour",
+        "Mama",
+        "Safina",
+        "Amor Benamor"
+      ],
+      "packLabel": "Sac 10 kg",
+      "packQty": 10,
+      "unit": "kg",
+      "packPriceMinDa": 900,
+      "packPriceMaxDa": 1200,
+      "unitPriceDa": 105.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PT"
+      ]
+    },
+    {
+      "code": "AMI-01",
+      "category": "farines_semoules",
+      "fr": "Amidon de maïs (Maïzena)",
+      "ar": "نشاء الذرة (مايزينا)",
+      "en": "Cornstarch",
+      "brands": [
+        "El Mordjene (Cébon)",
+        "Thika",
+        "Techfine",
+        "Nouara"
+      ],
+      "packLabel": "Sac 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 1400,
+      "packPriceMaxDa": 1700,
+      "unitPriceDa": 310.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "C"
+      ]
+    },
+    {
+      "code": "SUC-01",
+      "category": "sucres_huiles",
+      "fr": "Sucre blanc cristal",
+      "ar": "سكر أبيض عادي",
+      "en": "White Granulated Sugar",
+      "brands": [
+        "Skor (Cevital)"
+      ],
+      "packLabel": "Sac 25 kg",
+      "packQty": 25,
+      "unit": "kg",
+      "packPriceMinDa": 2075,
+      "packPriceMaxDa": 2200,
+      "unitPriceDa": 85.0,
+      "isRegulated": true,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "SUC-02",
+      "category": "sucres_huiles",
+      "fr": "Sucre glace extra-fin",
+      "ar": "سكر ناعم (قلاصي)",
+      "en": "Powdered / Icing Sugar",
+      "brands": [
+        "Skor (Cevital)",
+        "El Mordjene",
+        "Thika",
+        "Elasfour"
+      ],
+      "packLabel": "Pack 10x700 g (7 kg)",
+      "packQty": 7,
+      "unit": "kg",
+      "packPriceMinDa": 850,
+      "packPriceMaxDa": 1050,
+      "unitPriceDa": 135.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "SUC-03",
+      "category": "sucres_huiles",
+      "fr": "Sucre roux / cassonade",
+      "ar": "سكر بني",
+      "en": "Brown Sugar",
+      "brands": [
+        "Skor (Cevital)"
+      ],
+      "packLabel": "Carton 10x1 kg",
+      "packQty": 10,
+      "unit": "kg",
+      "packPriceMinDa": 1650,
+      "packPriceMaxDa": 2200,
+      "unitPriceDa": 195.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "SEL-01",
+      "category": "sucres_huiles",
+      "fr": "Sel fin iodé",
+      "ar": "ملح ناعم",
+      "en": "Fine Salt",
+      "brands": [
+        "ENASEL (Chams, Rafie)"
+      ],
+      "packLabel": "Sac 25 kg",
+      "packQty": 25,
+      "unit": "kg",
+      "packPriceMinDa": 500,
+      "packPriceMaxDa": 750,
+      "unitPriceDa": 25.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "HUI-01",
+      "category": "sucres_huiles",
+      "fr": "Huile végétale de table (soja/mixte)",
+      "ar": "زيت المائدة النباتي",
+      "en": "Vegetable Cooking Oil",
+      "brands": [
+        "Elio (Cevital)",
+        "Afia",
+        "Safia",
+        "Bahia"
+      ],
+      "packLabel": "Carton 4x5 L (20 L)",
+      "packQty": 20,
+      "unit": "L",
+      "packPriceMinDa": 2320,
+      "packPriceMaxDa": 2480,
+      "unitPriceDa": 120.0,
+      "isRegulated": true,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "HUI-02",
+      "category": "sucres_huiles",
+      "fr": "Huile 100 % tournesol / spéciale friture",
+      "ar": "زيت دوار الشمس / خاص بالقلي",
+      "en": "Sunflower / Frying Oil",
+      "brands": [
+        "Fleurial (Cevital)",
+        "Fridor Pro"
+      ],
+      "packLabel": "Bidon 5 L",
+      "packQty": 5,
+      "unit": "L",
+      "packPriceMinDa": 1600,
+      "packPriceMaxDa": 1950,
+      "unitPriceDa": 355.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PT",
+        "V"
+      ]
+    },
+    {
+      "code": "HUI-03",
+      "category": "sucres_huiles",
+      "fr": "Huile d'olive vierge",
+      "ar": "زيت زيتون بكر",
+      "en": "Virgin Olive Oil",
+      "brands": [
+        "Numidia",
+        "Huileries locales"
+      ],
+      "packLabel": "Bidon 5 L",
+      "packQty": 5,
+      "unit": "L",
+      "packPriceMinDa": 4000,
+      "packPriceMaxDa": 5500,
+      "unitPriceDa": 950.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "B",
+        "V"
+      ]
+    },
+    {
+      "code": "GRA-01",
+      "category": "graisses_laitiers",
+      "fr": "Margarine de table / pâtisserie (82 %)",
+      "ar": "مارغرين للحلويات والمائدة",
+      "en": "Baking Margarine",
+      "brands": [
+        "Sol",
+        "La Belle",
+        "Many",
+        "Fleurial",
+        "Dima"
+      ],
+      "packLabel": "Carton 20x500 g (10 kg)",
+      "packQty": 10,
+      "unit": "kg",
+      "packPriceMinDa": 3000,
+      "packPriceMaxDa": 3500,
+      "unitPriceDa": 325.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "GRA-02",
+      "category": "graisses_laitiers",
+      "fr": "Margarine de feuilletage (tourage)",
+      "ar": "مارغرين التوريق",
+      "en": "Puff Pastry Margarine",
+      "brands": [
+        "La Parisienne (Cevital)",
+        "Sol Feuilletage",
+        "La Belle",
+        "Salha"
+      ],
+      "packLabel": "Carton 10 kg",
+      "packQty": 10,
+      "unit": "kg",
+      "packPriceMinDa": 2900,
+      "packPriceMaxDa": 3500,
+      "unitPriceDa": 320.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "V"
+      ]
+    },
+    {
+      "code": "GRA-03",
+      "category": "graisses_laitiers",
+      "fr": "Margarine enrichie au beurre",
+      "ar": "مارغرين ممزوجة بالزبدة",
+      "en": "Butter-Blend Margarine",
+      "brands": [
+        "Matina (Cevital)",
+        "Star"
+      ],
+      "packLabel": "Carton 20x250 g (5 kg)",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 3000,
+      "packPriceMaxDa": 3900,
+      "unitPriceDa": 680.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "PT",
+        "V"
+      ]
+    },
+    {
+      "code": "GRA-04",
+      "category": "graisses_laitiers",
+      "fr": "Smen végétal pâtissier",
+      "ar": "سمن للحلويات التقليدية",
+      "en": "Vegetable Ghee (Smen)",
+      "brands": [
+        "Médina (Cevital)",
+        "El Mordjene"
+      ],
+      "packLabel": "Carton 6x1,8 kg (10,8 kg)",
+      "packQty": 10.8,
+      "unit": "kg",
+      "packPriceMinDa": 4050,
+      "packPriceMaxDa": 4800,
+      "unitPriceDa": 410.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PT"
+      ]
+    },
+    {
+      "code": "GRA-05",
+      "category": "graisses_laitiers",
+      "fr": "Beurre naturel local (82 % MG)",
+      "ar": "زبدة طبيعية محلية",
+      "en": "Local Natural Butter (82%)",
+      "brands": [
+        "Hodna",
+        "Délice",
+        "Riche-Lait",
+        "Al Raai",
+        "Khodja"
+      ],
+      "packLabel": "Carton 20x250 g (5 kg)",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 9500,
+      "packPriceMaxDa": 12000,
+      "unitPriceDa": 2150.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "GRA-06",
+      "category": "graisses_laitiers",
+      "fr": "Beurre importé / beurre de tourage premium",
+      "ar": "زبدة مستوردة ممتازة للتوريق",
+      "en": "Imported Premium / Laminating Butter",
+      "brands": [
+        "Président",
+        "Bridel",
+        "Elle & Vire"
+      ],
+      "packLabel": "Bloc 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 15000,
+      "packPriceMaxDa": 24000,
+      "unitPriceDa": 3800.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PM",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "LAI-01",
+      "category": "graisses_laitiers",
+      "fr": "Lait pasteurisé en sachet (subventionné)",
+      "ar": "حليب الكيس المدعّم",
+      "en": "Subsidized Pasteurized Milk",
+      "brands": [
+        "Giplait",
+        "Laiteries locales"
+      ],
+      "packLabel": "Caisse 12x1 L",
+      "packQty": 12,
+      "unit": "L",
+      "packPriceMinDa": 276,
+      "packPriceMaxDa": 300,
+      "unitPriceDa": 25.0,
+      "isRegulated": true,
+      "volatility": "STABLE",
+      "packs": [
+        "B",
+        "V"
+      ]
+    },
+    {
+      "code": "LAI-02",
+      "category": "graisses_laitiers",
+      "fr": "Lait UHT demi-écrémé / entier",
+      "ar": "حليب معقّم (علبة 1 لتر)",
+      "en": "UHT Milk (1L)",
+      "brands": [
+        "Candia",
+        "Soummam",
+        "Hodna"
+      ],
+      "packLabel": "Fardeau 6x1 L",
+      "packQty": 6,
+      "unit": "L",
+      "packPriceMinDa": 750,
+      "packPriceMaxDa": 840,
+      "unitPriceDa": 132.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "V",
+        "C",
+        "B"
+      ]
+    },
+    {
+      "code": "LAI-03",
+      "category": "graisses_laitiers",
+      "fr": "Lait entier en poudre",
+      "ar": "حليب بودرة (غبرة)",
+      "en": "Whole Milk Powder",
+      "brands": [
+        "Loya",
+        "Candia",
+        "La Belle",
+        "Gloria"
+      ],
+      "packLabel": "Carton 12x500 g (6 kg)",
+      "packQty": 6,
+      "unit": "kg",
+      "packPriceMinDa": 5400,
+      "packPriceMaxDa": 6600,
+      "unitPriceDa": 990.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "LAI-04",
+      "category": "graisses_laitiers",
+      "fr": "Lait concentré sucré / caramélisé",
+      "ar": "حليب مركز محلى",
+      "en": "Sweetened Condensed Milk",
+      "brands": [
+        "Granior",
+        "Tamlait",
+        "Daily"
+      ],
+      "packLabel": "Carton 24x397 g (9,53 kg)",
+      "packQty": 9.53,
+      "unit": "kg",
+      "packPriceMinDa": 5000,
+      "packPriceMaxDa": 7200,
+      "unitPriceDa": 620.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "PT",
+        "C"
+      ]
+    },
+    {
+      "code": "LAI-05",
+      "category": "graisses_laitiers",
+      "fr": "Crème liquide végétale sucrée (à monter)",
+      "ar": "كريمة سائلة نباتية للخفق",
+      "en": "Sweetened Vegetable Whipping Cream",
+      "brands": [
+        "Hopla",
+        "Hulala",
+        "Decor Up",
+        "Candia Le Maître"
+      ],
+      "packLabel": "Carton 12x1 L",
+      "packQty": 12,
+      "unit": "L",
+      "packPriceMinDa": 6000,
+      "packPriceMaxDa": 8000,
+      "unitPriceDa": 580.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "LAI-06",
+      "category": "graisses_laitiers",
+      "fr": "Crème liquide culinaire / légère locale",
+      "ar": "كريمة سائلة للطبخ والحلويات",
+      "en": "Local Liquid Cream (Cooking)",
+      "brands": [
+        "Fondelice",
+        "Soummam",
+        "Le Maître",
+        "Ela"
+      ],
+      "packLabel": "Carton 12x1 L",
+      "packQty": 12,
+      "unit": "L",
+      "packPriceMinDa": 3600,
+      "packPriceMaxDa": 5700,
+      "unitPriceDa": 380.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "V"
+      ]
+    },
+    {
+      "code": "LAI-07",
+      "category": "graisses_laitiers",
+      "fr": "Crème fraîche UHT animale 35 % MG",
+      "ar": "كريمة طازجة حيوانية 35% (للغناش)",
+      "en": "Dairy Whipping Cream 35% Fat",
+      "brands": [
+        "Elle & Vire",
+        "Président",
+        "Hopla Crème Fraîche"
+      ],
+      "packLabel": "Carton 12x1 L",
+      "packQty": 12,
+      "unit": "L",
+      "packPriceMinDa": 13200,
+      "packPriceMaxDa": 19200,
+      "unitPriceDa": 1350.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "LAI-08",
+      "category": "graisses_laitiers",
+      "fr": "Poudre chantilly professionnelle",
+      "ar": "بودرة الشانتيي للحلويات",
+      "en": "Whipped Cream Powder (Chantilly)",
+      "brands": [
+        "Mounia",
+        "Délicia",
+        "Vanoise",
+        "El Mordjene"
+      ],
+      "packLabel": "Sac 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 3000,
+      "packPriceMaxDa": 4200,
+      "unitPriceDa": 700.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "OEU-01",
+      "category": "graisses_laitiers",
+      "fr": "Œufs frais (calibre moyen/gros)",
+      "ar": "بيض طازج",
+      "en": "Fresh Eggs",
+      "brands": [
+        "Aviculteurs locaux"
+      ],
+      "packLabel": "Plateau 30 u",
+      "packQty": 30,
+      "unit": "u",
+      "packPriceMinDa": 360,
+      "packPriceMaxDa": 570,
+      "unitPriceDa": 16.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "CHO-01",
+      "category": "chocolat_fourrages",
+      "fr": "Chocolat pâtissier végétal noir (pâte à glacer)",
+      "ar": "شوكولاتة الطلاء السوداء (فيجيكاو)",
+      "en": "Dark Compound Coating Chocolate",
+      "brands": [
+        "Dada",
+        "Mina",
+        "El Wejdene",
+        "Moka",
+        "Chocolatti"
+      ],
+      "packLabel": "Bloc 2,5 kg",
+      "packQty": 2.5,
+      "unit": "kg",
+      "packPriceMinDa": 1500,
+      "packPriceMaxDa": 1900,
+      "unitPriceDa": 680.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "CHO-02",
+      "category": "chocolat_fourrages",
+      "fr": "Chocolat pâtissier végétal lait (pâte à glacer)",
+      "ar": "شوكولاتة الطلاء بالحليب (فيجيكاو)",
+      "en": "Milk Compound Coating Chocolate",
+      "brands": [
+        "Dada",
+        "Mina",
+        "El Wejdene",
+        "Palmary El Tadj"
+      ],
+      "packLabel": "Bloc 2,5 kg",
+      "packQty": 2.5,
+      "unit": "kg",
+      "packPriceMinDa": 1550,
+      "packPriceMaxDa": 1950,
+      "unitPriceDa": 700.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "CHO-03",
+      "category": "chocolat_fourrages",
+      "fr": "Chocolat pâtissier végétal blanc (pâte à glacer)",
+      "ar": "شوكولاتة الطلاء البيضاء (فيجيكاو)",
+      "en": "White Compound Coating Chocolate",
+      "brands": [
+        "Dada",
+        "Chocolatti",
+        "El Wejdene",
+        "Moka"
+      ],
+      "packLabel": "Bloc 2,5 kg",
+      "packQty": 2.5,
+      "unit": "kg",
+      "packPriceMinDa": 1500,
+      "packPriceMaxDa": 1850,
+      "unitPriceDa": 660.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "PT",
+        "C"
+      ]
+    },
+    {
+      "code": "CHO-04",
+      "category": "chocolat_fourrages",
+      "fr": "Chocolat de couverture pur beurre de cacao (55-70 %)",
+      "ar": "شوكولاتة كوفيرتير أصلية (كاكاو حقيقي)",
+      "en": "Real Couverture Chocolate (55-70%)",
+      "brands": [
+        "Dada 65%",
+        "Vizyon Select",
+        "Callebaut",
+        "Moment (Palmary)"
+      ],
+      "packLabel": "Sac pistoles 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 2200,
+      "packPriceMaxDa": 3950,
+      "unitPriceDa": 2700.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "CHO-05",
+      "category": "chocolat_fourrages",
+      "fr": "Bâtonnets chocolat cuisson (pain au chocolat)",
+      "ar": "أصابع الشوكولاتة للخبز بالشوكولا",
+      "en": "Baking Chocolate Batons",
+      "brands": [
+        "Callebaut",
+        "Veliche",
+        "Fabricants locaux"
+      ],
+      "packLabel": "Boîte 1,6 kg",
+      "packQty": 1.6,
+      "unit": "kg",
+      "packPriceMinDa": 1900,
+      "packPriceMaxDa": 3400,
+      "unitPriceDa": 1550.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "V"
+      ]
+    },
+    {
+      "code": "CHO-06",
+      "category": "chocolat_fourrages",
+      "fr": "Pépites de chocolat stables à la cuisson",
+      "ar": "حبيبات الشوكولاتة للطبخ",
+      "en": "Bake-Stable Chocolate Chips",
+      "brands": [
+        "Dada",
+        "Patissy",
+        "Salim",
+        "Chocolatti"
+      ],
+      "packLabel": "Sac 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 950,
+      "packPriceMaxDa": 1250,
+      "unitPriceDa": 1100.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "V",
+        "C",
+        "PM"
+      ]
+    },
+    {
+      "code": "CHO-07",
+      "category": "chocolat_fourrages",
+      "fr": "Cacao pur en poudre sans sucre",
+      "ar": "كاكاو خام بودرة (بدون سكر)",
+      "en": "Unsweetened Pure Cocoa Powder",
+      "brands": [
+        "Cargill",
+        "Torecao",
+        "Chocodada",
+        "El Mordjene"
+      ],
+      "packLabel": "Sac 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 1600,
+      "packPriceMaxDa": 2600,
+      "unitPriceDa": 2000.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "CHO-08",
+      "category": "chocolat_fourrages",
+      "fr": "Pâte à tartiner noisettes-cacao (gamme premium)",
+      "ar": "كريمة البندق والكاكاو للطلي (ممتازة)",
+      "en": "Premium Hazelnut-Cocoa Spread",
+      "brands": [
+        "El Mordjene (Cébon)",
+        "El Tadj (Palmary)"
+      ],
+      "packLabel": "Seau 3 kg",
+      "packQty": 3,
+      "unit": "kg",
+      "packPriceMinDa": 3150,
+      "packPriceMaxDa": 3600,
+      "unitPriceDa": 1120.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "CHO-09",
+      "category": "chocolat_fourrages",
+      "fr": "Pâte à tartiner chocolat-noisette (gamme atelier)",
+      "ar": "شوكولاتة للطلي (للورشات)",
+      "en": "Bakery Hazelnut-Chocolate Spread",
+      "brands": [
+        "Optilla",
+        "Maxon (Palmary)",
+        "Tartinella",
+        "TartiGusto"
+      ],
+      "packLabel": "Seau 3 kg",
+      "packQty": 3,
+      "unit": "kg",
+      "packPriceMinDa": 1350,
+      "packPriceMaxDa": 2400,
+      "unitPriceDa": 620.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "FOU-01",
+      "category": "chocolat_fourrages",
+      "fr": "Praliné / pâte de noisettes pâtissière",
+      "ar": "براليني / عجينة البندق للحلويات",
+      "en": "Hazelnut / Almond Praline Paste",
+      "brands": [
+        "PatPro",
+        "Gusto Product",
+        "DGF"
+      ],
+      "packLabel": "Seau 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 2200,
+      "packPriceMaxDa": 3100,
+      "unitPriceDa": 2600.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "FOU-02",
+      "category": "chocolat_fourrages",
+      "fr": "Sirop de glucose liquide",
+      "ar": "شراب الجلوكوز السائل",
+      "en": "Liquid Glucose Syrup",
+      "brands": [
+        "Moka",
+        "Aromplus",
+        "PatPro"
+      ],
+      "packLabel": "Seau 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 2200,
+      "packPriceMaxDa": 3250,
+      "unitPriceDa": 550.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "C"
+      ]
+    },
+    {
+      "code": "FOU-03",
+      "category": "chocolat_fourrages",
+      "fr": "Nappage neutre / glaçage miroir",
+      "ar": "ناباج محايد / غلاساج ميروار",
+      "en": "Neutral Pastry Glaze",
+      "brands": [
+        "Gusto Product",
+        "Moka",
+        "Aromplus"
+      ],
+      "packLabel": "Seau 4 kg",
+      "packQty": 4,
+      "unit": "kg",
+      "packPriceMinDa": 1500,
+      "packPriceMaxDa": 1900,
+      "unitPriceDa": 430.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "FOU-04",
+      "category": "chocolat_fourrages",
+      "fr": "Confiture d'abricot pâtissière",
+      "ar": "مربى المشمش للحلويات",
+      "en": "Apricot Jam (Pastry)",
+      "brands": [
+        "CAB (Amor Benamor)",
+        "Amour",
+        "N'Gaous",
+        "SIM"
+      ],
+      "packLabel": "Seau 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 1200,
+      "packPriceMaxDa": 1550,
+      "unitPriceDa": 275.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V"
+      ]
+    },
+    {
+      "code": "FOU-05",
+      "category": "chocolat_fourrages",
+      "fr": "Pâte de dattes (Ghars) dénoyautée",
+      "ar": "غرس (معجون التمر) منظّف",
+      "en": "Pitted Date Paste (Ghars)",
+      "brands": [
+        "Tolga",
+        "Coopératives Biskra",
+        "Profruit"
+      ],
+      "packLabel": "Carton 5x1 kg (5 kg)",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 500,
+      "packPriceMaxDa": 1100,
+      "unitPriceDa": 160.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PT",
+        "B"
+      ]
+    },
+    {
+      "code": "LEV-01",
+      "category": "levures_aromes",
+      "fr": "Levure boulangère sèche instantanée (rouge)",
+      "ar": "خميرة الخبز الجافة الفورية (الحمراء)",
+      "en": "Instant Dry Yeast (Red - Bread)",
+      "brands": [
+        "Saf-Instant Rouge (Lesaffre)",
+        "Eagle"
+      ],
+      "packLabel": "Paquet 500 g",
+      "packQty": 0.5,
+      "unit": "kg",
+      "packPriceMinDa": 330,
+      "packPriceMaxDa": 390,
+      "unitPriceDa": 720.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "B",
+        "V"
+      ]
+    },
+    {
+      "code": "LEV-02",
+      "category": "levures_aromes",
+      "fr": "Levure boulangère sèche pâtes sucrées (or)",
+      "ar": "خميرة فورية للعجائن الحلوة (الذهبية)",
+      "en": "Instant Dry Yeast (Gold - Sweet)",
+      "brands": [
+        "Saf-Instant Or (Lesaffre)"
+      ],
+      "packLabel": "Paquet 500 g",
+      "packQty": 0.5,
+      "unit": "kg",
+      "packPriceMinDa": 380,
+      "packPriceMaxDa": 460,
+      "unitPriceDa": 840.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "V",
+        "B"
+      ]
+    },
+    {
+      "code": "LEV-03",
+      "category": "levures_aromes",
+      "fr": "Levure boulangère fraîche compressée",
+      "ar": "خميرة الخبز الطرية",
+      "en": "Fresh Compressed Baker's Yeast",
+      "brands": [
+        "L'Hirondelle (Lesaffre)",
+        "Saf"
+      ],
+      "packLabel": "Carton 20x500 g (10 kg)",
+      "packQty": 10,
+      "unit": "kg",
+      "packPriceMinDa": 2200,
+      "packPriceMaxDa": 2800,
+      "unitPriceDa": 250.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "B",
+        "V"
+      ]
+    },
+    {
+      "code": "LEV-04",
+      "category": "levures_aromes",
+      "fr": "Améliorant de panification boulangerie",
+      "ar": "محسّن الخبز",
+      "en": "Bread Improver",
+      "brands": [
+        "Magimix Bleu/Or (Lesaffre)",
+        "Mauripan",
+        "Dose+"
+      ],
+      "packLabel": "Sac 10 kg",
+      "packQty": 10,
+      "unit": "kg",
+      "packPriceMinDa": 4500,
+      "packPriceMaxDa": 7500,
+      "unitPriceDa": 600.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "B",
+        "V"
+      ]
+    },
+    {
+      "code": "LEV-05",
+      "category": "levures_aromes",
+      "fr": "Levure chimique (poudre à lever)",
+      "ar": "خميرة كيميائية (للحلويات)",
+      "en": "Baking Powder",
+      "brands": [
+        "Nouara",
+        "El Mordjene",
+        "Magimix Algérie",
+        "Ghano"
+      ],
+      "packLabel": "Boîte 100x10 g (1 kg)",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 550,
+      "packPriceMaxDa": 800,
+      "unitPriceDa": 650.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "LEV-06",
+      "category": "levures_aromes",
+      "fr": "Sucre vanillé / vanille en poudre",
+      "ar": "فانيليا بودرة / سكر فاني",
+      "en": "Vanilla Sugar / Powder",
+      "brands": [
+        "El Mordjene",
+        "Nouara",
+        "Magimix Algérie"
+      ],
+      "packLabel": "Pot 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 750,
+      "packPriceMaxDa": 1100,
+      "unitPriceDa": 900.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "LEV-07",
+      "category": "levures_aromes",
+      "fr": "Préparation crème pâtissière à froid / à chaud",
+      "ar": "بودرة كريمة الباتيسيير الجاهزة",
+      "en": "Instant Pastry Cream Mix",
+      "brands": [
+        "Ghano",
+        "Vanoise",
+        "Nouara"
+      ],
+      "packLabel": "Sac 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 2400,
+      "packPriceMaxDa": 3500,
+      "unitPriceDa": 580.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "V"
+      ]
+    },
+    {
+      "code": "ARO-01",
+      "category": "levures_aromes",
+      "fr": "Eau de fleur d'oranger (Mazhar)",
+      "ar": "ماء الزهر للحلويات",
+      "en": "Orange Blossom Water (Mazhar)",
+      "brands": [
+        "El Mordjene",
+        "Casbah",
+        "Médina"
+      ],
+      "packLabel": "Bidon 5 L",
+      "packQty": 5,
+      "unit": "L",
+      "packPriceMinDa": 850,
+      "packPriceMaxDa": 1300,
+      "unitPriceDa": 210.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PT",
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "ARO-02",
+      "category": "levures_aromes",
+      "fr": "Miel industriel pour gâteaux (Assila)",
+      "ar": "عسيلة للحلويات (بقلاوة ومقروط)",
+      "en": "Pastry Honey Syrup (Assila)",
+      "brands": [
+        "El Mordjene",
+        "Nouara",
+        "El Wejdene",
+        "Médina"
+      ],
+      "packLabel": "Bidon / Seau 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 750,
+      "packPriceMaxDa": 850,
+      "unitPriceDa": 160.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PT"
+      ]
+    },
+    {
+      "code": "ARO-03",
+      "category": "levures_aromes",
+      "fr": "Arômes alimentaires pâtissiers (citron, fraise, vanille…)",
+      "ar": "نكهات غذائية للحلويات",
+      "en": "Pastry Flavorings (Liquid/Paste)",
+      "brands": [
+        "Aromplus",
+        "DZ Arôme",
+        "Gusto Product",
+        "Modecor"
+      ],
+      "packLabel": "Bidon 1 L",
+      "packQty": 1,
+      "unit": "L",
+      "packPriceMinDa": 1400,
+      "packPriceMaxDa": 3100,
+      "unitPriceDa": 2100.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "C"
+      ]
+    },
+    {
+      "code": "ARO-04",
+      "category": "levures_aromes",
+      "fr": "Cannelle moulue (poudre)",
+      "ar": "قرفة مطحونة",
+      "en": "Ground Cinnamon",
+      "brands": [
+        "Grossistes épices"
+      ],
+      "packLabel": "Sac 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 1100,
+      "packPriceMaxDa": 1700,
+      "unitPriceDa": 1350.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PT",
+        "PM",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "ARO-05",
+      "category": "levures_aromes",
+      "fr": "Café soluble / extrait de café",
+      "ar": "قهوة سريعة الذوبان / خلاصة القهوة",
+      "en": "Instant Coffee / Coffee Extract",
+      "brands": [
+        "Extraits pâtissiers",
+        "Café soluble"
+      ],
+      "packLabel": "Pot 500 g",
+      "packQty": 0.5,
+      "unit": "kg",
+      "packPriceMinDa": 1500,
+      "packPriceMaxDa": 2300,
+      "unitPriceDa": 3800.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "FRU-01",
+      "category": "fruits_secs",
+      "fr": "Amandes blanches émondées / en poudre",
+      "ar": "لوز أبيض مقشّر / مرحي",
+      "en": "Blanched / Ground Almonds",
+      "brands": [
+        "Import Californie / Espagne"
+      ],
+      "packLabel": "Carton 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 11500,
+      "packPriceMaxDa": 13500,
+      "unitPriceDa": 2450.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PT",
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "FRU-02",
+      "category": "fruits_secs",
+      "fr": "Amandes entières avec peau / effilées",
+      "ar": "لوز كامل / شرائح اللوز",
+      "en": "Whole / Sliced Almonds",
+      "brands": [
+        "Import Californie / Espagne"
+      ],
+      "packLabel": "Carton 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 10500,
+      "packPriceMaxDa": 13000,
+      "unitPriceDa": 2300.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PT",
+        "PM",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "FRU-03",
+      "category": "fruits_secs",
+      "fr": "Cacahuètes décortiquées blanchies",
+      "ar": "كاوكاو مقشّر أبيض (فول سوداني)",
+      "en": "Blanched Shelled Peanuts",
+      "brands": [
+        "Import / Locales"
+      ],
+      "packLabel": "Sac 10 kg",
+      "packQty": 10,
+      "unit": "kg",
+      "packPriceMinDa": 5000,
+      "packPriceMaxDa": 6500,
+      "unitPriceDa": 570.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PT",
+        "PM"
+      ]
+    },
+    {
+      "code": "FRU-04",
+      "category": "fruits_secs",
+      "fr": "Cerneaux de noix décortiquées",
+      "ar": "جوز مقشّر (لب الجوز)",
+      "en": "Shelled Walnut Halves",
+      "brands": [
+        "Import Chili / Ukraine"
+      ],
+      "packLabel": "Carton 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 8000,
+      "packPriceMaxDa": 9500,
+      "unitPriceDa": 1750.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PT",
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "FRU-05",
+      "category": "fruits_secs",
+      "fr": "Noisettes décortiquées sans sel",
+      "ar": "بندق مقشّر بدون ملح",
+      "en": "Raw Shelled Hazelnuts",
+      "brands": [
+        "Import Turquie / Italie"
+      ],
+      "packLabel": "Sac 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 9000,
+      "packPriceMaxDa": 12500,
+      "unitPriceDa": 2100.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PT",
+        "PM",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "FRU-06",
+      "category": "fruits_secs",
+      "fr": "Pistaches vertes décortiquées (pâtisserie)",
+      "ar": "فستق أخضر مقشّر للحلويات",
+      "en": "Shelled Green Pistachios",
+      "brands": [
+        "Import Iran / Turquie"
+      ],
+      "packLabel": "Sac 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 4200,
+      "packPriceMaxDa": 5800,
+      "unitPriceDa": 4900.0,
+      "isRegulated": false,
+      "volatility": "FORTE",
+      "packs": [
+        "PT",
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "FRU-07",
+      "category": "fruits_secs",
+      "fr": "Raisins secs blonds / sultanines",
+      "ar": "زبيب أصفر (سلطاني)",
+      "en": "Golden Raisins (Sultanas)",
+      "brands": [
+        "Import Iran / Turquie / Chili"
+      ],
+      "packLabel": "Carton 10 kg",
+      "packQty": 10,
+      "unit": "kg",
+      "packPriceMinDa": 11000,
+      "packPriceMaxDa": 13650,
+      "unitPriceDa": 1220.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "V",
+        "PT",
+        "PM"
+      ]
+    },
+    {
+      "code": "FRU-08",
+      "category": "fruits_secs",
+      "fr": "Noix de coco râpée fine",
+      "ar": "جوز الهند مبشور (نواد كوكو)",
+      "en": "Desiccated Coconut",
+      "brands": [
+        "Tachfine",
+        "Assil",
+        "Vrac"
+      ],
+      "packLabel": "Sac 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 4800,
+      "packPriceMaxDa": 6000,
+      "unitPriceDa": 1080.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PT",
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "FRU-09",
+      "category": "fruits_secs",
+      "fr": "Graines de sésame (Jeldjlane) & nigelle",
+      "ar": "جلجلان (سمسم) / سانوج",
+      "en": "Sesame & Nigella Seeds",
+      "brands": [
+        "Saveur d'El Oued",
+        "Grossistes épices"
+      ],
+      "packLabel": "Sac 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 4200,
+      "packPriceMaxDa": 4800,
+      "unitPriceDa": 900.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "PT",
+        "B",
+        "V"
+      ]
+    },
+    {
+      "code": "PT-01",
+      "category": "tradi_dz",
+      "fr": "Feuilles de pâte Filo / Dioul",
+      "ar": "أوراق البقلاوة (فيلو) / الديول",
+      "en": "Phyllo / Dioul Pastry Sheets",
+      "brands": [
+        "El Bled",
+        "Tayeb",
+        "Ateliers locaux"
+      ],
+      "packLabel": "Pack 10 paquets",
+      "packQty": 10,
+      "unit": "u",
+      "packPriceMinDa": 1100,
+      "packPriceMaxDa": 1500,
+      "unitPriceDa": 130.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PT"
+      ]
+    },
+    {
+      "code": "CAK-01",
+      "category": "cake_design",
+      "fr": "Pâte à sucre professionnelle blanche",
+      "ar": "عجينة السكر البيضاء (فوندون)",
+      "en": "White Fondant / Sugar Paste",
+      "brands": [
+        "Vizyon",
+        "El Wejdene",
+        "POP",
+        "Renshaw"
+      ],
+      "packLabel": "Seau 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 2400,
+      "packPriceMaxDa": 4000,
+      "unitPriceDa": 620.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "C",
+        "PT",
+        "PM"
+      ]
+    },
+    {
+      "code": "CAK-02",
+      "category": "cake_design",
+      "fr": "Pâte à sucre colorée (couverture/modelage)",
+      "ar": "عجينة السكر الملوّنة",
+      "en": "Colored Fondant / Sugar Paste",
+      "brands": [
+        "Vizyon",
+        "El Wejdene",
+        "Renshaw"
+      ],
+      "packLabel": "Seau 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 550,
+      "packPriceMaxDa": 950,
+      "unitPriceDa": 750.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "C",
+        "PT"
+      ]
+    },
+    {
+      "code": "CAK-03",
+      "category": "cake_design",
+      "fr": "Colorant alimentaire en gel (hydrosoluble)",
+      "ar": "ملوّن غذائي جل",
+      "en": "Gel Food Coloring",
+      "brands": [
+        "Modecor",
+        "Dr Gusto",
+        "Wilton"
+      ],
+      "packLabel": "Flacon 50-100 g",
+      "packQty": 1,
+      "unit": "u",
+      "packPriceMinDa": 650,
+      "packPriceMaxDa": 950,
+      "unitPriceDa": 800.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "C",
+        "PM",
+        "PT"
+      ]
+    },
+    {
+      "code": "CAK-04",
+      "category": "cake_design",
+      "fr": "Colorant liposoluble (spécial chocolat)",
+      "ar": "ملوّن خاص بالشوكولاتة",
+      "en": "Oil-Based Chocolate Coloring",
+      "brands": [
+        "Modecor",
+        "Colour Mill",
+        "Sweet/Beka"
+      ],
+      "packLabel": "Flacon 20-100 g",
+      "packQty": 1,
+      "unit": "u",
+      "packPriceMinDa": 900,
+      "packPriceMaxDa": 2500,
+      "unitPriceDa": 1500.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "C",
+        "PM"
+      ]
+    },
+    {
+      "code": "CAK-05",
+      "category": "cake_design",
+      "fr": "Mascarpone pâtissier",
+      "ar": "جبن الماسكاربون",
+      "en": "Mascarpone Cheese",
+      "brands": [
+        "Mohcen",
+        "Production locale pro"
+      ],
+      "packLabel": "Barquette 500 g",
+      "packQty": 0.5,
+      "unit": "kg",
+      "packPriceMinDa": 580,
+      "packPriceMaxDa": 780,
+      "unitPriceDa": 1300.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "C",
+        "PM"
+      ]
+    },
+    {
+      "code": "CAK-06",
+      "category": "cake_design",
+      "fr": "Fromage frais nature / Cream cheese",
+      "ar": "جبن طازج طبيعي (كريم تشيز)",
+      "en": "Cream Cheese / Fresh Cheese",
+      "brands": [
+        "Soummam",
+        "Tartino",
+        "Cheezy",
+        "Amir",
+        "Kiri"
+      ],
+      "packLabel": "Barquette 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 750,
+      "packPriceMaxDa": 1200,
+      "unitPriceDa": 950.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "C",
+        "PM"
+      ]
+    },
+    {
+      "code": "CAK-07",
+      "category": "cake_design",
+      "fr": "Gélatine bovine halal (poudre)",
+      "ar": "جيلاتين بقري حلال (بودرة)",
+      "en": "Halal Bovine Gelatin Powder",
+      "brands": [
+        "PatPro",
+        "Certifiés Halal"
+      ],
+      "packLabel": "Sac 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 1700,
+      "packPriceMaxDa": 2200,
+      "unitPriceDa": 1850.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "C",
+        "PM"
+      ]
+    },
+    {
+      "code": "CAK-08",
+      "category": "cake_design",
+      "fr": "Purée de fruits pâtissière (fraise, framboise, mangue…)",
+      "ar": "بوري الفواكه للحلويات",
+      "en": "Pastry Fruit Puree",
+      "brands": [
+        "PatPro",
+        "Boiron",
+        "Gusto Product"
+      ],
+      "packLabel": "Barquette 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 1200,
+      "packPriceMaxDa": 2200,
+      "unitPriceDa": 1700.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "C",
+        "PM"
+      ]
+    },
+    {
+      "code": "CAK-09",
+      "category": "cake_design",
+      "fr": "Décors comestibles (perles, paillettes, feuilletine)",
+      "ar": "لوازم التزيين القابلة للأكل",
+      "en": "Edible Cake Decorations & Sprinkles",
+      "brands": [
+        "PatPro",
+        "Zaki",
+        "Dr Gusto"
+      ],
+      "packLabel": "Sac 1 kg",
+      "packQty": 1,
+      "unit": "kg",
+      "packPriceMinDa": 1800,
+      "packPriceMaxDa": 2600,
+      "unitPriceDa": 2100.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "C",
+        "PM",
+        "PT",
+        "V"
+      ]
+    },
+    {
+      "code": "SAL-01",
+      "category": "garnitures_salees",
+      "fr": "Fromage fondu / préparation fromagère (bidon pro)",
+      "ar": "جبن طري مطبوخ (بيدون للمملحات)",
+      "en": "Bulk Processed Cheese Spread",
+      "brands": [
+        "Cheezy",
+        "Berbère",
+        "Mont d'Or",
+        "Topla"
+      ],
+      "packLabel": "Bidon 1,8 kg",
+      "packQty": 1.8,
+      "unit": "kg",
+      "packPriceMinDa": 680,
+      "packPriceMaxDa": 860,
+      "unitPriceDa": 420.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "V",
+        "B"
+      ]
+    },
+    {
+      "code": "SAL-02",
+      "category": "garnitures_salees",
+      "fr": "Fromage à râper / barre pizza (Mozzarella, Edam)",
+      "ar": "جبن للبيتزا مبشور / بار",
+      "en": "Pizza Cheese Block / Shredded",
+      "brands": [
+        "Cheezy",
+        "Soummam",
+        "Walid",
+        "Fondelice"
+      ],
+      "packLabel": "Barre 1,5 kg",
+      "packQty": 1.5,
+      "unit": "kg",
+      "packPriceMinDa": 900,
+      "packPriceMaxDa": 1800,
+      "unitPriceDa": 900.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "V",
+        "B"
+      ]
+    },
+    {
+      "code": "SAL-03",
+      "category": "garnitures_salees",
+      "fr": "Thon à l'huile végétale (boîte grand format)",
+      "ar": "تونة بالزيت (علبة كبيرة)",
+      "en": "Bulk Canned Tuna in Oil",
+      "brands": [
+        "Ricamar",
+        "Francisco",
+        "Isabel",
+        "Canastel"
+      ],
+      "packLabel": "Boîte 1,73 kg",
+      "packQty": 1.73,
+      "unit": "kg",
+      "packPriceMinDa": 2200,
+      "packPriceMaxDa": 2750,
+      "unitPriceDa": 1400.0,
+      "isRegulated": false,
+      "volatility": "MODEREE",
+      "packs": [
+        "V",
+        "B"
+      ]
+    },
+    {
+      "code": "SAL-04",
+      "category": "garnitures_salees",
+      "fr": "Double concentré de tomate (28 %)",
+      "ar": "طماطم مصبّرة مركّزة",
+      "en": "Double Tomato Paste",
+      "brands": [
+        "CAB (Amor Benamor)",
+        "Amour",
+        "SIM",
+        "Izdihar"
+      ],
+      "packLabel": "Boîte 4,2 kg",
+      "packQty": 4.2,
+      "unit": "kg",
+      "packPriceMinDa": 1250,
+      "packPriceMaxDa": 1550,
+      "unitPriceDa": 330.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "V",
+        "B"
+      ]
+    },
+    {
+      "code": "SAL-05",
+      "category": "garnitures_salees",
+      "fr": "Olives dénoyautées (vertes / noires)",
+      "ar": "زيتون منزوع النوى (أخضر / أسود)",
+      "en": "Pitted Olives (Green / Black)",
+      "brands": [
+        "Sig (Mascara)",
+        "Kabylie",
+        "Wafaa"
+      ],
+      "packLabel": "Seau 5 kg",
+      "packQty": 5,
+      "unit": "kg",
+      "packPriceMinDa": 1750,
+      "packPriceMaxDa": 2250,
+      "unitPriceDa": 390.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "V",
+        "B"
+      ]
+    },
+    {
+      "code": "EMB-01",
+      "category": "emballages",
+      "fr": "Boîte pâtisserie 250 g (N°8 / N°12)",
+      "ar": "علبة حلويات 250 غ",
+      "en": "Pastry Box 250g (Small)",
+      "brands": [
+        "ZM Emballage",
+        "PatPro",
+        "Day Box"
+      ],
+      "packLabel": "Paquet 100 u",
+      "packQty": 100,
+      "unit": "u",
+      "packPriceMinDa": 950,
+      "packPriceMaxDa": 1150,
+      "unitPriceDa": 10.5,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-02",
+      "category": "emballages",
+      "fr": "Boîte pâtisserie 500 g (N°18)",
+      "ar": "علبة حلويات 500 غ",
+      "en": "Pastry Box 500g (Medium)",
+      "brands": [
+        "ZM Emballage",
+        "PatPro"
+      ],
+      "packLabel": "Paquet 100 u",
+      "packQty": 100,
+      "unit": "u",
+      "packPriceMinDa": 1300,
+      "packPriceMaxDa": 1600,
+      "unitPriceDa": 14.5,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V"
+      ]
+    },
+    {
+      "code": "EMB-03",
+      "category": "emballages",
+      "fr": "Boîte pâtisserie 1 kg (N°24)",
+      "ar": "علبة حلويات 1 كغ",
+      "en": "Pastry Box 1kg (Large)",
+      "brands": [
+        "ZM Emballage",
+        "PatPro"
+      ],
+      "packLabel": "Paquet 50 u",
+      "packQty": 50,
+      "unit": "u",
+      "packPriceMinDa": 800,
+      "packPriceMaxDa": 1250,
+      "unitPriceDa": 21.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-04",
+      "category": "emballages",
+      "fr": "Boîte pâtisserie 2 kg / grand plateau",
+      "ar": "علبة حلويات 2 كغ / عائلية",
+      "en": "Pastry Box 2kg (Family)",
+      "brands": [
+        "ZM Emballage",
+        "PatPro"
+      ],
+      "packLabel": "Paquet 50 u",
+      "packQty": 50,
+      "unit": "u",
+      "packPriceMinDa": 1700,
+      "packPriceMaxDa": 2100,
+      "unitPriceDa": 38.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-05",
+      "category": "emballages",
+      "fr": "Caissettes papier plissées (standard)",
+      "ar": "كيسات ورقية للحلويات (عادية)",
+      "en": "Standard Pleated Paper Liners",
+      "brands": [
+        "Zaki Emballage",
+        "Ateliers Blida"
+      ],
+      "packLabel": "Paquet 1 000 u",
+      "packQty": 1000,
+      "unit": "u",
+      "packPriceMinDa": 350,
+      "packPriceMaxDa": 600,
+      "unitPriceDa": 0.5,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PT",
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-06",
+      "category": "emballages",
+      "fr": "Caissettes dentelle / dorées / cupcakes",
+      "ar": "كيسات مذهّبة أو دانتيل",
+      "en": "Gold / Lace / Cupcake Liners",
+      "brands": [
+        "Zaki Emballage",
+        "Cérémonies Emballage"
+      ],
+      "packLabel": "Paquet 200 u",
+      "packQty": 200,
+      "unit": "u",
+      "packPriceMinDa": 350,
+      "packPriceMaxDa": 650,
+      "unitPriceDa": 2.5,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PT",
+        "C",
+        "V"
+      ]
+    },
+    {
+      "code": "EMB-07",
+      "category": "emballages",
+      "fr": "Semelles dorées / supports carton (Ø 22-28 cm)",
+      "ar": "سيمال ذهبي للكيك والتارت",
+      "en": "Gold Thin Cake Boards",
+      "brands": [
+        "Zaki Emballage",
+        "La Rose des Fêtes"
+      ],
+      "packLabel": "Paquet 100 u",
+      "packQty": 100,
+      "unit": "u",
+      "packPriceMinDa": 2200,
+      "packPriceMaxDa": 3800,
+      "unitPriceDa": 30.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-08",
+      "category": "emballages",
+      "fr": "Boîte haute Layer Cake / Cake Design",
+      "ar": "علبة لاير كيك عالية",
+      "en": "Tall Layer Cake Box",
+      "brands": [
+        "ZM Emballage",
+        "PackLik",
+        "Zaki Emballage"
+      ],
+      "packLabel": "Paquet 10 u",
+      "packQty": 10,
+      "unit": "u",
+      "packPriceMinDa": 1500,
+      "packPriceMaxDa": 2400,
+      "unitPriceDa": 175.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-09",
+      "category": "emballages",
+      "fr": "Tambour épais / Cake Drum 12 mm",
+      "ar": "قاعدة كيك سميكة (كايك بورد)",
+      "en": "Thick Cake Drum Board (12mm)",
+      "brands": [
+        "Zaki Emballage",
+        "Cérémonies Emballage"
+      ],
+      "packLabel": "Paquet 10 u",
+      "packQty": 10,
+      "unit": "u",
+      "packPriceMinDa": 800,
+      "packPriceMaxDa": 1600,
+      "unitPriceDa": 115.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-10",
+      "category": "emballages",
+      "fr": "Papier cuisson sulfurisé pro 40x60 cm",
+      "ar": "ورق الطهي الاحترافي 40×60 سم",
+      "en": "Pro Baking Parchment Paper 40x60cm",
+      "brands": [
+        "Grossistes DZ"
+      ],
+      "packLabel": "Carton 500 feuilles",
+      "packQty": 500,
+      "unit": "u",
+      "packPriceMinDa": 3800,
+      "packPriceMaxDa": 4800,
+      "unitPriceDa": 8.5,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-11",
+      "category": "emballages",
+      "fr": "Sachets kraft pain & viennoiserie",
+      "ar": "أكياس ورقية كرافت للخبز والكرواسون",
+      "en": "Kraft Paper Bags (Bread / Pastry)",
+      "brands": [
+        "ZM Emballage",
+        "Fabricants kraft DZ"
+      ],
+      "packLabel": "Paquet 500 u",
+      "packQty": 500,
+      "unit": "u",
+      "packPriceMinDa": 1050,
+      "packPriceMaxDa": 2500,
+      "unitPriceDa": 3.5,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "B",
+        "V",
+        "PM"
+      ]
+    },
+    {
+      "code": "EMB-12",
+      "category": "emballages",
+      "fr": "Sacs bretelles alimentaires",
+      "ar": "أكياس بلاستيكية (صاشي برتال)",
+      "en": "Plastic Carrier Bags",
+      "brands": [
+        "Assly",
+        "Plasturgistes locaux"
+      ],
+      "packLabel": "Paquet 1 kg (~200 sacs)",
+      "packQty": 200,
+      "unit": "u",
+      "packPriceMinDa": 320,
+      "packPriceMaxDa": 450,
+      "unitPriceDa": 1.9,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "code": "EMB-13",
+      "category": "emballages",
+      "fr": "Film alimentaire étirable pro (200-300 m)",
+      "ar": "فيلم غذائي للتغليف (رولو احترافي)",
+      "en": "Pro Cling Film Roll",
+      "brands": [
+        "PackLik",
+        "Grossistes Horeca"
+      ],
+      "packLabel": "Rouleau 1 u",
+      "packQty": 1,
+      "unit": "u",
+      "packPriceMinDa": 750,
+      "packPriceMaxDa": 1150,
+      "unitPriceDa": 950.0,
+      "isRegulated": false,
+      "volatility": "STABLE",
+      "packs": [
+        "PM",
+        "PT",
+        "V",
+        "B",
+        "C"
+      ]
+    }
+  ],
+  "baseRecipes": [
+    {
+      "code": "BASE-01",
+      "fr": "Crème pâtissière vanille",
+      "ar": "كريمة الباتيسيير بالفانيليا",
+      "en": "Vanilla Pastry Cream",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "V",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "LAI-02",
+          "qty": 0.7,
+          "unit": "L"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 4,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "code": "AMI-01",
+          "qty": 0.075,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-06",
+          "qty": 0.01,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 215.25
+    },
+    {
+      "code": "BASE-02",
+      "fr": "Crème au beurre / Mousseline",
+      "ar": "كريمة الزبدة / موسلين",
+      "en": "Buttercream / Mousseline",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "BASE-01",
+          "qty": 0.55,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.14,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-06",
+          "qty": 0.01,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 243.79
+    },
+    {
+      "code": "BASE-03",
+      "fr": "Crème chantilly montée (atelier)",
+      "ar": "كريمة الشانتيي المخفوقة",
+      "en": "Whipped Cream (Bakery)",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "LAI-05",
+          "qty": 0.85,
+          "unit": "L"
+        },
+        {
+          "code": "LAI-08",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 569.75
+    },
+    {
+      "code": "BASE-04",
+      "fr": "Ganache chocolat atelier",
+      "ar": "غناش الشوكولاتة (ورشة)",
+      "en": "Bakery Chocolate Ganache",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "V",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "CHO-01",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-05",
+          "qty": 0.45,
+          "unit": "L"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 617.25
+    },
+    {
+      "code": "BASE-05",
+      "fr": "Ganache chocolat couverture (premium)",
+      "ar": "غناش شوكولاتة كوفيرتير",
+      "en": "Couverture Chocolate Ganache",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "CHO-04",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-07",
+          "qty": 0.45,
+          "unit": "L"
+        },
+        {
+          "code": "GRA-05",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 2065.0
+    },
+    {
+      "code": "BASE-06",
+      "fr": "Pâte feuilletée (tourage margarine)",
+      "ar": "عجينة مورّقة",
+      "en": "Puff Pastry Dough",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "V"
+      ],
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-02",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.008,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 126.0
+    },
+    {
+      "code": "BASE-07",
+      "fr": "Pâte sucrée / sablée (tartes)",
+      "ar": "عجينة التارت (صابلي)",
+      "en": "Sweet Shortcrust Pastry",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "PT",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.52,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.003,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-06",
+          "qty": 0.005,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 174.6
+    },
+    {
+      "code": "BASE-08",
+      "fr": "Pâte à choux",
+      "ar": "عجينة الشو (إكلير)",
+      "en": "Choux Pastry",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM"
+      ],
+      "ingredients": [
+        {
+          "code": "LAI-02",
+          "qty": 0.25,
+          "unit": "L"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-02",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 8,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.005,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 237.54
+    },
+    {
+      "code": "BASE-09",
+      "fr": "Génoise vanille",
+      "ar": "جينواز فانيليا",
+      "en": "Vanilla Sponge Cake",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "OEU-01",
+          "qty": 10,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-02",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.01,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-06",
+          "qty": 0.01,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 220.2
+    },
+    {
+      "code": "BASE-10",
+      "fr": "Génoise chocolat",
+      "ar": "جينواز شوكولاتة",
+      "en": "Chocolate Sponge Cake",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PM",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "OEU-01",
+          "qty": 10,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-02",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-07",
+          "qty": 0.05,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.01,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 308.0
+    },
+    {
+      "code": "BASE-11",
+      "fr": "Pâte levée feuilletée (PLF Croissant)",
+      "ar": "عجينة الكرواسون المورّقة",
+      "en": "Croissant Laminated Dough",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "V"
+      ],
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 0.48,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-02",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.055,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-03",
+          "qty": 0.02,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-02",
+          "qty": 0.01,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.009,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-04",
+          "qty": 0.005,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 137.86
+    },
+    {
+      "code": "BASE-12",
+      "fr": "Pâte briochée",
+      "ar": "عجينة البريوش",
+      "en": "Brioche Dough",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "V",
+        "B"
+      ],
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.09,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 4,
+          "unit": "u"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-02",
+          "qty": 0.012,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.008,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 185.73
+    },
+    {
+      "code": "BASE-13",
+      "fr": "Sirop de punchage neutre",
+      "ar": "شربات سقي الكيك",
+      "en": "Simple Soaking Syrup",
+      "yieldQty": 1,
+      "yieldUnit": "L",
+      "packs": [
+        "PM",
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "SUC-01",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-01",
+          "qty": 0.015,
+          "unit": "L"
+        }
+      ],
+      "estimatedUnitCostDa": 41.4
+    },
+    {
+      "code": "BASE-14",
+      "fr": "Sirop / Cherbet gâteaux tradi DZ",
+      "ar": "شربات الحلويات التقليدية",
+      "en": "Traditional DZ Sugar Syrup",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "PT"
+      ],
+      "ingredients": [
+        {
+          "code": "SUC-01",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-01",
+          "qty": 0.04,
+          "unit": "L"
+        }
+      ],
+      "estimatedUnitCostDa": 83.4
+    },
+    {
+      "code": "BASE-15",
+      "fr": "Sauce tomate pizza / coca",
+      "ar": "صلصة الطماطم للبيتزا والكوكا",
+      "en": "Savory Tomato Sauce",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "V",
+        "B"
+      ],
+      "ingredients": [
+        {
+          "code": "SAL-04",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.08,
+          "unit": "L"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.01,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.01,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 93.2
+    },
+    {
+      "code": "BASE-16",
+      "fr": "Molly Cake vanille (spécial Layer Cake)",
+      "ar": "مولي كيك فانيليا (للاير كيك)",
+      "en": "Vanilla Molly Cake",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "OEU-01",
+          "qty": 5,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-02",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-05",
+          "qty": 0.25,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.012,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-06",
+          "qty": 0.01,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 279.05
+    },
+    {
+      "code": "BASE-17",
+      "fr": "Molly Cake chocolat",
+      "ar": "مولي كيك شوكولاتة",
+      "en": "Chocolate Molly Cake",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "OEU-01",
+          "qty": 5,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-02",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-07",
+          "qty": 0.05,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-05",
+          "qty": 0.25,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.012,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 366.85
+    },
+    {
+      "code": "BASE-18",
+      "fr": "Ganache de couverture / lissage ferme",
+      "ar": "غناش التغليف المتماسك",
+      "en": "Firm Coating Chocolate Ganache",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "C"
+      ],
+      "ingredients": [
+        {
+          "code": "CHO-01",
+          "qty": 0.68,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-05",
+          "qty": 0.32,
+          "unit": "L"
+        }
+      ],
+      "estimatedUnitCostDa": 648.0
+    },
+    {
+      "code": "BASE-19",
+      "fr": "Crème Mascarpone / Cream Cheese",
+      "ar": "كريمة الماسكاربون / الكريم تشيز",
+      "en": "Mascarpone / Cream Cheese Frosting",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "C",
+        "PM"
+      ],
+      "ingredients": [
+        {
+          "code": "CAK-05",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-06",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-05",
+          "qty": 0.32,
+          "unit": "L"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.08,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 906.4
+    },
+    {
+      "code": "BASE-20",
+      "fr": "Insert / Coulis fruits gélifié",
+      "ar": "حشوة الفواكه (كولي)",
+      "en": "Fruit Compote / Gel Insert",
+      "yieldQty": 1,
+      "yieldUnit": "kg",
+      "packs": [
+        "C",
+        "PM"
+      ],
+      "ingredients": [
+        {
+          "code": "CAK-08",
+          "qty": 0.75,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-07",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-02",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 1345.55
+    }
+  ],
+  "products": [
+    {
+      "code": "PM-01",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Ambassadeur",
+      "ar": "أمباسادور",
+      "en": "Ambassadeur Cake",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 100,
+      "salePriceMaxDa": 150,
+      "salePriceDa": 120,
+      "ingredients": [
+        {
+          "code": "BASE-09",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-03",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-13",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "CAK-01",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-04",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 36.62
+    },
+    {
+      "code": "PM-02",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Mille-feuille classique",
+      "ar": "ميلفاي كلاسيكي",
+      "en": "Classic Mille-Feuille",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 60,
+      "salePriceMaxDa": 90,
+      "salePriceDa": 75,
+      "ingredients": [
+        {
+          "code": "BASE-06",
+          "qty": 0.9,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 1.1,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 20,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 21.06
+    },
+    {
+      "code": "PM-03",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Éclair au chocolat",
+      "ar": "إكلير بالشوكولاتة",
+      "en": "Chocolate Éclair",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 120,
+      "salePriceDa": 90,
+      "ingredients": [
+        {
+          "code": "BASE-08",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-07",
+          "qty": 0.035,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 20,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 27.33
+    },
+    {
+      "code": "PM-04",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Éclair au café",
+      "ar": "إكلير بالقهوة",
+      "en": "Coffee Éclair",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 120,
+      "salePriceDa": 90,
+      "ingredients": [
+        {
+          "code": "BASE-08",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-05",
+          "qty": 0.02,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 20,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 21.5
+    },
+    {
+      "code": "PM-05",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Éclair vanille",
+      "ar": "إكلير بالفانيليا",
+      "en": "Vanilla Éclair",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 110,
+      "salePriceDa": 85,
+      "ingredients": [
+        {
+          "code": "BASE-08",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.75,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-06",
+          "qty": 0.01,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 20,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 18.69
+    },
+    {
+      "code": "PM-06",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Religieuse chocolat",
+      "ar": "روليجيوز شوكولاتة",
+      "en": "Chocolate Religieuse",
+      "yieldQty": 15,
+      "sellUnit": "u",
+      "salePriceMinDa": 100,
+      "salePriceMaxDa": 150,
+      "salePriceDa": 120,
+      "ingredients": [
+        {
+          "code": "BASE-08",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-02",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 15,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 31.63
+    },
+    {
+      "code": "PM-07",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Paris-Brest praliné",
+      "ar": "باري بريست براليني",
+      "en": "Paris-Brest",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 150,
+      "salePriceMaxDa": 250,
+      "salePriceDa": 190,
+      "ingredients": [
+        {
+          "code": "BASE-08",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-02",
+          "qty": 0.55,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-02",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.03,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 62.74
+    },
+    {
+      "code": "PM-08",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Tartelette au citron meringuée",
+      "ar": "تارتولات بالليمون",
+      "en": "Lemon Meringue Tartlet",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 80,
+      "salePriceMaxDa": 140,
+      "salePriceDa": 100,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 6,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-03",
+          "qty": 0.015,
+          "unit": "L"
+        },
+        {
+          "code": "AMI-01",
+          "qty": 0.03,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 19.41
+    },
+    {
+      "code": "PM-09",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Tartelette aux fraises / fruits",
+      "ar": "تارتولات بالفواكه",
+      "en": "Fruit Tartlet",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 120,
+      "salePriceMaxDa": 180,
+      "salePriceDa": 140,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-08",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-03",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 16,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 45.45
+    },
+    {
+      "code": "PM-10",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Tartelette chocolat ganache",
+      "ar": "تارتولات بالشوكولاتة",
+      "en": "Chocolate Ganache Tartlet",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 100,
+      "salePriceMaxDa": 160,
+      "salePriceDa": 120,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-05",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 16,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 37.92
+    },
+    {
+      "code": "PM-11",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Moka café (tranche)",
+      "ar": "موكا بالقهوة",
+      "en": "Coffee Moka Slice",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 90,
+      "salePriceMaxDa": 140,
+      "salePriceDa": 110,
+      "ingredients": [
+        {
+          "code": "BASE-09",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-02",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-05",
+          "qty": 0.025,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-13",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "FRU-02",
+          "qty": 0.06,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 33.11
+    },
+    {
+      "code": "PM-12",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Gâteau roulé confiture / chocolat",
+      "ar": "رولي بالمربى أو الشوكولاتة",
+      "en": "Swiss Roll Slice",
+      "yieldQty": 15,
+      "sellUnit": "u",
+      "salePriceMinDa": 50,
+      "salePriceMaxDa": 80,
+      "salePriceDa": 65,
+      "ingredients": [
+        {
+          "code": "BASE-09",
+          "qty": 0.55,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-04",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.04,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 13.02
+    },
+    {
+      "code": "PM-13",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Forêt Noire (part individuelle)",
+      "ar": "فوري نوار (قطعة)",
+      "en": "Black Forest Slice",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 140,
+      "salePriceMaxDa": 220,
+      "salePriceDa": 170,
+      "ingredients": [
+        {
+          "code": "BASE-10",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-03",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-13",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-08",
+          "qty": 0.12,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 54.21
+    },
+    {
+      "code": "PM-14",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Opéra café-chocolat (individuel)",
+      "ar": "أوبيرا (قطعة)",
+      "en": "Opera Cake Slice",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 160,
+      "salePriceMaxDa": 250,
+      "salePriceDa": 200,
+      "ingredients": [
+        {
+          "code": "BASE-09",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-02",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-05",
+          "qty": 0.025,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.15,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 57.64
+    },
+    {
+      "code": "PM-15",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Royal / Trianon croustillant",
+      "ar": "رويال شوكولاتة مقرمش",
+      "en": "Royal Chocolate Crisp",
+      "yieldQty": 14,
+      "sellUnit": "u",
+      "salePriceMinDa": 220,
+      "salePriceMaxDa": 350,
+      "salePriceDa": 280,
+      "ingredients": [
+        {
+          "code": "BASE-10",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-01",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.55,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-03",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-03",
+          "qty": 0.12,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 93.84
+    },
+    {
+      "code": "PM-16",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Financier / Madeleine amande",
+      "ar": "فينونسيي / مادلين باللوز",
+      "en": "Almond Financier",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 90,
+      "salePriceMaxDa": 140,
+      "salePriceDa": 110,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-05",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 6,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 40.19
+    },
+    {
+      "code": "PM-17",
+      "pack": "PM",
+      "family": "patisserie_individuelle",
+      "fr": "Sablé confiture / chocolat",
+      "ar": "صابلي بالمربى أو الشوكولاتة",
+      "en": "Jam / Chocolate Sablé",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 35,
+      "salePriceMaxDa": 60,
+      "salePriceDa": 45,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.9,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-04",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.04,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 10.15
+    },
+    {
+      "code": "PM-18",
+      "pack": "PM",
+      "family": "patisserie_au_kg",
+      "fr": "Petits fours secs assortis (1 kg)",
+      "ar": "بتي فور جاف (بالكيلو)",
+      "en": "Assorted Petit Fours (1 kg)",
+      "yieldQty": 1,
+      "sellUnit": "kg",
+      "salePriceMinDa": 800,
+      "salePriceMaxDa": 1200,
+      "salePriceDa": 950,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.42,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 3,
+          "unit": "u"
+        },
+        {
+          "code": "FOU-04",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-03",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 319.28
+    },
+    {
+      "code": "PM-19",
+      "pack": "PM",
+      "family": "patisserie_au_kg",
+      "fr": "Macarons aux amandes (1 kg)",
+      "ar": "ماكارون باللوز (بالكيلو)",
+      "en": "Almond Macarons (1 kg)",
+      "yieldQty": 1,
+      "sellUnit": "kg",
+      "salePriceMinDa": 2500,
+      "salePriceMaxDa": 3800,
+      "salePriceDa": 3000,
+      "ingredients": [
+        {
+          "code": "FRU-01",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 7,
+          "unit": "u"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-03",
+          "qty": 0.05,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1094.56
+    },
+    {
+      "code": "PM-20",
+      "pack": "PM",
+      "family": "gateaux_entiers",
+      "fr": "Forêt Noire entière (8 parts)",
+      "ar": "فوري نوار كاملة (8 حصص)",
+      "en": "Whole Black Forest Cake (8p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 1800,
+      "salePriceMaxDa": 2600,
+      "salePriceDa": 2200,
+      "ingredients": [
+        {
+          "code": "BASE-10",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-03",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-13",
+          "qty": 0.12,
+          "unit": "L"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.14,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-08",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-03",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 744.64
+    },
+    {
+      "code": "PM-21",
+      "pack": "PM",
+      "family": "gateaux_entiers",
+      "fr": "Royal Chocolat entier (8 parts)",
+      "ar": "رويال شوكولاتة كامل (8 حصص)",
+      "en": "Whole Royal Chocolate Cake",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 2500,
+      "salePriceMaxDa": 3500,
+      "salePriceDa": 3000,
+      "ingredients": [
+        {
+          "code": "BASE-10",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-03",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-03",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1087.49
+    },
+    {
+      "code": "PM-22",
+      "pack": "PM",
+      "family": "gateaux_entiers",
+      "fr": "Fraisier / Entremet fruits (8 parts)",
+      "ar": "فريزيي / كيك الفواكه (8 حصص)",
+      "en": "Whole Strawberry / Fruit Cake",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 1900,
+      "salePriceMaxDa": 2800,
+      "salePriceDa": 2300,
+      "ingredients": [
+        {
+          "code": "BASE-09",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-02",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-08",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-03",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-03",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 728.98
+    },
+    {
+      "code": "PM-23",
+      "pack": "PM",
+      "family": "gateaux_entiers",
+      "fr": "Tarte au citron meringuée (8 parts)",
+      "ar": "تارت الليمون كاملة (8 حصص)",
+      "en": "Whole Lemon Meringue Tart",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 1000,
+      "salePriceMaxDa": 1500,
+      "salePriceDa": 1200,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 5,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-03",
+          "qty": 0.015,
+          "unit": "L"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-03",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 281.84
+    },
+    {
+      "code": "PM-24",
+      "pack": "PM",
+      "family": "gateaux_entiers",
+      "fr": "Bûche / Gâteau roulé familial (8 parts)",
+      "ar": "بوش / رولي عائلي (8 حصص)",
+      "en": "Family Yule Log / Roll Cake",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 1100,
+      "salePriceMaxDa": 1600,
+      "salePriceDa": 1300,
+      "ingredients": [
+        {
+          "code": "BASE-09",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-02",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-13",
+          "qty": 0.1,
+          "unit": "L"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-03",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 333.35
+    },
+    {
+      "code": "PM-25",
+      "pack": "PM",
+      "family": "gateaux_entiers",
+      "fr": "Gâteau d'anniversaire classique (10 parts)",
+      "ar": "كيك عيد ميلاد كلاسيكي (10 حصص)",
+      "en": "Classic Birthday Cake (10p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 1800,
+      "salePriceMaxDa": 2800,
+      "salePriceDa": 2200,
+      "ingredients": [
+        {
+          "code": "BASE-09",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-03",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-13",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "FOU-04",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-04",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 699.52
+    },
+    {
+      "code": "PT-01R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Baklawa aux amandes (pièce)",
+      "ar": "بقلاوة باللوز (حبة)",
+      "en": "Almond Baklawa (pc)",
+      "yieldQty": 40,
+      "sellUnit": "u",
+      "salePriceMinDa": 150,
+      "salePriceMaxDa": 220,
+      "salePriceDa": 180,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-01",
+          "qty": 0.1,
+          "unit": "L"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 40,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 73.9
+    },
+    {
+      "code": "PT-02R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Baklawa aux cacahuètes (pièce)",
+      "ar": "بقلاوة بالكاوكاو (حبة)",
+      "en": "Peanut Baklawa (pc)",
+      "yieldQty": 40,
+      "sellUnit": "u",
+      "salePriceMinDa": 60,
+      "salePriceMaxDa": 90,
+      "salePriceDa": 75,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-03",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-01",
+          "qty": 0.1,
+          "unit": "L"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 40,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 24.9
+    },
+    {
+      "code": "PT-03R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Kalb El Louz / Chamia (part)",
+      "ar": "قلب اللوز / شامية (قطعة)",
+      "en": "Kalb El Louz (piece)",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 120,
+      "salePriceDa": 90,
+      "ingredients": [
+        {
+          "code": "SEM-03",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-14",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-01",
+          "qty": 0.08,
+          "unit": "L"
+        }
+      ],
+      "estimatedUnitCostDa": 28.89
+    },
+    {
+      "code": "PT-04R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Makrout El Koucha aux dattes",
+      "ar": "مقروط الكوشة بالغرس",
+      "en": "Baked Date Makrout",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 40,
+      "salePriceMaxDa": 65,
+      "salePriceDa": 50,
+      "ingredients": [
+        {
+          "code": "SEM-02",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-05",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-04",
+          "qty": 0.01,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-01",
+          "qty": 0.08,
+          "unit": "L"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 30,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 12.48
+    },
+    {
+      "code": "PT-05R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Makrout El Makla (frit au miel)",
+      "ar": "مقروط المقلة معسّل",
+      "en": "Fried Honey Makrout",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 50,
+      "salePriceMaxDa": 80,
+      "salePriceDa": 60,
+      "ingredients": [
+        {
+          "code": "SEM-02",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.28,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-05",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-02",
+          "qty": 0.3,
+          "unit": "L"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 30,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 16.21
+    },
+    {
+      "code": "PT-06R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Tcharek Msseker aux amandes",
+      "ar": "تشاراك مسكّر باللوز",
+      "en": "Sugar-Coated Almond Tcharek",
+      "yieldQty": 25,
+      "sellUnit": "u",
+      "salePriceMinDa": 110,
+      "salePriceMaxDa": 160,
+      "salePriceDa": 130,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-01",
+          "qty": 0.06,
+          "unit": "L"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 25,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 43.89
+    },
+    {
+      "code": "PT-07R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Tcharek El Ariane aux cacahuètes",
+      "ar": "تشاراك العريان بالكاوكاو",
+      "en": "Peanut Crescent (Tcharek)",
+      "yieldQty": 25,
+      "sellUnit": "u",
+      "salePriceMinDa": 60,
+      "salePriceMaxDa": 90,
+      "salePriceDa": 75,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-03",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        },
+        {
+          "code": "FRU-02",
+          "qty": 0.05,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 25,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 18.65
+    },
+    {
+      "code": "PT-08R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Griwech au sésame et miel",
+      "ar": "قريوش بالجلجلان والعسيلة",
+      "en": "Sesame Honey Griwech",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 45,
+      "salePriceMaxDa": 75,
+      "salePriceDa": 55,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-02",
+          "qty": 0.4,
+          "unit": "L"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.1,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 17.34
+    },
+    {
+      "code": "PT-09R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Mchewek aux amandes",
+      "ar": "مشوّك باللوز",
+      "en": "Almond Mchewek",
+      "yieldQty": 25,
+      "sellUnit": "u",
+      "salePriceMinDa": 150,
+      "salePriceMaxDa": 220,
+      "salePriceDa": 180,
+      "ingredients": [
+        {
+          "code": "FRU-01",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-02",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 4,
+          "unit": "u"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 25,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 70.14
+    },
+    {
+      "code": "PT-10R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Dziriettes aux amandes",
+      "ar": "دزيريات باللوز",
+      "en": "Almond Dziriettes",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 160,
+      "salePriceMaxDa": 230,
+      "salePriceDa": 190,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 4,
+          "unit": "u"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 20,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 72.8
+    },
+    {
+      "code": "PT-11R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Arayech glacés (fêtes & mariages)",
+      "ar": "عرايش بالطليّة",
+      "en": "Glazed Arayech",
+      "yieldQty": 25,
+      "sellUnit": "u",
+      "salePriceMinDa": 110,
+      "salePriceMaxDa": 160,
+      "salePriceDa": 130,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-01",
+          "qty": 0.08,
+          "unit": "L"
+        },
+        {
+          "code": "CAK-03",
+          "qty": 0.03,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 25,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 40.52
+    },
+    {
+      "code": "PT-12R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "M'hancha aux amandes (Filo/Dioul)",
+      "ar": "محنشة باللوز",
+      "en": "Almond M'hancha",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 160,
+      "salePriceMaxDa": 240,
+      "salePriceDa": 190,
+      "ingredients": [
+        {
+          "code": "PT-01",
+          "qty": 2,
+          "unit": "u"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 20,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 76.92
+    },
+    {
+      "code": "PT-13R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Ghribia fondante à la cannelle",
+      "ar": "غريبية بالقرفة",
+      "en": "Cinnamon Ghribia",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 30,
+      "salePriceMaxDa": 50,
+      "salePriceDa": 40,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.75,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-04",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.1,
+          "unit": "L"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-04",
+          "qty": 0.01,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 30,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 7.49
+    },
+    {
+      "code": "PT-14R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Tamina traditionnelle (250 g)",
+      "ar": "طمينة بالسميد والعسل",
+      "en": "Traditional Tamina (250g)",
+      "yieldQty": 8,
+      "sellUnit": "u",
+      "salePriceMinDa": 250,
+      "salePriceMaxDa": 380,
+      "salePriceDa": 300,
+      "ingredients": [
+        {
+          "code": "SEM-02",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-05",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-02",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-04",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-01",
+          "qty": 0.05,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-01",
+          "qty": 8,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 112.28
+    },
+    {
+      "code": "PT-15R",
+      "pack": "PT",
+      "family": "gateaux_traditionnels_dz",
+      "fr": "Sablé prestige El Mordjene / chocolat",
+      "ar": "صابلي بريستيج بالمرجان",
+      "en": "El Mordjene Prestige Sablé",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 80,
+      "salePriceMaxDa": 130,
+      "salePriceDa": 100,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.75,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-08",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-02",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-05",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 30,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 28.1
+    },
+    {
+      "code": "V-01",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Croissant classique (margarine feuilletage)",
+      "ar": "كرواسون كلاسيكي",
+      "en": "Classic Croissant",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 35,
+      "salePriceMaxDa": 50,
+      "salePriceDa": 40,
+      "ingredients": [
+        {
+          "code": "BASE-11",
+          "qty": 1.5,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-11",
+          "qty": 6,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 10.82
+    },
+    {
+      "code": "V-02",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Croissant pur beurre",
+      "ar": "كرواسون بالزبدة الحرة",
+      "en": "All-Butter Croissant",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 110,
+      "salePriceMaxDa": 160,
+      "salePriceDa": 130,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-05",
+          "qty": 0.38,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-03",
+          "qty": 0.03,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-02",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 46.73
+    },
+    {
+      "code": "V-03",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Pain au chocolat",
+      "ar": "بان أو شوكولا (شوكولاطين)",
+      "en": "Pain au Chocolat",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 50,
+      "salePriceMaxDa": 80,
+      "salePriceDa": 60,
+      "ingredients": [
+        {
+          "code": "BASE-11",
+          "qty": 1.5,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-05",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 25.45
+    },
+    {
+      "code": "V-04",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Pain aux raisins (escargot)",
+      "ar": "بان أو ريزان (بالزبيب)",
+      "en": "Pain aux Raisins",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 110,
+      "salePriceDa": 85,
+      "ingredients": [
+        {
+          "code": "BASE-11",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-07",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-03",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 32.22
+    },
+    {
+      "code": "V-05",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Chausson aux pommes / confiture",
+      "ar": "شوصون بالمربى أو التفاح",
+      "en": "Fruit Turnover",
+      "yieldQty": 18,
+      "sellUnit": "u",
+      "salePriceMinDa": 60,
+      "salePriceMaxDa": 90,
+      "salePriceDa": 75,
+      "ingredients": [
+        {
+          "code": "BASE-06",
+          "qty": 1.1,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-04",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 16.64
+    },
+    {
+      "code": "V-06",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Brioche suisse (crème & pépites)",
+      "ar": "بريوش سويس بالكريمة والشوكولا",
+      "en": "Swiss Brioche",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 80,
+      "salePriceMaxDa": 120,
+      "salePriceDa": 95,
+      "ingredients": [
+        {
+          "code": "BASE-12",
+          "qty": 0.95,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-06",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-03",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 32.07
+    },
+    {
+      "code": "V-07",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Brioche tressée / familiale",
+      "ar": "بريوش عائلي مضفّر",
+      "en": "Braided Family Brioche",
+      "yieldQty": 4,
+      "sellUnit": "u",
+      "salePriceMinDa": 220,
+      "salePriceMaxDa": 320,
+      "salePriceDa": 260,
+      "ingredients": [
+        {
+          "code": "BASE-12",
+          "qty": 1.6,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-11",
+          "qty": 4,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 87.07
+    },
+    {
+      "code": "V-08",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Palmier feuilleté",
+      "ar": "بالميي مورّق",
+      "en": "Puff Pastry Palmier",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 30,
+      "salePriceMaxDa": 50,
+      "salePriceDa": 40,
+      "ingredients": [
+        {
+          "code": "BASE-06",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.3,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 6.31
+    },
+    {
+      "code": "V-09",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Escargot crème & chocolat",
+      "ar": "إسكارغو بالكريمة والشوكولا",
+      "en": "Chocolate Cream Swirl",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 65,
+      "salePriceMaxDa": 100,
+      "salePriceDa": 80,
+      "ingredients": [
+        {
+          "code": "BASE-11",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-01",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-06",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-03",
+          "qty": 0.08,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 25.27
+    },
+    {
+      "code": "V-10",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Beignet sucré / fourré confiture",
+      "ar": "بينيي بالمربى",
+      "en": "Jam Doughnut (Beignet)",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 50,
+      "salePriceMaxDa": 80,
+      "salePriceDa": 60,
+      "ingredients": [
+        {
+          "code": "BASE-12",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-02",
+          "qty": 0.35,
+          "unit": "L"
+        },
+        {
+          "code": "FOU-04",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.15,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 19.01
+    },
+    {
+      "code": "V-11",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Donut glacé chocolat",
+      "ar": "دونات بالشوكولاتة",
+      "en": "Chocolate Glazed Donut",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 110,
+      "salePriceDa": 90,
+      "ingredients": [
+        {
+          "code": "BASE-12",
+          "qty": 1.1,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-02",
+          "qty": 0.3,
+          "unit": "L"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.04,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 29.94
+    },
+    {
+      "code": "V-12",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Muffin pépites de chocolat",
+      "ar": "مافن بحبيبات الشوكولاتة",
+      "en": "Chocolate Chip Muffin",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 110,
+      "salePriceDa": 90,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 4,
+          "unit": "u"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.25,
+          "unit": "L"
+        },
+        {
+          "code": "CHO-06",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 16,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 25.44
+    },
+    {
+      "code": "V-13",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Croissant fourré El Mordjene",
+      "ar": "كرواسون محشو بالمرجان",
+      "en": "El Mordjene Filled Croissant",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 110,
+      "salePriceMaxDa": 160,
+      "salePriceDa": 130,
+      "ingredients": [
+        {
+          "code": "BASE-11",
+          "qty": 1.05,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-08",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-05",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 40.8
+    },
+    {
+      "code": "V-14",
+      "pack": "V",
+      "family": "viennoiserie_sucree",
+      "fr": "Madeleine géante comptoir",
+      "ar": "مادلين كبيرة",
+      "en": "Jumbo Madeleine",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 35,
+      "salePriceMaxDa": 60,
+      "salePriceDa": 45,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 6,
+          "unit": "u"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.22,
+          "unit": "L"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.02,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-06",
+          "qty": 0.015,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 11.24
+    },
+    {
+      "code": "V-15",
+      "pack": "V",
+      "family": "sales_comptoir",
+      "fr": "Pizza carrée algérienne (part)",
+      "ar": "بيتزا كاري (قطعة)",
+      "en": "Algerian Square Pizza (slice)",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 50,
+      "salePriceMaxDa": 80,
+      "salePriceDa": 60,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.08,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-15",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-05",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-02",
+          "qty": 0.15,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 19.46
+    },
+    {
+      "code": "V-16",
+      "pack": "V",
+      "family": "sales_comptoir",
+      "fr": "Coca algérienne (part)",
+      "ar": "كوكا مورّقة (قطعة)",
+      "en": "Algerian Coca Puff Pie (slice)",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 80,
+      "salePriceMaxDa": 120,
+      "salePriceDa": 95,
+      "ingredients": [
+        {
+          "code": "BASE-06",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-15",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-05",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-02",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 29.78
+    },
+    {
+      "code": "V-17",
+      "pack": "V",
+      "family": "sales_comptoir",
+      "fr": "Croissant salé au fromage",
+      "ar": "كرواسون مالح بالجبن",
+      "en": "Savory Cheese Croissant",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 100,
+      "salePriceDa": 80,
+      "ingredients": [
+        {
+          "code": "BASE-11",
+          "qty": 1.25,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-01",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-02",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.02,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 23.87
+    },
+    {
+      "code": "V-18",
+      "pack": "V",
+      "family": "sales_comptoir",
+      "fr": "Feuilleté thon & fromage",
+      "ar": "مملحات مورّقة بالتونة والجبن",
+      "en": "Tuna & Cheese Puff Pastry",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 110,
+      "salePriceMaxDa": 160,
+      "salePriceDa": 130,
+      "ingredients": [
+        {
+          "code": "BASE-06",
+          "qty": 0.9,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-03",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-01",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-05",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 47.23
+    },
+    {
+      "code": "V-19",
+      "pack": "V",
+      "family": "sales_comptoir",
+      "fr": "Quiche individuelle fromage & thon",
+      "ar": "كيش فردي بالجبن والتونة",
+      "en": "Individual Tuna & Cheese Quiche",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 150,
+      "salePriceMaxDa": 220,
+      "salePriceDa": 180,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 5,
+          "unit": "u"
+        },
+        {
+          "code": "LAI-06",
+          "qty": 0.4,
+          "unit": "L"
+        },
+        {
+          "code": "SAL-03",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-02",
+          "qty": 0.18,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 65.11
+    },
+    {
+      "code": "V-20",
+      "pack": "V",
+      "family": "sales_comptoir",
+      "fr": "Soufflé / Chausson salé comptoir",
+      "ar": "سوفلي مالح",
+      "en": "Savory Baked Turnover (Soufflé)",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 90,
+      "salePriceMaxDa": 130,
+      "salePriceDa": 110,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 0.75,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.08,
+          "unit": "L"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.25,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.012,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-15",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-01",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-03",
+          "qty": 0.18,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 31.3
+    },
+    {
+      "code": "B-01",
+      "pack": "B",
+      "family": "pains_quotidiens",
+      "fr": "Baguette ordinaire (pain réglementé)",
+      "ar": "خبز عادي (باغيت 10 دج)",
+      "en": "Standard Subsidized Baguette",
+      "yieldQty": 40,
+      "sellUnit": "u",
+      "salePriceMinDa": 10,
+      "salePriceMaxDa": 10,
+      "salePriceDa": 10,
+      "ingredients": [
+        {
+          "code": "FAR-01",
+          "qty": 6.4,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.065,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-04",
+          "qty": 0.03,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 5.22
+    },
+    {
+      "code": "B-02",
+      "pack": "B",
+      "family": "pains_quotidiens",
+      "fr": "Baguette améliorée / tradition",
+      "ar": "خبز محسّن (باغيت ممتازة)",
+      "en": "Improved / Artisan Baguette",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 15,
+      "salePriceMaxDa": 25,
+      "salePriceDa": 20,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 4.8,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.05,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.09,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-04",
+          "qty": 0.03,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.05,
+          "unit": "L"
+        }
+      ],
+      "estimatedUnitCostDa": 10.4
+    },
+    {
+      "code": "B-03",
+      "pack": "B",
+      "family": "pains_quotidiens",
+      "fr": "Baguette au sésame / nigelle",
+      "ar": "خبز بالجلجلان والسانوج",
+      "en": "Sesame & Nigella Baguette",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 25,
+      "salePriceMaxDa": 35,
+      "salePriceDa": 30,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 4.8,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.05,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.09,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-04",
+          "qty": 0.03,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.18,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 15.6
+    },
+    {
+      "code": "B-04",
+      "pack": "B",
+      "family": "pains_quotidiens",
+      "fr": "Pain à la semoule",
+      "ar": "خبز بالسميد",
+      "en": "Semolina Baguette",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 20,
+      "salePriceMaxDa": 30,
+      "salePriceDa": 25,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "code": "SEM-01",
+          "qty": 2.0,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.05,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.09,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.08,
+          "unit": "L"
+        }
+      ],
+      "estimatedUnitCostDa": 9.33
+    },
+    {
+      "code": "B-05",
+      "pack": "B",
+      "family": "pains_quotidiens",
+      "fr": "Pain complet (T150)",
+      "ar": "خبز القمح الكامل",
+      "en": "Whole Wheat Bread",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 35,
+      "salePriceMaxDa": 50,
+      "salePriceDa": 40,
+      "ingredients": [
+        {
+          "code": "FAR-04",
+          "qty": 3.2,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-03",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.045,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.075,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.06,
+          "unit": "L"
+        }
+      ],
+      "estimatedUnitCostDa": 15.03
+    },
+    {
+      "code": "B-06",
+      "pack": "B",
+      "family": "pains_quotidiens",
+      "fr": "Pain de campagne / rustique (500 g)",
+      "ar": "خبز ريفي (كامباني)",
+      "en": "Country Rustic Loaf",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 50,
+      "salePriceMaxDa": 80,
+      "salePriceDa": 65,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 3.2,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-04",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.075,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-04",
+          "qty": 0.02,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 21.96
+    },
+    {
+      "code": "B-07",
+      "pack": "B",
+      "family": "pains_quotidiens",
+      "fr": "Pain aux olives & huile d'olive",
+      "ar": "خبز بالزيتون وزيت الزيتون",
+      "en": "Olive & Olive Oil Bread",
+      "yieldQty": 15,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 110,
+      "salePriceDa": 90,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 2.6,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-05",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-03",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.03,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.045,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 31.73
+    },
+    {
+      "code": "B-08",
+      "pack": "B",
+      "family": "pains_traditionnels_dz",
+      "fr": "Matlouh (pain galette semoule)",
+      "ar": "مطلوع بالسميد",
+      "en": "Traditional Matlouh Flatbread",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 40,
+      "salePriceMaxDa": 60,
+      "salePriceDa": 50,
+      "ingredients": [
+        {
+          "code": "SEM-01",
+          "qty": 2.4,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-03",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.045,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.055,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.03,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 15.26
+    },
+    {
+      "code": "B-09",
+      "pack": "B",
+      "family": "pains_traditionnels_dz",
+      "fr": "Khobz Dar (pain brioché maison)",
+      "ar": "خبز الدار بالسميد",
+      "en": "Algerian Khobz Dar",
+      "yieldQty": 10,
+      "sellUnit": "u",
+      "salePriceMinDa": 80,
+      "salePriceMaxDa": 130,
+      "salePriceDa": 100,
+      "ingredients": [
+        {
+          "code": "SEM-01",
+          "qty": 1.8,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-03",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.25,
+          "unit": "L"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 5,
+          "unit": "u"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.5,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.035,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.04,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 33.68
+    },
+    {
+      "code": "B-10",
+      "pack": "B",
+      "family": "pains_traditionnels_dz",
+      "fr": "Kesra / Rakhsis (galette sèche)",
+      "ar": "كسرة رخسيس",
+      "en": "Traditional Kesra Flatbread",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 35,
+      "salePriceMaxDa": 55,
+      "salePriceDa": 45,
+      "ingredients": [
+        {
+          "code": "SEM-02",
+          "qty": 2.5,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.35,
+          "unit": "L"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.045,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.025,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.02,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 13.19
+    },
+    {
+      "code": "B-11",
+      "pack": "B",
+      "family": "pains_traditionnels_dz",
+      "fr": "Khobz Koucha (pain rond au four)",
+      "ar": "خبز الكوشة التقليدي",
+      "en": "Oven-Baked Traditional Loaf",
+      "yieldQty": 15,
+      "sellUnit": "u",
+      "salePriceMinDa": 40,
+      "salePriceMaxDa": 60,
+      "salePriceDa": 50,
+      "ingredients": [
+        {
+          "code": "SEM-01",
+          "qty": 2.0,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-03",
+          "qty": 1.5,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.04,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 15.79
+    },
+    {
+      "code": "B-12",
+      "pack": "B",
+      "family": "pains_traditionnels_dz",
+      "fr": "Msemmen nature (feuilleté poêle)",
+      "ar": "مسمن مورّق",
+      "en": "Flaky Msemmen Flatbread",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 30,
+      "salePriceMaxDa": 50,
+      "salePriceDa": 40,
+      "ingredients": [
+        {
+          "code": "SEM-01",
+          "qty": 1.4,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-03",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.4,
+          "unit": "L"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.03,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 9.09
+    },
+    {
+      "code": "B-13",
+      "pack": "B",
+      "family": "pains_traditionnels_dz",
+      "fr": "Mbesses / Bradj aux dattes",
+      "ar": "مبسس / براج بالغرس",
+      "en": "Date-Filled Semolina Bradj",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 40,
+      "salePriceMaxDa": 60,
+      "salePriceDa": 50,
+      "ingredients": [
+        {
+          "code": "SEM-02",
+          "qty": 1.5,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.1,
+          "unit": "L"
+        },
+        {
+          "code": "FOU-05",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-04",
+          "qty": 0.01,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 12.18
+    },
+    {
+      "code": "B-14",
+      "pack": "B",
+      "family": "pains_traditionnels_dz",
+      "fr": "Galette / Pain à l'orge ou son",
+      "ar": "خبز الشعير / النخالة",
+      "en": "Bran / Rustic Fiber Loaf",
+      "yieldQty": 15,
+      "sellUnit": "u",
+      "salePriceMinDa": 45,
+      "salePriceMaxDa": 70,
+      "salePriceDa": 55,
+      "ingredients": [
+        {
+          "code": "FAR-04",
+          "qty": 2.4,
+          "unit": "kg"
+        },
+        {
+          "code": "SEM-01",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-03",
+          "qty": 0.08,
+          "unit": "L"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.035,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 19.23
+    },
+    {
+      "code": "B-15",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Pain Burger moelleux (sésame)",
+      "ar": "خبز البرغر بالجلجلان",
+      "en": "Soft Sesame Burger Bun",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 30,
+      "salePriceMaxDa": 45,
+      "salePriceDa": 35,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 1.4,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.5,
+          "unit": "L"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.14,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        },
+        {
+          "code": "LEV-02",
+          "qty": 0.025,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.06,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 12.49
+    },
+    {
+      "code": "B-16",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Pain Panini / Sandwich long",
+      "ar": "خبز البانيني / ساندويتش",
+      "en": "Panini / Sub Sandwich Roll",
+      "yieldQty": 24,
+      "sellUnit": "u",
+      "salePriceMinDa": 25,
+      "salePriceMaxDa": 35,
+      "salePriceDa": 30,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 2.0,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.12,
+          "unit": "L"
+        },
+        {
+          "code": "LAI-03",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.05,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.03,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.035,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 8.52
+    },
+    {
+      "code": "B-17",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Pain de mie nature (500 g)",
+      "ar": "خبز التوست (بان دو مي)",
+      "en": "Sliced White Sandwich Loaf",
+      "yieldQty": 6,
+      "sellUnit": "u",
+      "salePriceMinDa": 140,
+      "salePriceMaxDa": 200,
+      "salePriceDa": 160,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 1.8,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.6,
+          "unit": "L"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-02",
+          "qty": 0.03,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-12",
+          "qty": 6,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 46.35
+    },
+    {
+      "code": "B-18",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Pain de mie complet (500 g)",
+      "ar": "خبز التوست الكامل",
+      "en": "Sliced Whole Wheat Loaf",
+      "yieldQty": 6,
+      "sellUnit": "u",
+      "salePriceMinDa": 160,
+      "salePriceMaxDa": 220,
+      "salePriceDa": 180,
+      "ingredients": [
+        {
+          "code": "FAR-04",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-03",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.6,
+          "unit": "L"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-02",
+          "qty": 0.03,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-12",
+          "qty": 6,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 47.9
+    },
+    {
+      "code": "B-19",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Pain au lait / Navette goûter",
+      "ar": "خبز الحليب للأطفال",
+      "en": "Soft Milk Roll",
+      "yieldQty": 30,
+      "sellUnit": "u",
+      "salePriceMinDa": 30,
+      "salePriceMaxDa": 45,
+      "salePriceDa": 35,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.55,
+          "unit": "L"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 3,
+          "unit": "u"
+        },
+        {
+          "code": "LEV-02",
+          "qty": 0.025,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 9.64
+    },
+    {
+      "code": "B-20",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Pain libanais / Tortilla (paquet 6 u)",
+      "ar": "خبز الشاورما / التورتيلا (6 قطع)",
+      "en": "Flatbread / Shawarma Wrap (6p)",
+      "yieldQty": 6,
+      "sellUnit": "u",
+      "salePriceMinDa": 80,
+      "salePriceMaxDa": 120,
+      "salePriceDa": 100,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 2.2,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.02,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-12",
+          "qty": 6,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 27.1
+    },
+    {
+      "code": "B-21",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Pain focaccia / fromage & olives",
+      "ar": "فوكاشيا بالجبن والزيتون",
+      "en": "Cheese & Olive Focaccia",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 90,
+      "salePriceMaxDa": 140,
+      "salePriceDa": 110,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-03",
+          "qty": 0.12,
+          "unit": "L"
+        },
+        {
+          "code": "SAL-05",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "SAL-02",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.02,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 37.4
+    },
+    {
+      "code": "B-22",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Mini-baguette / Ficelle apéro",
+      "ar": "ميني باغيت / فيسال",
+      "en": "Mini Baguette / Ficelle",
+      "yieldQty": 40,
+      "sellUnit": "u",
+      "salePriceMinDa": 15,
+      "salePriceMaxDa": 25,
+      "salePriceDa": 20,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 3.2,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "SEL-01",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-04",
+          "qty": 0.02,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.06,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 6.57
+    },
+    {
+      "code": "B-23",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Pain brioché sucré (boulangerie)",
+      "ar": "بريوش المخبزة",
+      "en": "Bakery Sweet Brioche",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 80,
+      "salePriceMaxDa": 120,
+      "salePriceDa": 100,
+      "ingredients": [
+        {
+          "code": "BASE-12",
+          "qty": 1.5,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 2,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-11",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 29.95
+    },
+    {
+      "code": "B-24",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Gressins sésame / fromage (150 g)",
+      "ar": "غريسان بالجلجلان والجبن",
+      "en": "Sesame / Cheese Breadsticks",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 80,
+      "salePriceMaxDa": 130,
+      "salePriceDa": 100,
+      "ingredients": [
+        {
+          "code": "FAR-03",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.18,
+          "unit": "L"
+        },
+        {
+          "code": "SAL-02",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-09",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-01",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-12",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 27.05
+    },
+    {
+      "code": "B-25",
+      "pack": "B",
+      "family": "pains_speciaux_snacking",
+      "fr": "Chapelure maison (250 g)",
+      "ar": "خبز مرحي (شابلور)",
+      "en": "House Breadcrumbs (250g)",
+      "yieldQty": 10,
+      "sellUnit": "u",
+      "salePriceMinDa": 40,
+      "salePriceMaxDa": 60,
+      "salePriceDa": 50,
+      "ingredients": [
+        {
+          "code": "EMB-12",
+          "qty": 10,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1.9
+    },
+    {
+      "code": "C-01",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Bento Cake (2-4 parts)",
+      "ar": "بنتو كيك (2-4 حصص)",
+      "en": "Mini Bento Cake (2-4p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 1200,
+      "salePriceMaxDa": 1800,
+      "salePriceDa": 1500,
+      "ingredients": [
+        {
+          "code": "BASE-16",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-20",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-03",
+          "qty": 0.03,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-01",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 339.78
+    },
+    {
+      "code": "C-02",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Layer Cake anniversaire (10 parts)",
+      "ar": "لاير كيك عيد ميلاد (10 حصص)",
+      "en": "Birthday Layer Cake (10p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 3500,
+      "salePriceMaxDa": 5500,
+      "salePriceDa": 4200,
+      "ingredients": [
+        {
+          "code": "BASE-16",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-20",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-13",
+          "qty": 0.12,
+          "unit": "L"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.04,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-09",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-08",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1545.17
+    },
+    {
+      "code": "C-03",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Layer Cake chocolat / praliné (15 parts)",
+      "ar": "لاير كيك شوكولا براليني (15 حصة)",
+      "en": "Chocolate Praline Layer Cake (15p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 5000,
+      "salePriceMaxDa": 7500,
+      "salePriceDa": 6000,
+      "ingredients": [
+        {
+          "code": "BASE-17",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-18",
+          "qty": 0.75,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-03",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-01",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-09",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-08",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 2035.24
+    },
+    {
+      "code": "C-04",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Cake Design pâte à sucre (15 parts)",
+      "ar": "كيك ديزاين بعجينة السكر (15 حصة)",
+      "en": "Fondant Theme Cake (15p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 6500,
+      "salePriceMaxDa": 10000,
+      "salePriceDa": 7800,
+      "ingredients": [
+        {
+          "code": "BASE-16",
+          "qty": 1.0,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-18",
+          "qty": 0.7,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-01",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-02",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-03",
+          "qty": 0.08,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-09",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-08",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 2223.35
+    },
+    {
+      "code": "C-05",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Drip Cake chocolat & fruits (12 parts)",
+      "ar": "دريب كيك شوكولاتة (12 حصة)",
+      "en": "Chocolate Drip Cake (12p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 4500,
+      "salePriceMaxDa": 6500,
+      "salePriceDa": 5200,
+      "ingredients": [
+        {
+          "code": "BASE-17",
+          "qty": 0.85,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-08",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.06,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-09",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-08",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1670.16
+    },
+    {
+      "code": "C-06",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Number / Letter Cake (12 parts)",
+      "ar": "نمبر كيك (12 حصة)",
+      "en": "Number / Letter Cake (12p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 3200,
+      "salePriceMaxDa": 4800,
+      "salePriceDa": 3800,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-20",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-04",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1180.85
+    },
+    {
+      "code": "C-07",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Wedding Cake 2 étages (30 parts)",
+      "ar": "كيك زفاف طابقين (30 حصة)",
+      "en": "2-Tier Wedding Cake (30p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 14000,
+      "salePriceMaxDa": 22000,
+      "salePriceDa": 17000,
+      "ingredients": [
+        {
+          "code": "BASE-16",
+          "qty": 2.0,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-18",
+          "qty": 1.3,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 1.1,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-20",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-01",
+          "qty": 1.4,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-02",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-09",
+          "qty": 2,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-08",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 4501.04
+    },
+    {
+      "code": "C-08",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Wedding Cake 3 étages (60 parts)",
+      "ar": "كيك زفاف 3 طوابق (60 حصة)",
+      "en": "3-Tier Wedding Cake (60p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 26000,
+      "salePriceMaxDa": 42000,
+      "salePriceDa": 32000,
+      "ingredients": [
+        {
+          "code": "BASE-16",
+          "qty": 3.8,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-18",
+          "qty": 2.5,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 2.0,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-20",
+          "qty": 0.8,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-01",
+          "qty": 2.5,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-02",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-09",
+          "qty": 3,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 7839.63
+    },
+    {
+      "code": "C-09",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Red Velvet Layer Cake (10 parts)",
+      "ar": "ريد فيلفت كيك (10 حصص)",
+      "en": "Red Velvet Cake (10p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 3800,
+      "salePriceMaxDa": 5500,
+      "salePriceDa": 4500,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 4,
+          "unit": "u"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.3,
+          "unit": "L"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.2,
+          "unit": "L"
+        },
+        {
+          "code": "CHO-07",
+          "qty": 0.025,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-03",
+          "qty": 0.1,
+          "unit": "u"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.75,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-09",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-08",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1279.55
+    },
+    {
+      "code": "C-10",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Carrot Cake noix & cream cheese (10 parts)",
+      "ar": "كاروت كيك بالجوز (10 حصص)",
+      "en": "Walnut Carrot Cake (10p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 3000,
+      "salePriceMaxDa": 4500,
+      "salePriceDa": 3600,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-03",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 4,
+          "unit": "u"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.25,
+          "unit": "L"
+        },
+        {
+          "code": "FRU-04",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-04",
+          "qty": 0.015,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.55,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-03",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1059.67
+    },
+    {
+      "code": "C-11",
+      "pack": "C",
+      "family": "cake_design_evenements",
+      "fr": "Naked Cake fleurs & fruits (12 parts)",
+      "ar": "نيكد كيك بالفواكه (12 حصة)",
+      "en": "Naked Fruit Cake (12p)",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 4000,
+      "salePriceMaxDa": 6000,
+      "salePriceDa": 4800,
+      "ingredients": [
+        {
+          "code": "BASE-16",
+          "qty": 0.85,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-20",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "FOU-03",
+          "qty": 0.08,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-09",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-08",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1487.14
+    },
+    {
+      "code": "C-12",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Cupcake vanille / topping crème",
+      "ar": "كاب كيك فانيليا",
+      "en": "Vanilla Swirl Cupcake",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 150,
+      "salePriceMaxDa": 250,
+      "salePriceDa": 180,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 3,
+          "unit": "u"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.15,
+          "unit": "L"
+        },
+        {
+          "code": "BASE-19",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 44.31
+    },
+    {
+      "code": "C-13",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Cupcake chocolat / El Mordjene",
+      "ar": "كاب كيك شوكولا ومرجان",
+      "en": "Chocolate El Mordjene Cupcake",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 180,
+      "salePriceMaxDa": 280,
+      "salePriceDa": 220,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-07",
+          "qty": 0.045,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 3,
+          "unit": "u"
+        },
+        {
+          "code": "HUI-01",
+          "qty": 0.12,
+          "unit": "L"
+        },
+        {
+          "code": "CHO-08",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 49.91
+    },
+    {
+      "code": "C-14",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Cake Pops glacés chocolat",
+      "ar": "كيك بوبس بالشوكولاتة",
+      "en": "Chocolate Cake Pops",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 100,
+      "salePriceMaxDa": 160,
+      "salePriceDa": 120,
+      "ingredients": [
+        {
+          "code": "BASE-10",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-09",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-02",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 27.33
+    },
+    {
+      "code": "C-15",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Magnum Cakes / Cakesicles",
+      "ar": "ماغنوم كيك",
+      "en": "Magnum Cakesicles",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 180,
+      "salePriceMaxDa": 280,
+      "salePriceDa": 220,
+      "ingredients": [
+        {
+          "code": "BASE-17",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-03",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-04",
+          "qty": 0.04,
+          "unit": "u"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.04,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 52.74
+    },
+    {
+      "code": "C-16",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Brownie chocolat & noix (part)",
+      "ar": "براوني بالشوكولاتة والجوز",
+      "en": "Walnut Chocolate Brownie",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 180,
+      "salePriceMaxDa": 280,
+      "salePriceDa": 220,
+      "ingredients": [
+        {
+          "code": "CHO-01",
+          "qty": 0.4,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-05",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-03",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 5,
+          "unit": "u"
+        },
+        {
+          "code": "FAR-02",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-04",
+          "qty": 0.15,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 69.66
+    },
+    {
+      "code": "C-17",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Cookie géant pépites chocolat (NY)",
+      "ar": "كوكيز كبير بحبيبات الشوكولاتة",
+      "en": "Giant NY Chocolate Chip Cookie",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 160,
+      "salePriceMaxDa": 250,
+      "salePriceDa": 200,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-05",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-03",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 3,
+          "unit": "u"
+        },
+        {
+          "code": "CHO-06",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.01,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 63.31
+    },
+    {
+      "code": "C-18",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Cookie fourré El Mordjene / noisette",
+      "ar": "كوكيز محشو بالمرجان",
+      "en": "El Mordjene Stuffed Cookie",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 220,
+      "salePriceMaxDa": 320,
+      "salePriceDa": 260,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.48,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-05",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-03",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 3,
+          "unit": "u"
+        },
+        {
+          "code": "CHO-08",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "code": "FRU-05",
+          "qty": 0.08,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 73.0
+    },
+    {
+      "code": "C-19",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Cheesecake individuel fruits rouges",
+      "ar": "تشيز كيك بالفواكه (فردي)",
+      "en": "Individual Berry Cheesecake",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 280,
+      "salePriceMaxDa": 400,
+      "salePriceDa": 320,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-06",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-05",
+          "qty": 0.35,
+          "unit": "L"
+        },
+        {
+          "code": "SUC-02",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-07",
+          "qty": 0.012,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-20",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-01",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 111.58
+    },
+    {
+      "code": "C-20",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Cheesecake San Sebastián (8 parts)",
+      "ar": "تشيز كيك سان سيباستيان (8 حصص)",
+      "en": "San Sebastián Burnt Cheesecake",
+      "yieldQty": 1,
+      "sellUnit": "u",
+      "salePriceMinDa": 3200,
+      "salePriceMaxDa": 4500,
+      "salePriceDa": 3800,
+      "ingredients": [
+        {
+          "code": "CAK-06",
+          "qty": 0.6,
+          "unit": "kg"
+        },
+        {
+          "code": "LAI-07",
+          "qty": 0.35,
+          "unit": "L"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 5,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-02",
+          "qty": 0.035,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-01",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-07",
+          "qty": 1,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-03",
+          "qty": 1,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 1274.34
+    },
+    {
+      "code": "C-21",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Tiramisu individuel au mascarpone",
+      "ar": "تيراميسو بالماسكاربون",
+      "en": "Individual Mascarpone Tiramisu",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 250,
+      "salePriceMaxDa": 380,
+      "salePriceDa": 300,
+      "ingredients": [
+        {
+          "code": "BASE-09",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-05",
+          "qty": 0.5,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 4,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "ARO-05",
+          "qty": 0.02,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-07",
+          "qty": 0.03,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-01",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 88.82
+    },
+    {
+      "code": "C-22",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Cake marbré (tranche coffee-shop)",
+      "ar": "كيك ماربري (قطعة)",
+      "en": "Marble Pound Cake Slice",
+      "yieldQty": 16,
+      "sellUnit": "u",
+      "salePriceMinDa": 70,
+      "salePriceMaxDa": 120,
+      "salePriceDa": 90,
+      "ingredients": [
+        {
+          "code": "FAR-02",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-01",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.35,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 6,
+          "unit": "u"
+        },
+        {
+          "code": "LAI-02",
+          "qty": 0.25,
+          "unit": "L"
+        },
+        {
+          "code": "CHO-07",
+          "qty": 0.035,
+          "unit": "kg"
+        },
+        {
+          "code": "LEV-05",
+          "qty": 0.015,
+          "unit": "kg"
+        }
+      ],
+      "estimatedUnitCostDa": 21.17
+    },
+    {
+      "code": "C-23",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Sablés personnalisés pâte à sucre",
+      "ar": "صابلي مزيّن بعجينة السكر",
+      "en": "Custom Fondant Cookies",
+      "yieldQty": 20,
+      "sellUnit": "u",
+      "salePriceMinDa": 100,
+      "salePriceMaxDa": 180,
+      "salePriceDa": 140,
+      "ingredients": [
+        {
+          "code": "BASE-07",
+          "qty": 0.65,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-01",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-02",
+          "qty": 0.15,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-03",
+          "qty": 0.03,
+          "unit": "u"
+        },
+        {
+          "code": "EMB-05",
+          "qty": 20,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 20.75
+    },
+    {
+      "code": "C-24",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Verrine / Pot dessert chocolat",
+      "ar": "تحلية فيرين بالشوكولا",
+      "en": "Chocolate Dessert Cup",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 250,
+      "salePriceMaxDa": 380,
+      "salePriceDa": 300,
+      "ingredients": [
+        {
+          "code": "BASE-19",
+          "qty": 0.45,
+          "unit": "kg"
+        },
+        {
+          "code": "BASE-04",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "code": "CAK-09",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "code": "CHO-08",
+          "qty": 0.12,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-01",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 88.62
+    },
+    {
+      "code": "C-25",
+      "pack": "C",
+      "family": "sweet_table_coffee_shop",
+      "fr": "Fondant / Moelleux cœur coulant chocolat",
+      "ar": "فوندون شوكولاتة سائل",
+      "en": "Molten Chocolate Lava Cake",
+      "yieldQty": 12,
+      "sellUnit": "u",
+      "salePriceMinDa": 280,
+      "salePriceMaxDa": 400,
+      "salePriceDa": 320,
+      "ingredients": [
+        {
+          "code": "CHO-04",
+          "qty": 0.25,
+          "unit": "kg"
+        },
+        {
+          "code": "GRA-05",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "code": "OEU-01",
+          "qty": 6,
+          "unit": "u"
+        },
+        {
+          "code": "SUC-01",
+          "qty": 0.18,
+          "unit": "kg"
+        },
+        {
+          "code": "FAR-02",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "code": "EMB-06",
+          "qty": 12,
+          "unit": "u"
+        }
+      ],
+      "estimatedUnitCostDa": 104.39
+    }
+  ]
+}

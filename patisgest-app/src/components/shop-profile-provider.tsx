@@ -111,7 +111,7 @@ export function ShopTradeProfileCard({ scopeKey = "demo", canEditTrades = true }
     updateProfile({ trades: next });
     setNotice(
       locale === "ar"
-        ? "تم تحديث ملف المحل وتكييف الصندوق والإنتاج تلقائياً ✓"
+        ? "تم تحديث ملف المحل وتكييف الكاسة والإنتاج تلقائياً ✓"
         : locale === "en"
           ? "Shop profile updated — POS & production presets adapted ✓"
           : "Profil boutique mis à jour — raccourcis caisse et production adaptés ✓",
@@ -128,7 +128,7 @@ export function ShopTradeProfileCard({ scopeKey = "demo", canEditTrades = true }
             ? "Secondary labels turned off."
             : "Sous-titres multilingues désactivés."
         : locale === "ar"
-          ? `تم تفعيل التسميات الثانوية (${lang.toUpperCase()}) على الصندوق والمخبز ✓`
+          ? `تم تفعيل التسميات الثانوية (${lang.toUpperCase()}) على الكاسة والمخبز ✓`
           : locale === "en"
             ? `Secondary ${lang.toUpperCase()} labels enabled on POS & Lab ✓`
             : `Sous-titres ${lang.toUpperCase()} activés sur la caisse et la production ✓`,
@@ -166,7 +166,7 @@ export function ShopTradeProfileCard({ scopeKey = "demo", canEditTrades = true }
           </h2>
           <p>
             {locale === "ar"
-              ? "اختر نشاطاً واحداً أو أكثر لتكييف أزرار الصندوق، دفعات الفرن، والوصفات تلقائياً."
+              ? "اختر نشاطاً واحداً أو أكثر لتكييف أزرار الكاسة، دفعات الفرن، والوصفات تلقائياً."
               : locale === "en"
                 ? "Pick one or more trades to adapt POS bills, production batches, B2B routes, and cake tools automatically."
                 : "Cochez un ou plusieurs métiers : la caisse, les fournées (+50/+100/+200), les tournées et le Cake Design s’adaptent instantanément."}
@@ -191,7 +191,7 @@ export function ShopTradeProfileCard({ scopeKey = "demo", canEditTrades = true }
               aria-checked={active}
               data-testid={`trade-toggle-${trade}`}
               onClick={() => toggleTrade(trade)}
-              className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+              className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-start transition-colors cursor-pointer ${
                 active
                   ? "border-[var(--pg-accent)] bg-[var(--pg-tint)] text-[var(--pg-ink)]"
                   : "border-[var(--pg-line)] bg-[var(--pg-surface)] text-[var(--pg-muted)] hover:text-[var(--pg-ink)]"
@@ -218,7 +218,7 @@ export function ShopTradeProfileCard({ scopeKey = "demo", canEditTrades = true }
           </p>
           <p className="text-xs text-[var(--pg-muted)]">
             {locale === "ar"
-              ? "إظهار اسم المنتج بلغة ثانية تحت الاسم الرئيسي لمساعدة الفريق في المخبز والصندوق."
+              ? "إظهار اسم المنتج بلغة ثانية تحت الاسم الرئيسي لمساعدة الفريق في المخبز والكاسة."
               : locale === "en"
                 ? "Show a quiet second-language product label underneath names on POS tiles and Lab sheets."
                 : "Affiche un sous-titre discret dans une 2e langue sur les tuiles Caisse et Production pour les équipes mixtes."}
@@ -255,7 +255,7 @@ export function ShopTradeProfileCard({ scopeKey = "demo", canEditTrades = true }
 
       <p className="text-xs text-[var(--pg-muted)] tabular-nums">
         {locale === "ar"
-          ? `أزرار الإنتاج النشطة: +${presets.productionPresets.join(" / +")} · فئات الصندوق: ${presets.cashBills.join(" / ")} دج`
+          ? `أزرار الإنتاج النشطة: +${presets.productionPresets.join(" / +")} · فئات الكاسة: ${presets.cashBills.join(" / ")} دج`
           : locale === "en"
             ? `Active batch presets: +${presets.productionPresets.join(" / +")} · Quick bills: ${presets.cashBills.join(" / ")} DA`
             : `Fournées rapides actives : +${presets.productionPresets.join(" / +")} · Billets caisse : ${presets.cashBills.join(" / ")} DA`}

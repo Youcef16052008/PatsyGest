@@ -51,13 +51,13 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
             {state.succes && <span className="text-xs font-bold text-emerald-700">{state.succes}</span>}
           </div>
           <div className="overflow-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-start text-sm">
               <thead>
                 <tr className="text-xs uppercase text-slate-500">
                   <th className="border-b p-2">Article</th>
-                  <th className="border-b p-2 text-right">Besoin</th>
-                  <th className="border-b p-2 text-right">Couvert FEFO</th>
-                  <th className="border-b p-2 text-right">Coût (DA)</th>
+                  <th className="border-b p-2 text-end">Besoin</th>
+                  <th className="border-b p-2 text-end">Couvert par le stock</th>
+                  <th className="border-b p-2 text-end">Coût (DA)</th>
                   <th className="border-b p-2">État</th>
                 </tr>
               </thead>
@@ -65,9 +65,9 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
                 {state.rows.map((r) => (
                   <tr key={r.articleId}>
                     <td className="border-b p-2">{r.code} · {r.nom}</td>
-                    <td className="border-b p-2 text-right">{r.qty} {r.unit}</td>
-                    <td className="border-b p-2 text-right">{r.couvert} {r.unit}</td>
-                    <td className="border-b p-2 text-right">{r.cout.toFixed(2)}</td>
+                    <td className="border-b p-2 text-end">{r.qty} {r.unit}</td>
+                    <td className="border-b p-2 text-end">{r.couvert} {r.unit}</td>
+                    <td className="border-b p-2 text-end">{r.cout.toFixed(2)}</td>
                     <td className="border-b p-2 text-xs">
                       {r.insuffisant
                         ? <span className="font-bold text-amber-700">stock partiel</span>
@@ -78,13 +78,13 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
               </tbody>
               <tfoot>
                 <tr className="font-bold">
-                  <td className="p-2" colSpan={3}>Total (coût connu FEFO)</td>
-                  <td className="p-2 text-right">{state.total?.toFixed(2)} DA</td>
+                  <td className="p-2" colSpan={3}>Total (coût connu du stock)</td>
+                  <td className="p-2 text-end">{state.total?.toFixed(2)} DA</td>
                   <td />
                 </tr>
                 <tr className="font-bold text-violet-700">
                   <td className="p-2" colSpan={3}>Coût unitaire simulé</td>
-                  <td className="p-2 text-right">{state.coutUnite?.toFixed(4)} DA / {state.rendement?.split(" ")[1] ?? "unité"}</td>
+                  <td className="p-2 text-end">{state.coutUnite?.toFixed(4)} DA / {state.rendement?.split(" ")[1] ?? "unité"}</td>
                   <td />
                 </tr>
               </tfoot>
@@ -92,7 +92,7 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
           </div>
           <p className="mt-2 text-xs text-slate-500">
             Coût connu uniquement (matières FEFO) : main-d&apos;œuvre et hors-œuvre viennent
-            au Sprint3 avec les formules RC-01..06.
+            au Sprint3 avec les formules de coût complètes.
           </p>
         </section>
       )}

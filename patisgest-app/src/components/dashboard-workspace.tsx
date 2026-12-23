@@ -7,14 +7,14 @@ import { WORKSPACE_LINKS } from "@/lib/workspace-nav";
 import { Icon, type IconName } from "./workspace-icons";
 import { EmptyState, Notice, PageIntro } from "./workspace-ui";
 import SalesChart from "./sales-chart";
+import { MoneyText } from "./money-text";
 import ProductionBoard from "./production-board";
-import GuidedOnboardingCard from "./guided-onboarding-card";
 
 function Metric({ label, value, hint, href, icon, extra = "" }: { label: string; value: ReactNode; hint: string; href: string; icon: IconName; extra?: string }) {
   return <Link href={href} className={`pg-card pg-metric ${extra}`}><div><span>{label}</span><span className="pg-emblem"><Icon name={icon} size={18}/></span></div><strong>{value ?? "—"}</strong><small>{hint}</small></Link>;
 }
 
-export default function DashboardWorkspace({ nom, shop, today, series, articles, lots, orders, guide, caisse, canReadRecipes, seller = false, mode = "demo", accountCreatedAtIso = null }: {
+export default function DashboardWorkspace({ nom, shop, today, series, articles, lots, orders, guide, caisse, canReadRecipes, seller = false, mode = "demo", accountCreatedAtIso: _accountCreatedAtIso = null }: {
   nom: string; shop: string; today: string; series: VentesJour[] | null; articles: StockArticle[] | null; lots: StockLot[] | null; orders: ProductionItem[] | null;
   guide?: ReactNode; caisse: ReactNode; canReadRecipes: boolean; seller?: boolean; mode?: "demo" | "supabase";
   accountCreatedAtIso?: string | null;
@@ -50,13 +50,13 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
     <section className="pg-home-kpis" aria-label="Indicateurs du jour">
       {!seller ? (
         <>
-          <Metric label="Ventes du jour" value={ventes && dinars(ventes.ttc, false)} hint={ventes ? `${ventes.tickets} ${ventes.tickets === 1 ? "ticket" : "tickets"} · encaissé` : "Lecture indisponible"} href="/caisse" icon="trend"/>
-          <Metric label="Tickets du jour" value={ventes?.tickets} hint={ventes && ventes.tickets > 0 ? `${dinars(ventes.ttc / ventes.tickets)} en moyenne` : ventes ? "Aucun ticket enregistré" : "Lecture indisponible"} href="/caisse" icon="receipt" extra="pg-metric-pilotage"/>
+          <Metric label="Ventes du jour" value={ventes && <MoneyText value={dinars(ventes.ttc, false)}/>} hint={ventes ? `${ventes.tickets} ${ventes.tickets === 1 ? "reçu" : "reçus"} · encaissé` : "Lecture indisponible"} href="/caisse" icon="trend"/>
+          <Metric label="Reçus du jour" value={ventes?.tickets} hint={ventes && ventes.tickets > 0 ? `Paniers moyens : ${dinars(ventes.ttc / ventes.tickets)}` : ventes ? "Aucune vente enregistrée" : "Lecture indisponible"} href="/caisse" icon="receipt" extra="pg-metric-pilotage"/>
           <Metric label="Fournées en cours" value={enCours} hint={prochains ? `${prochains.length} à lancer` : "Lecture indisponible"} href="/production" icon="layers"/>
         </>
       ) : (
         <>
-          <Metric label="Comptage du soir" value="Tiroir caisse" hint="Saisir le comptage en fin de journée" href="/cloture" icon="check"/>
+          <Metric label="Fermer la caisse" value="Tiroir" hint="Compter l’argent et les invendus du soir" href="/cloture" icon="check"/>
           <Metric label="Commandes gâteaux" value="Boutique" hint="Encaisser acomptes et livraisons" href="/cake-design" icon="cake"/>
         </>
       )}
@@ -81,7 +81,7 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
         <div className="pg-card-head"><h2>À surveiller</h2><Link className="pg-text-link" href="/stocks?filtre=alerte">Voir les stocks <Icon name="arrow" size={16}/></Link></div>
         {!alertes ? <Notice kind="warning">L’état du stock n’a pas pu être vérifié.</Notice> : alertes.length ? <ul className="pg-home-rows">{alertes.slice(0,3).map(s => <li key={s.a.id}>
           <span className="pg-emblem" data-tone={s.signals[0].tone}><Icon name="alert" size={18}/></span><span><b>{s.a.nom}</b>
-            <small>{quantite(s.quantity, s.a.unite)} en stock{s.nextDlc && s.signals[0].label.startsWith("DLC") ? ` · DLC ${dateLisible(s.nextDlc)}` : ""}</small></span>
+            <small>{quantite(s.quantity, s.a.unite)} en stock{s.nextDlc && s.signals[0].label.startsWith("DLC") ? ` · limite ${dateLisible(s.nextDlc)}` : ""}</small></span>
           <span className="pg-badge" data-tone={s.signals[0].tone}>{s.signals[0].label}</span>
         </li>)}</ul> : <EmptyState icon="check" title="Aucun article à surveiller" text="Les quantités et dates limite ne signalent pas d’alerte."/>}
       </section>
@@ -103,6 +103,5 @@ export default function DashboardWorkspace({ nom, shop, today, series, articles,
         </Link></li>)}</ul>
       </section>
     )}
-    {seller && <GuidedOnboardingCard role="vendeur" mode={mode} accountCreatedAtIso={accountCreatedAtIso} />}
   </div>;
 }

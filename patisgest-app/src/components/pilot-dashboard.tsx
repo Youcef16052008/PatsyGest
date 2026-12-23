@@ -33,7 +33,6 @@ import { whatsappOrderUrl } from "@/lib/whatsapp";
 import { sumOpenCreditsDa, type CreditEntry } from "@/lib/credits";
 import type { OwnerPriceAlert } from "@/lib/owner-price-guard";
 import { computeDailyProductionAnalytics, type DailyProductionEntry } from "@/lib/daily-production";
-import type { ProgressionOnboarding } from "@/lib/onboarding";
 import SalesChart from "./sales-chart";
 import {
   DailyProductionFlowChart,
@@ -43,16 +42,16 @@ import {
 } from "./dashboard-charts";
 import { AdvisorEnginePanel } from "./advisor-engine-panel";
 import B2bWholesalerLedger from "./b2b-wholesaler-ledger";
-import CashClosingQuickWidget from "./cash-closing-quick";
+import CreditsWorkspace from "./credits-workspace";
 import DashboardShellTabs from "./dashboard-shell-tabs";
-import EveningZTicketPanel from "./evening-zticket-panel";
-import ExpressAttendancePanel from "./express-attendance-panel";
 import ExpressOnboarding from "./express-onboarding";
+import FinanceTreasuryAdvancesPanel from "./finance-treasury-advances-panel";
 import OwnerPriceAlerts from "./owner-price-alerts";
+import { normalizeKitchenStageFromDb, type KitchenStage } from "@/lib/tomorrow-lab";
 import KitchenLabScreen from "./kitchen-lab-screen";
-import GuidedOnboardingCard from "./guided-onboarding-card";
 import { Tr } from "./locale-provider";
 import { Icon } from "./workspace-icons";
+import { Badge, EmptyState, StatCard, buttonClasses } from "./ui";
 import { Notice } from "./workspace-ui";
 import OwnerDayOverview from "./owner-day-overview";
 import MultiBoutiqueHub from "./multi-boutique-hub";
@@ -60,6 +59,7 @@ import {
   LabRestockAlerts,
   OfflineOperationsPanel,
 } from "./network-ops-suite-panel";
+import FlowDecisionCenter from "./flow/flow-decision-center";
 
 export type DashboardUpcomingCake = {
   id: string;
@@ -75,6 +75,8 @@ export type DashboardUpcomingCake = {
   resteDa: number;
   statut: string;
   notes?: string | null;
+  allergies?: string[];
+  kitchenStage?: KitchenStage | string | null;
 };
 
 type CloseStatus = { id: string; site: string; closed: boolean; cashDeclared: boolean }[] | null;
@@ -105,15 +107,18 @@ export default function PilotDashboard({
   creditsTableAvailable = true,
   initialOwnerAlerts = [],
   dailyEntries = [],
-  progression = null,
   sites = null,
   multiShopSales = null,
   multiShopClosings = [],
   multiShopTransfers = [],
   salesTruncated = false,
   actualPurchasesBySite = null,
+  disabledModules = [],
+  stockInitialise = true,
+  transfertsEnabled = false,
+  caisseEnabled = true,
+  accountCreatedAtIso = null,
   onDemoImportPack,
-  accountCreatedAtIso: _accountCreatedAtIso = null,
 }: {
   nom: string;
   shop: string;
@@ -140,21 +145,33 @@ export default function PilotDashboard({
   creditsTableAvailable?: boolean;
   initialOwnerAlerts?: OwnerPriceAlert[];
   dailyEntries?: DailyProductionEntry[];
-  progression?: ProgressionOnboarding | null;
   /** Sites du réseau (boutiques + laboratoire) pour le pilotage multi-boutiques. */
   sites?: WorkspaceSite[] | null;
-  accountCreatedAtIso?: string | null;
   multiShopSales?: MultiShopSale[] | null;
   multiShopClosings?: MultiShopClosing[];
   multiShopTransfers?: MultiShopTransfer[];
   /** Plus de 20 000 tickets sur 60 jours : les agrégats sont suspendus, on le dit. */
   salesTruncated?: boolean;
   actualPurchasesBySite?: Record<string, number> | null;
+  disabledModules?: readonly string[];
+  stockInitialise?: boolean;
+  transfertsEnabled?: boolean;
+  caisseEnabled?: boolean;
+  accountCreatedAtIso?: string | null;
   onDemoImportPack?: (
     activity: import("@/lib/pack-patisserie-dz").StarterDzActivity,
     tvaRegime: import("@/lib/pack-patisserie-dz").StarterVatRegime,
   ) => void;
 }) {
+  void accountCreatedAtIso;
+  const disabledSet = new Set(disabledModules);
+  const caisseOn = caisseEnabled && !disabledSet.has("caisse");
+  const stocksOn = !disabledSet.has("stocks");
+  const recettesOn = !disabledSet.has("recettes");
+  const cakesOn = !disabledSet.has("cake-design");
+  const transfertsOn = transfertsEnabled && !disabledSet.has("transferts");
+  const stockNotInitialized = !stockInitialise && (lots?.length ?? 0) === 0;
+
   const insight = dashboardInsights(series, articles, lots, today);
   const closingSiteId = shopIds?.[0] ?? "";
   const closingSiteLabel = sites?.find((s) => s.id === closingSiteId)?.label ?? shop;
@@ -174,12 +191,15 @@ export default function PilotDashboard({
       ? Math.round((todaySales?.ttc ?? 0) / (todaySales?.tickets ?? 1))
       : null;
   const byArticle = indexLots(lots ?? []);
-  const low =
-    articles && lots
-      ? articles
-          .map((a) => ({ a, ...stockArticle(a, byArticle.get(a.id) ?? [], today) }))
-          .filter((x) => x.signals.length > 0)
-      : null;
+  const low = !stocksOn
+    ? null
+    : stockNotInitialized
+      ? []
+      : articles && lots
+        ? articles
+            .map((a) => ({ a, ...stockArticle(a, byArticle.get(a.id) ?? [], today) }))
+            .filter((x) => x.signals.length > 0)
+        : null;
 
   const activeCakes = upcomingCakes.filter((c) => c.statut !== "livre" && c.statut !== "annule");
   const totalDepositsCakes = Math.round(
@@ -195,12 +215,12 @@ export default function PilotDashboard({
     tomorrowCakes.reduce((sum, c) => sum + Math.max(0, c.resteDa), 0),
   );
   const todayRevenue = todaySales?.ttc ?? 0;
-  const cashSalesTodayDa = cashToday?.cashDa ?? todayRevenue;
-  const cardOrBaridiSalesTodayDa = (cashToday?.cardDa ?? 0) + (cashToday?.transferDa ?? 0);
 
   const alreadyClosed = Boolean(closing?.find((c) => c.id === closingSiteId)?.closed);
   const openCreditsTotal = sumOpenCreditsDa(initialCredits);
-  const showExpressOnboarding = owner && articles !== null && articles.length === 0;
+  // Le parcours Supabase est exclusivement /bienvenue (4 étapes). L'ancien
+  // assistant reste uniquement pour la démo locale déjà initialisée.
+  const showExpressOnboarding = mode === "demo" && owner && articles !== null && articles.length === 0;
 
   const dailyProdSummary =
     owner && articles && lots
@@ -249,18 +269,23 @@ export default function PilotDashboard({
     displayedMarginPct == null
       ? "var(--pg-muted)"
       : displayedMarginPct >= 55
-        ? "#16a34a"
+        ? "var(--pg-ok-ink)"
         : displayedMarginPct >= 40
-          ? "#d97706"
-          : "#dc2626";
+          ? "var(--pg-warn-ink)"
+          : "var(--pg-bad-ink)";
 
   const stockHealthPct = executive?.stockHealth.healthyPct ?? 100;
   const stockColor =
-    stockHealthPct >= 85 ? "#16a34a" : stockHealthPct >= 65 ? "#d97706" : "#dc2626";
+    stockHealthPct >= 85
+      ? "var(--pg-ok-ink)"
+      : stockHealthPct >= 65
+        ? "var(--pg-warn-ink)"
+        : "var(--pg-bad-ink)";
 
   const boutiqueSites = (sites ?? []).filter((s) => s.type === "boutique");
   const digestSites = boutiqueSites.length > 0 ? boutiqueSites : (sites ?? []);
-  const hasNetwork = Boolean(sites && sites.length > 0 && articles && lots);
+  // Sprint 3 : Multi-Boutiques uniquement si le module `transferts` est actif ET qu'il y a au moins 2 boutiques (pilote mono-site propre).
+  const hasNetwork = Boolean(transfertsEnabled && sites && sites.length > 0 && articles && lots && (boutiqueSites.length > 1 && transfertsOn));
 
   const tabBadges = computeDashboardBadgeCounts({
     todayCakesCount,
@@ -335,6 +360,15 @@ export default function PilotDashboard({
                 scopeKey={scopeKey}
                 initialAlerts={initialOwnerAlerts}
               />
+              {stockNotInitialized && !showExpressOnboarding && stocksOn && (
+                <Notice kind="info">
+                  Stock non initialisé — réceptionnez votre premier bon de livraison ou lancez votre inventaire dans{" "}
+                  <Link href="/stocks" className="font-bold underline">
+                    Mes stocks
+                  </Link>{" "}
+                  pour activer les alertes de rupture.
+                </Notice>
+              )}
               {showExpressOnboarding && (
                 <ExpressOnboarding
                   initialShopName={shop}
@@ -352,190 +386,223 @@ export default function PilotDashboard({
                 className="pg-dash-kpi-grid grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
               >
                 {/* KPI 1 : Ventes du jour + cumul 7j */}
-                <Link
-                  href="/caisse"
-                  className="group rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 transition-colors hover:border-[var(--pg-accent)]"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--pg-muted)]">
-                    <span>
-                      <Tr fr="Ventes du jour" ar="مبيعات اليوم" />
-                    </span>
-                    {insight.variation !== null && (
-                      <span
-                        className="font-bold tabular-nums"
-                        style={{ color: insight.variation >= 0 ? "#16a34a" : "#dc2626" }}
-                      >
-                        {insight.variation >= 0 ? "▲ +" : "▼ "}
-                        {insight.variation.toFixed(1)} %
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1.5 text-2xl font-extrabold tracking-tight tabular-nums text-[var(--pg-ink)]">
-                    {series ? dinars(todayRevenue, false) : "—"}
-                  </p>
-                  <p className="mt-1 text-xs tabular-nums text-[var(--pg-muted)]">
-                    {series
-                      ? `${todaySales?.tickets ?? 0} ticket${(todaySales?.tickets ?? 0) > 1 ? "s" : ""}${
-                          avgTicketToday ? ` · moy. ${dinars(avgTicketToday, false)}` : ""
-                        }`
-                      : "Lecture indisponible"}
-                  </p>
-                  <p className="mt-1 text-[11px] tabular-nums text-[var(--pg-muted)]">
-                    7j :{" "}
-                    <strong className="text-[var(--pg-ink)]">
-                      {series ? dinars(executive.revenue7dDa, false) : "—"}
-                    </strong>
-                    {executive.weekGrowthPct !== null
-                      ? ` (${executive.weekGrowthPct >= 0 ? "+" : ""}${executive.weekGrowthPct.toFixed(1)} %)`
-                      : ""}
-                  </p>
-                </Link>
+                {caisseOn && (
+                  <StatCard
+                    href="/caisse"
+                    label={<Tr fr="Ventes du jour" ar="مبيعات اليوم" />}
+                    value={series ? dinars(todayRevenue, false) : "—"}
+                    badge={
+                      insight.variation !== null ? (
+                        <Badge tone={insight.variation >= 0 ? "success" : "danger"}>
+                          {insight.variation >= 0 ? "▲ +" : "▼ "}
+                          {insight.variation.toFixed(1)} %
+                        </Badge>
+                      ) : undefined
+                    }
+                    sublabel={
+                      <div className="space-y-0.5 tabular-nums">
+                        <p>
+                          {series
+                            ? `${todaySales?.tickets ?? 0} ticket${(todaySales?.tickets ?? 0) > 1 ? "s" : ""}${
+                                avgTicketToday ? ` · moy. ${dinars(avgTicketToday, false)}` : ""
+                              }`
+                            : "Lecture indisponible"}
+                        </p>
+                        <p>
+                          7j :{" "}
+                          <strong className="text-[var(--pg-ink)]">
+                            {series ? dinars(executive.revenue7dDa, false) : "—"}
+                          </strong>
+                          {executive.weekGrowthPct !== null
+                            ? ` (${executive.weekGrowthPct >= 0 ? "+" : ""}${executive.weekGrowthPct.toFixed(1)} %)`
+                            : ""}
+                        </p>
+                      </div>
+                    }
+                  />
+                )}
 
                 {/* KPI 2 : Marge brute moyenne */}
-                <Link
-                  href="/recettes"
-                  className="group rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 transition-colors hover:border-[var(--pg-accent)]"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--pg-muted)]">
-                    <span>Marge brute moyenne</span>
-                    <span className="font-bold tabular-nums" style={{ color: marginColor }}>
-                      {displayedMarginPct !== null
-                        ? displayedMarginPct >= 55
-                          ? "Saine"
+                {recettesOn && (
+                  <StatCard
+                    href="/recettes"
+                    label={<Tr fr="Marge brute moyenne" ar="متوسط الهامش الإجمالي" />}
+                    tone={
+                      displayedMarginPct === null
+                        ? "neutral"
+                        : displayedMarginPct >= 55
+                          ? "success"
                           : displayedMarginPct >= 40
-                            ? "À renforcer"
-                            : "Critique"
-                        : "Coûts requis"}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                    <p className="text-2xl font-extrabold tracking-tight tabular-nums" style={{ color: marginColor }}>
-                      {displayedMarginPct !== null ? `${displayedMarginPct.toFixed(1)} %` : "—"}
-                    </p>
-                    {displayedMarginDa !== null && (
-                      <span className="text-xs font-semibold tabular-nums text-[var(--pg-muted)]">
-                        ~{dinars(displayedMarginDa, false)}
+                            ? "warning"
+                            : "danger"
+                    }
+                    value={
+                      <span className="inline-flex flex-wrap items-baseline gap-2">
+                        <span>{displayedMarginPct !== null ? `${displayedMarginPct.toFixed(1)} %` : "—"}</span>
+                        {displayedMarginDa !== null && (
+                          <span className="text-xs font-semibold text-[var(--pg-muted)]">
+                            ~{dinars(displayedMarginDa, false)}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--pg-border)]/45">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${Math.min(100, Math.max(0, displayedMarginPct ?? 0))}%`,
-                        backgroundColor: marginColor,
-                      }}
-                    />
-                  </div>
-                  <p className="mt-1.5 text-[11px] tabular-nums text-[var(--pg-muted)]">
-                    {executive.weightedFoodCostPct !== null
-                      ? `Matières ${executive.weightedFoodCostPct.toFixed(0)} % · ${executive.lowMarginProducts.length} à revoir`
-                      : "Renseignez vos recettes pour calculer"}
-                  </p>
-                </Link>
+                    }
+                    badge={
+                      <Badge
+                        tone={
+                          displayedMarginPct === null
+                            ? "neutral"
+                            : displayedMarginPct >= 55
+                              ? "success"
+                              : displayedMarginPct >= 40
+                                ? "warning"
+                                : "danger"
+                        }
+                      >
+                        {displayedMarginPct !== null
+                          ? displayedMarginPct >= 55
+                            ? "Saine"
+                            : displayedMarginPct >= 40
+                              ? "À renforcer"
+                              : "Critique"
+                          : "Coûts requis"}
+                      </Badge>
+                    }
+                    sublabel={
+                      <div className="space-y-1.5">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--pg-border)]/50">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, displayedMarginPct ?? 0))}%`,
+                              backgroundColor: marginColor,
+                            }}
+                          />
+                        </div>
+                        <p className="tabular-nums">
+                          {executive.weightedFoodCostPct !== null
+                            ? `Matières ${executive.weightedFoodCostPct.toFixed(0)} % · ${executive.lowMarginProducts.length} à revoir`
+                            : "Renseignez vos recettes pour calculer"}
+                        </p>
+                      </div>
+                    }
+                  />
+                )}
 
                 {/* KPI 3 : Commandes & gâteaux */}
-                <Link
-                  href="/cake-design"
-                  className="group rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 transition-colors hover:border-[var(--pg-accent)]"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--pg-muted)]">
-                    <span>
-                      <Tr fr="Commandes & gâteaux" ar="الطلبيات والحلويات" />
-                    </span>
-                    <span className="font-bold tabular-nums text-[#7c3aed]">
-                      {todayCakesCount > 0 ? `${todayCakesCount} aujourd’hui` : "Agenda actif"}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-2xl font-extrabold tracking-tight tabular-nums text-[var(--pg-ink)]">
-                    {activeCakes.length} à livrer
-                  </p>
-                  <p className="mt-1 text-xs tabular-nums text-[var(--pg-muted)]">
-                    Acomptes : <strong className="text-[var(--pg-ink)]">{dinars(totalDepositsCakes, false)}</strong>
-                  </p>
-                  <p className="mt-1 text-[11px] tabular-nums text-[var(--pg-muted)]">
-                    Reste à encaisser :{" "}
-                    <strong className="text-[#7c3aed]">{dinars(totalResteCakes, false)}</strong>
-                  </p>
-                </Link>
+                {cakesOn && (
+                  <StatCard
+                    href="/cake-design"
+                    label={<Tr fr="Commandes & gâteaux" ar="الطلبيات والكيك" />}
+                    value={`${activeCakes.length} à livrer`}
+                    badge={
+                      <Badge tone={todayCakesCount > 0 ? "accent" : "neutral"}>
+                        {todayCakesCount > 0 ? `${todayCakesCount} aujourd’hui` : "Agenda actif"}
+                      </Badge>
+                    }
+                    sublabel={
+                      <div className="space-y-0.5 tabular-nums">
+                        <p>
+                          <Tr fr="Acomptes :" ar="التسبيقات :" en="Deposits:" />{" "}
+                          <strong className="text-[var(--pg-ink)]">{dinars(totalDepositsCakes, false)}</strong>
+                        </p>
+                        <p>
+                          <Tr fr="Reste à encaisser :" ar="الباقي للتحصيل :" en="Balance due:" />{" "}
+                          <strong className="text-[var(--pg-link)]">{dinars(totalResteCakes, false)}</strong>
+                        </p>
+                      </div>
+                    }
+                  />
+                )}
 
                 {/* KPI 4 : Santé stock & alertes */}
-                <Link
-                  href="/stocks?filtre=alerte"
-                  className="group rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 transition-colors hover:border-[var(--pg-accent)]"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--pg-muted)]">
-                    <span>
-                      <Tr fr="Alertes stock" ar="تنبيهات المخزون" />
-                    </span>
-                    <span className="font-bold tabular-nums" style={{ color: stockColor }}>
-                      {stockHealthPct} % sain
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-2xl font-extrabold tracking-tight tabular-nums text-[var(--pg-ink)]">
-                    {low === null ? "—" : `${low.length} alerte${low.length > 1 ? "s" : ""}`}
-                  </p>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--pg-border)]/45">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{ width: `${stockHealthPct}%`, backgroundColor: stockColor }}
-                    />
-                  </div>
-                  <p className="mt-1.5 truncate text-[11px] text-[var(--pg-muted)]">
-                    {low === null
-                      ? "Stock indisponible"
-                      : low.length === 0
-                        ? `${executive.stockHealth.totalArticles} références suivies · RAS`
-                        : low
-                            .slice(0, 2)
-                            .map((x) => x.a.nom)
-                            .join(", ")}
-                  </p>
-                </Link>
+                {stocksOn && (
+                  <StatCard
+                    href="/stocks?filtre=alerte"
+                    label={<Tr fr="Alertes stock" ar="تنبيهات المخزون" />}
+                    tone={
+                      stockNotInitialized || low === null
+                        ? "neutral"
+                        : low.length === 0
+                          ? "success"
+                          : stockHealthPct >= 65
+                            ? "warning"
+                            : "danger"
+                    }
+                    value={
+                      stockNotInitialized
+                        ? "À initialiser"
+                        : low === null
+                          ? "—"
+                          : `${low.length} alerte${low.length > 1 ? "s" : ""}`
+                    }
+                    badge={
+                      <Badge
+                        tone={
+                          stockNotInitialized
+                            ? "neutral"
+                            : stockHealthPct >= 85
+                              ? "success"
+                              : stockHealthPct >= 65
+                                ? "warning"
+                                : "danger"
+                        }
+                      >
+                        {stockNotInitialized ? "Jour 1" : `${stockHealthPct} % sain`}
+                      </Badge>
+                    }
+                    sublabel={
+                      <div className="space-y-1.5">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--pg-border)]/45">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${stockNotInitialized ? 100 : stockHealthPct}%`,
+                              backgroundColor: stockNotInitialized ? "var(--pg-border)" : stockColor,
+                            }}
+                          />
+                        </div>
+                        <p className="truncate">
+                          {stockNotInitialized
+                            ? "Réceptionnez votre 1er bon pour activer"
+                            : low === null
+                              ? "Stock indisponible"
+                              : low.length === 0
+                                ? `${executive.stockHealth.totalArticles} références suivies · RAS`
+                                : low
+                                    .slice(0, 2)
+                                    .map((x) => x.a.nom)
+                                    .join(", ")}
+                        </p>
+                      </div>
+                    }
+                  />
+                )}
               </section>
 
               {/* 2. DIAGRAMMES PRINCIPAUX — Au-dessus de la ligne de flottaison */}
-              <div className="grid gap-4 lg:grid-cols-2">
-                <SalesChart series={series} />
-                <RevenueDonutChart
-                  slices={executive.revenueSlices}
-                  total7dDa={executive.revenue7dDa}
-                />
-              </div>
+              {caisseOn && (
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <SalesChart series={series} />
+                  <RevenueDonutChart
+                    slices={executive.revenueSlices}
+                    total7dDa={executive.revenue7dDa}
+                  />
+                </div>
+              )}
 
               {/* 3. PRIORITÉS DU JOUR & PRÉPARATION DE DEMAIN */}
               <OwnerDayOverview
                 nom={nom}
                 shop={shop}
                 today={today}
-                articles={articles}
+                articles={stockNotInitialized ? [] : articles}
                 lots={lots}
-                cakes={cakesAvailable ? upcomingCakes : null}
+                cakes={cakesOn && cakesAvailable ? upcomingCakes : null}
                 orders={orders}
                 series={series}
                 creditsDa={openCreditsTotal}
-                creditsAvailable={mode === "demo" || creditsTableAvailable}
+                creditsAvailable={caisseOn && (mode === "demo" || creditsTableAvailable)}
                 section="planning"
-              />
-
-              {/* 4. SYNTHÈSE DIAGNOSTIC PRO (lien direct vers l’onglet Rentabilité & Conseils) */}
-              <AdvisorEnginePanel
-                compact
-                scopeKey={scopeKey}
-                today={today}
-                series={series}
-                sales={sales}
-                articles={articles}
-                lots={lots}
-                shopIds={shopIds}
-                unitCostsByArticleId={unitCostsByArticleId}
-                openCreditsDa={openCreditsTotal}
-                cakeDepositsDa={totalDepositsCakes}
-                cakeBalanceDa={totalResteCakes}
-                pendingPriceAlertsCount={pendingAlertsCount}
-                estimatedMarginPct={displayedMarginPct}
-                dailyProduction={dailyProdSummary}
-                recipeCount={recipeCount}
               />
             </div>
           }
@@ -553,8 +620,9 @@ export default function PilotDashboard({
                     Mariages, anniversaires · acomptes &amp; suivi WhatsApp
                   </p>
                 </div>
-                <Link className="text-xs font-medium text-[var(--pg-accent)] hover:underline" href="/cake-design">
-                  Tout voir →
+                <Link className="inline-flex items-center gap-1 text-xs font-medium text-[var(--pg-accent)] hover:underline" href="/cake-design">
+                  <span>Tout voir</span>
+                  <Icon name="arrow" size={13} />
                 </Link>
               </div>
               {!cakesAvailable ? (
@@ -562,15 +630,17 @@ export default function PilotDashboard({
                   La liste des commandes est indisponible ou incomplète. Consultez le module Commandes &amp; Gâteaux.
                 </Notice>
               ) : activeCakes.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--pg-border)] p-5 text-center">
-                  <p className="text-sm font-semibold text-[var(--pg-ink)]">Aucune commande en attente</p>
-                  <p className="mt-1 text-xs text-[var(--pg-muted)]">
-                    Enregistrez vos commandes spéciales (mariage, anniversaire) avec acompte.
-                  </p>
-                  <Link href="/cake-design" className="pg-button pg-button-secondary mt-3">
-                    + Ajouter une commande
-                  </Link>
-                </div>
+                <EmptyState
+                  compact
+                  icon={<Icon name="cake" size={20} />}
+                  title="Aucune commande en attente"
+                  description="Enregistrez vos commandes spéciales (mariage, anniversaire) avec acompte."
+                  action={
+                    <Link href="/cake-design" className={buttonClasses({ variant: "secondary", size: "md" })}>
+                      + Ajouter une commande
+                    </Link>
+                  }
+                />
               ) : (
                 <ul className="space-y-2.5">
                   {activeCakes.slice(0, 5).map((c) => {
@@ -609,12 +679,12 @@ export default function PilotDashboard({
                           )}
                         </div>
                         <div className="mt-2 flex flex-wrap gap-3 text-xs tabular-nums">
-                          <span className="font-semibold text-[#16a34a]">
+                          <span className="font-semibold text-[var(--pg-ok-ink)]">
                             Acompte : {dinars(c.acompteDa, false)}
                           </span>
                           <span
                             className="font-semibold"
-                            style={{ color: c.resteDa > 0 ? "#d97706" : "#16a34a" }}
+                            style={{ color: c.resteDa > 0 ? "var(--pg-warn-ink)" : "var(--pg-ok-ink)" }}
                           >
                             Reste : {dinars(c.resteDa, false)}
                           </span>
@@ -627,23 +697,28 @@ export default function PilotDashboard({
             </section>
           }
           closingWidgetSlot={
-            <CashClosingQuickWidget
-              today={today}
-              shop={`${shop} · ${closingSiteLabel}`}
-              mode={mode}
-              scopeKey={scopeKey}
-              siteId={closingSiteId}
-              canSave={cashToday !== null && !salesTruncated}
-              expectedCashDa={cashToday?.cashDa ?? 0}
-              cardDa={cashToday?.cardDa ?? 0}
-              transferDa={cashToday?.transferDa ?? 0}
-              totalVentesDa={(cashToday?.cashDa ?? 0) + (cashToday?.cardDa ?? 0) + (cashToday?.transferDa ?? 0)}
-              resteEncaisserDa={totalResteCakes + openCreditsTotal}
-              tickets={cashToday?.tickets ?? 0}
-              alreadyClosed={alreadyClosed}
-              ownerPhoneDefault={ownerPhoneDefault}
-              role={owner ? "proprietaire" : "vendeur"}
-            />
+            <section className="rounded-xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 flex flex-col justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-[var(--pg-muted)]">
+                  Clôture &amp; Ticket Z · {closingSiteLabel}
+                </p>
+                <h3 className="mt-1 text-base font-bold text-[var(--pg-ink)]">
+                  {alreadyClosed ? "Journée clôturée ✓" : "Clôture du soir à valider"}
+                </h3>
+                <p className="mt-1 text-xs text-[var(--pg-muted)] tabular-nums">
+                  {cashToday
+                    ? `${cashToday.tickets} ticket(s) · Espèces ${dinars(cashToday.cashDa, false)}${
+                        cashToday.mobileDa != null && cashToday.mobileDa > 0 ? ` · BaridiMob ${dinars(cashToday.mobileDa, false)}` : ""
+                      }${cashToday.cardDa > 0 ? ` · CIB ${dinars(cashToday.cardDa, false)}` : ""}`
+                    : "Synthèse consolidée disponible sur la page Clôture."}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link href="/cloture" className="pg-button text-xs">
+                  {alreadyClosed ? "Consulter la clôture & Ticket Z" : "Ouvrir la clôture & Ticket Z"}
+                </Link>
+              </div>
+            </section>
           }
           operationsSecondarySlot={
             <div className="space-y-5">
@@ -651,11 +726,11 @@ export default function PilotDashboard({
               <div className="grid gap-3 sm:grid-cols-3">
                 <Link
                   href="/production"
-                  className="rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 transition-colors hover:border-[var(--pg-accent)]"
+                  className="rounded-xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 transition-colors hover:border-[var(--pg-accent)]"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--pg-muted)]">
                     <span>Écoulement vitrine</span>
-                    <span className="font-bold tabular-nums text-[#2563eb]">
+                    <span className="font-bold tabular-nums text-[var(--ds-info-ink)]">
                       {dailyProdSummary && dailyProdSummary.sellThroughPct !== null
                         ? `${dailyProdSummary.sellThroughPct} % vendu`
                         : `${recipeCount ?? 0} recette(s)`}
@@ -673,7 +748,7 @@ export default function PilotDashboard({
                   </p>
                 </Link>
 
-                <div className="rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4">
+                <div className="rounded-xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4">
                   <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--pg-muted)]">
                     <span>CA 30 derniers jours</span>
                     <span className="font-bold tabular-nums text-[var(--pg-ink)]">
@@ -690,11 +765,14 @@ export default function PilotDashboard({
 
                 <a
                   href="#carnet-credits"
-                  className="rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 transition-colors hover:border-[var(--pg-accent)]"
+                  className="rounded-xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 transition-colors hover:border-[var(--pg-accent)]"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--pg-muted)]">
                     <span>Crédits clients ouverts</span>
-                    <span className="font-bold tabular-nums" style={{ color: openCreditsTotal > 0 ? "#d97706" : "#16a34a" }}>
+                    <span
+                      className="font-bold tabular-nums"
+                      style={{ color: openCreditsTotal > 0 ? "var(--pg-warn-ink)" : "var(--pg-ok-ink)" }}
+                    >
                       {openCreditsTotal > 0 ? "À relancer" : "Soldé"}
                     </span>
                   </div>
@@ -702,7 +780,7 @@ export default function PilotDashboard({
                     {mode === "demo" || creditsTableAvailable ? dinars(openCreditsTotal, false) : "—"}
                   </p>
                   <p className="mt-1 text-[11px] text-[var(--pg-muted)]">
-                    Carnet particuliers, cafés &amp; entreprises
+                    {transfertsOn ? "Carnet particuliers, cafés & entreprises" : "Carnet clients comptoir"}
                   </p>
                 </a>
               </div>
@@ -711,27 +789,45 @@ export default function PilotDashboard({
                 <DailyProductionFlowChart summary={dailyProdSummary} />
               )}
 
-              {(mode === "demo" || creditsTableAvailable) && (
+              {caisseOn && (mode === "demo" || creditsTableAvailable) && (
                 <div id="carnet-credits">
-                  <B2bWholesalerLedger
-                    mode={mode}
-                    scopeKey={scopeKey}
-                    shop={shop}
-                    today={today}
-                    initialCredits={initialCredits}
-                    canSeeWholesalers={owner}
-                  />
+                  {transfertsOn ? (
+                    <B2bWholesalerLedger
+                      mode={mode}
+                      scopeKey={scopeKey}
+                      shop={shop}
+                      today={today}
+                      initialCredits={initialCredits}
+                      canSeeWholesalers={owner}
+                      sites={digestSites.map((s) => ({ id: s.id, label: s.label }))}
+                      defaultSiteId={closingSiteId}
+                    />
+                  ) : (
+                    <CreditsWorkspace
+                      mode={mode}
+                      scopeKey={scopeKey}
+                      shop={shop}
+                      today={today}
+                      initialCredits={initialCredits}
+                      canManageAdmin={owner}
+                      sites={digestSites.map((s) => ({ id: s.id, label: s.label }))}
+                      defaultSiteId={closingSiteId}
+                    />
+                  )}
                 </div>
               )}
 
-              <ExpressAttendancePanel
-                scopeKey={scopeKey}
-                todayIso={today}
-                mode={mode}
-                role="proprietaire"
-              />
+              {sites && sites.length > 0 && (
+                <FinanceTreasuryAdvancesPanel
+                  sites={sites}
+                  selectedSiteIds={digestSites.map((s) => s.id)}
+                  today={today}
+                  cashOnHandDa={null}
+                  clientCreditsDa={openCreditsTotal}
+                />
+              )}
 
-              <LabRestockAlerts />
+              {transfertsOn && <LabRestockAlerts />}
             </div>
           }
           networkSlot={
@@ -774,6 +870,21 @@ export default function PilotDashboard({
           }
           advisorSlot={
             <div className="space-y-5">
+              <FlowDecisionCenter
+                mode={mode}
+                scopeKey={scopeKey}
+                shop={shop}
+                today={today}
+                articles={articles}
+                lots={lots}
+                sales={sales}
+                unitCostsByArticleId={unitCostsByArticleId}
+                dailyProduction={dailyProdSummary}
+                closings={multiShopClosings}
+                sites={sites}
+                multiShopSales={multiShopSales}
+              />
+
               <AdvisorEnginePanel
                 scopeKey={scopeKey}
                 today={today}
@@ -803,25 +914,10 @@ export default function PilotDashboard({
               {dailyProdSummary && dailyProdSummary.rows.length > 0 && (
                 <DailyProductionFlowChart summary={dailyProdSummary} />
               )}
-
-              <GuidedOnboardingCard role="proprietaire" mode={mode} progression={progression} scopeKey={scopeKey} />
             </div>
           }
           utilityFooterSlot={
-            <div className="grid gap-3 lg:grid-cols-2">
-              <EveningZTicketPanel
-                scopeKey={scopeKey}
-                cashOutScopeId={mode === "demo" ? "demo" : scopeKey}
-                shopName={shop}
-                todayIso={today}
-                ownerPhoneDefault={ownerPhoneDefault}
-                revenueTodayDa={todayRevenue}
-                cashSalesDa={cashSalesTodayDa}
-                cardOrBaridiSalesDa={cardOrBaridiSalesTodayDa}
-                tomorrowCakesCount={tomorrowCakes.length}
-                tomorrowCakesBalanceDa={tomorrowCakesBalanceDa}
-                openB2bCreditsDa={openCreditsTotal}
-              />
+            <div className="grid gap-3">
               <OfflineOperationsPanel />
             </div>
           }
@@ -892,18 +988,13 @@ export default function PilotDashboard({
                       portions: c.portions,
                       statut: c.statut,
                       notes: c.notes,
+                      allergies: c.allergies,
+                      kitchenStage: normalizeKitchenStageFromDb(c.kitchenStage),
                     }))
                   : null
               }
             />
           </div>
-
-          <ExpressAttendancePanel
-            scopeKey={scopeKey}
-            todayIso={today}
-            mode={mode}
-            role="labo"
-          />
 
           <section className="pg-card pg-card-pad">
             <div className="pg-card-head">
@@ -912,7 +1003,11 @@ export default function PilotDashboard({
                 Ouvrir les stocks <Icon name="arrow" size={15} />
               </Link>
             </div>
-            {low === null ? (
+            {stockNotInitialized ? (
+              <Notice kind="info">
+                Stock non initialisé — réceptionnez votre premier bon de livraison pour activer les alertes de rupture.
+              </Notice>
+            ) : low === null ? (
               <Notice kind="warning">Stock indisponible.</Notice>
             ) : low.length === 0 ? (
               <p className="text-sm text-[var(--pg-muted)]">Aucune rupture ou alerte de seuil.</p>
@@ -929,8 +1024,6 @@ export default function PilotDashboard({
               </ul>
             )}
           </section>
-
-          <GuidedOnboardingCard role="labo" mode={mode} scopeKey={scopeKey} />
         </div>
       )}
     </div>

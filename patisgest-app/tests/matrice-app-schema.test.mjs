@@ -117,13 +117,17 @@ test('F-19 matrice application × schéma : tout objet lu existe dans la chaîne
     ['pati_terminer_of', 'PATISGEST_ASSISTANT_PRODUCTION_WRITES', 'confirmPatiProductionAction'],
   ];
   const assistantSource = await readFile(new URL('../src/lib/assistant/actions-assistant.ts', import.meta.url), 'utf8');
+  const legacySource = await readFile(new URL('../src/lib/assistant/legacy-actions.ts', import.meta.url), 'utf8');
   for (const [rpc, flag, action] of assistant) {
     assert.ok(rpcs.has(rpc), `RPC assistant absente de l'inventaire : ${rpc}`);
     const start = assistantSource.indexOf(`export async function ${action}(`);
     const end = assistantSource.indexOf('\nexport async function ', start + 1);
     const body = assistantSource.slice(start, end < 0 ? undefined : end);
+    const legacyStart = legacySource.indexOf(`export async function ${action}(`);
+    const legacyEnd = legacySource.indexOf('\nexport async function ', legacyStart + 1);
+    const legacyBody = legacySource.slice(legacyStart, legacyEnd < 0 ? undefined : legacyEnd);
     assert.ok(start >= 0 && body.includes(`process.env.${flag} !== "1"`), `Garde ${flag} absente de ${action}`);
-    assert.ok(body.indexOf(`process.env.${flag}`) < body.indexOf(`.rpc("${rpc}"`), `Garde ${flag} après l'appel ${rpc}`);
+    assert.ok(legacyStart >= 0 && legacyBody.includes(`process.env.${flag} !== "1"`) && legacyBody.indexOf(`process.env.${flag}`) < legacyBody.indexOf(`.rpc("${rpc}"`), `Garde ${flag} après l'appel ${rpc}`);
   }
   const rpcsHorsChemin = [...rpcsEquipe, ...assistant.filter(([, flag]) => process.env[flag] !== '1').map(([rpc]) => rpc)].sort();
   const rpcsDeployees = [...rpcs].filter((r) => !rpcsHorsChemin.includes(r)).sort();

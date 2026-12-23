@@ -375,6 +375,8 @@ export default function DemoDashboard({ nom, shop, role }: { nom: string; shop: 
   if (role !== "vendeur") {
     return (
       <PilotDashboard
+        transfertsEnabled
+        caisseEnabled
         nom={nom}
         shop={shop}
         today={today}

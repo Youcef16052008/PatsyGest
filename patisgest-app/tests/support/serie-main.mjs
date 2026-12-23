@@ -1,13 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
 // Répétition PGlite distincte des tests avec brouillons 101–128. Les migrations
 // 01–23 + 24–31 sont appliquées avec les mêmes adaptations historiques connues.
 // Ce n'est ni un historique de déploiement validé ni le catalogue du pilote.
 export async function baseMain() {
-  const db = new PGlite();
+  const db = new PGlite({ extensions: { pgcrypto } });
   try {
     await db.exec(`create role authenticated; create role anon; create role service_role;
+      create schema if not exists extensions;
+      create extension if not exists pgcrypto with schema extensions;
+      grant usage on schema extensions to authenticated, anon, service_role;
       create schema auth; grant usage on schema public,auth to authenticated,anon,service_role;
       create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
       create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,deleted_at timestamptz);

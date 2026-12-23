@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { creerChaineActive } from './support/chaine-active.mjs';
+import { chaineDeploiement } from './migrations-historique.mjs';
 
 /*
  * Migration 69 — Solidification intégrité complète.
@@ -33,7 +34,8 @@ const today = (db) => db.query("select to_char((now() at time zone 'Africa/Algie
 const yesterday = (db) => db.query("select to_char((now() at time zone 'Africa/Algiers')::date - 1, 'YYYY-MM-DD') d").then((r) => r.rows[0].d);
 
 test('Migration 69 — surface, tiroir, TVA par taux et restauration silencieuse', async (t) => {
-  const { db, version, fichiers } = await creerChaineActive();
+  const { db, version } = await creerChaineActive({ through: '69-solidification-integrite-complete.sql' });
+  const fichiers = chaineDeploiement();
   const mig69Sql = await readFile(new URL('../supabase/69-solidification-integrite-complete.sql', import.meta.url), 'utf8');
 
   const C1 = randomUUID(), C2 = randomUUID();
@@ -43,14 +45,14 @@ test('Migration 69 — surface, tiroir, TVA par taux et restauration silencieuse
   const P19 = randomUUID(), P0 = randomUUID(), MAT = randomUUID();
 
   try {
-    assert.equal(version, 69, 'app_schema_version doit atteindre 69');
-    assert.equal(fichiers.length, 68, 'la chaîne active compte 68 fichiers (seed exclu)');
-    assert.equal(fichiers.at(-1), '69-solidification-integrite-complete.sql');
+    assert.ok(version >= 69, 'app_schema_version doit atteindre au moins 69');
+    assert.equal(fichiers.length, 83, 'la chaîne active compte 83 fichiers (seed exclu)');
+    assert.equal(fichiers.at(-1), '84-verrouillage-pilote-pin-flow-export.sql');
 
     // Rejeu : la migration est entièrement additive et rejouable telle quelle.
     await db.exec(mig69Sql);
     await db.exec(mig69Sql);
-    assert.equal((await db.query('select max(version)::int v from public.app_schema_version')).rows[0].v, 69);
+    assert.ok((await db.query('select max(version)::int v from public.app_schema_version')).rows[0].v >= 69);
 
     const JOUR = await today(db);
     const HIER = await yesterday(db);
@@ -159,7 +161,7 @@ test('Migration 69 — surface, tiroir, TVA par taux et restauration silencieuse
       // Avant la 69 la remise globale était calculée sur un taux « blendé »
       // issu du brut ; chaque part doit désormais garder LE taux de son
       // produit, sinon la déclaration de TVA est fausse.
-      const vente = await rpc(db, A_SELL, `
+      const vente = await rpc(db, A_OWN, `
         select public.vendre_panier_complet($1, $2::jsonb, 'T69-MIX', 'especes', 13.9, 11.9, 'Boîte', '[]'::jsonb, null, null) r`,
       [SHOP, JSON.stringify([{ articleId: P19, qte: 1 }, { articleId: P0, qte: 1 }])]);
 

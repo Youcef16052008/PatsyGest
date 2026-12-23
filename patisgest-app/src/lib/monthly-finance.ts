@@ -20,11 +20,78 @@ export type FinanceSiteRevenueInput = {
   siteId: string;
   label: string;
   revenuePeriodDa: number;
+  /** ML-17 : encaissements nets gâteaux sur la période (acomptes + soldes − remboursements, par date de paiement). */
+  cakesPaymentsPeriodDa?: number;
+  /** ML-14 : avoirs remboursés sur la période (déduits du CA brut si `revenuePeriodDa` est brut). */
+  avoirsPeriodDa?: number;
+  /** ML-14 : sorties tiroir d'exploitation (hors retraits patron) sur la période. */
+  drawerCashOutsExclOwnerDa?: number;
+  /** ML-14 : pertes / invendus valorisés sur la période. */
+  lossesDa?: number;
 };
 
 export type RevenueBasis = "projected_30d" | "manual_month";
 export type LabAllocationMode = "revenue_share" | "equal";
 export type MaterialsMode = "ratio" | "manual";
+export type SigSpecialtyProfile = "mixte" | "boulangerie" | "patisserie_fr" | "patisserie_orientale";
+
+export type SigBenchmarkProfile = {
+  id: SigSpecialtyProfile;
+  label: string;
+  shortLabel: string;
+  grossMarginDangerPct: number;
+  grossMarginHealthyPct: number;
+  payrollWarningPct: number;
+  payrollDangerPct: number;
+  note: string;
+};
+
+export const SIG_DZ_BENCHMARKS: Record<SigSpecialtyProfile, SigBenchmarkProfile> = {
+  mixte: {
+    id: "mixte",
+    label: "Mixte DZ (Pâtisserie + Boulangerie)",
+    shortLabel: "Mixte DZ",
+    grossMarginDangerPct: 55,
+    grossMarginHealthyPct: 62,
+    payrollWarningPct: 28,
+    payrollDangerPct: 35,
+    note: "Repère terrain Algérie : marge brute ≥ 62 %, masse salariale ≤ 28 %.",
+  },
+  boulangerie: {
+    id: "boulangerie",
+    label: "Boulangerie & Viennoiserie DZ",
+    shortLabel: "Boulangerie",
+    grossMarginDangerPct: 52,
+    grossMarginHealthyPct: 60,
+    payrollWarningPct: 25,
+    payrollDangerPct: 32,
+    note: "Pain subventionné + pains spéciaux & viennoiserie : marge ≥ 60 %, paie ≤ 25 %.",
+  },
+  patisserie_fr: {
+    id: "patisserie_fr",
+    label: "Pâtisserie Française & Entremets",
+    shortLabel: "Pâtisserie FR",
+    grossMarginDangerPct: 62,
+    grossMarginHealthyPct: 68,
+    payrollWarningPct: 28,
+    payrollDangerPct: 35,
+    note: "Entremets, tartes, gâteaux d'événement : marge ≥ 68 %, paie ≤ 28 %.",
+  },
+  patisserie_orientale: {
+    id: "patisserie_orientale",
+    label: "Pâtisserie Orientale (Amandes / Miel)",
+    shortLabel: "Orientale",
+    grossMarginDangerPct: 42,
+    grossMarginHealthyPct: 48,
+    payrollWarningPct: 22,
+    payrollDangerPct: 28,
+    note: "Matières nobles (amandes, noix, pistaches, smen, miel) : marge ≥ 48 %, paie ≤ 22 %.",
+  },
+};
+
+export function getSigBenchmarks(profile?: SigSpecialtyProfile): SigBenchmarkProfile {
+  return (profile && SIG_DZ_BENCHMARKS[profile]) || SIG_DZ_BENCHMARKS.mixte;
+}
 
 export type SiteMonthlyCharges = {
   payrollSource?: "daily" | "attendance" | "hub";
@@ -48,6 +115,7 @@ export type MonthlyFinanceConfig = {
   daysOpenPerMonth: number;
   revenueBasis: RevenueBasis;
   labAllocationMode: LabAllocationMode;
+  specialtyProfile?: SigSpecialtyProfile;
   bySite: Record<string, SiteMonthlyCharges>;
 };
 
@@ -98,6 +166,10 @@ export type SiteSigSnapshot = {
   staffCount: number;
   revenuePerStaffDa: number | null;
   overheadRatePct: number;
+  /** ML-14 : part des sorties tiroir d'exploitation + pertes intégrée aux frais/marges. */
+  avoirsDeductedDa?: number;
+  drawerExpensesMonthlyDa?: number;
+  lossesMonthlyDa?: number;
 };
 
 export type SigReport = {
@@ -260,6 +332,7 @@ export function createDefaultMonthlyFinanceConfig(
     daysOpenPerMonth: 30,
     revenueBasis: "projected_30d",
     labAllocationMode: "revenue_share",
+    specialtyProfile: "mixte",
     bySite,
   };
 }
@@ -270,7 +343,7 @@ export function sanitizeSiteCharges(raw: unknown): SiteMonthlyCharges {
   const r = raw as Record<string, unknown>;
   return {
     payrollSource: r.payrollSource === "attendance" ? "attendance" : r.payrollSource === "hub" ? "hub" : "daily",
-    ...(r.payrollSource === "hub" ? { actualPayrollDa: clampNum(r.actualPayrollDa, 0, 1_000_000_000, 0) } : {}),
+    actualPayrollDa: r.actualPayrollDa == null ? undefined : Math.round(clampNum(r.actualPayrollDa, 0, 100_000_000, 0)),
     rentDa: Math.round(clampNum(r.rentDa, 0, 100_000_000, 0)),
     utilitiesDa: Math.round(clampNum(r.utilitiesDa, 0, 100_000_000, 0)),
     staffCount: Math.round(clampNum(r.staffCount, 0, 200, 0) * 10) / 10,
@@ -309,11 +382,19 @@ export function parseMonthlyFinanceConfig(
     for (const [key, val] of Object.entries(bySiteRaw)) {
       if (!bySite[key]) bySite[key] = sanitizeSiteCharges(val);
     }
+    const validProfile: SigSpecialtyProfile =
+      parsed.specialtyProfile === "boulangerie" ||
+      parsed.specialtyProfile === "patisserie_fr" ||
+      parsed.specialtyProfile === "patisserie_orientale" ||
+      parsed.specialtyProfile === "mixte"
+        ? parsed.specialtyProfile
+        : "mixte";
     return {
       version: 1,
       daysOpenPerMonth: Math.round(clampNum(parsed.daysOpenPerMonth, 1, 31, 30)),
       revenueBasis: parsed.revenueBasis === "manual_month" ? "manual_month" : "projected_30d",
       labAllocationMode: parsed.labAllocationMode === "equal" ? "equal" : "revenue_share",
+      specialtyProfile: validProfile,
       bySite,
     };
   } catch {
@@ -522,16 +603,28 @@ export function buildMonthlySigReport(params: {
   }
   const labTotalMonthlyDa = labExternalDa + labPayrollDa + labMaterialsDa;
 
-  // Calcul du CA mensuel de chaque boutique du réseau (nécessaire pour le prorata du Labo)
+  // Calcul du CA mensuel NET de chaque boutique (déduction des avoirs ML-14)
   const revenueByBoutiqueAll = new Map<string, number>();
+  const avoirsMonthlyBySite = new Map<string, number>();
+  const drawerExpMonthlyBySite = new Map<string, number>();
+  const lossesMonthlyBySite = new Map<string, number>();
   let totalNetworkMonthlyRevenueDa = 0;
   for (const snap of allSnapshots) {
     const c = config.bySite[snap.siteId] ?? emptySiteMonthlyCharges();
+    const cakesPeriod = Number(snap.cakesPaymentsPeriodDa ?? 0) || 0;
+    const avoirsPeriod = Math.max(0, Number(snap.avoirsPeriodDa ?? 0));
+    const drawerPeriod = Math.max(0, Number(snap.drawerCashOutsExclOwnerDa ?? 0));
+    const lossesPeriod = Math.max(0, Number(snap.lossesDa ?? 0));
+    const netPeriodRev = Math.max(0, snap.revenuePeriodDa + cakesPeriod - avoirsPeriod);
+    const scale = config.revenueBasis === "manual_month" ? 1 : daysOpen / safePeriod;
     const monthlyRev =
       config.revenueBasis === "manual_month"
-        ? c.manualMonthlyRevenueDa
-        : Math.round((snap.revenuePeriodDa / safePeriod) * daysOpen);
+        ? Math.max(0, c.manualMonthlyRevenueDa + cakesPeriod - avoirsPeriod)
+        : Math.round(netPeriodRev * scale);
     revenueByBoutiqueAll.set(snap.siteId, monthlyRev);
+    avoirsMonthlyBySite.set(snap.siteId, Math.round(avoirsPeriod * scale));
+    drawerExpMonthlyBySite.set(snap.siteId, Math.round(drawerPeriod * scale));
+    lossesMonthlyBySite.set(snap.siteId, Math.round(lossesPeriod * scale));
     totalNetworkMonthlyRevenueDa += monthlyRev;
   }
 
@@ -641,7 +734,11 @@ export function buildMonthlySigReport(params: {
       Math.round((baseMaterialsDa + labAlloc.materials) * (1 + whatIf.materialsDeltaPct / 100)),
     );
 
-    const ownExternalDa = computeSiteExternalDa(c);
+    const drawerExpMonthly = drawerExpMonthlyBySite.get(snap.siteId) ?? 0;
+    const lossesMonthly = lossesMonthlyBySite.get(snap.siteId) ?? 0;
+    const avoirsMonthly = avoirsMonthlyBySite.get(snap.siteId) ?? 0;
+
+    const ownExternalDa = computeSiteExternalDa(c) + drawerExpMonthly + lossesMonthly;
     const ownPayrollDa = computeSitePayrollDa(c);
 
     // Répartition exacte au dinar près des deltas "Et si..." sur les boutiques sélectionnées
@@ -653,7 +750,7 @@ export function buildMonthlySigReport(params: {
     const labPayPart = labAlloc.payroll;
     const labStaffPart = labStaffCount * labAlloc.factor;
 
-    return buildSnapshotMetrics({
+    const metrics = buildSnapshotMetrics({
       siteId: snap.siteId,
       label: snap.label,
       monthlyRevenueDa: monthlyRev,
@@ -666,12 +763,18 @@ export function buildMonthlySigReport(params: {
       staffCount: Math.max(0, c.staffCount + labStaffPart + staffDeltaCountPart),
       daysOpenPerMonth: daysOpen,
     });
+    return {
+      ...metrics,
+      avoirsDeductedDa: avoirsMonthly,
+      drawerExpensesMonthlyDa: drawerExpMonthly,
+      lossesMonthlyDa: lossesMonthly,
+    };
   });
 
   // Consolidation sur le périmètre sélectionné
   const sum = (fn: (s: SiteSigSnapshot) => number) => byBoutique.reduce((acc, s) => acc + fn(s), 0);
 
-  const consolidated = buildSnapshotMetrics({
+  const consolidatedBase = buildSnapshotMetrics({
     siteId: selectedSnapshots.length === 1 ? selectedSnapshots[0].siteId : "consolidated",
     label:
       selectedSnapshots.length === 1
@@ -687,26 +790,32 @@ export function buildMonthlySigReport(params: {
     staffCount: sum((s) => s.staffCount),
     daysOpenPerMonth: daysOpen,
   });
+  const consolidated: SiteSigSnapshot = {
+    ...consolidatedBase,
+    avoirsDeductedDa: sum((s) => s.avoirsDeductedDa ?? 0),
+    drawerExpensesMonthlyDa: sum((s) => s.drawerExpensesMonthlyDa ?? 0),
+    lossesMonthlyDa: sum((s) => s.lossesMonthlyDa ?? 0),
+  };
 
-  // Alertes métier CNBPF / INBP
+  // Alertes métier adaptées au profil terrain Algérie (Mixte, Boulangerie, Pâtisserie FR, Orientale)
+  const bench = getSigBenchmarks(config.specialtyProfile);
   const healthFlags: FinanceHealthFlag[] = [];
   if (consolidated.monthlyRevenueDa > 0) {
-    if (consolidated.grossMarginPct < 65) {
+    if (consolidated.grossMarginPct < bench.grossMarginDangerPct) {
       healthFlags.push({
         id: "gross-margin",
         severity: "danger",
         metric: "Marge brute",
         statusLabel: `Alerte · ${consolidated.grossMarginPct.toFixed(1).replace(".", ",")} %`,
-        detail:
-          "Sous le seuil critique de 65 % (repère métier 70–75 %). Vérifiez vos prix de vente, vos grammages et les pertes.",
+        detail: `Sous le seuil critique de ${bench.grossMarginDangerPct} % (${bench.shortLabel} : objectif ≥ ${bench.grossMarginHealthyPct} %). Vérifiez vos prix, grammages et pertes.`,
       });
-    } else if (consolidated.grossMarginPct < 70) {
+    } else if (consolidated.grossMarginPct < bench.grossMarginHealthyPct) {
       healthFlags.push({
         id: "gross-margin",
         severity: "warning",
         metric: "Marge brute",
         statusLabel: `Vigilance · ${consolidated.grossMarginPct.toFixed(1).replace(".", ",")} %`,
-        detail: "Légèrement sous l’objectif artisanal de 70–75 %. Surveillez la hausse des matières premières.",
+        detail: `Légèrement sous l’objectif ${bench.shortLabel} (≥ ${bench.grossMarginHealthyPct} %). Surveillez la hausse des matières premières.`,
       });
     } else {
       healthFlags.push({
@@ -714,25 +823,25 @@ export function buildMonthlySigReport(params: {
         severity: "ok",
         metric: "Marge brute",
         statusLabel: `Sain · ${consolidated.grossMarginPct.toFixed(1).replace(".", ",")} %`,
-        detail: "Conforme au référentiel boulangerie-pâtisserie (≥ 70 %).",
+        detail: `Conforme au référentiel ${bench.shortLabel} (≥ ${bench.grossMarginHealthyPct} %).`,
       });
     }
 
-    if (consolidated.payrollPct > 40) {
+    if (consolidated.payrollPct > bench.payrollDangerPct) {
       healthFlags.push({
         id: "payroll",
         severity: "danger",
         metric: "Masse salariale",
         statusLabel: `Alerte · ${consolidated.payrollPct.toFixed(1).replace(".", ",")} %`,
-        detail: "Dépasse 40 % du CA : la masse salariale pèse trop lourd par rapport aux ventes actuelles.",
+        detail: `Dépasse ${bench.payrollDangerPct} % du CA (${bench.shortLabel}) : la masse salariale pèse trop lourd par rapport aux ventes.`,
       });
-    } else if (consolidated.payrollPct > 35) {
+    } else if (consolidated.payrollPct > bench.payrollWarningPct) {
       healthFlags.push({
         id: "payroll",
         severity: "warning",
         metric: "Masse salariale",
         statusLabel: `Vigilance · ${consolidated.payrollPct.toFixed(1).replace(".", ",")} %`,
-        detail: "Entre 35 % et 40 % du CA : optimisez le planning ou développez le panier moyen.",
+        detail: `Entre ${bench.payrollWarningPct} % et ${bench.payrollDangerPct} % du CA (${bench.shortLabel}) : optimisez le planning ou le panier moyen.`,
       });
     } else if (consolidated.payrollDa > 0) {
       healthFlags.push({
@@ -740,7 +849,7 @@ export function buildMonthlySigReport(params: {
         severity: "ok",
         metric: "Masse salariale",
         statusLabel: `Sain · ${consolidated.payrollPct.toFixed(1).replace(".", ",")} %`,
-        detail: "Bien maîtrisée (≤ 35 % du CA).",
+        detail: `Bien maîtrisée (≤ ${bench.payrollWarningPct} % du CA pour ${bench.shortLabel}).`,
       });
     }
 

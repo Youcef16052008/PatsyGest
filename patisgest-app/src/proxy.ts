@@ -17,7 +17,7 @@ export async function proxy(request: NextRequest) {
   // en-têtes sont recalculés à chaque réponse, APRÈS les éventuelles écritures
   // de cookies de session, sinon la rotation partirait sur un `cookie` périmé.
   const nonce = creerNonce();
-  const csp = cspActive(process.env.NODE_ENV) ? construireCsp(nonce) : null;
+  const csp = cspActive(process.env.NODE_ENV) ? construireCsp(nonce, process.env.NEXT_PUBLIC_SUPABASE_URL) : null;
   const entetesRequete = () => {
     const entetes = new Headers(request.headers);
     if (csp) {

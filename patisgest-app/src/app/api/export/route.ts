@@ -28,7 +28,7 @@ export async function GET(request: Request) {
   // explicite et conseil de sauvegarde locale plutôt qu'une erreur implicite.
   if (ctx.mode !== "supabase") {
     return NextResponse.json(
-      { erreur: "Export CSV serveur indisponible en mode démonstration locale : connectez une base Supabase ou utilisez la sauvegarde JSON locale dans Paramètres." },
+      { erreur: "L’export serveur n’est pas disponible en démonstration locale. Utilisez la sauvegarde locale depuis Paramètres." },
       { status: 400, headers: { "Cache-Control": "no-store" } },
     );
   }
@@ -90,6 +90,6 @@ export async function GET(request: Request) {
     });
   } catch (erreur) {
     journalErreurRoute("api/export", etape, erreur);
-    return NextResponse.json({ erreur: "Supabase est inaccessible depuis ce serveur." }, { status: 503 });
+    return NextResponse.json({ erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." }, { status: 503 });
   }
 }

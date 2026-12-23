@@ -66,9 +66,9 @@ after(async () => {
 
 test('profil langue 56 : socle 66, défaut FR et contrainte stricte', async () => {
   const { db, version, fichiers } = etat;
-  assert.equal(version, 69);
-  assert.equal(fichiers.length, 68);
-  assert.equal(fichiers.at(-1), '69-solidification-integrite-complete.sql');
+  assert.equal(version, 84);
+  assert.equal(fichiers.length, 83);
+  assert.equal(fichiers.at(-1), '84-verrouillage-pilote-pin-flow-export.sql');
 
   await superutilisateur(db);
   const colonne = await db.query(`select data_type, column_default, is_nullable

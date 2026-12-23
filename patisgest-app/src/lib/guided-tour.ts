@@ -134,13 +134,13 @@ export const ROLE_QUICK_STEPS: Record<"labo" | "vendeur", readonly RoleGuideCard
       },
       subtitle: {
         fr: "Touchez un produit pour l’ajouter au ticket et encaisser.",
-        ar: "اضغط على منتج لإضافته إلى التذكرة وإتمام البيع.",
+        ar: "اضغط على منتج لإضافته إلى الوصل وإتمام البيع.",
         en: "Tap a product to add it to the receipt and charge.",
       },
       href: "/caisse",
       flow: [
         { fr: "Produit", ar: "منتج", en: "Product" },
-        { fr: "Ticket", ar: "تذكرة", en: "Receipt" },
+        { fr: "Ticket", ar: "وصل", en: "Receipt" },
         { fr: "Encaisser", ar: "قبض", en: "Charge" },
       ],
     },
@@ -167,12 +167,12 @@ export const ROLE_QUICK_STEPS: Record<"labo" | "vendeur", readonly RoleGuideCard
       id: "vendeur-cloture",
       title: {
         fr: "Comptez la caisse le soir",
-        ar: "أجرِ جرد الصندوق مساءً",
+        ar: "أجرِ جرد الكاسة مساءً",
         en: "Count the register at closing",
       },
       subtitle: {
         fr: "Saisissez le montant du tiroir en fin de journée.",
-        ar: "أدخل مبلغ درج الصندوق في نهاية اليوم.",
+        ar: "أدخل مبلغ درج الكاسة في نهاية اليوم.",
         en: "Enter your cash drawer total at the end of the day.",
       },
       href: "/cloture",
@@ -271,7 +271,7 @@ export function getTourStepsForRoute(pathname: string, role: Role): TourStep[] {
         },
         description: {
           fr: "Touchez un produit pour l’ajouter instantanément au ticket.",
-          ar: "اضغط على أي منتج لإضافته فوراً إلى التذكرة.",
+          ar: "اضغط على أي منتج لإضافته فوراً إلى الوصل.",
           en: "Tap any product to add it to the receipt immediately.",
         },
         actionHint: "click",
@@ -281,7 +281,7 @@ export function getTourStepsForRoute(pathname: string, role: Role): TourStep[] {
         target: "pos-cart",
         title: {
           fr: "Ticket en cours",
-          ar: "التذكرة الحالية",
+          ar: "الوصل الحالية",
           en: "Active ticket",
         },
         description: {
@@ -359,7 +359,7 @@ export function getTourStepsForRoute(pathname: string, role: Role): TourStep[] {
         },
         description: {
           fr: "Touchez un produit pour préparer le ticket du client.",
-          ar: "اضغط على منتج لتجهيز تذكرة العميل.",
+          ar: "اضغط على منتج لتجهيز وصل العميل.",
           en: "Tap a product to build the customer’s receipt.",
         },
         actionHint: "click",
@@ -395,7 +395,7 @@ export function getTourStepsForRoute(pathname: string, role: Role): TourStep[] {
       },
       description: {
         fr: "Ouvrez la caisse en un clic pour encaisser vos clients.",
-        ar: "افتح الصندوق بنقرة واحدة لتسجيل مبيعاتك.",
+        ar: "افتح الكاسة بنقرة واحدة لتسجيل مبيعاتك.",
         en: "Open the register in one click to serve customers.",
       },
       actionHint: "click",

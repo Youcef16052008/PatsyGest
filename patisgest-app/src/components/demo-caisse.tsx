@@ -100,8 +100,14 @@ export default function DemoCaisse({
     const modePaiement: PaymentMode = isPaymentMode(modeRaw) ? modeRaw : "especes";
     const creditMode = String(fields.get("creditMode") ?? "0") === "1";
     const splitDetail = String(fields.get("paiementMixteDetail") ?? "").trim();
-    const discountRaw = Number(String(fields.get("remiseAntiGaspiDa") ?? "0"));
+    const splitRaw = String(fields.get("paiementsDetailJson") ?? fields.get("splitPaymentJson") ?? "").trim();
+    const splitParts = splitRaw ? JSON.parse(splitRaw) as { mode: string; amountDa: number }[] : undefined;
+    if (splitParts && (!Array.isArray(splitParts) || splitParts.some(p => !p || typeof p.mode !== "string" || typeof p.amountDa !== "number"))) throw new Error("Paiement mixte illisible.");
+    const discountRaw = Number(String(fields.get("remiseAntiGaspiDa") ?? fields.get("discountDa") ?? "0"));
     const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? Math.round(discountRaw * 100) / 100 : 0;
+    const packagingRaw = Number(String(fields.get("packagingDa") ?? fields.get("emballageDa") ?? "0"));
+    const packagingDa = Number.isFinite(packagingRaw) && packagingRaw > 0 ? Math.round(packagingRaw * 100) / 100 : 0;
+    const packagingLabel = String(fields.get("packagingLabel") ?? fields.get("emballageLibelle") ?? "").trim();
     const creditNom = String(fields.get("creditNom") ?? "").trim();
     const creditTelephone = String(fields.get("creditTelephone") ?? "").trim();
     const creditType = (String(fields.get("creditType") ?? "particulier") === "cafe_entreprise"
@@ -117,9 +123,9 @@ export default function DemoCaisse({
         ? (JSON.parse(rawJson) as { articleId: string; qte: number }[])
         : [{ articleId: String(fields.get("articleId") ?? ""), qte: Number(fields.get("qte")) }];
       const items = parsed.map((p) => ({ articleId: p.articleId, qty: Number(p.qte) }));
-      let next = sellCart(data, items, { modePaiement });
-      if (creditMode) next = {...next,sales:next.sales.map((s,i) => i === 0 ? {...s,venteACredit:true} : s)};
+      const next = sellCart(data, items, { modePaiement, discountDa, packagingDa, packagingLabel, ...(splitParts && !creditMode ? { paiementsDetail: splitParts } : {}), venteACredit: creditMode });
       const sale = next.sales[0];
+      const splitLabel = splitParts && !creditMode ? summarizeSplitPayment(splitParts) : splitDetail;
       const byId = new Map(articles.map((a) => [a.id, a]));
       const lines = (sale.lines ?? []).map((l) => {
         const art = byId.get(l.articleId);
@@ -161,11 +167,16 @@ export default function DemoCaisse({
         lines,
         modePaiement: creditMode
           ? "À crédit (Carnet)"
-          : splitDetail
-            ? `Paiement mixte · ${splitDetail}`
+          : splitLabel
+            ? `Paiement mixte · ${splitLabel}`
             : modePaiement,
         totalHT: sale.totalHT,
         totalTTC: sale.totalTTC,
+        timbreFiscalDa: sale.timbreFiscalDa,
+        discountDa: sale.discountDa,
+        packagingDa: sale.packagingDa,
+        packagingLabel: sale.packagingLabel,
+        splitDetails: splitLabel || undefined,
         lots: sale.lots,
         at: new Date().toISOString(),
         demo: true,
@@ -180,11 +191,11 @@ export default function DemoCaisse({
           : sale.missing > 0
             ? {
                 kind: "warning",
-                message: `Ticket d’essai enregistré (${lines.length} produit${lines.length > 1 ? "s" : ""}, ${splitDetail ? `paiement mixte · ${splitDetail}` : PAYMENT_MODE_LABELS[modePaiement]}) · ${quantite(sale.missing)} manquant(s) sur stock éligible.`,
+                message: `Ticket d’essai enregistré (${lines.length} produit${lines.length > 1 ? "s" : ""}, ${splitLabel ? `paiement mixte · ${splitLabel}` : PAYMENT_MODE_LABELS[modePaiement]}) · ${quantite(sale.missing)} manquant(s) sur stock éligible.`,
               }
             : {
                 kind: "success",
-                message: `Ticket d’essai enregistré (${lines.length} produit${lines.length > 1 ? "s" : ""}, ${splitDetail ? `paiement mixte · ${splitDetail}` : PAYMENT_MODE_LABELS[modePaiement]}${discountDa > 0 ? ` · remise anti-gaspi ${Math.round(discountDa)} DA` : ""}).`,
+                message: `Ticket d’essai enregistré (${lines.length} produit${lines.length > 1 ? "s" : ""}, ${splitLabel ? `paiement mixte · ${splitLabel}` : PAYMENT_MODE_LABELS[modePaiement]}${discountDa > 0 ? ` · remise anti-gaspi ${Math.round(discountDa)} DA` : ""}).`,
               },
       );
       form.reset();

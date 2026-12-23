@@ -13,7 +13,8 @@
  * 100 % déterministe, zéro IA, cache local hors-ligne + pont cloud Supabase.
  */
 
-import { logIgnoredError } from "./safe-error.ts";
+import { logIgnoredError } from "./safe-error";
+import { jourLocal as todayAlgiersIso } from "./dz-date";
 export type DzPackagingPreset = {
   id: string;
   label: string;
@@ -156,7 +157,7 @@ export function sanitizeDrawerCashOuts(raw: unknown): DrawerCashOutEntry[] {
     const date =
       typeof r.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.date)
         ? r.date
-        : new Date().toISOString().slice(0, 10);
+        : todayAlgiersIso();
     out.push({
       id: typeof r.id === "string" && r.id.trim() ? r.id.trim().slice(0, 64) : `dc-${out.length + 1}`,
       date,
@@ -194,17 +195,47 @@ export function saveDrawerCashOuts(scopeKey: string, entries: DrawerCashOutEntry
   }
 }
 
+const DRAWER_CASHOUTS_TOMBSTONES_PREFIX = "patisgest-drawer-cashouts-deleted-v1-";
+
+export function loadDrawerCashOutTombstones(scopeKey: string): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(`${DRAWER_CASHOUTS_TOMBSTONES_PREFIX}${scopeKey}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(-300) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markDrawerCashOutDeleted(scopeKey: string, id: string): void {
+  if (typeof window === "undefined" || !id) return;
+  try {
+    const prev = loadDrawerCashOutTombstones(scopeKey);
+    const next = [...new Set([...prev, id])].slice(-300);
+    window.localStorage.setItem(`${DRAWER_CASHOUTS_TOMBSTONES_PREFIX}${scopeKey}`, JSON.stringify(next));
+  } catch (ignoredErr) {
+    logIgnoredError("dz-terrain-engine", ignoredErr);
+  }
+}
+
 export function mergeDrawerCashOuts(
   cloudEntries: readonly DrawerCashOutEntry[],
   localEntries: readonly DrawerCashOutEntry[],
+  tombstoneIds: readonly string[] = [],
 ): DrawerCashOutEntry[] {
+  const deleted = new Set(tombstoneIds);
   const byId = new Map<string, DrawerCashOutEntry>();
-  for (const e of localEntries) byId.set(e.id, e);
-  for (const e of cloudEntries) byId.set(e.id, e);
+  for (const e of localEntries) {
+    if (!deleted.has(e.id)) byId.set(e.id, e);
+  }
+  for (const e of cloudEntries) {
+    if (!deleted.has(e.id)) byId.set(e.id, e);
+  }
   return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 500);
 }
 
-/** Agrège les sorties tiroir d'un jour donné (pour la clôture du soir). Filtre optionnel par boutique. */
+/** Agrège les sorties tiroir d'un jour donné (pour la clôture du soir). */
 export function summarizeDrawerCashOutsForDay(entries: readonly DrawerCashOutEntry[], day: string, siteId?: string) {
   let totalDa = 0;
   let achatMarcheDa = 0;
@@ -212,8 +243,7 @@ export function summarizeDrawerCashOutsForDay(entries: readonly DrawerCashOutEnt
   let retraitPatronDa = 0;
   const items: DrawerCashOutEntry[] = [];
   for (const e of entries) {
-    if (e.date !== day) continue;
-    if (siteId && e.siteId !== siteId) continue;
+    if (e.date !== day || (siteId && e.siteId !== siteId)) continue;
     items.push(e);
     totalDa += e.amountDa;
     if (e.kind === "achat_marche") achatMarcheDa += e.amountDa;
@@ -258,6 +288,7 @@ export type CakeDzMeta = {
   depositMethod: DepositPaymentMethod;
   pickupTime: string;
   modelPhotoDataUrl?: string;
+  briefJson?: unknown;
 };
 
 export const ORDER_CHANNEL_LABELS: Record<OrderChannel, string> = {
@@ -845,10 +876,23 @@ export type DzEveningZTicketInput = {
   revenueTodayDa: number;
   cashSalesDa: number;
   cardOrBaridiSalesDa: number;
+  mobileSalesDa?: number;
+  creditSalesDa?: number;
+  fondInitialDa?: number;
+  creditsReglesEspecesDa?: number;
+  cakesEncaissementsEspecesDa?: number;
+  cakesEncaissementsTtcDa?: number;
+  cakesRemboursementsEspecesDa?: number;
+  /** ML-10 : Net espèces des cautions présentoir (encaissées - restituées, hors CA). */
+  cautionsNetEspecesDa?: number;
+  avoirsEspecesDa?: number;
+  timbreFiscalDa?: number;
   drawerMarketDa: number;
   drawerAdvancesDa: number;
   drawerOwnerDa: number;
   cashExpectedDa: number;
+  /** Si true, `cashExpectedDa` est déjà l'attendu net serveur (évite toute double déduction ML-10). */
+  cashExpectedAlreadyNet?: boolean;
   cashCountedDa: number | null;
   cashVarianceDa: number | null;
   tomorrowCakesCount: number;
@@ -873,22 +917,42 @@ export function buildDzEveningZTicket(input: DzEveningZTicketInput): {
   const totalDrawerOutDa = Math.round(
     input.drawerMarketDa + input.drawerAdvancesDa + input.drawerOwnerDa,
   );
-  const netCashAfterOutsDa = Math.max(0, Math.round(input.cashExpectedDa - totalDrawerOutDa));
+  const netCashAfterOutsDa = input.cashExpectedAlreadyNet
+    ? Math.max(0, Math.round(input.cashExpectedDa))
+    : Math.max(
+        0,
+        Math.round(
+          (input.fondInitialDa ?? 0) +
+            input.cashExpectedDa +
+            (input.creditsReglesEspecesDa ?? 0) +
+            (input.cakesEncaissementsEspecesDa ?? 0) +
+            (input.cautionsNetEspecesDa ?? 0) +
+            (input.timbreFiscalDa ?? 0) -
+            (input.avoirsEspecesDa ?? 0) -
+            (input.cakesRemboursementsEspecesDa ?? 0) -
+            totalDrawerOutDa,
+        ),
+      );
+  const mobilePart = input.mobileSalesDa ?? 0;
+  const creditPart = input.creditSalesDa ?? 0;
+  const timbrePart = input.timbreFiscalDa ?? 0;
+  const cakesTtcPart = input.cakesEncaissementsTtcDa ?? 0;
+  const cautionsNetPart = input.cautionsNetEspecesDa ?? 0;
 
   if (input.lang === "ar") {
     const varianceLine =
       input.cashCountedDa === null
         ? "الجرد المسائي: لم يُسجل بعد"
-        : `المعدود بالصندوق: ${fmtDa(input.cashCountedDa)} (الفارق: ${input.cashVarianceDa != null && input.cashVarianceDa >= 0 ? "+" : ""}${fmtDa(input.cashVarianceDa ?? 0)})`;
+        : `المعدود بالكاسة: ${fmtDa(input.cashCountedDa)} (الفارق: ${input.cashVarianceDa != null && input.cashVarianceDa >= 0 ? "+" : ""}${fmtDa(input.cashVarianceDa ?? 0)})`;
     const attendanceLine =
       input.todayPresentCount + input.todayHalfCount + input.todayAbsentCount > 0
         ? `الحضور اليوم: ${input.todayPresentCount} حاضر · ${input.todayHalfCount} نصف يوم · ${input.todayAbsentCount} غائب`
         : "الحضور اليوم: غير مسجل";
     const text = [
       `ملخص نهاية اليوم — ${input.shopName} (${input.todayIso})`,
-      `1) مبيعات اليوم: ${fmtDa(input.revenueTodayDa)} (نقداً ${fmtDa(input.cashSalesDa)} | بريدي موب/بطاقة ${fmtDa(input.cardOrBaridiSalesDa)})`,
-      `2) مصاريف الصندوق: -${fmtDa(totalDrawerOutDa)} (سوق ${fmtDa(input.drawerMarketDa)} | تسبيق عمال ${fmtDa(input.drawerAdvancesDa)} | سحب المالك ${fmtDa(input.drawerOwnerDa)})`,
-      `3) الصندوق المتوقع: ${fmtDa(netCashAfterOutsDa)} · ${varianceLine}`,
+      `1) مبيعات اليوم الصافية: ${fmtDa(input.revenueTodayDa)} (نقداً ${fmtDa(input.cashSalesDa)} | بريدي موب/بطاقة ${fmtDa(input.cardOrBaridiSalesDa)}${cakesTtcPart !== 0 ? ` | طلبات الكيك ${fmtDa(cakesTtcPart)}` : ""}${creditPart > 0 ? ` | كريدي ${fmtDa(creditPart)}` : ""})`,
+      `2) مصاريف الكاسة: -${fmtDa(totalDrawerOutDa)} (سوق ${fmtDa(input.drawerMarketDa)} | تسبيق عمال ${fmtDa(input.drawerAdvancesDa)} | سحب المالك ${fmtDa(input.drawerOwnerDa)})`,
+      `3) الكاسة المتوقع: ${fmtDa(netCashAfterOutsDa)}${timbrePart > 0 ? ` (بما في ذلك الطابع ${fmtDa(timbrePart)})` : ""}${cautionsNetPart !== 0 ? ` · ضمان الحامل ${cautionsNetPart > 0 ? "+" : ""}${fmtDa(cautionsNetPart)}` : ""} · ${varianceLine}`,
       `4) طلبات الغد: ${input.tomorrowCakesCount} طلب · الباقي للتحصيل: ${fmtDa(input.tomorrowCakesBalanceDa)}`,
       `5) الكريدي المفتوح: لنا ${fmtDa(input.openB2bCreditsDa)} | علينا للموردين ${fmtDa(input.openWholesalerDebtsDa)}`,
       `6) ${attendanceLine}`,
@@ -904,12 +968,27 @@ export function buildDzEveningZTicket(input: DzEveningZTicketInput): {
     input.todayPresentCount + input.todayHalfCount + input.todayAbsentCount > 0
       ? `Équipe du jour : ${input.todayPresentCount} présent(s) · ${input.todayHalfCount} demi-j · ${input.todayAbsentCount} absent(s)`
       : "Équipe du jour : pointage non saisi";
+  const paymentDetailStr = [
+    `Espèces ${fmtDa(input.cashSalesDa)}`,
+    mobilePart > 0
+      ? `BaridiMob ${fmtDa(mobilePart)}`
+      : null,
+    input.cardOrBaridiSalesDa - mobilePart > 0
+      ? `CIB/Virement ${fmtDa(input.cardOrBaridiSalesDa - mobilePart)}`
+      : mobilePart === 0
+        ? `BaridiMob/CIB ${fmtDa(input.cardOrBaridiSalesDa)}`
+        : null,
+    cakesTtcPart !== 0 ? `Gâteaux encaissés ${fmtDa(cakesTtcPart)}` : null,
+    creditPart > 0 ? `Crédit non encaissé ${fmtDa(creditPart)}` : null,
+  ]
+    .filter(Boolean)
+    .join(" | ");
 
   const text = [
     `Bilan du soir — ${input.shopName} (${input.todayIso})`,
-    `1) Ventes du jour : ${fmtDa(input.revenueTodayDa)} (Espèces ${fmtDa(input.cashSalesDa)} | BaridiMob/CIB ${fmtDa(input.cardOrBaridiSalesDa)})`,
+    `1) CA Net TTC du jour : ${fmtDa(input.revenueTodayDa)} (${paymentDetailStr})`,
     `2) Sorties tiroir : -${fmtDa(totalDrawerOutDa)} (Marché ${fmtDa(input.drawerMarketDa)} | Avances ${fmtDa(input.drawerAdvancesDa)} | Patron ${fmtDa(input.drawerOwnerDa)})`,
-    `3) Net tiroir attendu : ${fmtDa(netCashAfterOutsDa)} · ${varianceLine}`,
+    `3) Net tiroir attendu : ${fmtDa(netCashAfterOutsDa)}${timbrePart > 0 ? ` (incl. timbre LF 2026 ${fmtDa(timbrePart)})` : ""}${cautionsNetPart !== 0 ? ` · Cautions présentoir ${cautionsNetPart > 0 ? "+" : ""}${fmtDa(cautionsNetPart)}` : ""} · ${varianceLine}`,
     `4) Gâteaux demain : ${input.tomorrowCakesCount} retrait(s) · Reliquats à encaisser : ${fmtDa(input.tomorrowCakesBalanceDa)}`,
     `5) Crédits ouverts : À encaisser ${fmtDa(input.openB2bCreditsDa)} | Dettes grossistes ${fmtDa(input.openWholesalerDebtsDa)}`,
     `6) ${attendanceLine}`,
@@ -935,7 +1014,7 @@ export function buildWhatsAppPayrollSlipMessage(params: {
       `الشهر: ${params.monthLabel}`,
       ...(params.workedDays !== null ? [`أيام العمل المسجلة: ${params.workedDays} يوم`] : []),
       `الأجر الإجمالي: ${fmtDa(params.grossDa)}`,
-      `التسبيقات المسحوبة من الصندوق: -${fmtDa(params.advancesDa)}`,
+      `التسبيقات المسحوبة من الكاسة: -${fmtDa(params.advancesDa)}`,
       `الصافي المستحق للدفع: ${fmtDa(params.netToPayDa)}`,
       `شكراً على مجهودك.`,
     ].join("\n");

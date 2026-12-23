@@ -35,7 +35,7 @@ const UB = '30000000-0000-4000-8000-000000000364';
 const UX = '40000000-0000-4000-8000-000000000464';
 
 async function as(db, uid, fn) {
-  await db.exec(uid ? `set role authenticated; set test.uid='${uid}';` : `set role anon; reset test.uid;`);
+  await db.exec(uid === 'service_role' ? `set role service_role; reset test.uid;` : uid ? `set role authenticated; set test.uid='${uid}';` : `set role anon; reset test.uid;`);
   try {
     return await fn();
   } finally {
@@ -47,7 +47,7 @@ test('Migration 64 : table charges_factures, RLS stricte par rôle et sauvegarde
   const { db, version } = await creerChaineActive();
   const sql64 = await readFile(new URL('../supabase/64-charges-factures-et-cohesion.sql', import.meta.url), 'utf8');
   try {
-    assert.equal(version, 69);
+    assert.ok(version >= 69);
     // Idempotence : rejouer 64 ne doit provoquer aucune erreur.
     await db.exec(sql64);
 
@@ -157,8 +157,9 @@ test('Migration 64 : table charges_factures, RLS stricte par rôle et sauvegarde
 
       // Purge et restauration depuis zéro
       await db.query('delete from public.charges_factures where client_id = $1', [C]);
-      const summary = await as(db, OWNER, async () => {
-        const r = await db.query('select public.restaurer_sauvegarde($1::jsonb) r', [JSON.stringify(dump)]);
+      await as(db, OWNER, async () => assert.rejects(db.query('select public.restaurer_sauvegarde($1::jsonb)', [JSON.stringify(dump)]), /permission denied/));
+      const summary = await as(db, 'service_role', async () => {
+        const r = await db.query('select public.patisgest_restaurer_sauvegarde_admin($1::jsonb,$2::uuid,true) r', [JSON.stringify(dump), OWNER]);
         return r.rows[0].r;
       });
       assert.equal(Number(summary.insere.charges_factures), 2);
@@ -170,9 +171,9 @@ test('Migration 64 : table charges_factures, RLS stricte par rôle et sauvegarde
       const poisoned = structuredClone(dump);
       const cf = poisoned.tables.find((x) => x.table === 'charges_factures');
       cf.lignes[0].site_id = OTHER_SHOP;
-      await as(db, OWNER, async () => {
+      await as(db, 'service_role', async () => {
         await assert.rejects(
-          () => db.query('select public.restaurer_sauvegarde($1::jsonb)', [JSON.stringify(poisoned)]),
+          () => db.query('select public.patisgest_restaurer_sauvegarde_admin($1::jsonb,$2::uuid,false)', [JSON.stringify(poisoned), OWNER]),
           /inter-tenant|autre etablissement/i,
         );
       });
@@ -214,7 +215,7 @@ test('Audit API & Auth : OCR local sans IA, exports mode démo et retour propri�
   }
 
   const authActions = await readFile(new URL('../src/lib/actions-auth.ts', import.meta.url), 'utf8');
-  assert.match(authActions, /realOwner\.mode === "pilote-local" && demoEnabled\(\)/);
+  assert.match(authActions, /realOwner\.mode === "pilote-local"/ );
 
   const stockActions = await readFile(new URL('../src/lib/actions-stock.ts', import.meta.url), 'utf8');
   assert.match(stockActions, /error:\s*notifError/);

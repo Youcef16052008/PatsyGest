@@ -246,14 +246,14 @@ export default function StockAlertManager({
         <p className="pg-muted text-sm">Aucun article ne correspond à ce filtre.</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full text-start text-sm">
             <thead>
               <tr className="border-b text-xs text-slate-600">
-                <th className="py-2 pr-3">Article</th>
-                <th className="py-2 pr-3">Stock actuel</th>
-                <th className="py-2 pr-3">Seuil minimum</th>
-                <th className="py-2 pr-3">Alerte DLC (jours)</th>
-                <th className="py-2 text-right">Action</th>
+                <th className="py-2 pe-3">Article</th>
+                <th className="py-2 pe-3">Stock actuel</th>
+                <th className="py-2 pe-3">Seuil minimum</th>
+                <th className="py-2 pe-3">Alerte avant date limite (jours)</th>
+                <th className="py-2 text-end">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -262,13 +262,13 @@ export default function StockAlertManager({
                 const isBusy = pending && savingId === article.id;
                 return (
                   <tr key={article.id} className="border-b last:border-b-0">
-                    <td className="py-2.5 pr-3">
+                    <td className="py-2.5 pe-3">
                       <div className="font-semibold">{article.nom}</div>
                       <div className="text-xs pg-muted">
                         {article.code} · {article.niveau === "produit" ? "Gâteau / produit" : "Ingrédient"}
                       </div>
                     </td>
-                    <td className="py-2.5 pr-3 whitespace-nowrap">
+                    <td className="py-2.5 pe-3 whitespace-nowrap">
                       <div className="font-semibold">{quantite(stock.quantity, article.unite)}</div>
                       {stock.signals.length > 0 ? (
                         <div className="mt-0.5 flex flex-wrap gap-1">
@@ -287,7 +287,7 @@ export default function StockAlertManager({
                         <span className="text-xs text-emerald-700">Stock suffisant</span>
                       )}
                     </td>
-                    <td className="py-2.5 pr-3">
+                    <td className="py-2.5 pe-3">
                       <div className="flex items-center gap-1.5">
                         <input
                           type="number"
@@ -301,7 +301,7 @@ export default function StockAlertManager({
                         <span className="text-xs pg-muted">{article.unite}</span>
                       </div>
                     </td>
-                    <td className="py-2.5 pr-3">
+                    <td className="py-2.5 pe-3">
                       <div className="flex items-center gap-1.5">
                         <input
                           type="number"
@@ -316,7 +316,7 @@ export default function StockAlertManager({
                         <span className="text-xs pg-muted">j avant</span>
                       </div>
                     </td>
-                    <td className="py-2.5 text-right whitespace-nowrap">
+                    <td className="py-2.5 text-end whitespace-nowrap">
                       <button
                         type="button"
                         className="pg-button pg-button-secondary"

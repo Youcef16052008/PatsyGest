@@ -172,6 +172,9 @@ export default function MonthlyFinancePanel({
         siteId: s.siteId,
         label: s.label,
         revenuePeriodDa: s.revenuePeriodDa,
+        avoirsPeriodDa: s.avoirsPeriodDa,
+        drawerCashOutsExclOwnerDa: s.drawerExpensesDa,
+        lossesDa: s.lossesDa,
       })),
     [allSnapshots],
   );
@@ -181,6 +184,9 @@ export default function MonthlyFinancePanel({
         siteId: s.siteId,
         label: s.label,
         revenuePeriodDa: s.revenuePeriodDa,
+        avoirsPeriodDa: s.avoirsPeriodDa,
+        drawerCashOutsExclOwnerDa: s.drawerExpensesDa,
+        lossesDa: s.lossesDa,
       })),
     [selectedSnapshots],
   );
@@ -286,14 +292,14 @@ export default function MonthlyFinancePanel({
   }
 
   async function saveCloudConfig(next = storedConfig) {
-    const res = await suite.save("sig_config", { config: next }, "Réglages SIG");
+    const res = await suite.save("sig_config", { config: next }, "Réglages du bilan");
     setCloudNote(res.ok ? res.queued ? "Réglages conservés ; synchronisation en attente." : "Réglages sauvegardés ✓" : res.erreur ?? "Échec de sauvegarde");
 
   }
   async function freezeMonth() {
     const c = baseReport.consolidated;
     const snapshot: SigMonthlySnapshot = { id: crypto.randomUUID(), moisIso: today.slice(0, 7), label: today.slice(0, 7), caMensuelDa: c.monthlyRevenueDa, matieresDa: c.materialsCostDa, margeBruteDa: c.grossMarginDa, margeBrutePct: c.grossMarginPct, fraisExternesDa: c.externalChargesDa, masseSalarialeDa: c.payrollDa, ebeDa: c.ebeDa, ebePct: c.ebePct, pointMortJourDa: c.breakEvenDailyDa, frozenAt: new Date().toISOString() };
-    const res = await suite.save("sig_snapshot", { ...snapshot }, `SIG figé ${snapshot.moisIso}`);
+    const res = await suite.save("sig_snapshot", { ...snapshot }, `Bilan enregistré ${snapshot.moisIso}`);
     setCloudNote(res.ok ? res.queued ? "Mois figé localement ; à synchroniser." : "Mois figé ✓ (remplace le même mois, sans simulation)" : res.erreur ?? "Impossible de figer");
   }
   async function injectPurchases() {
@@ -383,7 +389,7 @@ export default function MonthlyFinancePanel({
     },
     {
       id: "ebe",
-      label: "= EBE · Bénéfice Net d’Exploitation",
+      label: "= Bénéfice net du mois",
       sub: "Ce qui reste réellement au propriétaire après toutes les charges",
       amount: c.ebeDa,
       pct: c.ebePct,
@@ -415,10 +421,10 @@ export default function MonthlyFinancePanel({
           <p className="pg-help">{unknownMaterialCount ? `${unknownMaterialCount} coût(s) produit/boutique manquant(s). Complétez les prix et recettes avant de conclure à une perte ; aucun coût inconnu n’est assimilé à zéro.` : purchasesVariance.diagnosis}</p>
           <p className="pg-help">Théorique aux recettes et prix actuels, hors emballage, cuisson, main-d’œuvre et frais fixes. Il ne reconstitue pas un coût matière historique certifié.</p>
           <button type="button" className="pg-button pg-button-secondary text-xs mt-3" disabled={suite.syncing} onClick={() => void injectPurchases()}>Injecter achats + CA des 30 jours (réseau)</button>
-          <p className="pg-help mt-2">Remplace les montants du réseau sur la même période, sans addition aux anciennes saisies. Achats directs par boutique ; achats labo conservés à la source puis ventilés {config.labAllocationMode === "equal" ? "à parts égales" : "au prorata du CA des 30 jours"} selon la clé du SIG, hors transferts internes. Le filtre limite l’affichage, pas cette injection réseau. Consommation ≠ achats ; le stock peut expliquer l’écart.</p>
-        </> : <p className="pg-help mt-2">Achats réels indisponibles : appliquez la migration 62 et autorisez le module Achats. Aucune valeur partielle injectée.</p>}
+          <p className="pg-help mt-2">Remplace les montants du réseau sur la même période, sans addition aux anciennes saisies. Achats directs par boutique ; achats labo conservés à la source puis ventilés {config.labAllocationMode === "equal" ? "à parts égales" : "au prorata du CA des 30 jours"} selon la répartition choisie, hors transferts internes. Le filtre limite l’affichage, pas cette injection réseau. Consommation ≠ achats ; le stock peut expliquer l’écart.</p>
+        </> : <p className="pg-help mt-2">Achats réels indisponibles : activez le module Achats dans vos réglages. Aucune valeur partielle n’est injectée.</p>}
       </details>
-      <details className="rounded-xl border p-4"><summary className="font-bold cursor-pointer">Historique SIG · douze mois glissants ({history.length})</summary><p className="pg-help my-2">Photographies du modèle mensuel, sans scénario temporaire. « Figer » remplace le même mois. Ce n’est pas un compte de résultat comptable certifié.{isDemo && !suite.history.length ? " Exemples fictifs de démonstration." : ""}</p><div className="overflow-x-auto"><table className="pg-table w-full"><thead><tr><th>Mois</th><th>CA</th><th>Matières</th><th>Salaires acquis/forfait</th><th>EBE</th></tr></thead><tbody>{history.map(h => <tr key={h.moisIso}><td>{h.label}</td><td>{da(h.caMensuelDa)}</td><td>{da(h.matieresDa)}</td><td>{da(h.masseSalarialeDa)}</td><td>{da(h.ebeDa)}</td></tr>)}</tbody></table></div></details>
+      <details className="rounded-xl border p-4"><summary className="font-bold cursor-pointer">Historique du bilan · douze derniers mois ({history.length})</summary><p className="pg-help my-2">Photographies du modèle mensuel, sans scénario temporaire. « Figer » remplace le même mois. Ce n’est pas un compte de résultat comptable certifié.{isDemo && !suite.history.length ? " Exemples fictifs de démonstration." : ""}</p><div className="overflow-x-auto"><table className="pg-table w-full"><thead><tr><th>Mois</th><th>CA</th><th>Matières</th><th>Salaires acquis/forfait</th><th>Bénéfice</th></tr></thead><tbody>{history.map(h => <tr key={h.moisIso}><td>{h.label}</td><td>{da(h.caMensuelDa)}</td><td>{da(h.matieresDa)}</td><td>{da(h.masseSalarialeDa)}</td><td>{da(h.ebeDa)}</td></tr>)}</tbody></table></div></details>
       {Object.values(config.bySite).some(c => c.payrollSource === "attendance") && <p className="pg-notice" data-kind="info">Source paie : salaires acquis au pointage pour les sites activés, sans multiplication par 26 et sans retrancher les avances de la charge.</p>}
       {/* Barre de commandes Rentabilité & SIG */}
       <div
@@ -428,7 +434,7 @@ export default function MonthlyFinancePanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h4 className="text-sm font-bold">
-              Pilotage Financier Mensuel — SIG, Point Mort &amp; EBE
+              Bilan du mois — bénéfice &amp; ventes minimum
             </h4>
             <p className="text-xs pg-muted tabular-nums">
               {c.label} · Mode terrain Algérie (DA) · {report.daysOpenPerMonth} j d’ouverture/mois
@@ -517,7 +523,7 @@ export default function MonthlyFinancePanel({
               onClick={exportSigCsv}
               className="pg-button pg-button-secondary text-xs whitespace-nowrap shrink-0"
             >
-              Exporter SIG (CSV)
+              Exporter le bilan
             </button>
           </div>
         </div>
@@ -817,7 +823,7 @@ export default function MonthlyFinancePanel({
           style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
         >
           <h4 className="text-base font-bold">
-            Calculez votre vrai bénéfice net (EBE) et votre Point Mort journalier
+            Calculez votre vrai bénéfice net et les ventes minimum par jour
           </h4>
           <p className="mx-auto max-w-xl text-xs pg-muted">
             Renseignez une seule fois vos charges mensuelles en Dinars (loyer, Sonelgaz, salaires journaliers et achats
@@ -866,7 +872,7 @@ export default function MonthlyFinancePanel({
               className="rounded-xl border p-3.5"
               style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
             >
-              <div className="text-xs pg-muted">Point Mort / jour</div>
+              <div className="text-xs pg-muted">Ventes minimum / jour</div>
               <div className="mt-1 text-xl font-extrabold tabular-nums">
                 {c.breakEvenDailyDa !== null ? da(c.breakEvenDailyDa) : "Non atteint"}
               </div>
@@ -895,7 +901,7 @@ export default function MonthlyFinancePanel({
               className="rounded-xl border p-3.5"
               style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
             >
-              <div className="text-xs pg-muted">EBE · Bénéfice Net / mois</div>
+              <div className="text-xs pg-muted">Bénéfice net / mois</div>
               <div
                 className="mt-1 text-xl font-extrabold tabular-nums"
                 style={{ color: c.ebeDa >= 0 ? "var(--pg-ok-ink)" : "var(--pg-bad-ink)" }}
@@ -919,7 +925,7 @@ export default function MonthlyFinancePanel({
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
-                  <h4 className="text-sm font-bold">Cascade des Soldes Intermédiaires de Gestion (SIG)</h4>
+                  <h4 className="text-sm font-bold">Comment se forme votre bénéfice</h4>
                   <p className="text-xs pg-muted">
                     Décomposition de 100 % du chiffre d’affaires jusqu’au bénéfice net de poche.
                   </p>
@@ -939,9 +945,9 @@ export default function MonthlyFinancePanel({
                       <div className="flex items-baseline justify-between gap-3 text-xs tabular-nums">
                         <div className="min-w-0">
                           <span className={row.emphasize ? "font-bold" : "font-medium"}>{row.label}</span>
-                          <span className="ml-2 pg-muted hidden sm:inline">{row.sub}</span>
+                          <span className="ms-2 pg-muted hidden sm:inline">{row.sub}</span>
                         </div>
-                        <div className="shrink-0 text-right">
+                        <div className="shrink-0 text-end">
                           <strong
                             style={
                               row.id === "ebe"
@@ -951,7 +957,7 @@ export default function MonthlyFinancePanel({
                           >
                             {row.amount < 0 ? `−${da(Math.abs(row.amount))}` : da(row.amount)}
                           </strong>
-                          <span className="ml-2 pg-muted w-14 inline-block text-right">{pctLabel(row.pct)}</span>
+                          <span className="ms-2 pg-muted w-14 inline-block text-end">{pctLabel(row.pct)}</span>
                         </div>
                       </div>
                       <div
@@ -994,13 +1000,13 @@ export default function MonthlyFinancePanel({
               style={{ borderColor: "var(--pg-line)", background: "var(--pg-surface)" }}
             >
               <div className="space-y-2">
-                <h4 className="text-sm font-bold">Couverture du Point Mort journalier</h4>
+                <h4 className="text-sm font-bold">Couverture des ventes minimum du jour</h4>
                 <div className="flex items-baseline justify-between text-xs tabular-nums">
                   <span className="pg-muted">Ventes moyennes / jour</span>
                   <strong>{da(c.avgDailyRevenueDa)} / j</strong>
                 </div>
                 <div className="flex items-baseline justify-between text-xs tabular-nums">
-                  <span className="pg-muted">Minimum requis (Point Mort)</span>
+                  <span className="pg-muted">Minimum à vendre</span>
                   <strong>{c.breakEvenDailyDa !== null ? `${da(c.breakEvenDailyDa)} / j` : "—"}</strong>
                 </div>
                 <div
@@ -1112,7 +1118,7 @@ export default function MonthlyFinancePanel({
                     style={{ borderColor: "var(--pg-line)", background: "var(--pg-subtle)" }}
                   >
                     <div className="flex justify-between">
-                      <span className="pg-muted">Impact sur l’EBE mensuel</span>
+                      <span className="pg-muted">Impact sur le bénéfice du mois</span>
                       <strong
                         style={{
                           color:
@@ -1125,7 +1131,7 @@ export default function MonthlyFinancePanel({
                       </strong>
                     </div>
                     <div className="flex justify-between">
-                      <span className="pg-muted">Nouvel EBE simulé</span>
+                      <span className="pg-muted">Nouveau bénéfice calculé</span>
                       <strong>
                         {signedDa(c.ebeDa)} ({pctLabel(c.ebePct)})
                       </strong>
@@ -1158,16 +1164,16 @@ export default function MonthlyFinancePanel({
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs tabular-nums">
+                <table className="w-full border-collapse text-start text-xs tabular-nums">
                   <thead>
                     <tr className="border-b" style={{ borderColor: "var(--pg-line)", background: "var(--pg-subtle)" }}>
                       <th className="py-2 px-3 font-semibold">Boutique</th>
-                      <th className="py-2 px-3 font-semibold text-right">CA mensuel</th>
-                      <th className="py-2 px-3 font-semibold text-right">Marge brute</th>
-                      <th className="py-2 px-3 font-semibold text-right">Frais + part Labo</th>
-                      <th className="py-2 px-3 font-semibold text-right">Salaires</th>
-                      <th className="py-2 px-3 font-semibold text-right">Point Mort / j</th>
-                      <th className="py-2 px-3 font-semibold text-right">EBE Net</th>
+                      <th className="py-2 px-3 font-semibold text-end">CA mensuel</th>
+                      <th className="py-2 px-3 font-semibold text-end">Marge brute</th>
+                      <th className="py-2 px-3 font-semibold text-end">Frais + part Labo</th>
+                      <th className="py-2 px-3 font-semibold text-end">Salaires</th>
+                      <th className="py-2 px-3 font-semibold text-end">Minimum / jour</th>
+                      <th className="py-2 px-3 font-semibold text-end">Bénéfice net</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1177,14 +1183,14 @@ export default function MonthlyFinancePanel({
                           <button
                             type="button"
                             onClick={() => onSelectSingleBoutique(b.siteId)}
-                            className="font-bold text-left hover:underline"
+                            className="font-bold text-start hover:underline"
                             style={{ color: "var(--pg-ink)" }}
                           >
                             {b.label}
                           </button>
                         </td>
-                        <td className="py-2.5 px-3 text-right font-semibold">{da(b.monthlyRevenueDa)}</td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-end font-semibold">{da(b.monthlyRevenueDa)}</td>
+                        <td className="py-2.5 px-3 text-end">
                           <span
                             className="font-semibold"
                             style={{
@@ -1194,21 +1200,21 @@ export default function MonthlyFinancePanel({
                             {pctLabel(b.grossMarginPct)}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-end">
                           <span>{da(b.externalChargesDa)}</span>
                           {b.labExternalShareDa > 0 && (
                             <span className="block text-[11px] pg-muted">dont {da(b.labExternalShareDa)} labo</span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-end">
                           <span>{da(b.payrollDa)}</span>
                           <span className="block text-[11px] pg-muted">{pctLabel(b.payrollPct)}</span>
                         </td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-end">
                           {b.breakEvenDailyDa !== null ? da(b.breakEvenDailyDa) : "—"}
                         </td>
                         <td
-                          className="py-2.5 px-3 text-right font-bold"
+                          className="py-2.5 px-3 text-end font-bold"
                           style={{ color: b.ebeDa >= 0 ? "var(--pg-ok-ink)" : "var(--pg-bad-ink)" }}
                         >
                           <span>{signedDa(b.ebeDa)}</span>

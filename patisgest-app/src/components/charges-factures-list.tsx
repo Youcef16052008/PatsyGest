@@ -70,7 +70,7 @@ export default function ChargesFacturesList({
   if (migrationMissing) {
     return (
       <div className="pg-notice" data-kind="info">
-        La table <code>charges_factures</code> sera active dès que la migration <code>64-charges-factures-et-cohesion.sql</code> sera appliquée sur votre base Supabase.
+        Les factures de charges seront disponibles dès que votre espace aura été mis à jour.
       </div>
     );
   }
@@ -240,8 +240,8 @@ export default function ChargesFacturesList({
                 <th>Type</th>
                 <th>Organisme &amp; réf.</th>
                 <th>Site</th>
-                <th className="text-right">Montant</th>
-                <th className="text-right">Actions</th>
+                <th className="text-end">Montant</th>
+                <th className="text-end">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -293,8 +293,8 @@ export default function ChargesFacturesList({
                         )}
                       </td>
                       <td className="text-xs pg-muted">{b.site_id ? siteNameById.get(b.site_id) ?? "Site" : "Global"}</td>
-                      <td className="text-right font-semibold tabular-nums">{dinars(Number(b.montant_da), false)}</td>
-                      <td className="text-right">
+                      <td className="text-end font-semibold tabular-nums">{dinars(Number(b.montant_da), false)}</td>
+                      <td className="text-end">
                         <div className="inline-flex gap-1.5">
                           <button type="button" className="pg-button pg-button-secondary text-xs" onClick={() => startEdit(b)}>
                             Modifier

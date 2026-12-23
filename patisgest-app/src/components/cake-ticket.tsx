@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import ThermalPrintControls from "./thermal-print-controls";
-import { buildEscPosKitchenTicket } from "@/lib/suite-pro-dz";
+import { buildEscPosKitchenTicket, renderThermalLinesToEscPosRaster, buildThermalKitchenLines } from "@/lib/suite-pro-dz";
 import { getCakeTrackingCode } from "@/lib/actions-suite-pro";
 import { cakeConnectedTotals } from "@/lib/cake-money";
 import { whatsappOrderUrl } from "@/lib/whatsapp";
@@ -21,6 +21,7 @@ export type TicketData = {
   acompte: number;
   statut: string;
   shopName?: string;
+  fraisLivraisonDa?: number;
 };
 
 const da = (n: number) => `${Math.round(Number(n)).toLocaleString("fr-FR")} DA`;
@@ -28,7 +29,7 @@ const da = (n: number) => `${Math.round(Number(n)).toLocaleString("fr-FR")} DA`;
 export default function CakeTicket({ data }: { data: TicketData }) {
   const [trackingUrl, setTrackingUrl] = useState(""), [trackingNote,setTrackingNote] = useState("");
   async function tracking() { if (!data.cakeId) return; const res = await getCakeTrackingCode(data.cakeId); if (res.code) { setTrackingUrl(`${window.location.origin}/vitrine/suivi/${res.code}`); setTrackingNote("Lien confidentiel : toute personne qui le possède peut voir les étapes, sans donnée personnelle."); } else setTrackingNote(res.erreur ?? "Suivi indisponible."); }
-  const { ttc, balance: solde } = cakeConnectedTotals(data.prixHt, data.tvaPct, data.acompte);
+  const { ttc, balance: solde } = cakeConnectedTotals(data.prixHt, data.tvaPct, data.acompte, data.fraisLivraisonDa ?? 0);
   const waUrl = whatsappOrderUrl({
     phone: data.telephone,
     client: data.clientNom,
@@ -59,7 +60,7 @@ export default function CakeTicket({ data }: { data: TicketData }) {
           </a>
         )}
       </div>
-      <ThermalPrintControls label="Bon cuisine BLE ESC/POS" buildBytes={widthMm => buildEscPosKitchenTicket({ widthMm, shopName:data.shopName ?? "Pâtisserie", numero:data.numero, clientNom:data.clientNom, eventDate:data.dateEvent, nbParts:data.nbParts, statut:data.statut, notes:data.notes })} />
+      <ThermalPrintControls label="Bon cuisine" buildBytes={widthMm => { const params = { widthMm, shopName:data.shopName ?? "Pâtisserie", numero:data.numero, clientNom:data.clientNom, eventDate:data.dateEvent, nbParts:data.nbParts, statut:data.statut, notes:data.notes }; return renderThermalLinesToEscPosRaster(buildThermalKitchenLines(params), widthMm) ?? buildEscPosKitchenTicket(params); }} />
       {data.cakeId && <div className="no-print space-y-2"><button type="button" className="pg-button pg-button-secondary text-xs" onClick={() => void tracking()}>Lien de suivi client sécurisé</button>{trackingUrl && <a className="pg-text-link block text-xs break-all" target="_blank" rel="noopener noreferrer" href={trackingUrl}>{trackingUrl}</a>}{trackingNote && <p role="status" className="pg-help">{trackingNote}</p>}</div>}
       <div className="cake-ticket mx-auto w-[80mm] border border-dashed border-slate-400 bg-white p-3 font-mono text-[11px] leading-snug text-black">
         <div className="text-center text-[13px] font-extrabold uppercase">{data.shopName?.trim() || "Commande Gâteau"}</div>
@@ -73,6 +74,7 @@ export default function CakeTicket({ data }: { data: TicketData }) {
           <span>TOTAL</span>
           <span>{da(ttc)}</span>
         </div>
+        {(data.fraisLivraisonDa ?? 0) > 0 && <div className="flex justify-between"><span>Livraison incluse</span><span>{da(data.fraisLivraisonDa ?? 0)}</span></div>}
         {data.acompte > 0 && (
           <>
             <div className="flex justify-between"><span>Avance payée</span><span>{da(data.acompte)}</span></div>

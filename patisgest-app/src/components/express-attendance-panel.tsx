@@ -183,7 +183,7 @@ export default function ExpressAttendancePanel({
       setSyncNote(
         res.ok
           ? "Synchronisé avec le téléphone du patron"
-          : "Enregistré localement (hors-ligne ou migration 65 en attente)",
+          : "Enregistré localement (hors-ligne ou synchronisation en attente)",
       );
     } else {
       setSyncNote("Pointage enregistré");

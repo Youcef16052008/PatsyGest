@@ -1,3 +1,5 @@
+import { centsToDa, daToCents } from "./money-dz.ts";
+
 export type CreditAccountType = "particulier" | "cafe_entreprise";
 export type CreditStatus = "ouvert" | "solde" | "annule";
 
@@ -38,13 +40,13 @@ function enDa(valeur: unknown): number {
 }
 
 /** Arrondi au centime, sans dérive binaire. */
-const auCentime = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const auCentime = (n: number) => centsToDa(daToCents(n));
 
 export function creditBalanceDa(
   entry: Pick<CreditEntry, "montantTotalDa" | "montantRegleDa" | "statut">,
 ): number {
   if (!entry || entry.statut !== "ouvert") return 0;
-  return Math.max(0, auCentime(enDa(entry.montantTotalDa) - enDa(entry.montantRegleDa)));
+  return centsToDa(Math.max(0, daToCents(enDa(entry.montantTotalDa)) - daToCents(enDa(entry.montantRegleDa))));
 }
 
 /**
@@ -97,13 +99,14 @@ export function applyCreditPayment(
   if (entry.statut !== "ouvert") {
     throw new Error("Ce crédit est déjà soldé ou annulé.");
   }
-  const amount = Math.round(Number(montantDa) * 100) / 100;
-  if (!Number.isFinite(amount) || amount <= 0) {
+  const rawAmount = Number(montantDa);
+  const amount = auCentime(rawAmount);
+  if (!Number.isFinite(rawAmount) || amount <= 0) {
     throw new Error("Montant du versement invalide.");
   }
   const total = enDa(entry.montantTotalDa);
   const reste = creditBalanceDa(entry);
-  if (amount > reste + 0.01) {
+  if (daToCents(amount) > daToCents(reste) + 1) {
     throw new Error("Le versement dépasse le reste à payer.");
   }
 
@@ -122,7 +125,7 @@ export function applyCreditPayment(
   const encaisse = auCentime(Math.min(amount, reste));
   const regleAvant = enDa(entry.montantRegleDa);
   const newRegle = auCentime(regleAvant + encaisse);
-  const solde = newRegle >= auCentime(total) - 0.01;
+  const solde = daToCents(newRegle) >= daToCents(total);
 
   const lignes = Array.isArray(entry.reglements) ? [...entry.reglements] : [];
   const sommeLignes = auCentime(lignes.reduce((s, x) => s + enDa(x?.montantDa), 0));
@@ -149,5 +152,108 @@ export function applyCreditPayment(
     montantRegleDa: solde ? total : newRegle,
     statut: solde ? "solde" : "ouvert",
     reglements: lignes,
+  };
+}
+
+export type FifoCreditAllocation = {
+  creditId: string;
+  appliedDa: number;
+  appliedCents: number;
+  remainingDa: number;
+  statut: CreditStatus;
+};
+
+/**
+ * Lettrage FIFO exact en centimes entiers (`money-dz.ts`) :
+ * - Trie les créances ouvertes par `createdAt ASC, id ASC`.
+ * - Refuse strictement tout trop-perçu au-delà du total restant dû.
+ * - Retourne les entrées mises à jour + le détail d'allocation par facture.
+ */
+export function allocateFifoCreditPaymentCents(
+  entries: readonly CreditEntry[],
+  amountDa: number,
+  options: {
+    nowIso?: string;
+    note?: string;
+    mode?: "especes" | "carte" | "mobile" | "cheque_virement";
+    siteId?: string;
+  } = {},
+): {
+  totalDueDa: number;
+  allocatedDa: number;
+  remainingDueDa: number;
+  allocations: FifoCreditAllocation[];
+  updatedEntries: CreditEntry[];
+} {
+  const paymentCents = daToCents(amountDa);
+  if (!Number.isFinite(amountDa) || paymentCents <= 0) {
+    throw new Error("Montant du versement invalide.");
+  }
+
+  const openSorted = entries
+    .filter((e) => e && e.statut === "ouvert" && daToCents(creditBalanceDa(e)) > 0)
+    .slice()
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+
+  const totalDueCents = openSorted.reduce((sum, e) => sum + daToCents(creditBalanceDa(e)), 0);
+  if (totalDueCents <= 0) {
+    throw new Error("Aucune créance ouverte pour ce client.");
+  }
+  if (paymentCents > totalDueCents) {
+    throw new Error("Le versement dépasse le total restant dû.");
+  }
+
+  const nowIso = options.nowIso ?? new Date().toISOString();
+  const note = (options.note ?? "Règlement FIFO").trim();
+  const updates = new Map<string, CreditEntry>();
+  const allocations: FifoCreditAllocation[] = [];
+  let remainingToAllocate = paymentCents;
+
+  for (const entry of openSorted) {
+    if (remainingToAllocate <= 0) break;
+    const totalCents = daToCents(enDa(entry.montantTotalDa));
+    const paidBeforeCents = daToCents(enDa(entry.montantRegleDa));
+    const dueCents = Math.max(0, totalCents - paidBeforeCents);
+    if (dueCents <= 0) continue;
+
+    const takeCents = Math.min(remainingToAllocate, dueCents);
+    const nextPaidCents = paidBeforeCents + takeCents;
+    const nextRemainingCents = Math.max(0, totalCents - nextPaidCents);
+    const nextStatus: CreditStatus = nextRemainingCents === 0 ? "solde" : "ouvert";
+
+    const nextReglements: CreditPaymentEntry[] = [
+      ...(Array.isArray(entry.reglements) ? entry.reglements : []),
+      {
+        montantDa: centsToDa(takeCents),
+        note,
+        at: nowIso,
+        ...(options.mode ? { mode: options.mode } : {}),
+        ...(options.siteId ? { siteId: options.siteId } : {}),
+      },
+    ];
+
+    updates.set(entry.id, {
+      ...entry,
+      montantTotalDa: centsToDa(totalCents),
+      montantRegleDa: centsToDa(nextPaidCents),
+      statut: nextStatus,
+      reglements: nextReglements,
+    });
+    allocations.push({
+      creditId: entry.id,
+      appliedDa: centsToDa(takeCents),
+      appliedCents: takeCents,
+      remainingDa: centsToDa(nextRemainingCents),
+      statut: nextStatus,
+    });
+    remainingToAllocate -= takeCents;
+  }
+
+  return {
+    totalDueDa: centsToDa(totalDueCents),
+    allocatedDa: centsToDa(paymentCents),
+    remainingDueDa: centsToDa(Math.max(0, totalDueCents - paymentCents)),
+    allocations,
+    updatedEntries: entries.map((e) => updates.get(e.id) ?? e),
   };
 }

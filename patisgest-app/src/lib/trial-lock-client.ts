@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "./safe-error.ts";
+import { logIgnoredError } from "./safe-error";
 export type TrialLockReason = "expired" | "clock_rollback" | "suspended";
 
 export interface TrialLicensePayloadClient {
@@ -27,6 +27,8 @@ export interface TrialAnchorRecord {
   clientNom: string;
   token: string | null;
   publicJwk: JsonWebKey | null;
+  /** Marqueur mémoire non persisté attestant que la signature ECDSA P-256 a été vérifiée par WebCrypto. */
+  signatureVerified?: boolean;
 }
 
 export interface ServerLicenseBundle {
@@ -36,7 +38,9 @@ export interface ServerLicenseBundle {
 }
 
 const DAY_MS = 86_400_000;
-export const CLOCK_ROLLBACK_TOLERANCE_MS = 15 * 60_000;
+// Tolérance de 24h pour absorber les resynchronisations NTP / fuseaux horaires
+// fréquentes sur les tablettes Android de boulangerie sans jamais briquer l'appareil.
+export const CLOCK_ROLLBACK_TOLERANCE_MS = 24 * 60 * 60_000;
 const LS_PREFIX = "patisgest.trial_anchor.v1.";
 const DEVICE_BOOT_KEY = "patisgest.device_boot.v1";
 const IDB_NAME = "patisgest_licence_db";
@@ -54,6 +58,96 @@ function base64UrlToBytes(input: string): Uint8Array {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+function isValidEcP256PublicJwk(jwk: JsonWebKey | null | undefined): jwk is JsonWebKey {
+  return Boolean(
+    jwk &&
+      jwk.kty === "EC" &&
+      jwk.crv === "P-256" &&
+      typeof jwk.x === "string" &&
+      jwk.x.length >= 20 &&
+      typeof jwk.y === "string" &&
+      jwk.y.length >= 20,
+  );
+}
+
+function samePublicJwk(a: JsonWebKey | null | undefined, b: JsonWebKey | null | undefined): boolean {
+  if (!isValidEcP256PublicJwk(a) || !isValidEcP256PublicJwk(b)) return false;
+  return a.x === b.x && a.y === b.y;
+}
+
+/**
+ * RT-05 : vérifie structurellement qu'une ancre locale revendiquant `statut: "paye"`
+ * porte bien un jeton signé (`body.sig`) cohérent avec son `scopeId`, sa `publicJwk`
+ * épinglée et un drapeau `signatureVerified` non invalidé.
+ */
+export function hasVerifiableSignedPaidAnchor(
+  record: TrialAnchorRecord | null | undefined,
+  pinnedJwk?: JsonWebKey | null,
+): boolean {
+  if (!record || record.statut !== "paye") return false;
+  if (record.signatureVerified === false) return false;
+  if (!record.token || typeof record.token !== "string") return false;
+  if (!isValidEcP256PublicJwk(record.publicJwk)) return false;
+  if (pinnedJwk && !samePublicJwk(record.publicJwk, pinnedJwk)) return false;
+  const parts = record.token.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1] || parts[1].length < 40) return false;
+  try {
+    const decoded = new TextDecoder().decode(base64UrlToBytes(parts[0]));
+    const payload = JSON.parse(decoded) as Partial<TrialLicensePayloadClient>;
+    return (
+      payload.statut === "paye" &&
+      payload.clientId === record.scopeId &&
+      typeof payload.licenseVersion === "number" &&
+      payload.licenseVersion >= record.licenseVersion
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * RT-05 : vérifie cryptographiquement (ECDSA P-256 / SHA-256) qu'une ancre locale
+ * revendiquant `statut: "paye"` ou un déverrouillage est authentique.
+ * Toute ancre falsifiée ou non signée est immédiatement déclassée en `essai` verrouillé.
+ */
+export async function verifyAndSanitizeAnchorCrypto(
+  record: TrialAnchorRecord | null,
+  pinnedJwk?: JsonWebKey | null,
+): Promise<TrialAnchorRecord | null> {
+  if (!record) return null;
+  const { signatureVerified: _ignoredFromStorage, ...cleanRecord } = record;
+  void _ignoredFromStorage;
+  if (cleanRecord.statut === "paye") {
+    const jwkToUse = pinnedJwk ?? cleanRecord.publicJwk;
+    if (!cleanRecord.token || !isValidEcP256PublicJwk(jwkToUse)) {
+      return {
+        ...cleanRecord,
+        statut: "essai",
+        lockedPermanent: true,
+        lockReason: cleanRecord.lockReason ?? "expired",
+        signatureVerified: false,
+      };
+    }
+    const verified = await verifyTrialLicenseWebCrypto(cleanRecord.token, jwkToUse);
+    if (!verified || verified.clientId !== cleanRecord.scopeId || verified.statut !== "paye") {
+      return {
+        ...cleanRecord,
+        statut: "essai",
+        lockedPermanent: true,
+        lockReason: cleanRecord.lockReason ?? "expired",
+        signatureVerified: false,
+      };
+    }
+    return {
+      ...cleanRecord,
+      licenseVersion: Math.max(cleanRecord.licenseVersion, verified.licenseVersion),
+      publicJwk: jwkToUse,
+      signatureVerified: true,
+    };
+  }
+  return cleanRecord;
 }
 
 export async function verifyTrialLicenseWebCrypto(
@@ -123,19 +217,40 @@ export function mergeAnchorsStrictest(records: (TrialAnchorRecord | null | undef
   const valid = records.filter((r): r is TrialAnchorRecord => Boolean(r && typeof r.firstSeenMs === "number"));
   if (valid.length === 0) return null;
 
-  // Trier par version de licence décroissante pour repérer si un jeton plus récent (ex: paye) existe.
-  const sortedByVersion = [...valid].sort((a, b) => b.licenseVersion - a.licenseVersion);
-  const newest = sortedByVersion[0];
-  const anyPaidSameOrHigher = valid.find(
-    (r) => r.statut === "paye" && r.licenseVersion >= newest.licenseVersion,
-  );
-
   const firstSeenMs = Math.min(...valid.map((r) => r.firstSeenMs));
   const lastSeenMs = Math.max(...valid.map((r) => r.lastSeenMs));
   const lockedRecord = valid.find((r) => r.lockedPermanent);
-  const pinnedJwk = valid.find((r) => r.publicJwk)?.publicJwk ?? null;
+  const pinnedJwk = valid.find((r) => isValidEcP256PublicJwk(r.publicJwk))?.publicJwk ?? null;
 
-  if (anyPaidSameOrHigher && !valid.some((r) => r.lockReason === "suspended" && r.licenseVersion >= anyPaidSameOrHigher.licenseVersion)) {
+  // RT-05 : rejeter toute ancre locale non signée / non vérifiable qui tenterait
+  // d'usurper `statut: "paye"` ou de lever `lockedPermanent: false` sans preuve cryptographique.
+  const sanitized = valid.map((r) => {
+    if (r.statut === "paye" && !hasVerifiableSignedPaidAnchor(r, pinnedJwk)) {
+      return {
+        ...r,
+        statut: "essai" as const,
+        lockedPermanent: true,
+        lockReason: r.lockReason ?? ("expired" as const),
+        signatureVerified: false,
+      };
+    }
+    return r;
+  });
+
+  // Trier par version de licence décroissante pour repérer si un jeton plus récent (ex: paye signé) existe.
+  const sortedByVersion = [...sanitized].sort((a, b) => b.licenseVersion - a.licenseVersion);
+  const newest = sortedByVersion[0];
+  const anyPaidSameOrHigher = sanitized.find(
+    (r) =>
+      r.statut === "paye" &&
+      r.licenseVersion >= newest.licenseVersion &&
+      hasVerifiableSignedPaidAnchor(r, pinnedJwk),
+  );
+
+  if (
+    anyPaidSameOrHigher &&
+    !sanitized.some((r) => r.lockReason === "suspended" && r.licenseVersion >= anyPaidSameOrHigher.licenseVersion)
+  ) {
     return {
       ...anyPaidSameOrHigher,
       firstSeenMs,
@@ -147,10 +262,11 @@ export function mergeAnchorsStrictest(records: (TrialAnchorRecord | null | undef
   }
 
   // En mode essai, prendre la date d'expiration la plus restrictive à version égale.
-  const sameVer = valid.filter((r) => r.licenseVersion === newest.licenseVersion);
+  const sameVer = sanitized.filter((r) => r.licenseVersion === newest.licenseVersion);
   const minExpiresAt = Math.min(...sameVer.map((r) => r.expiresAtMs));
-  const anyRollback = valid.find((r) => r.lockReason === "clock_rollback");
+  const anyRollback = sanitized.find((r) => r.lockReason === "clock_rollback");
   const anySuspended = sameVer.find((r) => r.statut === "suspendu" || r.lockReason === "suspended");
+  const anyTampered = sanitized.find((r) => r.signatureVerified === false);
 
   return {
     ...newest,
@@ -158,12 +274,12 @@ export function mergeAnchorsStrictest(records: (TrialAnchorRecord | null | undef
     lastSeenMs,
     expiresAtMs: minExpiresAt,
     publicJwk: newest.publicJwk ?? pinnedJwk,
-    lockedPermanent: Boolean(anyRollback || anySuspended || lockedRecord),
+    lockedPermanent: Boolean(anyRollback || anySuspended || lockedRecord || anyTampered),
     lockReason: anySuspended
       ? "suspended"
       : anyRollback
         ? "clock_rollback"
-        : lockedRecord?.lockReason ?? null,
+        : lockedRecord?.lockReason ?? (anyTampered ? "expired" : null),
   };
 }
 
@@ -177,9 +293,18 @@ export function evaluateTrialAnchor(
 ): { anchor: TrialAnchorRecord; locked: boolean; daysRemaining: number } {
   const next: TrialAnchorRecord = { ...anchor };
 
-  // Si un recul d'horloge significatif (> 15 min) est détecté alors que le compte
-  // n'est pas déjà payé, verrouiller définitivement contre le contournement offline.
-  if (next.statut !== "paye" && nowMs < next.lastSeenMs - CLOCK_ROLLBACK_TOLERANCE_MS) {
+  // RT-05 : une ancre marquée "paye" sans preuve cryptographique signée est rejetée.
+  const isVerifiedPaid = hasVerifiableSignedPaidAnchor(next);
+  if (next.statut === "paye" && !isVerifiedPaid) {
+    next.statut = "essai";
+    next.lockedPermanent = true;
+    next.lockReason = next.lockReason ?? "expired";
+    next.signatureVerified = false;
+  }
+
+  // Un recul d'horloge de plus de 24h hors compte payé vérifié signale une fraude d'horloge.
+  // En dessous de 24h, on conserve l'horloge monotone sans verrouiller l'atelier.
+  if (!isVerifiedPaid && nowMs < next.lastSeenMs - CLOCK_ROLLBACK_TOLERANCE_MS) {
     next.lockedPermanent = true;
     next.lockReason = "clock_rollback";
   }
@@ -190,8 +315,8 @@ export function evaluateTrialAnchor(
   if (next.statut === "suspendu") {
     next.lockedPermanent = true;
     next.lockReason = "suspended";
-  } else if (next.statut === "paye") {
-    // Un compte marqué payé avec licence valide reste actif (sauf si révoqué serveur).
+  } else if (isVerifiedPaid) {
+    // Un compte payé avec preuve cryptographique valide reste actif (sauf si révoqué serveur).
     next.lockedPermanent = false;
     next.lockReason = null;
   } else if (next.lastSeenMs >= next.expiresAtMs) {
@@ -200,7 +325,7 @@ export function evaluateTrialAnchor(
   }
 
   const remainingMs = Math.max(0, next.expiresAtMs - next.lastSeenMs);
-  const daysRemaining = next.statut === "paye" ? 999 : Math.ceil(remainingMs / DAY_MS);
+  const daysRemaining = isVerifiedPaid ? 999 : Math.ceil(remainingMs / DAY_MS);
 
   return {
     anchor: next,
@@ -310,13 +435,20 @@ export async function readAnchorAllStores(scopeId: string): Promise<TrialAnchorR
     readFromIdb(scopeId),
     readFromCacheStorage(scopeId),
   ]);
-  return mergeAnchorsStrictest([ls, idb, cs]);
+  const rawRecords = [ls, idb, cs];
+  const pinnedJwk = rawRecords.find((r) => isValidEcP256PublicJwk(r?.publicJwk))?.publicJwk ?? null;
+  const verifiedRecords = await Promise.all(
+    rawRecords.map((r) => verifyAndSanitizeAnchorCrypto(r, pinnedJwk)),
+  );
+  return mergeAnchorsStrictest(verifiedRecords);
 }
 
 export async function writeAnchorAllStores(scopeId: string, record: TrialAnchorRecord): Promise<void> {
+  const { signatureVerified: _runtimeOnly, ...toPersist } = record;
+  void _runtimeOnly;
   const lsKey = `${LS_PREFIX}${scopeId}`;
-  writeToLocalStorage(lsKey, record);
-  await Promise.all([writeToIdb(scopeId, record), writeToCacheStorage(scopeId, record)]);
+  writeToLocalStorage(lsKey, toPersist);
+  await Promise.all([writeToIdb(scopeId, toPersist), writeToCacheStorage(scopeId, toPersist)]);
 }
 
 /**
@@ -363,6 +495,7 @@ export async function syncTrialAnchorMultiStore(
           lockReason: verified.statut === "suspendu" ? "suspended" : verified.statut === "paye" ? null : base.lockReason,
           token: serverBundle.token,
           publicJwk: trustedJwk,
+          signatureVerified: true,
         };
         // Si le Master a prolongé la durée d'essai (licenseVersion augmentée et nouvelle échéance future), déverrouiller.
         if (
@@ -377,16 +510,24 @@ export async function syncTrialAnchorMultiStore(
     }
   }
 
+  // Si un jeton serveur valide arrive avec une échéance future, lever un éventuel
+  // faux positif `clock_rollback` local (recalage horloge réseau).
+  if (serverBundle && base.lockReason === "clock_rollback" && base.expiresAtMs > Math.max(nowMs, base.lastSeenMs)) {
+    base.lockedPermanent = false;
+    base.lockReason = null;
+  }
+
   const evaluated = evaluateTrialAnchor(base, nowMs, perfDeltaMs);
   await writeAnchorAllStores(scopeId, evaluated.anchor);
 
-  // Maintenir l'ancre globale de l'appareil pour résister aux suppressions de session/scope.
+  // Maintenir l'ancre globale de l'appareil SANS propager `clock_rollback` aux autres
+  // établissements partageant la même tablette (isolation multi-tenant).
   const nextDeviceBoot: TrialAnchorRecord = {
     ...(deviceBoot ?? createInitialAnchor(DEVICE_BOOT_KEY, evaluated.anchor.firstSeenMs, 90, "Appareil")),
     firstSeenMs: Math.min(deviceBoot?.firstSeenMs ?? evaluated.anchor.firstSeenMs, evaluated.anchor.firstSeenMs),
     lastSeenMs: Math.max(deviceBoot?.lastSeenMs ?? 0, evaluated.anchor.lastSeenMs),
-    lockedPermanent: Boolean(deviceBoot?.lockedPermanent || (evaluated.anchor.lockReason === "clock_rollback")),
-    lockReason: evaluated.anchor.lockReason === "clock_rollback" ? "clock_rollback" : deviceBoot?.lockReason ?? null,
+    lockedPermanent: false,
+    lockReason: null,
   };
   await writeAnchorAllStores(DEVICE_BOOT_KEY, nextDeviceBoot);
 

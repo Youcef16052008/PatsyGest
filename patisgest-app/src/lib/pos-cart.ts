@@ -15,63 +15,36 @@ import type { CatalogProduct, SiteStock } from "./workspace-data.ts";
 export const MAX_CART_QTE = 100_000_000;
 export const MAX_CART_LINES = 50;
 
-/**
- * Modes de règlement algériens (migration 66) : espèces, CIB/Edahabia (carte),
- * BaridiMob (mobile) et chèque/virement. Le mode `paiement_mixte` reste un
- * mode de SAISIE : il ventile un ticket en plusieurs règlements et la vente
- * est enregistrée sous « especes » côté base, comme avant.
- */
+import { logIgnoredError } from "./safe-error";
+import { centsToDa, computeLineAmountsCents, calculateCartFinancials, roundHalfUp, type CartFinancialLineInput, type CartFinancialsInput } from "./money-dz.ts";
+
 export type PaymentMode = "especes" | "carte" | "mobile" | "cheque_virement" | "paiement_mixte";
 
 export const PAYMENT_MODE_LABELS: Record<PaymentMode, string> = {
   especes: "Espèces",
   carte: "Carte CIB / Edahabia",
-  mobile: "BaridiMob / mobile",
+  mobile: "BaridiMob",
   cheque_virement: "Chèque / virement",
   paiement_mixte: "Paiement mixte",
 };
 
-/** Libellé affiché pour un mode enregistré. Une valeur hors liste (ex. ancien mode carte) devient « Non précisé ». */
+/** Libellé affiché pour un mode enregistré. Une valeur hors liste devient « Non précisé ». */
 export function libelleModePaiement(value: unknown): string {
   return isPaymentMode(value) ? PAYMENT_MODE_LABELS[value] : "Non précisé";
 }
 
-/**
- * Modes proposés à la saisie en caisse, dans l'ordre du comptoir algérien :
- * espèces (dominant), CIB/Edahabia, BaridiMob, puis chèque/virement (B2B).
- */
+/** Modes proposés à la saisie en caisse algérienne (Espèces, CIB/Edahabia, BaridiMob, Chèque/virement). */
 export const PAYMENT_MODES_SAISIE: readonly PaymentMode[] = ["especes", "carte", "mobile", "cheque_virement"];
 
-/** Modes acceptés par la base depuis la migration 66 (`ventes_mode_paiement_dz_check`). */
-export const PAYMENT_MODES_DB: readonly string[] = ["especes", "carte", "mobile", "cheque_virement"];
-
 export function isPaymentMode(value: unknown): value is PaymentMode {
-  return value === "especes" || value === "carte" || value === "mobile"
-    || value === "cheque_virement" || value === "paiement_mixte";
+  return value === "especes" || value === "carte" || value === "mobile" || value === "cheque_virement" || value === "paiement_mixte";
 }
 
-/**
- * Vente à plusieurs règlements : un ticket unique, plusieurs enveloppes
- * (espèces, CIB, BaridiMob, chèque). Le détail est conservé pour le
- * rapprochement du tiroir (`ventes.paiements_detail`, migration 66) ; la
- * vente reste enregistrée sous « especes » pour ne pas changer le solde
- * d'espèces attendu, et seule la part espèces alimente le tiroir.
- */
-/** Parties d'un paiement mixte, tous modes de saisie confondus. */
+export const PAYMENT_MODES_DB = ["especes", "carte", "mobile", "cheque_virement"] as const;
 export type SplitPaymentPart = { mode: string; amountDa: number };
-
-/** Résumé lisible d'une ventilation : « 2 000 DA espèces + 1 500 DA mobile/chèque ». */
 export function summarizeSplitPayment(parts: readonly SplitPaymentPart[]): string {
-  const especes = parts
-    .filter((p) => p.mode === "especes")
-    .reduce((sum, p) => sum + p.amountDa, 0);
-  const autres = parts
-    .filter((p) => p.mode !== "especes")
-    .reduce((sum, p) => sum + p.amountDa, 0);
-  const morceaux: string[] = [];
-  if (especes > 0) morceaux.push(`${Math.round(especes)} DA espèces`);
-  if (autres > 0) morceaux.push(`${Math.round(autres)} DA mobile/chèque`);
-  return morceaux.join(" + ");
+  const labels: Record<string, string> = { especes: "espèces", carte: "carte", mobile: "BaridiMob", cheque_virement: "chèque/virement" };
+  return Object.entries(labels).map(([mode, label]) => { const total = parts.filter(p => p.mode === mode).reduce((n, p) => n + p.amountDa, 0); return total > 0 ? `${Math.round(total)} DA ${label}` : ""; }).filter(Boolean).join(" + ");
 }
 
 export type CartItem = {
@@ -115,55 +88,6 @@ export type CartStockAlert = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const round4 = (n: number) => Math.round((n + Number.EPSILON) * 10_000) / 10_000;
-
-type DecimalExact = { coefficient: bigint; scale: number };
-
-/** Convertit la représentation décimale canonique d'un nombre en entier exact. */
-const BIGINT_TWO = BigInt(2);
-const BIGINT_TEN = BigInt(10);
-const BIGINT_HUNDRED = BigInt(100);
-
-function decimalExact(value: number): DecimalExact {
-  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
-  const exponent = exponentText ? Number(exponentText) : 0;
-  const [entier, fraction = ""] = mantissa.split(".");
-  let coefficient = BigInt(entier + fraction);
-  let scale = fraction.length - exponent;
-  if (scale < 0) {
-    coefficient *= BIGINT_TEN ** BigInt(-scale);
-    scale = 0;
-  }
-  return { coefficient, scale };
-}
-
-const puissance10 = (scale: number) => BIGINT_TEN ** BigInt(scale);
-
-/** PostgreSQL numeric round(x, 2) : les demi-centimes positifs s'arrondissent vers le haut. */
-function arrondirRatioPositif(numerateur: bigint, denominateur: bigint): bigint {
-  return (BIGINT_TWO * numerateur + denominateur) / (BIGINT_TWO * denominateur);
-}
-
-function centimesLigne(qte: number, prixHT: number, tva: number) {
-  const q = decimalExact(qte);
-  const prix = decimalExact(prixHT);
-  const taxe = decimalExact(tva);
-  const denominateurQuantitePrix = puissance10(q.scale + prix.scale);
-  const denominateurComplet = denominateurQuantitePrix * puissance10(taxe.scale);
-  const centimesHT = arrondirRatioPositif(
-    q.coefficient * prix.coefficient * BIGINT_HUNDRED,
-    denominateurQuantitePrix,
-  );
-  const facteurTTC = BIGINT_HUNDRED * puissance10(taxe.scale) + taxe.coefficient;
-  const centimesTTC = arrondirRatioPositif(
-    q.coefficient * prix.coefficient * facteurTTC,
-    denominateurComplet,
-  );
-  const centimesUnitaireTTC = arrondirRatioPositif(
-    prix.coefficient * facteurTTC,
-    puissance10(prix.scale + taxe.scale),
-  );
-  return { centimesHT, centimesTTC, centimesUnitaireTTC };
-}
 
 export function isValidCartQty(qte: number): boolean {
   return Number.isFinite(qte) && qte >= 0.0001 && qte <= MAX_CART_QTE && Math.abs(round4(qte) - qte) < 1e-9;
@@ -262,15 +186,15 @@ export function computeCartTotals(cart: readonly CartItem[]): CartTotals {
     }
 
     if (!qteValide) {
-      const unitTTC = Number(centimesLigne(1, item.prixHT!, item.tva!).centimesUnitaireTTC) / 100;
+      const unitTTC = centsToDa(computeLineAmountsCents(1, item.prixHT!, item.tva!).unitTtcCents);
       return { ...item, qteValide, unitTTC, totalHT: null, totalTVA: null, totalTTC: null };
     }
 
-    const montants = centimesLigne(item.qte, item.prixHT!, item.tva!);
-    const unitTTC = Number(montants.centimesUnitaireTTC) / 100;
-    const lHT = Number(montants.centimesHT);
-    const lTTC = Number(montants.centimesTTC);
-    const lTVA = lTTC - lHT;
+    const montants = computeLineAmountsCents(item.qte, item.prixHT!, item.tva!);
+    const unitTTC = centsToDa(montants.unitTtcCents);
+    const lHT = montants.htCents;
+    const lTTC = montants.ttcCents;
+    const lTVA = montants.tvaCents;
     centsHT += lHT;
     centsTTC += lTTC;
 
@@ -278,9 +202,9 @@ export function computeCartTotals(cart: readonly CartItem[]): CartTotals {
       ...item,
       qteValide,
       unitTTC,
-      totalHT: lHT / 100,
-      totalTVA: lTVA / 100,
-      totalTTC: lTTC / 100,
+      totalHT: centsToDa(lHT),
+      totalTVA: centsToDa(lTVA),
+      totalTTC: centsToDa(lTTC),
     };
   });
 
@@ -288,9 +212,9 @@ export function computeCartTotals(cart: readonly CartItem[]): CartTotals {
     lignes,
     nbArticles: cart.length,
     totalUnites,
-    totalHT: prixIncomplet || !allValid ? null : centsHT / 100,
-    totalTVA: prixIncomplet || !allValid ? null : (centsTTC - centsHT) / 100,
-    totalTTC: prixIncomplet || !allValid ? null : centsTTC / 100,
+    totalHT: prixIncomplet || !allValid ? null : centsToDa(centsHT),
+    totalTVA: prixIncomplet || !allValid ? null : centsToDa(centsTTC - centsHT),
+    totalTTC: prixIncomplet || !allValid ? null : centsToDa(centsTTC),
     prixIncomplet,
     // Un ticket avec une ligne sans prix strictement positif n'est jamais vendable (F-01).
     valide: allValid && !prixIncomplet,
@@ -298,6 +222,41 @@ export function computeCartTotals(cart: readonly CartItem[]): CartTotals {
 }
 
 /** Contrôle le stock éligible (hors bloqués et hors périmés) pour chaque ligne du panier. */
+export type CartFinancialsOptions = {
+  mixedBoxes?: readonly { fixedBoxPriceDa: number; packagingDa: number; componentsTotalDa: number }[];
+  manualPackagingDa?: number;
+  manualDiscountDa?: number;
+  modePaiement?: string;
+  splitPayments?: readonly { mode: string; amountDa: number }[];
+  includeStampDuty?: boolean;
+  isCredit?: boolean;
+};
+
+/** Délègue tout le calcul monétaire (lignes, boîtes, remises, TVA, timbre) à money-dz. */
+export function computeCartFinancials(
+  cart: readonly CartItem[],
+  options: CartFinancialsOptions = {},
+): ReturnType<typeof calculateCartFinancials> {
+  const lines: CartFinancialLineInput[] = [];
+  for (const item of cart) {
+    if (!Number.isFinite(item.qte) || item.qte <= 0) continue;
+    if (item.prixHT === null || item.tva === null) continue;
+    if (!Number.isFinite(item.prixHT) || !Number.isFinite(item.tva)) continue;
+    lines.push({ qte: item.qte, prixHT: item.prixHT, tvaPct: item.tva });
+  }
+  const input: CartFinancialsInput = {
+    lines,
+    mixedBoxes: options.mixedBoxes,
+    manualPackagingDa: options.manualPackagingDa,
+    manualDiscountDa: options.manualDiscountDa,
+    modePaiement: options.modePaiement,
+    splitPayments: options.splitPayments,
+    includeStampDuty: options.includeStampDuty,
+    isCredit: options.isCredit,
+  };
+  return calculateCartFinancials(input);
+}
+
 export function checkCartStock(
   cart: readonly CartItem[],
   siteId: string,
@@ -326,19 +285,30 @@ export function checkCartStock(
   return alerts;
 }
 
+export type ParsedCartSaleLine = {
+  articleId: string;
+  qte: number;
+  puFige?: number;
+  prixTtcFige?: number;
+};
+
 export type ParsedCartSaleInput = {
   siteId: string;
   ticket: string | null;
   modePaiement: PaymentMode;
-  lignes: { articleId: string; qte: number }[];
-  /** Remise anti-gaspillage (DA) ; bornée à 90 % du ticket côté base. */
+  lignes: ParsedCartSaleLine[];
+  discountDa: number;
+  packagingId: string;
+  packagingDa: number;
+  packagingLabel: string;
+  splitPayments: { mode: PaymentMode; amountDa: number }[];
   remiseDa: number;
-  /** Surcharge d'emballage (DA) et son libellé comptoir. */
-  emballageDa: number;
   emballageLibelle: string | null;
-  /** Ventilation espèces/carte/mobile d'un paiement mixte. */
   paiementsDetail: SplitPaymentPart[];
+  dateVenteOriginale: string | null;
 };
+
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Validation serveur stricte d'un ticket panier (multi-ligne ou mono-ligne).
@@ -349,49 +319,18 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
   if (!UUID_RE.test(siteId)) throw new Error("Site : identifiant invalide.");
 
   const modeRaw = String(formData.get("modePaiement") ?? "especes").trim() || "especes";
-  // « paiement_mixte » est un mode de saisie de comptoir : la vente réelle
-  // reste journalisée sous « especes » (voir summarizeSplitPayment).
-  if (modeRaw === "paiement_mixte") throw new Error("Paiement mixte : détail illisible, reclenchez le ticket.");
   if (!isPaymentMode(modeRaw)) throw new Error("Mode de règlement invalide.");
-
-  // Remise anti-gaspillage : montant positif borné, refusé au-delà du panier.
-  const remiseRaw = Number(String(formData.get("remiseAntiGaspiDa") ?? "0").replace(",", "."));
-  const remiseDa = Number.isFinite(remiseRaw) && remiseRaw > 0 ? Math.round(remiseRaw * 100) / 100 : 0;
-  if (remiseDa > 100_000_000) throw new Error("Remise anti-gaspillage hors limites.");
-
-  // Emballage / boîte : surcharge de comptoir, jamais négative.
-  const emballageRaw = Number(String(formData.get("emballageDa") ?? "0").replace(",", "."));
-  const emballageDa = Number.isFinite(emballageRaw) && emballageRaw > 0 ? Math.round(emballageRaw * 100) / 100 : 0;
-  if (emballageDa > 1_000_000) throw new Error("Surcharge d'emballage hors limites.");
-  const emballageLibelleRaw = String(formData.get("emballageLibelle") ?? "").trim().slice(0, 80);
-  const emballageLibelle = emballageLibelleRaw || null;
-
-  // Détail d'un paiement mixte : au plus 4 lignes, montants positifs.
-  const detailRaw = String(formData.get("paiementsDetailJson") ?? "").trim();
-  let paiementsDetail: SplitPaymentPart[] = [];
-  if (detailRaw) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(detailRaw);
-    } catch {
-      throw new Error("Paiement mixte illisible.");
-    }
-    if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 4) {
-      throw new Error("Paiement mixte : 1 à 4 règlements attendus.");
-    }
-    paiementsDetail = parsed.map((entree) => {
-      const e = (entree ?? {}) as { mode?: unknown; amountDa?: unknown };
-      const amount = Number(e.amountDa);
-      if (!isPaymentMode(e.mode) || e.mode === "paiement_mixte") throw new Error("Mode de règlement mixte invalide.");
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000_000) throw new Error("Montant de règlement invalide.");
-      return { mode: e.mode, amountDa: Math.round(amount * 100) / 100 };
-    });
-  }
+  if (modeRaw === "paiement_mixte") throw new Error("Paiement mixte : détail illisible, reclenchez le ticket.");
 
   const ticketRaw = String(formData.get("ticket") ?? "").trim();
   if (ticketRaw !== "" && !UUID_RE.test(ticketRaw)) throw new Error("Référence de ticket invalide.");
 
-  const merged = new Map<string, number>();
+  const dateOrigRaw = String(formData.get("dateVenteOriginale") ?? "").trim();
+  if (dateOrigRaw !== "" && !ISO_DATE_ONLY_RE.test(dateOrigRaw)) {
+    throw new Error("Date de vente d'origine invalide (format AAAA-MM-JJ attendu).");
+  }
+
+  const merged = new Map<string, { qte: number; puFige?: number; prixTtcFige?: number }>();
   const rawJson = String(formData.get("lignesJson") ?? "").trim();
 
   if (rawJson) {
@@ -406,16 +345,29 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
     }
     for (const entry of parsed) {
       if (!entry || typeof entry !== "object") throw new Error("Ligne de panier invalide.");
-      const e = entry as { articleId?: unknown; qte?: unknown };
+      const e = entry as { articleId?: unknown; qte?: unknown; puFige?: unknown; prixTtcFige?: unknown };
       const artId = String(e.articleId ?? "").trim();
       if (!UUID_RE.test(artId)) throw new Error("Produit du panier invalide.");
       const qte = Number(e.qte);
       if (!isValidCartQty(qte)) {
         throw new Error("Quantité invalide (entre 0,0001 et 100 000 000, 4 décimales maximum).");
       }
-      const next = round4((merged.get(artId) ?? 0) + qte);
-      if (!isValidCartQty(next)) throw new Error("Quantité cumulée trop élevée.");
-      merged.set(artId, next);
+      const prev = merged.get(artId);
+      const nextQte = round4((prev?.qte ?? 0) + qte);
+      if (!isValidCartQty(nextQte)) throw new Error("Quantité cumulée trop élevée.");
+      const puFigeNum = e.puFige !== undefined && e.puFige !== null && e.puFige !== "" ? Number(e.puFige) : undefined;
+      if (puFigeNum !== undefined && (!Number.isFinite(puFigeNum) || puFigeNum <= 0 || puFigeNum > MAX_CART_QTE)) {
+        throw new Error("Prix unitaire figé invalide.");
+      }
+      const prixTtcNum = e.prixTtcFige !== undefined && e.prixTtcFige !== null && e.prixTtcFige !== "" ? Number(e.prixTtcFige) : undefined;
+      if (prixTtcNum !== undefined && (!Number.isFinite(prixTtcNum) || prixTtcNum <= 0 || prixTtcNum > MAX_CART_QTE)) {
+        throw new Error("Prix TTC figé invalide.");
+      }
+      merged.set(artId, {
+        qte: nextQte,
+        ...(puFigeNum !== undefined ? { puFige: round4(puFigeNum) } : prev?.puFige !== undefined ? { puFige: prev.puFige } : {}),
+        ...(prixTtcNum !== undefined ? { prixTtcFige: roundHalfUp(prixTtcNum) } : prev?.prixTtcFige !== undefined ? { prixTtcFige: prev.prixTtcFige } : {}),
+      });
     }
   } else {
     const ids = formData.getAll("articleId").map((v) => String(v).trim()).filter(Boolean);
@@ -428,20 +380,86 @@ export function parseCartSaleInput(formData: FormData): ParsedCartSaleInput {
       if (!isValidCartQty(qtes[i])) {
         throw new Error("Quantité invalide (entre 0,0001 et 100 000 000, 4 décimales maximum).");
       }
-      const next = round4((merged.get(ids[i]) ?? 0) + qtes[i]);
-      if (!isValidCartQty(next)) throw new Error("Quantité cumulée trop élevée.");
-      merged.set(ids[i], next);
+      const prev = merged.get(ids[i]);
+      const nextQte = round4((prev?.qte ?? 0) + qtes[i]);
+      if (!isValidCartQty(nextQte)) throw new Error("Quantité cumulée trop élevée.");
+      merged.set(ids[i], { qte: nextQte });
+    }
+  }
+
+  const discountRaw = Number(String(formData.get("discountDa") ?? formData.get("remiseAntiGaspiDa") ?? 0).replace(",", "."));
+  const discountDa = Number.isFinite(discountRaw) && discountRaw > 0 ? roundHalfUp(discountRaw) : 0;
+  const packagingId = String(formData.get("packagingId") ?? "none").trim().slice(0, 60) || "none";
+  const packagingDaRaw = Number(String(formData.get("packagingDa") ?? formData.get("emballageDa") ?? 0).replace(",", "."));
+  const packagingDa = Number.isFinite(packagingDaRaw) && packagingDaRaw > 0 ? roundHalfUp(packagingDaRaw) : 0;
+  const packagingLabel = String(formData.get("packagingLabel") ?? formData.get("emballageLibelle") ?? "").trim().slice(0, 120);
+  const splitPayments: { mode: PaymentMode; amountDa: number }[] = [];
+  if (discountDa > 100_000_000) throw new Error("Remise anti-gaspillage hors limites.");
+  if (packagingDa > 1_000_000) throw new Error("Surcharge d’emballage hors limites.");
+  const splitRaw = String(formData.get("splitPaymentJson") ?? formData.get("paiementsDetailJson") ?? "").trim();
+  if (splitRaw) {
+    try {
+      const parsedSplit = JSON.parse(splitRaw);
+      if (!Array.isArray(parsedSplit) || parsedSplit.length < 1 || parsedSplit.length > 4) throw new Error("Paiement mixte : 1 à 4 règlements attendus.");
+      if (Array.isArray(parsedSplit)) {
+        for (const p of parsedSplit) {
+          if (p && typeof p === "object") {
+            const entry = p as { mode?: unknown; amountDa?: unknown };
+            const amt = Number(entry.amountDa);
+            if (!isPaymentMode(entry.mode) || entry.mode === "paiement_mixte") throw new Error("Mode de règlement mixte invalide.");
+            if (typeof entry.amountDa !== "number" || !Number.isFinite(amt) || amt <= 0 || amt > 100_000_000) throw new Error("Montant de règlement invalide.");
+            splitPayments.push({ mode: entry.mode, amountDa: roundHalfUp(amt) });
+          }
+        }
+      }
+    } catch (ignoredErr) {
+      logIgnoredError("pos-cart:split-json", ignoredErr);
+      if (ignoredErr instanceof Error && ignoredErr.message.startsWith("Paiement mixte") || ignoredErr instanceof Error && ignoredErr.message.startsWith("Mode de règlement") || ignoredErr instanceof Error && ignoredErr.message.startsWith("Montant de règlement")) throw ignoredErr;
+      throw new Error("Paiement mixte illisible.");
     }
   }
 
   return {
     siteId,
     ticket: ticketRaw || null,
-    modePaiement: modeRaw,
-    lignes: [...merged.entries()].map(([articleId, qte]) => ({ articleId, qte })),
-    remiseDa,
-    emballageDa,
-    emballageLibelle,
-    paiementsDetail,
+    modePaiement: modeRaw as Exclude<PaymentMode, "paiement_mixte">,
+    lignes: [...merged.entries()].map(([articleId, v]) => ({
+      articleId,
+      qte: v.qte,
+      ...(v.puFige !== undefined ? { puFige: v.puFige } : {}),
+      ...(v.prixTtcFige !== undefined ? { prixTtcFige: v.prixTtcFige } : {}),
+    })),
+    discountDa,
+    packagingId,
+    packagingDa,
+    packagingLabel,
+    splitPayments,
+    remiseDa: discountDa,
+    emballageLibelle: packagingLabel || null,
+    paiementsDetail: splitPayments,
+    dateVenteOriginale: dateOrigRaw || null,
   };
+}
+
+/**
+ * RT-01 / ML-01 : interdit au rôle `vendeur` d'injecter un `prixTtcFige` ou `puFige`
+ * sur une vente en ligne sans validation PIN patron. Les reprises hors-ligne explicites
+ * (`dateVenteOriginale` fournie) restent soumises au bornage strict côté SQL (±1 %,
+ * aucune baisse de prix sans PIN patron + alerte `notifications_patron`).
+ */
+export function guardVendorFrozenPrices(
+  input: ParsedCartSaleInput,
+  options: { role: string; hasOwnerPin: boolean },
+): { ok: true } | { ok: false; erreur: string } {
+  const hasFrozen = input.lignes.some((l) => l.puFige !== undefined || l.prixTtcFige !== undefined);
+  if (!hasFrozen || options.role !== "vendeur") {
+    return { ok: true };
+  }
+  if (!options.hasOwnerPin && !input.dateVenteOriginale) {
+    return {
+      ok: false,
+      erreur: "Prix figé interdit au comptoir vendeur sans validation PIN patron.",
+    };
+  }
+  return { ok: true };
 }

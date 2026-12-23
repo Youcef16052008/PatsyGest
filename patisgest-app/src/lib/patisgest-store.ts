@@ -1,14 +1,16 @@
 /** Moteur de démonstration local. Aucune donnée n'est synchronisée avec Supabase. */
 import type { PaymentMode } from './pos-cart.ts';
+import { calculerTimbreFiscalDz } from './fiscalite-dz.ts';
 import type { CashDrawerDeclaration } from './reconciliation.ts';
 import { normalizeAlertSettings, type DailyProductionEntry } from './daily-production.ts';
+import { buildMasterCatalogueImportPayload, normalizeCatalogueNameKey, type CatalogueLocale, type MasterCatalogueTvaRegime, type PackCode } from './catalogue-maitre-dz.ts';
 
-export type Article = { id: string; code: string; nom: string; niveau: 'matiere' | 'sous_recette' | 'produit'; unite: string; seuil: number; alerteJours?: number; prix: number; tva: number; origine?: 'recette' | 'revente'; photo?: string | null };
+export type Article = { id: string; code: string; nom: string; niveau: 'matiere' | 'sous_recette' | 'produit'; unite: string; seuil: number; alerteJours?: number; prix: number; tva: number; origine?: 'recette' | 'revente'; photo?: string | null; dernierPuAchat?: number; marques?: string; colisageLibelle?: string; colisageQte?: number; volatility?: 'STABLE' | 'MODEREE' | 'FORTE'; isRegulated?: boolean; regulatedMaxUnitDa?: number | null };
 export type Lot = { id: string; articleId: string; site: string; numero: string; qte: number; pu: number; dlc: string; date: string; bloque: boolean; congele: boolean; costEstimated?: boolean; origin?: LotOrigin };
 export type LotOrigin = {type:'purchase'; purchaseId:string; supplier:string} | {type:'production'; productionId:string} | {type:'transfer'; fromLotId:string; transferId:string};
 export type Movement = { id: string; lotId: string; articleId: string; qte: number; reference: string; date: string };
 export type SaleCartLine = { articleId: string; qty: number; unitPriceHT: number; vatPercent: number; totalHT: number; totalTTC: number; missing: number; lots: string[]; lotDetails: {lotId:string; qty:number}[] };
-export type Sale = { id: string; numero?: string; site?: string; articleId: string; qty: number; totalHT: number; totalTTC: number; missing: number; lots: string[]; lotDetails?: {lotId:string; qty:number}[]; lines?: SaleCartLine[]; modePaiement?: PaymentMode; venteACredit?:boolean; date: string; source?: 'caisse'|'z-import'; unitPriceHT?:number; vatPercent?:number };
+export type Sale = { id: string; numero?: string; site?: string; articleId: string; qty: number; totalHT: number; totalTTC: number; missing: number; lots: string[]; lotDetails?: {lotId:string; qty:number}[]; lines?: SaleCartLine[]; modePaiement?: PaymentMode; venteACredit?:boolean; discountDa?: number; packagingDa?: number; packagingLabel?: string; paiementsDetail?: { mode: string; amountDa: number }[]; timbreFiscalDa?: number; date: string; source?: 'caisse'|'z-import'; unitPriceHT?:number; vatPercent?:number };
 export type RestockRequest = { id: string; targetDate: string; site: string; articleId: string; qty: number; motif: string; demandeur: string; status: 'ouverte'|'planifiee'|'transferee'|'annulee'; ofId?: string; transferId?: string; createdAt: string };
 /** Site déclaré dans la démo locale : le propriétaire peut en ajouter autant qu'il veut. */
 export type DemoSite = { id: string; nom: string; type: 'boutique' | 'laboratoire'; adresse: string | null };
@@ -126,13 +128,17 @@ export function receive(state: State, input: Omit<Lot, 'id'|'date'|'bloque'|'con
 export function sellCart(
   state: State,
   items: readonly { articleId: string; qty: number }[],
-  opts: { ticket?: string; modePaiement?: PaymentMode; date?: string; site?: string } = {},
+  opts: { ticket?: string; modePaiement?: PaymentMode; date?: string; site?: string; discountDa?: number; packagingDa?: number; packagingLabel?: string; paiementsDetail?: { mode: string; amountDa: number }[]; venteACredit?: boolean } = {},
 ): State {
   const ticketId = (opts.ticket ?? '').trim() || id();
   // Idempotence : rejouer un ticket déjà enregistré retourne l'état intact, sans seconde sortie de stock.
   if (state.sales.some(s => s.id === ticketId)) return state;
   if (!items.length || items.length > 50) throw new Error('Le panier doit contenir entre 1 et 50 produits.');
-  const modePaiement: PaymentMode = opts.modePaiement && ['especes','cheque_virement'].includes(opts.modePaiement) ? opts.modePaiement : 'especes';
+  const modePaiement: PaymentMode = opts.modePaiement && ['especes','carte','mobile','cheque_virement','paiement_mixte'].includes(opts.modePaiement) ? opts.modePaiement : 'especes';
+  const cleanAmount = (value: number | undefined) => { if (value == null) return 0; if (!Number.isFinite(value) || value < 0 || value > 100_000_000 || Math.abs(moneyCents(value) - value * 100) > 1e-6) throw new Error('Montant de remise ou d’emballage invalide.'); return moneyCents(value); };
+  const discount = cleanAmount(opts.discountDa), packaging = cleanAmount(opts.packagingDa);
+  const detail = opts.paiementsDetail?.map(p => ({ mode: p.mode, amountDa: cleanAmount(p.amountDa) / 100 }));
+  if (detail && (detail.length < 2 || detail.length > 4 || detail.some(p => !['especes','carte','mobile','cheque_virement'].includes(p.mode) || p.amountDa <= 0))) throw new Error('Paiement mixte invalide.');
   const saleDate = opts.date && isValidDate(opts.date) ? opts.date : today();
   const site = opts.site ?? 'Boutique';
   // Fusionner les doublons éventuels avant validation et déstockage.
@@ -199,6 +205,27 @@ export function sellCart(
     });
   }
 
+  const grossTTC = sumTTC, grossHT = sumHT;
+  if (discount > grossTTC + packaging) throw new Error('La remise dépasse le total du ticket.');
+  const netTTC = grossTTC + packaging - discount;
+  let netHT = grossHT + packaging;
+  if (discount > 0) {
+    const productDiscount = Math.min(discount, grossTTC);
+    const buckets = new Map<number, number>();
+    for (const line of saleLines) if (line.totalTTC > 0) buckets.set(line.vatPercent, (buckets.get(line.vatPercent) ?? 0) + moneyCents(line.totalTTC));
+    const ordered = [...buckets.entries()].sort((a,b) => b[0] - a[0]);
+    let left = productDiscount;
+    for (let i = 0; i < ordered.length; i++) {
+      const [rate, bucketTTC] = ordered[i];
+      const discountTTC = i === ordered.length - 1 ? left : Math.min(left, Math.round(productDiscount * bucketTTC / grossTTC));
+      left -= discountTTC;
+      netHT -= Math.round(discountTTC / (1 + rate / 100));
+    }
+    netHT -= discount - productDiscount;
+  }
+  if (detail && !opts.venteACredit && Math.abs(detail.reduce((n,p) => n + moneyCents(p.amountDa),0) - netTTC) > 5) throw new Error('La somme des paiements mixtes ne correspond pas au net TTC.');
+  const cash = opts.venteACredit ? 0 : detail ? detail.filter(p => p.mode === 'especes').reduce((n,p) => n + p.amountDa,0) : modePaiement === 'especes' ? netTTC / 100 : 0;
+  const timbre = calculerTimbreFiscalDz(cash, cash > 0 ? 'especes' : 'carte').montantDa;
   const first = saleLines[0];
   const numero = `TK-${ticketId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
   const sale: Sale = {
@@ -207,13 +234,18 @@ export function sellCart(
     site,
     articleId: first.articleId,
     qty: saleLines.length === 1 ? first.qty : sumQty,
-    totalHT: sumHT / 100,
-    totalTTC: sumTTC / 100,
+    totalHT: netHT / 100,
+    totalTTC: netTTC / 100,
     missing: sumMissing,
     lots: allLots,
     lotDetails: allDetails,
     lines: saleLines,
     modePaiement,
+    ...(opts.venteACredit ? { venteACredit: true } : {}),
+    ...(discount > 0 ? { discountDa: discount / 100 } : {}),
+    ...(packaging > 0 ? { packagingDa: packaging / 100, ...(opts.packagingLabel ? { packagingLabel: opts.packagingLabel.trim().slice(0,120) } : {}) } : {}),
+    ...(detail && !opts.venteACredit ? { paiementsDetail: detail } : {}),
+    ...(timbre > 0 ? { timbreFiscalDa: timbre } : {}),
     date: saleDate,
     source: 'caisse',
   };
@@ -252,7 +284,8 @@ export function recipeCost(state:State, recipeId='recette-eclair', versionNumber
     const art=state.articles.find(a=>a.id===i.articleId);
     const factor=unitFactor(i.unite, art?.unite);
     const lot=fefo(state.lots,i.articleId,'Labo',asOf)[0];
-    if (lot && lot.pu > 0) {
+    const starterSubLot = art?.niveau === 'sous_recette' && lot?.numero.startsWith('INIT-') && depth < 3 && state.recipes.some((r) => r.productId === art.id);
+    if (lot && lot.pu > 0 && !starterSubLot) {
       return {...i,id:i.articleId,article:art?.nom ?? i.articleId,unitPrice:lot.pu*factor,costEstimated:!!lot.costEstimated};
     }
     if (art?.niveau==='sous_recette' && depth < 3) {
@@ -782,6 +815,63 @@ export function updateArticle(
   }
   if (patch.photo !== undefined) next.photo = patch.photo;
   return { ...state, articles: state.articles.map((a) => (a.id === articleId ? next : a)) };
+}
+
+/** Import catalogue idempotent dans la démo, sans écrasement des articles, prix ou fiches existants. */
+export function importMasterCatalogueIntoDemo(
+  state: State,
+  opts: { selectedPacks: readonly PackCode[]; selectedFamilies?: readonly string[]; tvaRegime?: MasterCatalogueTvaRegime; stockDepart?: boolean; locale?: CatalogueLocale },
+): { next: State; insertedMaterials: number; insertedBases: number; insertedProducts: number; insertedRecipes: number; skippedExisting: number; lotsCreated: number } {
+  const { payload } = buildMasterCatalogueImportPayload(opts.selectedPacks, opts.selectedFamilies, { locale: opts.locale ?? 'fr', tvaRegime: opts.tvaRegime ?? 'ifu_0' });
+  const next = { ...state, articles: [...state.articles], lots: [...state.lots], movements: [...state.movements], recipes: [...state.recipes] };
+  const byCode = new Map<string, Article>();
+  const byName = new Map<string, Article>();
+  const register = (article: Article) => { byCode.set(article.code.trim().toUpperCase(), article); byName.set(normalizeCatalogueNameKey(article.nom), article); };
+  next.articles.forEach(register);
+  const counts = { insertedMaterials: 0, insertedBases: 0, insertedProducts: 0, insertedRecipes: 0, skippedExisting: 0, lotsCreated: 0 };
+  const stamp = today();
+  const dlcDate = new Date(`${stamp}T00:00:00Z`); dlcDate.setUTCDate(dlcDate.getUTCDate() + 180);
+  const defaultDlc = dlcDate.toISOString().slice(0, 10);
+  const labo = next.sites?.find((s) => s.type === 'laboratoire')?.id ?? 'Labo';
+  const boutique = next.sites?.find((s) => s.type === 'boutique')?.id ?? 'Boutique';
+  const unit = (value: string) => value === 'u' ? 'pcs' : value;
+  const ensureArticle = (code: string, nom: string, values: Omit<Article, 'id' | 'code' | 'nom'>, counter: 'insertedMaterials' | 'insertedBases' | 'insertedProducts') => {
+    const found = byCode.get(code.toUpperCase()) ?? byName.get(normalizeCatalogueNameKey(nom));
+    if (found) { counts.skippedExisting += 1; register(found); return { article: found, inserted: false }; }
+    const article: Article = { id: `cat-${code.toLowerCase()}`, code: code.toUpperCase(), nom, ...values };
+    next.articles.push(article); register(article); counts[counter] += 1; return { article, inserted: true };
+  };
+  const addInitLot = (article: Article, code: string, qty: number, pu: number, site: string) => {
+    if (!opts.stockDepart || next.lots.some((l) => l.articleId === article.id)) return;
+    const lot: Lot = { id: `init-${code.toLowerCase()}`, articleId: article.id, site, numero: `INIT-${code}`, qte: Math.max(1, qty), pu: roundMoney(pu), dlc: defaultDlc, date: stamp, bloque: false, congele: false, costEstimated: true };
+    next.lots.push(lot); next.movements.push({ id: `move-${lot.id}`, lotId: lot.id, articleId: article.id, qte: lot.qte, reference: `Stock départ · ${code}`, date: stamp }); counts.lotsCreated += 1;
+  };
+  for (const m of payload.materials) {
+    const { article, inserted } = ensureArticle(m.code, m.nom, { niveau: 'matiere', unite: unit(m.unite), seuil: m.seuil, alerteJours: 7, prix: 0, tva: m.tva, dernierPuAchat: m.unitPriceDa, marques: m.brandsMention || undefined, colisageLibelle: m.packLabel || undefined, colisageQte: m.packQty || undefined, volatility: m.volatility, isRegulated: m.isRegulated, regulatedMaxUnitDa: m.regulatedMaxUnitDa }, 'insertedMaterials');
+    void inserted; addInitLot(article, m.code, m.seuil, m.unitPriceDa, labo);
+  }
+  const makeRecipe = (code: string, name: string, article: Article, yieldQty: number, ingredients: { code: string; qty: number; unit: string }[]) => {
+    const already = next.recipes.some((r) => r.productId === article.id || normalizeCatalogueNameKey(r.name) === normalizeCatalogueNameKey(name));
+    if (already) { counts.skippedExisting += 1; return; }
+    const lines: RecipeIngredient[] = ingredients.flatMap((ingredient) => {
+      const ref = byCode.get(ingredient.code.toUpperCase());
+      return ref ? [{ articleId: ref.id, qty: ingredient.qty, parage: 0, unite: unit(ingredient.unit) }] : [];
+    });
+    if (!lines.length) return;
+    next.recipes.push({ id: `recipe-${code.toLowerCase()}`, name, productId: article.id, versions: [{ version: 1, baseYield: Math.max(0.001, yieldQty), lossPercent: 0, labourMinutes: 0, hourlyRate: 0, chargesPercent: 0, packaging: 0, energy: 0, overhead: 0, ingredients: lines }] });
+    counts.insertedRecipes += 1;
+  };
+  for (const base of payload.baseRecipes) {
+    const { article } = ensureArticle(base.code, base.nom, { niveau: 'sous_recette', unite: unit(base.yieldUnit), seuil: 1, prix: 0, tva: 0, dernierPuAchat: base.estimatedUnitCostDa }, 'insertedBases');
+    makeRecipe(base.code, base.nom, article, base.yieldQty, base.ingredients);
+    addInitLot(article, base.code, base.yieldQty, base.estimatedUnitCostDa, labo);
+  }
+  for (const product of payload.products) {
+    const { article } = ensureArticle(product.code, product.nom, { niveau: 'produit', unite: unit(product.sellUnit), seuil: product.seuil, prix: product.pvHt, tva: product.tva, origine: 'recette', dernierPuAchat: product.estimatedUnitCostDa }, 'insertedProducts');
+    makeRecipe(product.code, product.nom, article, product.yieldQty, product.ingredients);
+    addInitLot(article, product.code, product.seuil, product.estimatedUnitCostDa, boutique);
+  }
+  return { next, ...counts };
 }
 
 /** Supprime un article et tous ses lots ; les mouvements et ventes existants restent traçables en lecture seule. */

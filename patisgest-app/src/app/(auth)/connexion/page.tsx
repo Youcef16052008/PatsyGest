@@ -1,32 +1,139 @@
 import Link from "next/link";
-import { demoEnabled } from "@/lib/auth";
-import LoginForm from "./login-form";
+import { redirect } from "next/navigation";
+import { demoEnabled, getAuthenticatedOnboardingState, getSessionContextDetaille } from "@/lib/auth";
+import { isAuthErrorCode, resolveAuthCallbackDestination } from "@/lib/onboarding-routing";
 import { quickDemoLogin } from "@/lib/actions-auth";
-import { Icon } from "@/components/workspace-icons";
-import { QuickColorMode } from "@/components/appearance";
+import { LanguageToggle, Tr } from "@/components/locale-provider";
+import PatisgestShowcase from "./patisgest-showcase";
+import "./patisgest-showcase.css";
+import "./connexion.css";
+import PatisgestThemeToggle from "./theme-toggle";
+import LoginForm from "./login-form";
 
-export default function ConnexionPage() {
-  return <main className="pg-login">
-    <section className="pg-login-brand" aria-label="PâtisGest">
-      <span className="pg-brand"><span className="pg-brand-mark"><Icon name="logo" size={24}/></span><span className="pg-brand-copy"><strong>PâtisGest</strong><small>Boulangeries · Viennoiseries · Pâtisseries · Cake Shops · Algérie</small></span></span>
-      <div><p className="pg-kicker">Conçu pour les artisans algériens</p><p className="pg-login-tagline">Protégez vos marges. Maîtrisez votre caisse.</p></div>
-    </section>
-    <section className="pg-login-card">
-      <section aria-label="Pour votre pâtisserie"><h2>Votre boutique, vos chiffres, vos décisions</h2><ul><li>Connaître la marge réelle de chaque gâteau.</li><li>Retrouver les acomptes et les retraits à préparer.</li><li>Rapprocher le tiroir de caisse en fin de journée.</li></ul><p>Accès selon les rôles · interface FR / عربي / EN · montants en DA. BaridiMob et CIB : suivi des règlements, sans exécution de paiement. Les outils locaux restent sur cet appareil ; les opérations connectées nécessitent Internet.</p></section><div className="pg-login-heading"><div><p className="pg-kicker">Bienvenue</p><h1>Votre espace PâtisGest</h1></div><QuickColorMode/></div>
-      <p className="pg-page-description">Connectez-vous pour retrouver vos stocks, vos ventes et vos commandes de gâteaux.</p>
-      <LoginForm/>
-      <div className="pg-login-demo">
-        <h2>Outil libre sans compte</h2>
-        <p>Calculez vos parts, tailles de moule, coût de revient et prix juste en DA sans inscription.</p>
-        <Link href="/estimation" className="pg-button pg-button-secondary">
-          Calculateur parts, moules &amp; prix (DA) <Icon name="arrow" size={17}/>
-        </Link>
-      </div>
-      {demoEnabled() && <div className="pg-login-demo"><h2>Découvrir l’atelier en démo</h2><p>Démo locale avec des données fictives, sans connexion à votre établissement.</p>
-        {[["amina@patisserie.dz", "Propriétaire"],["sara@patisserie.dz", "Laboratoire"],["amine@patisserie.dz", "Vendeur"]].map(([email, label]) => <form key={email} action={quickDemoLogin}>
-          <input type="hidden" name="email" value={email}/><button type="submit" className="pg-button pg-button-secondary">Essayer · {label} <Icon name="arrow" size={17}/></button>
-        </form>)}
-      </div>}
-    </section>
-  </main>;
+const DEMO_ROLES = [
+  { email: "amina@patisserie.dz", fr: "Essayer · Propriétaire", ar: "جرّب · المالك", en: "Try · Owner" },
+  { email: "sara@patisserie.dz", fr: "Essayer · Laboratoire", ar: "جرّب · المخبر", en: "Try · Kitchen lab" },
+  { email: "amine@patisserie.dz", fr: "Essayer · Vendeur", ar: "جرّب · البائع", en: "Try · Cashier" },
+] as const;
+
+export default async function ConnexionPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{
+    email?: string;
+    switch?: string;
+    auth_error?: string;
+    next?: string;
+  }>;
+}) {
+  const showDemo = demoEnabled();
+  const params = searchParams ? await searchParams : undefined;
+  const initialEmail = typeof params?.email === "string" ? params.email.trim().slice(0, 120) : "";
+  const switchedAccount = params?.switch === "1";
+  const authErrorParam = params?.auth_error;
+  const initialAuthError = isAuthErrorCode(authErrorParam) ? authErrorParam : undefined;
+  const rawNext = typeof params?.next === "string" ? params.next.trim().slice(0, 200) : "";
+  // Le callback revalide une seconde fois avec l'origine réelle. Ici, on évite
+  // surtout de propager des valeurs manifestement externes ou dangerouses.
+  const safeNextPath =
+    rawNext.startsWith("/") &&
+    !rawNext.startsWith("//") &&
+    !rawNext.startsWith("/\\") &&
+    !rawNext.includes("\\") &&
+    !/[\u0000-\u001F\u007F]/.test(rawNext)
+      ? rawNext
+      : "";
+
+  if (!switchedAccount && !initialAuthError) {
+    const { raison: raisonSession } = await getSessionContextDetaille();
+    if (raisonSession === "essai-verrouille") redirect("/tableau-de-bord");
+    const onboarding = await getAuthenticatedOnboardingState();
+    // En démo locale, la page sert aussi à changer de rôle de démonstration.
+    if (onboarding.authenticated && onboarding.mode !== "pilote-local") {
+      redirect(
+        resolveAuthCallbackDestination({
+          authenticated: true,
+          role: onboarding.role,
+          hasClient: onboarding.hasClient,
+          onboardingCompleted: onboarding.onboardingCompleted,
+          lookupFailed: onboarding.lookupFailed,
+          nextPath: safeNextPath || null,
+        }),
+      );
+    }
+  }
+
+  return (
+    <>
+      {/* Left Panel (~48%): Midnight Fig Dark Showcase Stage */}
+      <PatisgestShowcase />
+
+      {/* Right Panel (~52%): Accessible SaaS Auth Panel (Light Porcelain / Dark Midnight Fig) */}
+      <main className="mp-auth-panel">
+        <div className="mp-auth-topbar">
+          <div className="mp-env-tag">
+            <Tr fr="Espace Pâtisserie" ar="فضاء الحلويات" en="Bakery Workspace" />
+            <span aria-hidden="true">·</span>
+            <Tr fr="Atelier" ar="المخبر" en="Atelier" />
+          </div>
+          <div className="flex items-center gap-2">
+            <LanguageToggle compact />
+            <PatisgestThemeToggle />
+          </div>
+        </div>
+
+        <section className="mp-auth-body" aria-labelledby="mp-auth-heading">
+          <header className="mp-auth-header">
+            <h1 id="mp-auth-heading" className="mp-auth-title">
+              <Tr fr="Bienvenue sur PâtisGest" ar="مرحباً بك في PâtisGest" en="Welcome to PâtisGest" />
+            </h1>
+            <p className="mp-auth-subtitle">
+              <Tr
+                fr="Connectez-vous pour gérer votre caisse, vos commandes et votre stock."
+                ar="سجّل دخولك لإدارة الكاسة والطلبيات والمخزون."
+                en="Sign in to manage your register, orders, and stock."
+              />
+            </p>
+          </header>
+
+          <LoginForm
+            initialEmail={initialEmail}
+            switchedAccount={switchedAccount}
+            initialAuthError={initialAuthError}
+            nextPath={safeNextPath}
+          />
+
+          {showDemo && (
+            <>
+              <div className="mp-divider">
+                <Tr fr="Accès démo instantané" ar="دخول تجريبي فوري" en="Instant demo access" />
+              </div>
+              <div className="mp-demo-grid">
+                {DEMO_ROLES.map((role) => (
+                  <form key={role.email} action={quickDemoLogin} className="contents">
+                    <input type="hidden" name="email" value={role.email} />
+                    <button type="submit" className="mp-ghost-btn">
+                      <Tr fr={role.fr} ar={role.ar} en={role.en} />
+                    </button>
+                  </form>
+                ))}
+              </div>
+            </>
+          )}
+
+        </section>
+
+        <footer className="mp-auth-footer">
+          <Link href="/estimation" className="mp-estimate-link">
+            <Tr fr="Estimateur parts, moule & prix en dinars" ar="حاسبة الأطباق والأشكال والأسعار" en="Estimator: portions, mould & price" />
+          </Link>
+          <Tr
+            fr="DONNÉES PRIVÉES · COMPTOIR HORS-LIGNE"
+            ar="بيانات خاصة · كاشير يعمل بدون إنترنت"
+            en="PRIVATE DATA · OFFLINE-READY POS"
+          />
+        </footer>
+      </main>
+    </>
+  );
 }

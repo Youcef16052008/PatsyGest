@@ -72,6 +72,8 @@ async function provisionTenantWithRollback(
   };
 
   // Chemin atomique (migration 58) : une seule transaction SQL pour clients + sites + utilisateurs + equipe_sites.
+  // p_mode_gratuit est accepté uniquement par cette RPC réservée à service_role ;
+  // ce client admin est serveur et n'est jamais exposé au navigateur.
   const rpcRes = await admin.rpc("provisionner_espace_patisserie_admin", {
     p_auth_user_id: userId,
     p_nom_etab: nomEtab,
@@ -245,7 +247,7 @@ export async function creerComptePatisserie(
 
       const supabase = await createClient();
       await supabase.auth.signInWithPassword({ email, password });
-      redirect("/tableau-de-bord");
+      redirect("/bienvenue");
     } catch (err) {
       if (err && typeof err === "object" && "digest" in err) throw err;
       return { erreur: "Erreur lors de la création du compte." };
@@ -261,7 +263,7 @@ export async function creerComptePatisserie(
       options: { data: { nom: nomProp } },
     });
     if (error) {
-      return { erreur: messageUtilisateur(error, "Inscription refusée par Supabase") };
+      return { erreur: messageUtilisateur(error, "Inscription refusée") };
     }
     if (!data.session) {
       return {
@@ -272,6 +274,8 @@ export async function creerComptePatisserie(
             : "Compte créé. Confirmez votre e-mail puis connectez-vous pour démarrer votre essai de 90 jours.",
       };
     }
+    // Repli historique de la migration 51 : quatre arguments, statut `essai`
+    // obligatoire. Aucun drapeau de licence n'est transmis par l'utilisateur.
     const { error: rpcErr } = await supabase.rpc("creer_espace_patisserie", {
       p_nom_etablissement: nomEtab,
       p_nom_proprietaire: nomProp,
@@ -281,10 +285,10 @@ export async function creerComptePatisserie(
     if (rpcErr) {
       return { erreur: messageUtilisateur(rpcErr, "Création de l’espace impossible") };
     }
-    redirect("/tableau-de-bord");
+    redirect("/bienvenue");
   } catch (err) {
     if (err && typeof err === "object" && "digest" in err) throw err;
-    return { erreur: "Supabase inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 

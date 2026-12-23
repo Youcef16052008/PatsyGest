@@ -145,7 +145,7 @@ test('proposition locale : compense le résidu matière dans la perte', async ()
     await db.query("select public.terminer_of($1,2,'LOT-ARRONDI',current_date+1)",[ofId]);
     const loss=(await close(db)).rows[0].r;
     const order=(await db.query('select cout_reel from ordres_fabrication where id=$1',[ofId])).rows[0];
-    assert.equal(Number(loss.montant_matiere), 0.34);
+    assert.equal(Number(loss.montant_matiere), 0.33);
     assert.equal(Math.round((Number(order.cout_reel)+Number(loss.montant_matiere))*100),100);
   } finally { await db.close(); }
 });
@@ -189,7 +189,7 @@ test('proposition locale : réconciliation multi-lots, frais ou lots altérés r
     await db.exec('set role authenticated');
     await assert.rejects(close(db), /Lots ou couts incoherents/);
     await db.exec('reset role');
-    await db.query("update lots set pu=0.33 where numero='LOT-A'");
+    await db.query("update lots set pu=0.3333 where numero='LOT-A'");
     await db.exec('set role authenticated');
     const result = (await close(db)).rows[0].r;
     assert.equal(Number(result.montant_matiere), 0.34);

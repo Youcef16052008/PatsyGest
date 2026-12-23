@@ -173,12 +173,9 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
     revoke all on function public.patisgest_verifier_acces_equipe() from public, anon;
     grant execute on function public.patisgest_verifier_acces_equipe() to authenticated, service_role;
   `);
-  // Le marqueur est relevé au niveau EXIGÉ PAR LE BUILD, lu dans la source :
-  // aucun nombre en dur ici, le test suit la version livrée.
-  const sourceVersion = await readFile(new URL('../../src/lib/schema-version.ts', import.meta.url), 'utf8');
-  const versionRequise = Number(sourceVersion.match(/VERSION_SCHEMA_REQUISE\s*=\s*(\d+)/)?.[1]);
-  assert.ok(Number.isInteger(versionRequise) && versionRequise > 0, 'VERSION_SCHEMA_REQUISE introuvable dans la source');
-  await sql.unsafe(`update public.app_schema_version set version = ${versionRequise}, applique_le = now()`);
+  // Ce montage historique est incomplet. La version 78 est vérifiée ici ;
+  // la chaîne active et la version requise sont testées sur la pile complète.
+  const versionHistorique = 78;
   // Contrat catalogue requis par l'UI actuelle sur cette réplique historique.
   // Ce n'est pas le rejeu des migrations 60/61 : celui-ci est testé séparément
   // sur la chaîne complète. Conserver le filtrage tenant et les droits RPC.
@@ -198,6 +195,10 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
     revoke all on function public.catalogue_liaison() from public,anon;
     grant execute on function public.catalogue_liaison() to authenticated;
   `);
+  // Conserver le montage historique et ses policies restrictives, puis ajouter
+  // la vraie migration 78 nécessaire au nouveau routage de l'application.
+  await sql.unsafe(await readFile(new URL('../../supabase/78-onboarding-oauth-et-profil-shop.sql', import.meta.url), 'utf8'));
+  assert.equal((await sql`select version from public.app_schema_version where id=1`)[0]?.version, versionHistorique);
   const emails = ['owner@example.test', 'labo@example.test', 'vendeur@example.test', 'autre@example.test'];
   const roles = ['proprietaire', 'labo', 'vendeur', 'proprietaire'];
   const password = 'Test-only-password-12345!';
@@ -210,7 +211,9 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
     ok(await session.auth.signInWithPassword({ email, password }), 'Connexion Auth réelle');
     sessions.push(session);
   }
-  await sql`insert into clients(id,nom) values (${A},'Atelier A'),(${B},'Atelier B')`;
+  // Ces fixtures représentent des boutiques déjà configurées avant la 78 :
+  // elles ne doivent jamais être redirigées vers le nouvel assistant.
+  await sql`insert into clients(id,nom,onboarding_completed) values (${A},'Atelier A',true),(${B},'Atelier B',true)`;
   for (let i = 0; i < ids.length; i++) {
     await sql`insert into utilisateurs(id,client_id,auth_user_id,email,nom,role) values (${ids[i]},${i === 3 ? B : A},${authIds[i]},${emails[i]},${roles[i]},${roles[i]})`;
   }
@@ -808,7 +811,9 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    const expired={...session,expires_at:1};
    const cookie=`${cookieName}=base64-${Buffer.from(JSON.stringify(expired)).toString('base64url')}`;
    const refreshed=await fetch('http://127.0.0.1:3414/connexion',{headers:{cookie},redirect:'manual'});
-   assert.equal(refreshed.status,200);
+   assert.equal(refreshed.status,307);
+   const refreshedDestination=new URL(refreshed.headers.get('location'),'http://127.0.0.1:3414');
+   assert.equal(refreshedDestination.pathname,'/tableau-de-bord','Une boutique configurée ne retourne pas à la connexion');
    const setCookies=refreshed.headers.getSetCookie().filter(c=>c.startsWith(`${cookieName}=`)||c.startsWith(`${cookieName}.`));
    assert.ok(setCookies.length,'Le proxy doit renouveler le cookie Supabase');
    const renewed=setCookies.map(c=>c.split(';')[0]).join('; ');
@@ -837,7 +842,7 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    // elle doit refuser la vente plutôt que retomber sur une écriture non atomique.
    // Le parcours HTTP complet, son rejeu et les collisions sont testés sur une
    // pile séparée avec la chaîne principale réellement migrée (auth-caisse-68).
-   assert.match(await envoyerVente(authIds[0]),/Migration SQL 68 requise/);
+   assert.match(await envoyerVente(authIds[0]),/Votre espace doit être mis à jour/);
    assert.equal((await sql`select count(*)::int n from ventes where ticket=${saleTicket}`)[0].n,0,'RPC absente : aucune vente');
 
    // Deux requêtes réellement concurrentes par PostgREST : une seule vente,
@@ -854,6 +859,15 @@ test('Auth et PostgREST réels : isolation, confidentialité et modules', { time
    const interSite=await owner.rpc('vendre_panier',{...args,p_site_id:newSite.id});
    denied(interSite,'Ticket deja utilise pour une autre vente');
    assert.ok(!JSON.stringify(interSite).includes(results[0].sale_id),'Pas de fuite de la vente d’un autre site');
+
+   // La réplique historique n'est pas une migration de production. Prouver que
+   // l'application bloque son schéma 78 avant de poursuivre les seuls tests UI
+   // historiques, puis adapter artificiellement le marqueur dans cette pile
+   // locale jetable. La vraie chaîne 83 est testée séparément sur une base vierge.
+   const obsoleteSettings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
+   assert.equal(obsoleteSettings.status,200);
+   assert.match(await obsoleteSettings.text(), /Base en version 78, application attend 84/);
+   await sql`update public.app_schema_version set version=84 where id=1`;
 
    const settings=await fetch('http://127.0.0.1:3414/parametres',{headers:{cookie:renewed},redirect:'manual'});
    assert.equal(settings.status,200,'Paramètres propriétaire accessibles');

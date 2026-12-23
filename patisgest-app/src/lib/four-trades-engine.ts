@@ -141,11 +141,20 @@ export function resolveTradePresets(trades: readonly ShopTrade[]) {
   const cashBills: number[] =
     hasBoul || hasVien ? [50, 100, 200, 500, 1000, 2000] : [100, 200, 500, 1000, 2000];
 
-  const essentialHrefs = new Set<string>(["/tableau-de-bord", "/caisse", "/simulation"]);
+  // Gestes quotidiens toujours présents, même en mode essentiel :
+  // vendre, préparer, compter la caisse. La fermeture de caisse n'est jamais
+  // un « outil avancé » — le vendeur en a besoin chaque soir.
+  const essentialHrefs = new Set<string>([
+    "/tableau-de-bord",
+    "/caisse",
+    "/simulation",
+    "/cloture",
+    "/stocks",
+  ]);
   if (hasCake) essentialHrefs.add("/cake-design");
   if (hasBoul || hasVien) essentialHrefs.add("/production");
   if (hasPat && !hasCake && !hasBoul) essentialHrefs.add("/production");
-  if (essentialHrefs.size < 4) essentialHrefs.add("/stocks");
+  if (essentialHrefs.size < 5) essentialHrefs.add("/production");
 
   return {
     hasBoul,
@@ -641,7 +650,7 @@ export function computeInventoryReconciliation(
   const lines = rows.map((r) => {
     const theo = Math.max(0, Number.isFinite(r.theoreticalQty) ? r.theoreticalQty : 0);
     const counted = Math.max(0, Number.isFinite(r.countedQty) ? r.countedQty : 0);
-    const varianceQty = Math.round((counted - theo) * 1000) / 1000;
+    const varianceQty = Math.round((counted - theo) * 10000) / 10000;
     const varianceDa = Math.round(varianceQty * Math.max(0, r.unitCostDa || 0) * 100) / 100;
     if (Math.abs(varianceQty) > 0.0001) discrepanciesCount++;
     if (varianceDa < 0) totalShrinkageDa += Math.abs(varianceDa);

@@ -180,7 +180,8 @@ test('credits : création — champs texte bornés (nom 140, note 400)', async (
 test('credits : règlement — passe par la RPC transactionnelle, pas par un update', async () => {
   const client = fauxClient({ rpc: () => ({ data: { id: ID }, error: null }) });
   installer({ session: session({ role: 'vendeur' }), client });
-  const r = await payCreditCloud(ID, 250, 'espèces');
+  const SITE = '123e4567-e89b-42d3-a456-426614174001';
+  const r = await payCreditCloud(ID, 250, 'espèces', 'especes', SITE);
   assert.equal(r.ok, true);
   const appel = client.appels.find((a) => a.op === 'rpc');
   assert.ok(appel, 'aucune RPC appelée');
@@ -193,7 +194,7 @@ test('credits : règlement — passe par la RPC transactionnelle, pas par un upd
     p_montant_da: 250,
     p_note: 'espèces',
     p_mode: 'especes',
-    p_site_id: null,
+    p_site_id: SITE,
   });
   // Un update direct contournerait le verrou FOR UPDATE et la garde de statut.
   assert.equal(client.appels.filter((a) => a.op === 'update').length, 0, 'écriture directe au lieu de la RPC');
@@ -206,7 +207,7 @@ test('credits : un règlement carte ne touche pas le tiroir, même avec un site 
   assert.equal((await payCreditCloud(ID, 500, '', 'carte', SITE)).ok, true);
   const appel = client.appels.find((a) => a.op === 'rpc');
   assert.equal(appel.args.p_mode, 'carte');
-  assert.equal(appel.args.p_site_id, null, 'une carte ne doit pas être rattachée à une caisse espèces');
+  assert.equal(appel.args.p_site_id, SITE, 'le site est conservé pour l’attribution, jamais comme espèces');
 });
 
 test('credits : règlement espèces rattaché au site choisi', async () => {

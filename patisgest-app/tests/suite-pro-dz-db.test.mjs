@@ -24,7 +24,10 @@ const stock = async (db, site) => Number((await db.query('select coalesce(sum(qt
 const n = async (db, sql, args = []) => Number((await db.query(sql,args)).rows[0].n);
 
 test('62 Suite Pro DZ : transactions réelles, isolement, reprise et agrégats volumineux', async t => {
-  const {db, version} = await creerChaineActive();
+  // Ce test rejoue volontairement la migration 62 et ses anciens wrappers.
+  // L'isoler avant la phase 1 évite de mélanger ces définitions historiques
+  // avec le pipeline de vente unifié ajouté ultérieurement.
+  const {db, version} = await creerChaineActive({ through: '78-zzz' });
   const sql = await readFile(new URL('../supabase/62-suite-pro-dz.sql', import.meta.url),'utf8');
   try {
     assert.ok(version >= 62, `version attendue >= 62, reçu ${version}`);

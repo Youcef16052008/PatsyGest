@@ -201,7 +201,7 @@ export async function syncLocalRecipesToCloud(recipes: FreeRecipe[]): Promise<{
     if (index < 0) return { ok: false, count: synced, erreur: "Dépendance de sous-recette non résolue." };
     const [r] = pending.splice(index, 1);
     const res = await saveFreeRecipeCloud({ ...r, id: mapped.get(r.id)!, ingredients: r.ingredients.map(l => ({ ...l, subRecipeId: l.subRecipeId ? mapped.get(l.subRecipeId) ?? l.subRecipeId : null })) });
-    if (!res.ok) return { ok: false, count: synced, erreur: res.erreur ?? "Migration 62 requise. Recettes locales conservées." };
+    if (!res.ok) return { ok: false, count: synced, erreur: res.erreur ?? "Recettes conservées sur cet appareil : synchronisation impossible pour le moment." };
     done.add(r.id); synced++;
   }
   revalidatePath("/recettes");

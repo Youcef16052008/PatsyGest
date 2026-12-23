@@ -133,6 +133,8 @@ test("Bulk sac colisage & physical inventory shrinkage reconciliation", () => {
   assert.equal(inv.totalSurplusDa, 55);
   assert.equal(inv.netVarianceDa, -1545);
   assert.equal(inv.discrepanciesCount, 2);
+  const precise = computeInventoryReconciliation([{ articleId: "a3", nom: "Précision", unite: "kg", theoreticalQty: 0.3334, countedQty: 0.3335, unitCostDa: 0 }]);
+  assert.equal(precise.lines[0].varianceQty, 0.0001);
 });
 
 test("HACCP cold reading & Cake Shop stand deposit, calendar & reminders", () => {

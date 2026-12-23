@@ -83,15 +83,15 @@ export function CreateOfForm({ versions, sites, guide = false, guideTermine = fa
       queuedAt: new Date().toISOString(),
     };
     commit(enqueueOf(getOfQueue(), op));
-    setMsg({ kind: "info", text: "OF en file — synchronisation…" });
+    setMsg({ kind: "info", text: "Bon de préparation enregistré sur l’appareil — envoi en cours…" });
     startTransition(async () => {
       const { status, state } = await trySync(op);
       if (status === "ok" || status === "dup") {
         commit(removeOf(getOfQueue(), op.opId));
-        setMsg({ kind: "ok", text: state.succes ?? "OF enregistré." });
+        setMsg({ kind: "ok", text: state.succes ?? "Bon de préparation enregistré." });
         formulaire.reset();
       } else if (status === "network") {
-        setMsg({ kind: "info", text: "OF conservé dans la file locale. Reprenez la synchronisation dès que la connexion est rétablie." });
+        setMsg({ kind: "info", text: "Bon de préparation gardé sur l’appareil. Il partira tout seul dès que l’internet revient." });
       } else {
         commit(removeOf(getOfQueue(), op.opId));
         setMsg({ kind: "err", text: state.erreur ?? "Création refusée." });
@@ -101,7 +101,7 @@ export function CreateOfForm({ versions, sites, guide = false, guideTermine = fa
 
   function syncAll() {
     if (queued.length === 0) return;
-    setMsg({ kind: "info", text: `Synchronisation de ${queued.length} OF…` });
+    setMsg({ kind: "info", text: `Envoi de ${queued.length} bon(s) de préparation…` });
     startTransition(async () => {
       let q = getOfQueue();
       let ok = 0;
@@ -173,9 +173,9 @@ export function CreateOfForm({ versions, sites, guide = false, guideTermine = fa
       {queued.length > 0 && (
         <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-bold text-amber-800">État synchro — {queued.length} OF en attente</h3>
+            <h3 className="text-sm font-bold text-amber-800">{queued.length} bon(s) de préparation en attente d’envoi</h3>
             <button type="button" onClick={syncAll} disabled={pending}
-              className="ml-auto rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+              className="ms-auto rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
               Synchroniser maintenant
             </button>
           </div>
@@ -185,7 +185,7 @@ export function CreateOfForm({ versions, sites, guide = false, guideTermine = fa
                 <span className="font-bold">{o.versionLabel}</span>
                 <span>× {o.qte}</span>
                 <span className="opacity-70">{o.siteLabel} · {o.datePrevue}</span>
-                <span className="ml-auto font-mono opacity-70">{o.opId.slice(0, 8)}</span>
+                <span className="ms-auto font-mono opacity-70">{o.opId.slice(0, 8)}</span>
               </li>
             ))}
           </ul>

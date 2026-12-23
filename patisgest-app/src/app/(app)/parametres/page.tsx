@@ -23,6 +23,7 @@ import { Disclosure, PageIntro } from "@/components/workspace-ui";
 import VitrineForm, { type RecetteVitrine, type SiteVitrine } from "@/components/vitrine-form";
 import JournalAuditPanel from "@/components/journal-audit-panel";
 import DonneesPersonnellesPanel from "@/components/donnees-personnelles-panel";
+import ConformiteFiscalePanel from "@/components/conformite-fiscale-panel";
 import { canReadAudit } from "@/lib/permissions";
 import type { LigneAudit } from "@/lib/journal-audit";
 import type { Etablissement } from "@/lib/etablissement";
@@ -35,6 +36,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { lireAccesEquipeServeur } from "@/lib/staff-access-server";
 import ParametresShellTabs, { type ParametresTab } from "@/components/parametres-shell-tabs";
 import SoftwareSettingsPanel from "@/components/software-settings-panel";
+import CashSecuritySettings, { type CashSecuritySettings as CashSecurityInitial } from "@/components/cash-security-settings";
+import ModularPackImporter from "@/components/modular-pack-importer";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Paramètres — PâtisGest" };
@@ -361,6 +364,20 @@ export default async function Parametres() {
   const owner = ctx.role === "proprietaire";
   const scopeKey = ctx.mode === "supabase" ? ctx.clientId : "demo";
   const guideScopeKey = `${ctx.clientId}:${ctx.authUserId}`;
+  let cashSecurity: CashSecurityInitial | null = null;
+  if (owner && ctx.mode === "supabase") {
+    try {
+      const db = await createClient();
+      const [{ data }, { data: pinConfigure }] = await Promise.all([
+        db.from("clients").select("plafond_remise_vendeur_pct, plafond_sortie_vendeur_da, plafond_sorties_jour_vendeur_da, plafond_credit_vendeur_da, encaisser_timbre_fiscal").eq("id", ctx.clientId).maybeSingle(),
+        db.rpc("patisgest_pin_patron_configure"),
+      ]);
+      if (data) {
+        const row = data as unknown as Record<string, unknown>;
+        cashSecurity = { pinConfigure: Boolean(pinConfigure), plafondRemiseVendeurPct: Number(row.plafond_remise_vendeur_pct ?? 0), plafondSortieVendeurDa: Number(row.plafond_sortie_vendeur_da ?? 0), plafondSortiesJourVendeurDa: Number(row.plafond_sorties_jour_vendeur_da ?? 0), plafondCreditVendeurDa: Number(row.plafond_credit_vendeur_da ?? 0), encaisserTimbreFiscal: row.encaisser_timbre_fiscal !== false };
+      }
+    } catch (error) { logIgnoredError("parametres:securite-caisse", error); }
+  }
 
   // Même ancre d'ancienneté que le layout : le statut affiché dans
   // Paramètres correspond exactement à la visibilité du Guide.
@@ -439,6 +456,24 @@ export default async function Parametres() {
 
   const ownerTabs: ParametresTab[] = [
     {
+      id: "catalogue",
+      label: "Catalogue métier",
+      icon: "box",
+      content: (
+        <div className="pg-stack">
+          <section className="pg-card pg-card-pad">
+            <h2>Catalogue Maître DZ 2026</h2>
+            <p className="pg-muted">Ajoutez les matières, recettes et produits correspondant à votre activité. Les éléments déjà présents et vos prix ne seront pas remplacés.</p>
+          </section>
+          {ctx.mode === "supabase" ? (
+            <ModularPackImporter mode="supabase" variant="settings" />
+          ) : (
+            <section className="pg-card pg-card-pad"><p>Le catalogue modulaire est disponible pour les établissements connectés.</p></section>
+          )}
+        </div>
+      ),
+    },
+    {
       id: "commerce",
       label: "Mon commerce",
       icon: "box",
@@ -450,12 +485,13 @@ export default async function Parametres() {
             mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
           />
           <SitesSettings sites={sites} error={sitesError} />
+          {owner && <CashSecuritySettings initial={cashSecurity} mode={ctx.mode === "pilote-local" ? "demo" : "supabase"} />}
           <StorageModeSettings
             scopeKey={scopeKey}
             shopName={etablissement.nom}
             today={jourLocal()}
             appMode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
-            paiementOuvert={paiementOuvert}
+            paiementOuvert={paiementOuvert && ctx.mode !== "pilote-local"}
           />
         </div>
       ),
@@ -469,8 +505,6 @@ export default async function Parametres() {
           {isRealOwner && (
             <OwnerAccountSwitcher
               shopName={ctx.clientNom}
-              activeRole={ctx.role}
-              actingAsOwner={ctx.actingAsOwner}
               accounts={shopAccounts}
               isDemo={ctx.mode === "pilote-local"}
             />
@@ -553,6 +587,10 @@ export default async function Parametres() {
                   domaine={process.env.PATISGEST_DOMAINE ?? DOMAINE_SERVICE_PAR_DEFAUT}
                 />
               )}
+              <ConformiteFiscalePanel
+                mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+                today={jourLocal()}
+              />
               <JournalAuditPanel
                 lignes={lignesAudit}
                 erreur={auditError}

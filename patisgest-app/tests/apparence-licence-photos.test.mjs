@@ -6,25 +6,57 @@ import { sanitizeRecipePhoto } from '../src/lib/recipe-photo.ts';
 import { defaultRecipePhoto, RECIPE_PHOTOS } from '../src/lib/pastry-visuals.ts';
 import { starterFreeRecipes } from '../src/lib/free-recipes.ts';
 
-test('Licence : l’application est gratuite par défaut, sans essai ni paiement', () => {
-  // Sans variable d'environnement, rien ne s'écoule et rien ne se verrouille.
+test('Licence : l’application active l’essai par défaut, mode gratuit opt-in', () => {
+  // Sans variable d'environnement, l'essai et le paiement restent actifs (RT-07).
   delete process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT;
-  assert.equal(modeGratuit(), true);
-  assert.equal(essaiActif(), false);
-  assert.equal(paiementActif(), false);
+  assert.equal(modeGratuit(), false);
+  assert.equal(essaiActif(), true);
+  assert.equal(paiementActif(), true);
 
-  // L'interrupteur ne se coupe que sur une valeur explicite.
+  // L'interrupteur gratuit s'active uniquement sur une valeur explicite.
   for (const valeur of ['0', 'false', 'non', 'off', 'abonnement', ' FALSE ']) {
     process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT = valeur;
     assert.equal(modeGratuit(), false, `« ${valeur} » doit réactiver l'abonnement`);
     assert.equal(essaiActif(), true);
     assert.equal(paiementActif(), true);
   }
-  for (const valeur of ['1', 'true', 'oui', '']) {
+  for (const valeur of ['1', 'true', 'oui', 'on', 'gratuit']) {
     process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT = valeur;
     assert.equal(modeGratuit(), true, `« ${valeur} » doit rester gratuit`);
   }
   delete process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT;
+});
+
+test('Licence : Next expose le défaut fermé et respecte la priorité publique puis l’alias serveur', async () => {
+  const savedPublic = process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT;
+  const savedServer = process.env.PATISGEST_MODE_GRATUIT;
+  const cases = [
+    [undefined, undefined, '0'],
+    [undefined, '1', '1'],
+    ['0', '1', '0'],
+    ['true', '0', 'true'],
+    ['', '1', ''],
+  ];
+  try {
+    for (const [index, [publicValue, serverValue, expected]] of cases.entries()) {
+      if (publicValue === undefined) delete process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT;
+      else process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT = publicValue;
+      if (serverValue === undefined) delete process.env.PATISGEST_MODE_GRATUIT;
+      else process.env.PATISGEST_MODE_GRATUIT = serverValue;
+      const { default: config } = await import(`../next.config.ts?licence-opt-in=${index}`);
+      assert.equal(config.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT, expected);
+      assert.equal(
+        modeGratuit(),
+        expected === '1' || expected === 'true',
+        'modeGratuit() doit appliquer la même priorité publique puis alias serveur que Next',
+      );
+    }
+  } finally {
+    if (savedPublic === undefined) delete process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT;
+    else process.env.NEXT_PUBLIC_PATISGEST_MODE_GRATUIT = savedPublic;
+    if (savedServer === undefined) delete process.env.PATISGEST_MODE_GRATUIT;
+    else process.env.PATISGEST_MODE_GRATUIT = savedServer;
+  }
 });
 
 test('Photos de recette : seules les images locales et les data-URL compressées passent', () => {

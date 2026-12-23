@@ -144,3 +144,20 @@ test('credits demo : créer un crédit le persiste (réfutation 11-BUG-001)', ()
   assert.match(bloc, /persistDemo\(\[entry, \.\.\.credits\]\)/, 'la création démo ne persiste plus');
   assert.match(WS, /localStorage\.setItem\(storageKey/, 'persistDemo n’écrit plus dans localStorage');
 });
+
+test('credits : un centime encore dû ne disparaît pas', () => {
+  const r = applyCreditPayment(base({ montantTotalDa: 100, montantRegleDa: 0 }), 99.99);
+  assert.equal(r.statut, 'ouvert');
+  assert.equal(r.montantRegleDa, 99.99);
+  assert.equal(creditBalanceDa(r), 0.01);
+});
+
+test('credits : répartition FIFO exacte et refus du trop-perçu', async () => {
+  const { allocateFifoCreditPaymentCents } = await import('../src/lib/credits.ts');
+  const ancien = base({ id: 'a', montantTotalDa: 1.01, montantRegleDa: 0, createdAt: '2026-01-01' });
+  const recent = base({ id: 'b', montantTotalDa: 2, montantRegleDa: 0, createdAt: '2026-02-01' });
+  const result = allocateFifoCreditPaymentCents([recent, ancien], 1.02);
+  assert.deepEqual(result.allocations.map(x => [x.creditId, x.appliedCents, x.remainingDa]), [['a', 101, 0], ['b', 1, 1.99]]);
+  assert.equal(result.remainingDueDa, 1.99);
+  assert.throws(() => allocateFifoCreditPaymentCents([ancien, recent], 3.02), /dépasse/);
+});

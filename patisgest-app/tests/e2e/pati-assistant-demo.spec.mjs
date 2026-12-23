@@ -24,7 +24,7 @@ test('PâtiAssistant : conversation propriétaire, rechargement et aucune écrit
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
     await drawer.getByText('ventes hier', { exact: true }).waitFor();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await drawer.getByTestId('pati-assistant-input').fill('Demain 20 éclairs');
     await drawer.getByTestId('pati-assistant-send').click();
     await drawer.getByTestId('pati-action-preview').waitFor();
@@ -82,7 +82,7 @@ test('PâtiAssistant : une référence incertaine survive au rechargement et blo
     await drawer.getByTestId('pati-tab-assistant').click();
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await page.evaluate(() => {
       const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
       if (!historyKey) throw new Error('scope absent');
@@ -108,7 +108,7 @@ test('PâtiAssistant : une réception incertaine reste visible après rechargeme
     await drawer.getByTestId('pati-tab-assistant').click();
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await page.evaluate(() => {
       const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
       if (!historyKey) throw new Error('scope absent');
@@ -134,7 +134,7 @@ test('PâtiAssistant : une perte incertaine reste visible et bloque toute nouvel
     await drawer.getByTestId('pati-tab-assistant').click();
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await page.evaluate(() => {
       const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
       if (!historyKey) throw new Error('scope absent');
@@ -160,7 +160,7 @@ test('PâtiAssistant : ancien aperçu 68 et sa référence restent récupérable
     await drawer.getByTestId('pati-tab-assistant').click();
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     await drawer.getByTestId('pati-assistant-send').click();
-    await drawer.getByText(/CA d’hier/).waitFor();
+    await drawer.getByText(/Ventes d’hier/).waitFor();
     await page.evaluate(() => {
       const historyKey = Object.keys(localStorage).find(k => k.startsWith('patisgest.assistant.history.v1.'));
       if (!historyKey) throw new Error('scope absent');
@@ -173,5 +173,34 @@ test('PâtiAssistant : ancien aperçu 68 et sa référence restent récupérable
     await drawer.getByTestId('pati-assistant-input').fill('ventes hier');
     assert.equal(await drawer.getByTestId('pati-assistant-send').isDisabled(), true);
     assert.equal(await drawer.getByTestId('pati-credit-v68-pending').getByText('Vérifier / réessayer').count(), 0);
+  } finally { await browser.close(); }
+});
+
+
+test('PâtiAssistant : relance démo ciblée, libellé WhatsApp et historique persistant', options, async () => {
+  const browser = await ouvrirNavigateur();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await login(page, 'Propriétaire');
+    await page.getByTestId('pati-assistant-launcher').click();
+    const drawer = page.getByTestId('pati-assistant-drawer');
+    await drawer.getByTestId('pati-tab-assistant').click();
+    await drawer.getByTestId('pati-assistant-input').fill('Relancer Meriem');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText(/Brouillon prêt pour Mme Meriem/).waitFor();
+    const link = drawer.getByRole('link', { name: 'Ouvrir WhatsApp', exact: true });
+    await link.waitFor();
+    assert.match(await link.getAttribute('href'), /^https:\/\/wa\.me\/213661889910\?/);
+    assert.match(decodeURIComponent(await link.getAttribute('href')), /Meriem/);
+    await drawer.getByTestId('pati-assistant-input').fill('Relancer Inconnu');
+    await drawer.getByTestId('pati-assistant-send').click();
+    await drawer.getByText(/Précisez le nom unique/).waitFor();
+    assert.equal(await drawer.getByRole('link', { name: 'Ouvrir WhatsApp', exact: true }).count(), 1);
+    await page.reload(); await page.waitForLoadState('networkidle');
+    await page.getByTestId('pati-assistant-launcher').click();
+    await drawer.getByTestId('pati-tab-assistant').click();
+    const restored = drawer.getByRole('link', { name: 'Ouvrir WhatsApp', exact: true });
+    await restored.waitFor();
+    assert.match(await restored.getAttribute('href'), /^https:\/\/wa\.me\/213661889910\?/);
   } finally { await browser.close(); }
 });

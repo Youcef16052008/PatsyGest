@@ -24,3 +24,16 @@ test("réception en arabe : prix et unité explicites, mêmes garde-fous", () =>
   assert.equal(prepareStockPreview("استلام ٢ كيس فرينة بسعر ٢٢٠٠ دج المجموع", articles, sites, key), null);
   assert.equal(prepareStockPreview("لا تستلم ٢ كيس فرينة بسعر ٢٢٠٠ دج", articles, sites, key), null);
 });
+
+test("réception RT-10 : colisage explicite et métriques converties, prix total ou unitaire", () => {
+  const butter = [{ id: "33333333-3333-4333-8333-333333333334", name: "Beurre", unit: "kg" }];
+  const explicit = prepareStockPreview("Ajouter 2 sacs 25 kg farine à 4400 DA", articles, sites, key);
+  assert.equal(explicit?.quantity, 50); assert.equal(explicit?.unitPriceDa, 88); assert.equal(explicit?.inputUnit, "total");
+  const metric = prepareStockPreview("Ajouter 500 g beurre à 1200 DA", butter, sites, key);
+  assert.equal(metric?.quantity, 0.5); assert.equal(metric?.unitPriceDa, 2400); assert.equal(metric?.inputUnit, "total");
+  const perKg = prepareStockPreview("Ajouter 500 g beurre à 1200 DA le kg", butter, sites, key);
+  assert.equal(perKg?.unitPriceDa, 1200); assert.equal(perKg?.inputUnit, "kg");
+  const perPack = prepareStockPreview("Ajouter 2 sacs de 25 kg farine à 2200 DA par sac", articles, sites, key);
+  assert.equal(perPack?.quantity, 50); assert.equal(perPack?.unitPriceDa, 88); assert.equal(perPack?.inputUnit, "sac");
+  for (const text of ["Ajouter 2 sacs 25 kg farine à 4400 DA et 10 DA", "Ajouter 2 sacs 25 kg farine à 4400,01 DA", "Ajouter 10001 kg farine à 2 DA", "Ajouter 2 kg farine à 500001 DA"]) assert.equal(prepareStockPreview(text, articles, sites, key), null, text);
+});

@@ -10,6 +10,7 @@
     "src/app/(vitrine)/vitrine/suivi/[code]/page.tsx",
     "src/app/api/cron/connectivite/route.ts",
     "src/app/api/export/comptable/route.ts",
+    "src/app/api/export/dgi/route.ts",
     "src/app/api/export/route.ts",
     "src/app/api/health/route.ts",
     "src/app/api/health/stack/route.ts",
@@ -18,6 +19,8 @@
     "src/app/api/presence/heartbeat/route.ts",
     "src/app/api/sauvegarde/restaurer/route.ts",
     "src/app/api/sauvegarde/route.ts",
+    "src/app/auth/callback/route.ts",
+    "src/app/bienvenue/page.tsx",
     "src/app/estimation/page.tsx",
     "src/app/hors-ligne/page.tsx",
     "src/app/master/page.tsx",
@@ -29,17 +32,17 @@
     ],
     "src/lib/actions-achats.ts": [
       "createCommandeReal",
-      "createFournisseur",
-      "receiveCommandeReal"
+      "createFournisseur"
     ],
     "src/lib/actions-auth.ts": [
       "login",
       "logout",
       "quickDemoLogin",
-      "returnToOwnerAccount",
       "switchOwnerToAccount"
     ],
     "src/lib/actions-caisse.ts": [
+      "chargerSyntheseJourCaisseAction",
+      "configurerSecuriteCaisseAction",
       "createAvoir",
       "importZReal",
       "sellCart"
@@ -49,7 +52,8 @@
       "assignCakeProductionReal",
       "createCakeReal",
       "editerCakeReal",
-      "evolveCakeReal"
+      "evolveCakeReal",
+      "saveKitchenStageCloudAction"
     ],
     "src/lib/actions-charges.ts": [
       "createExpenseBillAction",
@@ -81,8 +85,10 @@
     "src/lib/actions-dz-terrain.ts": [
       "deleteDrawerCashOutCloudAction",
       "loadDzTerrainCloudAction",
+      "loadShopProfileCloudAction",
       "payWholesalerDebtCloudAction",
       "savePricingHubConfigCloudAction",
+      "saveShopProfileCloudAction",
       "upsertCakeDzMetaCloudAction",
       "upsertDrawerCashOutCloudAction",
       "upsertExpressAttendanceCloudAction",
@@ -108,6 +114,14 @@
     ],
     "src/lib/actions-etablissement.ts": [
       "sauverEtablissement"
+    ],
+    "src/lib/actions-flow-audit.ts": [
+      "loadFlowAuditCloud",
+      "loadFlowContextCloud",
+      "loadFlowRoiMensuelCloud",
+      "loadFlowStrategyCloud",
+      "saveFlowStrategyCloud",
+      "upsertFlowDecisionCloud"
     ],
     "src/lib/actions-free-recipes.ts": [
       "deleteFreeRecipeCloud",
@@ -144,6 +158,8 @@
       "startOf"
     ],
     "src/lib/actions-onboarding.ts": [
+      "finaliserOnboardingCompletAction",
+      "importerCatalogueMaitreDzAction",
       "importerPackPatisserieDz",
       "sauverBoutiqueExpress"
     ],
@@ -168,7 +184,6 @@
       "rappelLotReal"
     ],
     "src/lib/actions-recettes.ts": [
-      "activateVersionReal",
       "createFamilleReal",
       "createVersionReal"
     ],
@@ -187,11 +202,13 @@
       "enregistrerSite"
     ],
     "src/lib/actions-stock.ts": [
+      "appliquerInventairePhysiqueAction",
       "autoStockFromDocumentAction",
       "createArticle",
       "discardBoutiqueStockAction",
       "receiveColisage",
       "receiveLot",
+      "receptionnerColisageAction",
       "recordDailyProductionAction",
       "transferReal",
       "updateArticleAlertAction"
@@ -211,12 +228,15 @@
       "traiterDemandeVitrine"
     ],
     "src/lib/assistant/actions-assistant.ts": [
+      "askPatiAssistantAction",
+      "confirmPatiAssistantAction",
       "confirmPatiCreditAction",
       "confirmPatiLossAction",
       "confirmPatiProductionAction",
       "confirmPatiStockAction",
       "confirmerReglementPati",
       "getPatiCockpitAction",
+      "getPatiCockpitRichAction",
       "preparePatiLossAction",
       "preparePatiStockAction"
     ],

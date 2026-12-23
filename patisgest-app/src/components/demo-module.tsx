@@ -2,36 +2,14 @@
 import { logIgnoredError } from "../lib/safe-error.ts";
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { recipeCost, deleteExpenseBill, addExpenseBill, deleteArticle, deleteLot, discardBoutiqueStock, receive, recordDailyProduction, todayLocal, updateArticle, updateArticleAlert, updateLot, addSupplier, updateSupplier, deleteSupplier, type State, type Article } from '@/lib/patisgest-store';
 import { EditPanel } from './demo-crud';
 import { canAccessModule, type Role } from '@/lib/permissions';
-import { PurchaseOperations, ProductionOperations, TransferOperations } from './sprint2-operations';
-
-import { ClosingOperations } from './closing-operations';
-import { QualityOperations } from './quality-operations';
-import HaccpOneTapPanel from './haccp-one-tap-panel';
-import { CakeOperations } from './cake-operations';
-import CakeZeroPaperTools from './cake-zero-paper-tools';
-import { TraceOperations } from './trace-operations';
-import { PlanningOperations } from './planning-operations';
-import { PricingHubWorkspace } from './pricing-hub-workspace';
-import { SimulationOperations } from './simulation-operations';
-import DemoCaisse from './demo-caisse';
-import SignedTransferSlipsPanel from './signed-transfer-slips-panel';
 import { useDemoWorkspace } from './demo-workspace';
 import { useTranslator } from './locale-provider';
 import StockList from './stock-list';
-import StockAlertManager from './stock-alert-manager';
-import DailyProductionPanel from './daily-production-panel';
-import BakeryViennoiserieHub from './bakery-viennoiserie-hub';
-import FreeRecipesWorkspace from './free-recipes-workspace';
-import KitchenLabScreen from './kitchen-lab-screen';
-import ProductPhotoPicker from './product-photo-picker';
-import InvoicePhotoIntake from './invoice-photo-intake';
 import { convertStockUnitQuantityAndPrice } from '@/lib/document-photo-normalizer';
-import { OvenTimerPanel } from './recipe-weighing-modal';
-import SellerBlindClosing from './seller-blind-closing';
-import RestockRequestQuickForm from './restock-request-quick-form';
 import {
   DEMO_OWNER_ALERTS_KEY_PREFIX,
   evaluateEmployeePriceSubmission,
@@ -42,15 +20,43 @@ import { isProducibleInLab } from '@/lib/recipe-linkage';
 import type { CleOnboarding } from '@/lib/onboarding';
 import { jourLocal, plusJours } from '@/lib/workspace-data';
 import { Disclosure, Notice, PageIntro } from './workspace-ui';
-import StockColisageInventoryPanel from './stock-colisage-inventory-panel';
 import { Icon } from './workspace-icons';
-import DemoModuleGuide from './demo-module-guide';
+
+// Performance : les ateliers pèsant plusieurs dizaines de Ko sont chargés à la demande
+// (Next.js Client-side Code Splitting — réduction de 30 à 50 % du JS de démonstration).
+const ModuleLoadingFallback = () => <p role="status" className="p-4 text-sm">Chargement du module…</p>;
+
+const PurchaseOperations = dynamic(() => import('./sprint2-operations').then((m) => m.PurchaseOperations), { ssr: false, loading: ModuleLoadingFallback });
+const ProductionOperations = dynamic(() => import('./sprint2-operations').then((m) => m.ProductionOperations), { ssr: false, loading: ModuleLoadingFallback });
+const TransferOperations = dynamic(() => import('./sprint2-operations').then((m) => m.TransferOperations), { ssr: false, loading: ModuleLoadingFallback });
+const ClosingOperations = dynamic(() => import('./closing-operations').then((m) => m.ClosingOperations), { ssr: false, loading: ModuleLoadingFallback });
+const QualityOperations = dynamic(() => import('./quality-operations').then((m) => m.QualityOperations), { ssr: false, loading: ModuleLoadingFallback });
+const CakeOperations = dynamic(() => import('./cake-operations').then((m) => m.CakeOperations), { ssr: false, loading: ModuleLoadingFallback });
+const TraceOperations = dynamic(() => import('./trace-operations').then((m) => m.TraceOperations), { ssr: false, loading: ModuleLoadingFallback });
+const PlanningOperations = dynamic(() => import('./planning-operations').then((m) => m.PlanningOperations), { ssr: false, loading: ModuleLoadingFallback });
+const SimulationOperations = dynamic(() => import('./simulation-operations').then((m) => m.SimulationOperations), { ssr: false, loading: ModuleLoadingFallback });
+const PricingHubWorkspace = dynamic(() => import('./pricing-hub-workspace').then((m) => m.PricingHubWorkspace), { ssr: false, loading: ModuleLoadingFallback });
+const DemoCaisse = dynamic(() => import('./demo-caisse'), { ssr: false, loading: ModuleLoadingFallback });
+const SignedTransferSlipsPanel = dynamic(() => import('./signed-transfer-slips-panel'), { ssr: false, loading: ModuleLoadingFallback });
+const StockAlertManager = dynamic(() => import('./stock-alert-manager'), { ssr: false, loading: ModuleLoadingFallback });
+const DailyProductionPanel = dynamic(() => import('./daily-production-panel'), { ssr: false, loading: ModuleLoadingFallback });
+const BakeryViennoiserieHub = dynamic(() => import('./bakery-viennoiserie-hub'), { ssr: false, loading: ModuleLoadingFallback });
+const FreeRecipesWorkspace = dynamic(() => import('./free-recipes-workspace'), { ssr: false, loading: ModuleLoadingFallback });
+const KitchenLabScreen = dynamic(() => import('./kitchen-lab-screen'), { ssr: false, loading: ModuleLoadingFallback });
+const ProductPhotoPicker = dynamic(() => import('./product-photo-picker'), { ssr: false, loading: ModuleLoadingFallback });
+const InvoicePhotoIntake = dynamic(() => import('./invoice-photo-intake'), { ssr: false, loading: ModuleLoadingFallback });
+const SellerBlindClosing = dynamic(() => import('./seller-blind-closing'), { ssr: false, loading: ModuleLoadingFallback });
+const RestockRequestQuickForm = dynamic(() => import('./restock-request-quick-form'), { ssr: false, loading: ModuleLoadingFallback });
+const StockColisageInventoryPanel = dynamic(() => import('./stock-colisage-inventory-panel'), { ssr: false, loading: ModuleLoadingFallback });
+const OvenTimerPanel = dynamic(() => import('./recipe-weighing-modal').then((m) => m.OvenTimerPanel), { ssr: false, loading: ModuleLoadingFallback });
+const HaccpOneTapPanel = dynamic(() => import('./haccp-one-tap-panel'), { ssr: false, loading: ModuleLoadingFallback });
+const CakeZeroPaperTools = dynamic(() => import('./cake-zero-paper-tools'), { ssr: false, loading: ModuleLoadingFallback });
 
 type Module = 'stocks'|'achats'|'recettes'|'caisse'|'production'|'transferts'|'cloture'|'qualite'|'cake-design'|'tracabilite'|'planning'|'simulation';
 const field='pg-input';
 const btn='pg-button';
 const box='pg-card pg-card-pad';
-export default function DemoModule({ module, role, filtre, shop, guideStep }: { module: Module; role: Role; filtre?: string; shop?: string; guideStep?: CleOnboarding }) {
+export default function DemoModule({ module, role, filtre, shop, guideStep: _guideStep }: { module: Module; role: Role; filtre?: string; shop?: string; guideStep?: CleOnboarding }) {
   const { data, save: persist } = useDemoWorkspace();
   const tx = useTranslator();
   const [message, setMessage] = useState('');
@@ -69,9 +75,6 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         </Link>
       </Notice>
     );
-  }
-  if (guideStep && role === 'proprietaire') {
-    return <DemoModuleGuide cle={guideStep} modulePath={module} />;
   }
   const db=data;
   const isOwner = role === 'proprietaire';
@@ -147,7 +150,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
     }
   }
   function addLot(e:FormEvent<HTMLFormElement>) {e.preventDefault(); const f=new FormData(e.currentTarget); try {const next=receive(db,{articleId:String(f.get('article')),numero:String(f.get('numero')).trim(),site:String(f.get('site')),qte:Number(f.get('qte')),pu:isOwner?Number(f.get('pu')):0,dlc:String(f.get('dlc'))});if (save(next)) {e.currentTarget.reset();setMessage('Lot réceptionné localement.');}} catch(err){setMessage(err instanceof Error?err.message:'Erreur');}}
-  const title={stocks:isSeller?'Stock produits boutique':'Mes stocks',achats:'Achats & fournisseurs',recettes:'Mes recettes',caisse:'Caisse rapide',production:'Production du jour',transferts:'Transferts',cloture:isSeller?'Comptage de caisse':'Clôture & pertes',qualite:'HACCP & qualité','cake-design':'Commandes & Gâteaux',tracabilite:'Traçabilité des lots',planning:'Planning de production',simulation:'Calcul & Prix'}[module];
+  const title={stocks:isSeller?'Produits en boutique':'Mes stocks',achats:'Achats',recettes:'Mes recettes',caisse:'Vendre',production:'À préparer',transferts:'Transferts',cloture:isSeller?'Compter ma caisse':'Fermer la caisse du soir',qualite:'Hygiène & Frigos','cake-design':'Commandes & Gâteaux',tracabilite:'Historique stock',planning:'Planning demain',simulation:'Prix & Bénéfices'}[module];
   const descriptions: Partial<Record<Module, string>> = {
     stocks: isSeller
       ? "Produits finis disponibles en boutique pour la caisse (lecture seule)."
@@ -155,7 +158,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
     caisse: "Grosses tuiles visuelles avec quantité en stock en direct pour encaisser vite au comptoir.",
     production: "Gâteaux, tartes et viennoiseries du jour — renouvelé chaque matin et envoyé aussitôt en caisse.",
     recettes: isOwner
-      ? "Écrivez vos recettes, grammages et étapes de préparation. Les prix se fixent dans Calcul & Prix."
+      ? "Écrivez vos recettes, grammages et étapes de préparation. Les prix se fixent dans Prix & Bénéfices."
       : "Notez vos recettes et leurs quantités (sans les coûts).",
     "cake-design": "Mariages, anniversaires, acomptes payés, reste à encaisser et WhatsApp client.",
     cloture: isSeller ? "Comptez les espèces de votre tiroir en fin de journée." : undefined,
@@ -203,7 +206,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
                   <label className="pg-field">Où ?<select name="site" className="pg-input"><option>Labo</option><option>Boutique</option></select></label>
                 </div>
                 <details className="pg-recipe-more">
-                  <summary className="pg-stock-plus"><Icon name="plus" size={14}/> Plus d’options (n° de bon, DLC)</summary>
+                  <summary className="pg-stock-plus"><Icon name="plus" size={14}/> Plus d’options (n° de bon, date limite)</summary>
                   <div className="pg-stock-form-row">
                     <label className="pg-field">N° de bon / facture<input name="numero" placeholder={`BON-${today.slice(0, 4)}`} className="pg-input" /></label>
                     <label className="pg-field">À consommer avant <span className="pg-hint">facultatif</span><input name="dlc" type="date" className="pg-input" /></label>
@@ -399,7 +402,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
                         <div className="space-y-2">
                           {db.lots.filter((l) => l.articleId === a.id).map((l)=>(
                             <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
-                              <span>{l.numero} · {l.site} · {l.qte} {a.unite} · DLC {l.dlc || "—"}{l.bloque ? " · bloqué" : ""}</span>
+                              <span>{l.numero} · {l.site} · {l.qte} {a.unite} · limite {l.dlc || "—"}{l.bloque ? " · bloqué" : ""}</span>
                               <div className="flex flex-wrap items-center gap-2">
                                 <EditPanel title="Lot" onDelete={() => { try { save(deleteLot(db, l.id)); setMessage(`Lot ${l.numero} supprimé.`); } catch (err) { setMessage(err instanceof Error ? err.message : 'Suppression impossible.'); } }}>
                                   {(close) => (
@@ -407,7 +410,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
                                       <label className="pg-field">N° lot<input name="numero" defaultValue={l.numero} maxLength={40} required className="pg-input"/></label>
                                       <label className="pg-field">Quantité<input name="qte" type="number" min="0" step="any" defaultValue={l.qte} required className="pg-input"/></label>
 
-                                      <label className="pg-field">DLC<input name="dlc" type="date" defaultValue={l.dlc} className="pg-input"/></label>
+                                      <label className="pg-field">Date limite<input name="dlc" type="date" defaultValue={l.dlc} className="pg-input"/></label>
                                       <label className="pg-field">Site<select name="site" defaultValue={l.site} className="pg-input">{(db.sites ?? []).map((s)=><option key={s.id} value={s.id}>{s.nom}</option>)}</select></label>
                                       <label className="pg-field">Bloqué<select name="bloque" defaultValue={l.bloque ? "oui" : "non"} className="pg-input"><option value="non">Non</option><option value="oui">Oui</option></select></label>
                                       <button className="pg-button">Enregistrer</button>
@@ -478,7 +481,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
           </div>)}
         </div>
       </section>
-      {canEdit && <section className={box}><h2 className="mb-3 font-bold">Réceptionner un lot</h2><form onSubmit={addLot} className="grid gap-3 sm:grid-cols-3"><select name="article" aria-label="Article" className={field}>{db.articles.map(a=><option value={a.id} key={a.id}>{a.nom}</option>)}</select><input name="numero" placeholder="Numéro de lot" required className={field}/><select name="site" aria-label="Site" className={field}><option>Labo</option><option>Boutique</option></select><input name="qte" type="number" min="0.0001" step="any" placeholder="Quantité" required className={field}/><input type="hidden" name="pu" value="0" /><label className="text-xs text-slate-500">DLC (facultative)<input name="dlc" type="date" className={field}/></label><button className={btn}>Réceptionner</button></form></section>}
+      {canEdit && <section className={box}><h2 className="mb-3 font-bold">Réceptionner un lot</h2><form onSubmit={addLot} className="grid gap-3 sm:grid-cols-3"><select name="article" aria-label="Article" className={field}>{db.articles.map(a=><option value={a.id} key={a.id}>{a.nom}</option>)}</select><input name="numero" placeholder="Numéro de lot" required className={field}/><select name="site" aria-label="Site" className={field}><option>Labo</option><option>Boutique</option></select><input name="qte" type="number" min="0.0001" step="any" placeholder="Quantité" required className={field}/><input type="hidden" name="pu" value="0" /><label className="text-xs text-slate-500">Date limite (facultative)<input name="dlc" type="date" className={field}/></label><button className={btn}>Réceptionner</button></form></section>}
     </>}
     {module==='production' && (
       <div className="pg-stack">
@@ -554,7 +557,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
             }))}
           />
         </Disclosure>
-        <Disclosure title="Ordres de fabrication détaillés (avancé)" description="Création d’OF avec déduction de matières premières." icon="list">
+        <Disclosure title="Préparations détaillées (avancé)" description="Créer un bon de préparation et déduire les ingrédients du stock." icon="list">
           <ProductionOperations data={db} canEdit={canEdit} canReadCosts={isOwner} save={save} notify={setMessage}/>
         </Disclosure>
       </div>
@@ -564,12 +567,12 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
         articles={db.articles.map(a => ({id:a.id,label:a.nom,unite:a.unite}))}
         sites={(db.sites ?? []).map(s => ({id:s.id,label:s.nom}))}
       />
-      <Disclosure title="Journal historique des transferts" description="Lots déplacés et provenance FEFO, sans seconde saisie." icon="list">
+      <Disclosure title="Journal historique des transferts" description="Lots déplacés et leur provenance, sans seconde saisie." icon="list">
         <TransferOperations data={db} canEdit={false} save={save} notify={setMessage}/>
       </Disclosure>
     </>}
     {module==='simulation' && <PricingHubWorkspace mode="demo" scopeKey="demo" sites={DEMO_SITES}
- products={db.articles.filter(a=>a.niveau==='produit').map(a=>{const r=db.recipes.find(r=>r.productId===a.id);let cost=0;try{cost=r?recipeCost(db,r.id).perUnit:db.lots.filter(l=>l.articleId===a.id&&l.qte>0&&!l.bloque).at(-1)?.pu??0;}catch (ignoredErr) { logIgnoredError("demo-module", ignoredErr); }return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:a.prix,tva:a.tva,directCostDa:cost,costSource:r?'Recette FEFO':'Lot actif'};})}
+ products={db.articles.filter(a=>a.niveau==='produit').map(a=>{const r=db.recipes.find(r=>r.productId===a.id);let cost=0;try{cost=r?recipeCost(db,r.id).perUnit:db.lots.filter(l=>l.articleId===a.id&&l.qte>0&&!l.bloque).at(-1)?.pu??0;}catch (ignoredErr) { logIgnoredError("demo-module", ignoredErr); }return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,pvHt:a.prix,tva:a.tva,directCostDa:cost,costSource:r?'Recette':'Prix du lot'};})}
  materials={db.articles.filter(a=>a.niveau!=='produit').map(a=>{const ls=db.lots.filter(l=>l.articleId===a.id);return {id:a.id,code:a.code,nom:a.nom,unite:a.unite,niveau:a.niveau==='sous_recette'?'sous_recette':'matiere',unitCostDa:ls.filter(l=>l.qte>0).at(-1)?.pu??0,stockQty:ls.filter(l=>!l.bloque).reduce((n,l)=>n+l.qte,0),previousCostDa:ls.at(-2)?.pu};})}
  liveMonthlyRevenueDa={db.sales.filter(v=>v.date>=plusJours(today,-29)&&v.date<=today).reduce((n,v)=>n+v.totalTTC,0)}
  stockSuggestions={stockSuggestions} demoExpenses={db.expenses??[]}
@@ -577,7 +580,7 @@ export default function DemoModule({ module, role, filtre, shop, guideStep }: { 
  onDemoUpdateMaterialPrice={(id,pu)=>{if(!db.lots.some(l=>l.articleId===id&&l.qte>0))return false;return save({...db,lots:db.lots.map(l=>l.articleId===id&&l.qte>0?{...l,pu}:l)});}}
  onDemoAddExpense={entry=>save(addExpenseBill(db,entry))} onDemoDeleteExpense={id=>{save(deleteExpenseBill(db,id));}}
  fefoCostSheetSlot={<SimulationOperations data={db}/>}/> }
-    {module==='planning' && <PlanningOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
+    {module==='planning' && <PlanningOperations data={db} canEdit={canEdit} canViewMoney={isOwner} save={save} notify={setMessage}/>}
     {module==='tracabilite' && <TraceOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/>}
     {module==='cake-design' && <><CakeOperations data={db} save={save} notify={setMessage} canCreateOrEditQuotes={isOwner} role={role}/><CakeZeroPaperTools data={db} save={save} notify={setMessage} canViewMoney={!isLabo} scopeKey="demo" today={today}/></>}
     {module==='qualite' && <><QualityOperations data={db} canEdit={canEdit} save={save} notify={setMessage}/><HaccpOneTapPanel scopeKey="demo" demoState={db} onDemoSave={save} canEdit={canEdit} today={today}/></>}

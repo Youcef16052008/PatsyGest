@@ -16,6 +16,22 @@ Application Next.js 16 pour pâtisseries artisanales : connexion Supabase à tro
 > production utilisent les écritures et les contrôles de rôle existants. Les changements de cette branche nécessitent une réconciliation des migrations. Respecter la procédure
 > du [guide pilote](../GUIDE-PILOTE.md) avant d’utiliser des données réelles.
 
+## Préparation OCR reproductible
+
+`npm test` et `npm run build` exécutent désormais `prepare:tessdata` avant de
+commencer. Les modèles français, arabe et anglais sont téléchargés depuis des
+blobs GitHub immuables et vérifiés par SHA-256 avant toute écriture. Les fichiers
+binaires restent ignorés par Git. Un cache déjà valide ne nécessite aucun accès
+réseau ; un premier build doit pouvoir joindre `api.github.com`.
+
+- Préparation manuelle : `npm run prepare:tessdata`
+- Vérification sans téléchargement : `npm run check:tessdata`
+- Si le réseau utilise une autorité de certification interne, configurer le
+  magasin de certificats de Node (par exemple `NODE_USE_SYSTEM_CA=1` sur les
+  versions compatibles). Ne jamais désactiver la validation TLS.
+- Une ressource manquante ou une empreinte invalide bloque la préparation au
+  lieu de laisser passer un build avec un OCR incomplet.
+
 ## Suite Pro DZ
 
 La suite ajoute SIG cloud et historique mensuel, achats réels, pointage/avances,
@@ -50,12 +66,11 @@ l’apparence ne change ni les données ni les droits.
 
 ### Licence & abonnement
 
-Cette version est **gratuite et sans limite de durée** : pas d’essai qui
-s’écoule, pas d’écran de verrouillage, pas de paiement dans l’application, et
-les comptes créés (inscription libre ou espace Master) sont actifs sans
-échéance. L’essai daté (60–90 jours) et la validation des paiements existent
-toujours dans le code mais sont **désactivés par défaut** ; ils se réactivent
-avec `PATISGEST_MODE_GRATUIT=0` (voir `src/lib/licence-mode.ts`).
+L’essai daté (60–90 jours) et la validation des paiements sont **actifs par défaut**.
+Pour un pilote gratuit et sans échéance, activer explicitement
+`NEXT_PUBLIC_PATISGEST_MODE_GRATUIT=1` (ou `true`). L’alias historique serveur
+`PATISGEST_MODE_GRATUIT` reste accepté si la variable publique n’est pas définie ;
+`0` désactive le mode gratuit. Voir `src/lib/licence-mode.ts`.
 
 ### Photos de recettes
 

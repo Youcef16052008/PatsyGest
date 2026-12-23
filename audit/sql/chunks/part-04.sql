@@ -1,339 +1,1426 @@
-end $$;
-revoke all on function public.lister_acces_modules() from public,anon;
-grant execute on function public.lister_acces_modules() to authenticated,service_role;
+-- Migration 50 — Activation et verrouillage strict des 3 rôles (propriétaire, labo, vendeur)
+-- Promut les 9 vues sans colonnes financières dans le chemin déployable et applique
+-- les 5 règles métier validées :
+--   1. Vendeur sur Commandes & Gâteaux : encaisser/livrer uniquement (pas de création/édition de devis chiffrés).
+--   2. Vendeur sur Carnet de Crédits : ajouter & encaisser ; annulation/modification/suppression réservées au propriétaire.
+--   3. Vendeur sur Clôture : comptage tiroir en mode aveugle (sans écart ni attendu dans la réponse).
+--   4. Labo : proposition de prix vers notifications_patron (articles créés à pv_ht=0 jusqu'à validation patron) ;
+--      aucun accès caisse, clôture, crédits, avoirs, import Z, paramètres de coûts ou suppression de recettes.
+--   5. Révocation systématique PUBLIC/anon sur toutes les fonctions et vues.
+-- Idempotente (compatible base fraîche et base pilote déjà partiellement patchée).
 
-create or replace function public.modifier_acces_module(p_utilisateur_id uuid,p_module text,p_actif boolean)
-returns void language plpgsql security definer set search_path='' as $$
-declare client uuid; r text;
-begin
- select u.client_id,u.role::text into client,r from public.utilisateurs u where u.auth_user_id=auth.uid() limit 1;
- if client is null or r is distinct from 'proprietaire' then raise exception 'Reserve au proprietaire.' using errcode='42501'; end if;
- if p_module not in ('stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation') or p_module is null or p_actif is null then raise exception 'Parametre invalide.'; end if;
- if not exists(select 1 from public.utilisateurs u where u.id=p_utilisateur_id and u.client_id=client) then raise exception 'Compte introuvable.'; end if;
- if p_actif then delete from public.acces_modules where utilisateur_id=p_utilisateur_id and module=p_module;
- else insert into public.acces_modules(utilisateur_id,module,actif) values(p_utilisateur_id,p_module,false) on conflict(utilisateur_id,module) do update set actif=false; end if;
-end $$;
-revoke all on function public.modifier_acces_module(uuid,text,boolean) from public,anon;
-grant execute on function public.modifier_acces_module(uuid,text,boolean) to authenticated,service_role;
+-- ---------------------------------------------------------------------------
+-- 1. Affectations de sites et gardes de périmètre
+-- ---------------------------------------------------------------------------
+create table if not exists public.equipe_sites (
+  utilisateur_id uuid not null references public.utilisateurs(id) on delete cascade,
+  site_id uuid not null references public.sites(id) on delete cascade,
+  primary key (utilisateur_id, site_id)
+);
+alter table public.equipe_sites enable row level security;
+revoke all on public.equipe_sites from public, anon, authenticated;
 
--- Les RPC SECURITY DEFINER contournent RLS : ajouter une garde au début de
--- chaque fonction existante, sans modifier son corps métier ni sa signature.
--- Ne jamais ignorer une fonction absente ou déjà instrumentée.
-do $$
-declare x record; f record; def text; injected text; n integer;
+create or replace function public.patisgest_site_autorise(p_site uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists(
+    select 1
+      from public.utilisateurs u
+      join public.sites s on s.id = p_site and s.client_id = u.client_id
+     where u.auth_user_id = auth.uid()
+       and (
+         u.role = 'proprietaire'
+         or (
+           u.role in ('labo', 'vendeur')
+           and (u.role <> 'vendeur' or s.type = 'boutique')
+           and exists(
+             select 1 from public.equipe_sites a
+              where a.utilisateur_id = u.id and a.site_id = s.id
+           )
+         )
+       )
+  )
+$$;
+revoke all on function public.patisgest_site_autorise(uuid) from public, anon;
+grant execute on function public.patisgest_site_autorise(uuid) to authenticated, service_role;
+
+create or replace function public.patisgest_tous_sites_autorises()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((
+    select case
+      when u.role = 'proprietaire' then true
+      else exists(select 1 from public.sites s where s.client_id = u.client_id)
+       and not exists(
+         select 1 from public.sites s
+          where s.client_id = u.client_id and not public.patisgest_site_autorise(s.id)
+       )
+    end
+    from public.utilisateurs u
+    where u.auth_user_id = auth.uid()
+    limit 1
+  ), false)
+$$;
+revoke all on function public.patisgest_tous_sites_autorises() from public, anon;
+grant execute on function public.patisgest_tous_sites_autorises() to authenticated, service_role;
+
+create or replace function public.patisgest_exiger_tous_sites()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
 begin
- for x in select * from (values
- ('creer_famille','recettes'),('creer_version','recettes'),('activer_version','recettes'),
- ('creer_of','production'),('demarrer_of','production'),('terminer_of','production'),
- ('creer_cake','cake-design'),('creer_cake_production','cake-design'),('affecter_production_cake','cake-design'),('cake_options_production','cake-design'),('cake_liens_production','cake-design'),('evoluer_cake','cake-design'),('editer_cake','cake-design'),('accepter_cgv','cake-design'),
- ('vendre_article','caisse'),('vendre_panier','caisse'),('importer_z','caisse'),
- ('creer_commande','achats'),('recevoir_commande','achats'),('receptionner_lot','stocks|achats'),
- ('creer_demande_reassort','planning'),('traiter_demandes_reassort','planning|transferts'),('transferer_article','transferts'),
- ('saisir_cloture','cloture'),('maj_non_conformite','qualite'),('rappel_lot','tracabilite'),('bloquer_lot','tracabilite'),('simuler_recette','simulation|recettes')
- ) as t(nom,modules) loop
-   select count(*) into n from pg_proc p join pg_namespace ns on ns.oid=p.pronamespace
-    where ns.nspname='public' and p.proname=x.nom and p.prosecdef;
-   if n <> 1 then raise exception 'Signature RPC ambiguë ou absente : % (%)',x.nom,n; end if;
-   select p.oid, pg_get_functiondef(p.oid) as src into f from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-    where n.nspname='public' and p.proname=x.nom and p.prosecdef limit 1;
-   if not found then raise exception 'RPC absente : %',x.nom; end if;
-   def:=f.src;
-   if position('patisgest_exiger_modules' in def)>0 then continue; end if;
-   injected:=regexp_replace(def, E'\\mbegin\\M', format('begin perform public.patisgest_exiger_modules(string_to_array(%L, %L));', x.modules,'|'), 'i');
-   if injected=def then raise exception 'Garde impossible sur RPC %',x.nom; end if;
-   execute injected;
- end loop;
+  if not public.patisgest_tous_sites_autorises() then
+    raise exception 'Acces indisponible sans attribution de tous les sites.' using errcode = '42501';
+  end if;
+end
+$$;
+revoke all on function public.patisgest_exiger_tous_sites() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 2. Policies restrictives & 9 vues sans colonnes financières (labo + vendeur)
+-- ---------------------------------------------------------------------------
+do $$ declare t text; begin
+  foreach t in array array[
+    'articles','lots','mouvements','recette_versions','ordres_fabrication',
+    'cakes','ventes','clotures','transferts','bons_commande',
+    'historique_prix','parametres_couts','z_imports'
+  ] loop
+    execute format('drop policy if exists labo_sans_finance on public.%I', t);
+    execute format(
+      'create policy labo_sans_finance on public.%I as restrictive for select to authenticated using (public.patisgest_mon_role() <> %L)',
+      t, 'labo'
+    );
+  end loop;
 end $$;
 
--- La restauration contourne RLS et peut réécrire tous les modules. Elle ne
--- doit pas permettre de contourner un module désactivé pour le propriétaire.
-alter function public.restaurer_sauvegarde(jsonb) rename to patisgest_restaurer_sauvegarde_interne;
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public,anon,authenticated;
-create function public.restaurer_sauvegarde(p_dump jsonb) returns jsonb
-language plpgsql security definer set search_path='' as $$
-declare m text;
-begin
- foreach m in array array['stocks','achats','recettes','caisse','production','transferts','cloture','qualite','cake-design','tracabilite','planning','simulation'] loop
-  perform public.patisgest_exiger_modules(array[m]);
- end loop;
- return public.patisgest_restaurer_sauvegarde_interne(p_dump);
-end $$;
-revoke all on function public.restaurer_sauvegarde(jsonb) from public,anon;
-grant execute on function public.restaurer_sauvegarde(jsonb) to authenticated,service_role;
+drop policy if exists labo_sans_parametres_couts_insert on public.parametres_couts;
+create policy labo_sans_parametres_couts_insert on public.parametres_couts
+  as restrictive for insert to authenticated
+  with check (public.patisgest_mon_role() = 'proprietaire');
 
--- Tables à usage exclusif et écritures directes : les policies restrictives
--- s'ajoutent aux politiques de tenant/rôle, jamais ne les remplacent.
-do $$ declare x record;
+drop policy if exists labo_sans_parametres_couts_update on public.parametres_couts;
+create policy labo_sans_parametres_couts_update on public.parametres_couts
+  as restrictive for update to authenticated
+  using (public.patisgest_mon_role() = 'proprietaire')
+  with check (public.patisgest_mon_role() = 'proprietaire');
+
+drop policy if exists vendeur_sans_lots_bruts on public.lots;
+create policy vendeur_sans_lots_bruts on public.lots
+  as restrictive for select to authenticated
+  using (public.patisgest_mon_role() <> 'vendeur');
+
+drop policy if exists vendeur_sans_mouvements_bruts on public.mouvements;
+create policy vendeur_sans_mouvements_bruts on public.mouvements
+  as restrictive for select to authenticated
+  using (public.patisgest_mon_role() <> 'vendeur');
+
+drop policy if exists vendeur_sans_of_bruts on public.ordres_fabrication;
+create policy vendeur_sans_of_bruts on public.ordres_fabrication
+  as restrictive for select to authenticated
+  using (public.patisgest_mon_role() <> 'vendeur');
+
+create or replace view public.labo_articles with (security_barrier = true) as
+  select id, client_id, code, nom, niveau, unite, seuil, allergenes, traces, created_at
+    from public.articles
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and (
+       public.patisgest_module_autorise('stocks')
+       or public.patisgest_module_autorise('recettes')
+       or public.patisgest_module_autorise('production')
+       or public.patisgest_module_autorise('planning')
+       or public.patisgest_module_autorise('transferts')
+       or public.patisgest_module_autorise('tracabilite')
+       or public.patisgest_module_autorise('achats')
+       or public.patisgest_module_autorise('cake-design')
+       or public.patisgest_module_autorise('qualite')
+     );
+
+create or replace view public.labo_lots with (security_barrier = true) as
+  select id, client_id, article_id, site_id, fournisseur_id, numero, qte_init, qte_rest,
+         dlc, date_reception, ref, congele, bloque, created_at, bloque_motif
+    from public.lots
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_site_autorise(site_id)
+     and (
+       public.patisgest_module_autorise('stocks')
+       or public.patisgest_module_autorise('recettes')
+       or public.patisgest_module_autorise('production')
+       or public.patisgest_module_autorise('planning')
+       or public.patisgest_module_autorise('transferts')
+       or public.patisgest_module_autorise('tracabilite')
+       or public.patisgest_module_autorise('achats')
+       or public.patisgest_module_autorise('cake-design')
+       or public.patisgest_module_autorise('qualite')
+     );
+
+create or replace view public.labo_recette_versions with (security_barrier = true) as
+  select v.id, v.client_id, v.famille_id, v.version, v.rendement_qte, v.rendement_unite,
+         v.cuisson_perte_pct, v.mo_min, v.active, v.created_at,
+         coalesce((
+           select jsonb_agg(
+             jsonb_strip_nulls(jsonb_build_object(
+               'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,
+               'code', case when jsonb_typeof(x.val->'code') = 'string' and length(x.val->>'code') <= 40 then x.val->>'code' end,
+               'subVersionId', case when jsonb_typeof(x.val->'subVersionId') = 'string' then x.val->>'subVersionId' end,
+               'q', case when jsonb_typeof(x.val->'q') = 'number' then x.val->'q' end,
+               'u', case when jsonb_typeof(x.val->'u') = 'string' then x.val->>'u' end,
+               'parage', case when jsonb_typeof(x.val->'parage') = 'number' then x.val->'parage' end
+             ))
+             order by x.pos
+           )
+           from jsonb_array_elements(case when jsonb_typeof(v.ingredients) = 'array' then v.ingredients else '[]'::jsonb end) with ordinality x(val, pos)
+         ), '[]'::jsonb) as ingredients
+    from public.recette_versions v
+   where v.client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and (
+       public.patisgest_module_autorise('recettes')
+       or public.patisgest_module_autorise('production')
+       or public.patisgest_module_autorise('planning')
+     );
+
+create or replace view public.labo_ventes_quantites with (security_barrier = true) as
+  select v.id, v.client_id, v.site_id, v.date_vente, v.source,
+         coalesce((
+           select jsonb_agg(
+             jsonb_build_object(
+               'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' and x.val->>'articleId' ~* '^[0-9a-f-]{36}$' then x.val->>'articleId' end,
+               'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end
+             )
+             order by x.pos
+           )
+           from jsonb_array_elements(case when jsonb_typeof(v.lignes) = 'array' then v.lignes else '[]'::jsonb end) with ordinality x(val, pos)
+         ), '[]'::jsonb) as lignes
+    from public.ventes v
+   where v.client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_site_autorise(v.site_id)
+     and public.patisgest_module_autorise('planning');
+
+create or replace view public.labo_ordres_fabrication with (security_barrier = true) as
+  select id, client_id, famille_id, version_id, site_id, numero, qte_prevue, qte_realisee,
+         date_prevue, date_lancement, statut, client_ref,
+         jsonb_build_object('recette', snapshot->>'recette', 'version', snapshot->>'version', 'devis', snapshot->>'devis') as snapshot,
+         created_at
+    from public.ordres_fabrication
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_site_autorise(site_id)
+     and (public.patisgest_module_autorise('production') or public.patisgest_module_autorise('planning'));
+
+create or replace view public.labo_cakes with (security_barrier = true) as
+  select id, client_id, numero, client_nom, telephone, date_event, nb_parts, statut,
+         cgv, version_id, site_id, qte_fabrication, of_id, created_at
+    from public.cakes
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_site_autorise(site_id)
+     and (public.patisgest_module_autorise('cake-design') or public.patisgest_module_autorise('planning'));
+
+create or replace view public.labo_bons_commande with (security_barrier = true) as
+  select b.id, b.client_id, b.fournisseur_id, b.numero, b.date_bc, b.statut, b.created_at,
+         coalesce((
+           select jsonb_agg(
+             jsonb_build_object(
+               'articleId', case when jsonb_typeof(l.v->'articleId') = 'string' and l.v->>'articleId' ~* '^[0-9a-f-]{36}$' then l.v->>'articleId' else null end,
+               'qte', case when jsonb_typeof(l.v->'qte') = 'number' then l.v->'qte' else null end,
+               'recu', case when jsonb_typeof(l.v->'recu') = 'number' then l.v->'recu' else null end
+             )
+             order by l.ord
+           )
+           from jsonb_array_elements(case when jsonb_typeof(b.lignes) = 'array' then b.lignes else '[]'::jsonb end) with ordinality as l(v, ord)
+         ), '[]'::jsonb) as lignes
+    from public.bons_commande b
+   where b.client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'labo'
+     and public.patisgest_tous_sites_autorises()
+     and public.patisgest_module_autorise('achats');
+
+create or replace view public.vendeur_lots with (security_barrier = true) as
+  select l.id, l.client_id, l.article_id, l.site_id, l.numero, l.qte_init, l.qte_rest,
+         l.dlc, l.date_reception, l.ref, l.congele, l.bloque, l.bloque_motif, l.created_at
+    from public.lots l
+   where l.client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'vendeur'
+     and public.patisgest_site_autorise(l.site_id)
+     and (
+       public.patisgest_module_autorise('stocks')
+       or public.patisgest_module_autorise('caisse')
+       or public.patisgest_module_autorise('planning')
+       or public.patisgest_module_autorise('qualite')
+       or public.patisgest_module_autorise('tracabilite')
+     );
+
+create or replace view public.vendeur_ordres_fabrication with (security_barrier = true) as
+  select o.id, o.client_id, o.site_id, o.numero, o.qte_prevue, o.qte_realisee,
+         o.date_prevue, o.date_lancement, o.statut, o.created_at,
+         jsonb_strip_nulls(jsonb_build_object(
+           'recette', case when jsonb_typeof(o.snapshot->'recette') = 'string' then o.snapshot->'recette' end,
+           'version', case when jsonb_typeof(o.snapshot->'version') = 'number' then o.snapshot->'version' end,
+           'devis', case when jsonb_typeof(o.snapshot->'devis') = 'string' then o.snapshot->'devis' end
+         )) as snapshot
+    from public.ordres_fabrication o
+   where o.client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() = 'vendeur'
+     and public.patisgest_site_autorise(o.site_id)
+     and (
+       public.patisgest_module_autorise('production')
+       or public.patisgest_module_autorise('planning')
+       or public.patisgest_module_autorise('cake-design')
+     );
+
+revoke all on public.labo_articles, public.labo_lots, public.labo_recette_versions,
+  public.labo_ordres_fabrication, public.labo_cakes, public.labo_bons_commande,
+  public.labo_ventes_quantites, public.vendeur_lots, public.vendeur_ordres_fabrication
+  from public, anon;
+grant select on public.labo_articles, public.labo_lots, public.labo_recette_versions,
+  public.labo_ordres_fabrication, public.labo_cakes, public.labo_bons_commande,
+  public.labo_ventes_quantites, public.vendeur_lots, public.vendeur_ordres_fabrication
+  to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 3. Règle 4 (Option B) : Labo ne peut pas fixer de prix de vente sur articles
+--    ni supprimer de recettes libres ; validation patron met à jour l'article.
+-- ---------------------------------------------------------------------------
+create or replace function public.patisgest_articles_labo_sans_prix()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
 begin
- for x in select * from (values
- ('releve_temperatures','qualite','all'),('nettoyages','qualite','all'),('non_conformites','qualite','all'),
- ('transferts','transferts','all'),('taches_planning','planning','all'),('demandes_reassort','planning|transferts','all'),
- ('recette_familles','recettes|production|cake-design|planning','select'),('recette_versions','recettes|production|cake-design','select'),
- ('ordres_fabrication','production|planning|cake-design','select'),('cakes','cake-design','select'),
- ('bons_commande','achats','select'),('historique_prix','achats|simulation','select'),
- ('parametres_couts','simulation','insert'),('parametres_couts','simulation','update'),
- ('ventes','caisse|cloture|planning','select'),('z_imports','caisse|cloture','select'),('clotures','cloture|planning','select'),
- ('articles','stocks','insert'),('articles','stocks','update'),('lots','stocks','insert'),('lots','stocks','update'),('mouvements','stocks','insert'),('fournisseurs','achats','insert'),
- ('conversions','recettes','insert'),('conversions','recettes','update'),('conversions','recettes','delete')
- ) as t(table_name,modules,cmd) loop
-  execute format('drop policy if exists %I on public.%I','module_guard_'||x.cmd,x.table_name);
-  if x.cmd='insert' then
-    execute format('create policy %I on public.%I as restrictive for insert to authenticated with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
-  elsif x.cmd='update' then
-    execute format('create policy %I on public.%I as restrictive for update to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m))) with check (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|',x.modules,'|');
-  elsif x.cmd='delete' then
-    execute format('create policy %I on public.%I as restrictive for delete to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.modules,'|');
+  if public.patisgest_mon_role() = 'labo' then
+    new.pv_ht := 0;
+    new.tva := 0;
+  end if;
+  return new;
+end
+$$;
+revoke all on function public.patisgest_articles_labo_sans_prix() from public, anon, authenticated;
+
+drop trigger if exists trg_articles_labo_sans_prix on public.articles;
+create trigger trg_articles_labo_sans_prix
+  before insert or update on public.articles
+  for each row execute function public.patisgest_articles_labo_sans_prix();
+
+drop policy if exists recettes_libres_delete on public.recettes_libres;
+create policy recettes_libres_delete on public.recettes_libres
+  for delete to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
+
+drop policy if exists recettes_libres_insert on public.recettes_libres;
+create policy recettes_libres_insert on public.recettes_libres
+  for insert to authenticated
+  with check (
+    client_id = public.patisgest_mon_client()
+    and (
+      public.patisgest_mon_role() = 'proprietaire'
+      or (public.patisgest_mon_role() = 'labo' and statut_prix = 'a_verifier_patron')
+    )
+  );
+
+drop policy if exists recettes_libres_update on public.recettes_libres;
+create policy recettes_libres_update on public.recettes_libres
+  for update to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and (
+      public.patisgest_mon_role() = 'proprietaire'
+      or (public.patisgest_mon_role() = 'labo' and statut_prix = 'a_verifier_patron')
+    )
+  );
+
+create or replace function public.traiter_alerte_prix_patron(
+  p_alerte_id uuid,
+  p_decision text,
+  p_nouveau_prix numeric default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_row public.notifications_patron%rowtype;
+  v_prix_final numeric(12,2);
+  v_uuid uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Reserve au proprietaire.'; end if;
+  if p_decision not in ('approuve', 'corrige', 'bloque') then
+    raise exception 'Decision invalide.';
+  end if;
+
+  select * into v_row
+    from public.notifications_patron
+   where id = p_alerte_id and client_id = v_client
+   for update;
+  if not found then raise exception 'Notification introuvable.'; end if;
+
+  if p_decision = 'corrige' then
+    if p_nouveau_prix is null or p_nouveau_prix <= 0 then
+      raise exception 'Nouveau prix positif requis.';
+    end if;
+    v_prix_final := round(p_nouveau_prix::numeric, 2);
+  elsif p_decision = 'approuve' then
+    v_prix_final := v_row.prix_saisi_da;
   else
-    execute format('create policy %I on public.%I as restrictive for %s to authenticated using (exists(select 1 from unnest(string_to_array(%L,%L)) m where public.patisgest_module_autorise(m)))','module_guard_'||x.cmd,x.table_name,x.cmd,x.modules,'|');
+    v_prix_final := null;
   end if;
- end loop;
-end $$;
 
--- ===== 24-index-exploitation.sql =====
--- =====================================================================
--- Migration 24 — Index d'exploitation multi-tenant.
---
--- Pourquoi maintenant : le pilote ne compte qu'un établissement et
--- 8 ventes, donc tout est instantané même sans index. Le modèle visé
--- (50 comptes · 100 boutiques · dizaines de tickets par jour) met
--- toutes les boutiques dans les MÊMES tables, séparées par client_id.
--- Relevé du 2026-11-19 sur la base pilote (evepzygucfxarpdnflzv) :
---   ventes (8 lignes)      → 2 index : pkey + (client_id, ticket)
---   mouvements (7)         → 1 index : pkey
---   lots (13)              → 1 index : pkey
---   clotures / OF / etc.   → 1 index : pkey
--- Chaque écran filtre client_id puis trie par date : sans index
--- composite, PostgreSQL balaie la table entière à chaque affichage,
--- pour toutes les boutiques à la fois.
---
--- Portée volontairement limitée : uniquement les prédicats réellement
--- écrits dans src/ (relevés fichier par fichier) et dans les RPC
--- FEFO des migrations 06 à 11. Aucun index « au cas où ».
---
--- Coût : quelques Mo pour 1,8 M tickets/an. Aucun verrou long sur des
--- tables de cette taille. Sur une base déjà volumineuse, remplacer
--- chaque `create index` par `create index concurrently` (hors
--- transaction) pour ne pas bloquer la caisse.
---
--- Idempotent : `if not exists`, rejouable sans effet.
--- =====================================================================
+  update public.notifications_patron
+     set traite_statut = p_decision,
+         prix_final_da = v_prix_final,
+         traite_par = v_auth,
+         traite_at = now()
+   where id = v_row.id;
 
--- ------------------------------------------------------------- ventes
--- lireVentesJours : eq(client_id) + date_vente entre … order by id
--- Clôture / reconstitution : order by date_vente desc limit 500
-create index if not exists ventes_client_date_idx
-  on public.ventes (client_id, date_vente);
+  if v_row.cible_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    v_uuid := v_row.cible_id::uuid;
+    if v_row.cible_type = 'recette_libre' and to_regclass('public.recettes_libres') is not null then
+      update public.recettes_libres
+         set prix_vente_da = coalesce(v_prix_final, prix_vente_da),
+             statut_prix = case when p_decision = 'bloque' then 'bloque' else 'valide' end,
+             updated_at = now()
+       where id = v_uuid and client_id = v_client;
+    elsif v_row.cible_type in ('article', 'nouveau_produit') then
+      if p_decision = 'bloque' then
+        update public.articles set pv_ht = 0 where id = v_uuid and client_id = v_client;
+      elsif v_prix_final is not null and v_prix_final > 0 then
+        update public.articles
+           set pv_ht = round(v_prix_final / (1 + coalesce(tva, 0) / 100.0), 2)
+         where id = v_uuid and client_id = v_client;
+      end if;
+    end if;
+  end if;
 
--- lireHistoriqueCaisse : order by created_at desc, id desc limit 40
-create index if not exists ventes_client_created_idx
-  on public.ventes (client_id, created_at desc, id desc);
+  return jsonb_build_object('id', v_row.id, 'statut', p_decision, 'prix_final_da', v_prix_final);
+end;
+$$;
+revoke all on function public.traiter_alerte_prix_patron(uuid, text, numeric) from public, anon;
+grant execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) to authenticated, service_role;
 
--- --------------------------------------------------------- mouvements
--- Journal immuable : lecture d'un lot, d'un article ou d'une période.
-create index if not exists mouvements_client_date_idx
-  on public.mouvements (client_id, date_mvt desc);
+-- ---------------------------------------------------------------------------
+-- 4. Règle 2 : Carnet de crédits (Vendeur ajoute & encaisse ; Patron seul modifie/annule/supprime)
+-- ---------------------------------------------------------------------------
+drop policy if exists credits_clients_select on public.credits_clients;
+create policy credits_clients_select on public.credits_clients
+  for select to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
+  );
 
-create index if not exists mouvements_client_lot_idx
-  on public.mouvements (client_id, lot_id);
+drop policy if exists credits_clients_insert on public.credits_clients;
+create policy credits_clients_insert on public.credits_clients
+  for insert to authenticated
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
+  );
 
--- ---------------------------------------------------------------- lots
--- Cœur du FEFO (migrations 06, 07, 08, 10, 11) : le prédicat est
---   client_id = … and article_id = … and site_id = …
---   and not bloque and qte_rest > 0
--- suivi de `order by congele, dlc nulls last, date_reception, id`.
--- Index partiel : il ne contient que les lots consommables, donc il
--- reste petit même après des années d'historique épuisé.
-create index if not exists lots_fefo_idx
-  on public.lots (client_id, article_id, site_id, congele, dlc, date_reception, id)
-  where qte_rest > 0 and not bloque;
+drop policy if exists credits_clients_update on public.credits_clients;
+create policy credits_clients_update on public.credits_clients
+  for update to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
 
--- Traçabilité / rappel de lot : recherche par numéro.
-create index if not exists lots_client_numero_idx
-  on public.lots (client_id, numero);
+drop policy if exists credits_clients_delete on public.credits_clients;
+create policy credits_clients_delete on public.credits_clients
+  for delete to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
 
--- ---------------------------------------------------------- production
--- lireProduction : eq(client_id) + order by date_prevue
-create index if not exists ordres_client_date_idx
-  on public.ordres_fabrication (client_id, date_prevue);
-
--- --------------------------------------------------------- clôtures
-create index if not exists clotures_client_date_idx
-  on public.clotures (client_id, date_cloture desc);
-
--- ----------------------------------------------------- qualité (HACCP)
-create index if not exists temperatures_client_date_idx
-  on public.releve_temperatures (client_id, date_releve desc);
-
-create index if not exists nettoyages_client_date_idx
-  on public.nettoyages (client_id, date_nettoyage desc);
-
-create index if not exists non_conformites_client_date_idx
-  on public.non_conformites (client_id, date_nc desc);
-
--- ----------------------------------------------------------- planning
-create index if not exists taches_client_date_idx
-  on public.taches_planning (client_id, date_tache);
-
--- ------------------------------------------------ achats / prix / Z
-create index if not exists historique_prix_client_date_idx
-  on public.historique_prix (client_id, article_id, date_prix desc);
-
-create index if not exists z_imports_client_date_idx
-  on public.z_imports (client_id, date_z desc);
-
--- ------------------------------------------------- cakes et transferts
-create index if not exists cakes_client_event_idx
-  on public.cakes (client_id, date_event);
-
-create index if not exists transferts_client_date_idx
-  on public.transferts (client_id, date_transfert desc);
-
--- ------------------------------------------------ listes de référence
--- Les sélecteurs trient les articles et les sites par nom (lireArticles,
--- lireSites, écrans Stocks/Caisse/Clôture).
-create index if not exists articles_client_nom_idx
-  on public.articles (client_id, nom);
-
-create index if not exists sites_client_nom_idx
-  on public.sites (client_id, nom);
-
--- -------------------------------------------- confirmation de lecture
--- À exécuter après application pour vérifier que les 14 index existent :
---
---   select tablename, indexname from pg_indexes
---    where schemaname = 'public' and indexname like '%_idx'
---    order by tablename, indexname;
-
--- ===== 25-domaines-boutiques.sql =====
--- =====================================================================
--- Migration 25 — Domaines des boutiques en ligne (prérequis vitrine)
---
--- Objectif produit : chaque pâtisserie a un sous-domaine gratuit
--- (`elyasmine.patisgest.dz`), et l'offre Pro peut recevoir son propre
--- domaine (`patisserie-elyasmine.com`) via un CNAME → Cloudflare for SaaS.
---
--- ⚠️ Trois corrections par rapport au plan « évident » qu'on lit souvent :
---
---  1. `subdomain NOT NULL` casserait tout : la base pilote contient déjà
---     2 sites sans sous-domaine. La colonne est donc NULLABLE, et la
---     contrainte finale n'exige un sous-domaine QUE pour les sites dont
---     la vitrine est publiée (`publication <> 'aucune'`).
---
---  2. Un sous-domaine n'existe pas en double dans le monde : un client
---     pouvait prendre « el-yasmine » avant qu'un autre ne le veuille.
---     Le format est donc verrouillé (minuscules, chiffres, tirets) pour
---     qu'il soit aussi un nom DNS valide, et la réservation se fait via
---     une RPC (migration suivante) et non par un UPDATE direct.
---
---  3. Pas de `UNIQUE` global sur `custom_domain` sans normalisation : la
---     casse et le « www. » créeraient deux entrées pour le même site.
---     On normalise en minuscules et on interdit le préfixe www. : le
---     visiteur arrive sur le domaine nu, il n'y a rien à distinguer.
---
--- Rien n'est publié par cette migration : elle prépare le schéma. Le
--- routage par hôte est un chantier distinct (voir NOTE-COUT-MINIMAL.md).
--- Idempotent : rejouable.
--- =====================================================================
-
--- ------------------------------------------------------- sous-domaine
-alter table public.sites
-  add column if not exists subdomain text,
-  add column if not exists custom_domain text,
-  -- 'aucune' = pas de vitrine ; 'brouillon' = réservée, pas visible ;
-  -- 'publiee' = la vitrine répond. Le défaut protège les sites existants :
-  -- deux boutiques ne deviennent pas publiques par accident.
-  add column if not exists publication text not null default 'aucune',
-  add column if not exists vitrine_publiee_le timestamptz;
-
--- Contraintes de forme, nommées pour être modifiables plus tard.
-do $$
+-- ---------------------------------------------------------------------------
+-- 5. Règle 3 : Clôture tiroir aveugle pour le vendeur, bloquée pour le labo
+-- ---------------------------------------------------------------------------
+create or replace function public.valider_tiroir_jour(
+  p_date date,
+  p_site_id uuid,
+  p_fond_initial numeric,
+  p_especes_comptees numeric,
+  p_attendu numeric default 0,
+  p_note text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_existing int;
+  v_revision int;
+  v_attendu_effectif numeric;
+  v_bilan jsonb;
+  v_id uuid;
 begin
-  if not exists (select 1 from pg_constraint where conname = 'sites_subdomain_forme') then
-    alter table public.sites add constraint sites_subdomain_forme
-      check (subdomain is null or subdomain ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'vendeur') then
+    raise exception 'Comptage tiroir reserve au comptoir.' using errcode = '42501';
+  end if;
+  if p_date is null or p_date > current_date then raise exception 'Date invalide.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if p_fond_initial is null or p_fond_initial < 0 then raise exception 'Fond initial invalide.'; end if;
+  if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise.' using errcode = '42501';
   end if;
 
-  if not exists (select 1 from pg_constraint where conname = 'sites_custom_domain_forme') then
-    alter table public.sites add constraint sites_custom_domain_forme
-      check (
-        custom_domain is null
-        or (
-          custom_domain = lower(custom_domain)
-          and custom_domain ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
-          and custom_domain not like 'www.%'
-        )
+  if v_role = 'vendeur' then
+    select coalesce(sum(v.total_ttc), 0) into v_attendu_effectif
+      from public.ventes v
+     where v.client_id = v_client
+       and v.site_id = p_site_id
+       and v.date_vente = p_date
+       and coalesce(v.mode_paiement, 'especes') = 'especes';
+  else
+    v_attendu_effectif := coalesce(p_attendu, 0);
+  end if;
+
+  select coalesce(max(c.revision), 0) into v_existing
+    from public.clotures c
+   where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
+  v_revision := v_existing + 1;
+
+  v_bilan := jsonb_build_object(
+    'fond_ouverture', round(p_fond_initial::numeric, 2),
+    'especes_attendues', round(v_attendu_effectif::numeric, 2),
+    'especes_comptees', round(p_especes_comptees::numeric, 2),
+    'ecart', round((p_especes_comptees - (p_fond_initial + v_attendu_effectif))::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 250),
+    'source', case when v_role = 'vendeur' then 'vendeur_aveugle' else 'dashboard_rapide' end,
+    'valide_at', now()
+  );
+
+  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
+  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
+  returning id into v_id;
+
+  if v_role = 'vendeur' then
+    return jsonb_build_object('id', v_id, 'revision', v_revision, 'blind', true);
+  end if;
+  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
+end;
+$$;
+revoke all on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon;
+grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 6. Règles 1 & 4 sur les RPC SECURITY DEFINER (cakes, caisse, clôture, avoirs)
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  f record;
+  def text;
+  injected text;
+begin
+  -- 6a. creer_cake & editer_cake : seul le propriétaire fixe ou modifie le prix d'un devis.
+  for f in
+    select p.oid, p.proname, pg_get_functiondef(p.oid) as src
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.proname in ('creer_cake', 'editer_cake')
+       and p.prosecdef
+  loop
+    def := f.src;
+    if def not like '%Creation reservee au proprietaire%' then
+      injected := regexp_replace(
+        def,
+        E'\\mbegin\\M',
+        'begin if public.patisgest_mon_role() <> ''proprietaire'' then raise exception ''Creation reservee au proprietaire.'' using errcode = ''42501''; end if;',
+        'i'
       );
+      if injected = def then raise exception 'Garde impossible sur %', f.proname; end if;
+      execute injected;
+    end if;
+  end loop;
+
+  -- 6b. evoluer_cake : vendeur = payer/confirme/livre uniquement ; labo = produit uniquement.
+  if not exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and p.proname = 'patisgest_evoluer_cake_interne'
+  ) then
+    alter function public.evoluer_cake(uuid, text, numeric) rename to patisgest_evoluer_cake_interne;
+    revoke all on function public.patisgest_evoluer_cake_interne(uuid, text, numeric) from public, anon, authenticated;
   end if;
 
-  if not exists (select 1 from pg_constraint where conname = 'sites_publication_valeurs') then
-    alter table public.sites add constraint sites_publication_valeurs
-      check (publication in ('aucune', 'brouillon', 'publiee'));
+  -- 6c. vendre_article, vendre_panier, importer_z, enregistrer_avoir : interdits au rôle labo.
+  for f in
+    select p.oid, p.proname, pg_get_functiondef(p.oid) as src
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.proname in ('vendre_article', 'vendre_panier', 'importer_z', 'enregistrer_avoir')
+       and p.prosecdef
+  loop
+    def := f.src;
+    if def not like '%Reserve au comptoir%' then
+      injected := regexp_replace(
+        def,
+        E'\\mbegin\\M',
+        'begin if public.patisgest_mon_role() = ''labo'' then raise exception ''Reserve au comptoir.'' using errcode = ''42501''; end if;',
+        'i'
+      );
+      if injected = def then raise exception 'Garde impossible sur %', f.proname; end if;
+      execute injected;
+    end if;
+  end loop;
+
+  -- 6d. saisir_cloture (clôture financière globale) : réservée au propriétaire.
+  select p.oid, pg_get_functiondef(p.oid) as src into f
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname = 'saisir_cloture' and p.prosecdef
+   limit 1;
+  if found and f.src not like '%Reserve au proprietaire%' then
+    injected := regexp_replace(
+      f.src,
+      E'\\mbegin\\M',
+      'begin if public.patisgest_mon_role() <> ''proprietaire'' then raise exception ''Reserve au proprietaire.'' using errcode = ''42501''; end if;',
+      'i'
+    );
+    if injected <> f.src then execute injected; end if;
   end if;
 
-  -- Une vitrine publiée DOIT avoir une adresse : sinon elle serait
-  -- inaccessible tout en apparaissant comme publiée dans l'interface.
-  if not exists (select 1 from pg_constraint where conname = 'sites_publiee_a_une_adresse') then
-    alter table public.sites add constraint sites_publiee_a_une_adresse
-      check (publication <> 'publiee' or subdomain is not null or custom_domain is not null);
+  -- 6e. terminer_of : masquer cout_unitaire et cout_estime pour le labo (si pas déjà encapsulé par 101).
+  if to_regprocedure('public.patisgest_terminer_of_interne(uuid,numeric,text,date)') is null
+     and to_regprocedure('public.terminer_of(uuid,numeric,text,date)') is not null then
+    alter function public.terminer_of(uuid, numeric, text, date) rename to patisgest_terminer_of_interne;
+    revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;
   end if;
 end $$;
 
--- --------------------------------------------------------- unicité
--- Un sous-domaine est unique dans TOUT le service, pas par client :
--- il devient un nom DNS. Index partiels : les NULL restent autorisés.
-create unique index if not exists sites_subdomain_unique
-  on public.sites (lower(subdomain)) where subdomain is not null;
+create or replace function public.terminer_of(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r jsonb;
+begin
+  r := public.patisgest_terminer_of_interne(p_of_id, p_qte, p_numero_lot, p_dlc);
+  if public.patisgest_mon_role() = 'labo' then
+    r := r - 'cout_unitaire' - 'cout_estime';
+  end if;
+  return r;
+end
+$$;
+revoke all on function public.terminer_of(uuid, numeric, text, date) from public, anon;
+grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
 
-create unique index if not exists sites_custom_domain_unique
-  on public.sites (lower(custom_domain)) where custom_domain is not null;
+create or replace function public.evoluer_cake(
+  p_id uuid,
+  p_transition text,
+  p_montant numeric
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := public.patisgest_mon_role();
+  r jsonb;
+begin
+  if v_role = 'labo' and p_transition <> 'produit' then
+    raise exception 'Transition reservee au comptoir.' using errcode = '42501';
+  end if;
+  if v_role = 'vendeur' and p_transition not in ('payer', 'confirme', 'livre') then
+    raise exception 'Transition reservee au proprietaire.' using errcode = '42501';
+  end if;
+  r := public.patisgest_evoluer_cake_interne(p_id, p_transition, p_montant);
+  if v_role = 'labo' then
+    r := r - 'paid' - 'balance';
+  end if;
+  return r;
+end
+$$;
+revoke all on function public.evoluer_cake(uuid, text, numeric) from public, anon;
+grant execute on function public.evoluer_cake(uuid, text, numeric) to authenticated, service_role;
 
--- Résolution `host → site` : c'est la requête faite à CHAQUE visite
--- d'une vitrine. Sans cet index, chaque page vue balaie tous les sites.
-create index if not exists sites_publication_idx
-  on public.sites (publication) where publication = 'publiee';
+-- ---------------------------------------------------------------------------
+-- 7. Version du schéma
+-- ---------------------------------------------------------------------------
+insert into public.app_schema_version (id, version) values (1, 50)
+on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
 
--- ------------------------------------------------- mots réservés
--- Un client ne doit pas pouvoir prendre « app », « api », « www »… :
--- ces noms portent l'application elle-même.
-create table if not exists public.sous_domaines_reserves (
-  nom text primary key,
-  raison text
+-- ===== 51-essai-abonnement-connectivite.sql =====
+-- Migration 51 — Mode d'essai (60 à 90 jours, défaut 90), verrouillage permanent,
+-- espace Master, suivi de connectivité et alertes >1h (SMS / WhatsApp).
+-- Additive only. Idempotente.
+
+-- ---------------------------------------------------------------------------
+-- 1. Colonnes d'essai & abonnement sur public.clients
+-- ---------------------------------------------------------------------------
+alter table public.clients
+  add column if not exists statut_abonnement text not null default 'essai',
+  add column if not exists essai_duree_jours integer not null default 90,
+  add column if not exists essai_debut_at timestamptz not null default now(),
+  add column if not exists essai_fin_at timestamptz not null default (now() + interval '90 days'),
+  add column if not exists paye_at timestamptz,
+  add column if not exists paye_par_master text,
+  add column if not exists license_version integer not null default 1;
+
+do $$ begin
+  alter table public.clients
+    add constraint clients_statut_abonnement_chk
+    check (statut_abonnement in ('essai', 'paye', 'suspendu'));
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  alter table public.clients
+    add constraint clients_essai_duree_jours_chk
+    check (essai_duree_jours between 60 and 90);
+exception when duplicate_object then null;
+end $$;
+
+create or replace function public.patisgest_clients_essai_bi()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_duree integer;
+  v_debut timestamptz;
+begin
+  v_duree := least(90, greatest(60, coalesce(new.essai_duree_jours, 90)));
+  v_debut := coalesce(new.essai_debut_at, now());
+  new.essai_duree_jours := v_duree;
+  new.essai_debut_at := v_debut;
+  new.essai_fin_at := v_debut + make_interval(days => v_duree);
+  new.statut_abonnement := coalesce(new.statut_abonnement, 'essai');
+  new.license_version := coalesce(new.license_version, 1);
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_clients_essai_bi on public.clients;
+create trigger trg_clients_essai_bi
+  before insert on public.clients
+  for each row execute function public.patisgest_clients_essai_bi();
+revoke all on function public.patisgest_clients_essai_bi() from public, anon;
+grant execute on function public.patisgest_clients_essai_bi() to service_role;
+
+create or replace function public.patisgest_clients_essai_protect()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_jwt_role text := coalesce(current_setting('request.jwt.claim.role', true), '');
+begin
+  -- Seules les opérations serveur privilégiées (service_role / postgres)
+  -- peuvent modifier le statut d'essai ou marquer le compte comme payé.
+  if v_jwt_role = 'authenticated' or (auth.uid() is not null and v_jwt_role <> 'service_role') then
+    if new.statut_abonnement is distinct from old.statut_abonnement
+       or new.essai_duree_jours is distinct from old.essai_duree_jours
+       or new.essai_debut_at is distinct from old.essai_debut_at
+       or new.essai_fin_at is distinct from old.essai_fin_at
+       or new.paye_at is distinct from old.paye_at
+       or new.paye_par_master is distinct from old.paye_par_master
+       or new.license_version is distinct from old.license_version then
+      raise exception 'Modification de la licence réservée à l’espace Master.' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_clients_essai_protect on public.clients;
+create trigger trg_clients_essai_protect
+  before update on public.clients
+  for each row execute function public.patisgest_clients_essai_protect();
+revoke all on function public.patisgest_clients_essai_protect() from public, anon;
+grant execute on function public.patisgest_clients_essai_protect() to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 2. Colonnes téléphone & présence sur public.utilisateurs
+-- ---------------------------------------------------------------------------
+alter table public.utilisateurs
+  add column if not exists telephone text,
+  add column if not exists last_seen_at timestamptz,
+  add column if not exists offline_alert_sent_at timestamptz,
+  add column if not exists offline_alert_count integer not null default 0;
+
+do $$ begin
+  alter table public.utilisateurs
+    add constraint utilisateurs_telephone_len_chk
+    check (telephone is null or char_length(telephone) <= 40);
+exception when duplicate_object then null;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 3. Journal des alertes de déconnexion (>1h)
+-- ---------------------------------------------------------------------------
+create table if not exists public.connectivite_alertes (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,
+  utilisateur_id uuid references public.utilisateurs(id) on delete set null,
+  role text not null,
+  utilisateur_nom text,
+  telephone_cible text,
+  canaux jsonb not null default '[]'::jsonb,
+  statut text not null default 'envoye' check (statut in ('envoye', 'partiel', 'echec', 'simulation')),
+  details jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
 );
 
-insert into public.sous_domaines_reserves (nom, raison) values
-  ('www', 'site principal'),
-  ('app', 'application de gestion'),
-  ('api', 'API'),
-  ('admin', 'administration'),
-  ('mail', 'e-mail'),
-  ('smtp', 'e-mail'),
-  ('ftp', 'transfert de fichiers'),
-  ('cdn', 'assets'),
-  ('static', 'assets'),
-  ('assets', 'assets'),
-  ('status', 'page de statut'),
-  ('support', 'support'),
-  ('aide', 'support'),
-  ('blog', 'contenu'),
-  ('demo', 'démonstration'),
-  ('test', 'test'),
-  ('staging', 'recette'),
-  ('dev', 'développement'),
-  ('patisgest', 'marque')
-on conflict (nom) do nothing;
+create index if not exists idx_connectivite_alertes_client_created
+  on public.connectivite_alertes (client_id, created_at desc);
 
--- Lecture publique nécessaire ? Non : cette table ne contient aucune
--- donnée personnelle, mais elle est lue par la fonction de réservation
--- (SECURITY DEFINER) et non par le client. RLS activée sans policy =
--- invisible pour `anon` et `authenticated`, ce qui est le but.
-alter table public.sous_domaines_reserves enable row level security;
+alter table public.connectivite_alertes enable row level security;
+revoke all on public.connectivite_alertes from public, anon, authenticated;
 
--- ------------------------------------------------------ cohérence
--- Le site doit appartenir au même client que le sous-domaine réservé :
--- impossible de réserver pour un autre établissement.
-create or replace function public.patisgest_reserver_sous_domaine(
+drop policy if exists connectivite_alertes_select_owner on public.connectivite_alertes;
+create policy connectivite_alertes_select_owner on public.connectivite_alertes
+  for select using (
+    exists (
+      select 1 from public.utilisateurs u
+       where u.auth_user_id = auth.uid()
+         and u.client_id = connectivite_alertes.client_id
+         and u.role = 'proprietaire'
+    )
+  );
+
+grant select on public.connectivite_alertes to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 4. RPCs essai, présence et création d'espace
+-- ---------------------------------------------------------------------------
+create or replace function public.lire_statut_essai_client()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_rec record;
+  v_verrouille boolean;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+
+  select
+    c.id as client_id,
+    c.nom as client_nom,
+    c.statut_abonnement,
+    c.essai_duree_jours,
+    c.essai_debut_at,
+    c.essai_fin_at,
+    c.paye_at,
+    c.license_version,
+    u.id as utilisateur_id,
+    u.role::text as role,
+    u.telephone as utilisateur_telephone
+  into v_rec
+  from public.utilisateurs u
+  join public.clients c on c.id = u.client_id
+  where u.auth_user_id = v_auth
+  limit 1;
+
+  if not found then
+    raise exception 'Compte introuvable.' using errcode = '42501';
+  end if;
+
+  v_verrouille := (
+    v_rec.statut_abonnement = 'suspendu'
+    or (v_rec.statut_abonnement = 'essai' and now() >= v_rec.essai_fin_at)
+  );
+
+  return jsonb_build_object(
+    'client_id', v_rec.client_id,
+    'client_nom', v_rec.client_nom,
+    'statut_abonnement', v_rec.statut_abonnement,
+    'essai_duree_jours', v_rec.essai_duree_jours,
+    'essai_debut_at', v_rec.essai_debut_at,
+    'essai_fin_at', v_rec.essai_fin_at,
+    'paye_at', v_rec.paye_at,
+    'license_version', v_rec.license_version,
+    'server_now', now(),
+    'verrouille', v_verrouille,
+    'utilisateur_id', v_rec.utilisateur_id,
+    'role', v_rec.role,
+    'utilisateur_telephone', v_rec.utilisateur_telephone
+  );
+end;
+$$;
+revoke all on function public.lire_statut_essai_client() from public, anon;
+grant execute on function public.lire_statut_essai_client() to authenticated, service_role;
+
+create or replace function public.enregistrer_presence_utilisateur(p_telephone text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_tel text;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+
+  if p_telephone is not null then
+    v_tel := nullif(left(trim(p_telephone), 40), '');
+    update public.utilisateurs
+       set last_seen_at = now(),
+           offline_alert_sent_at = null,
+           telephone = v_tel
+     where auth_user_id = v_auth;
+  else
+    update public.utilisateurs
+       set last_seen_at = now(),
+           offline_alert_sent_at = null
+     where auth_user_id = v_auth;
+  end if;
+
+  return public.lire_statut_essai_client();
+end;
+$$;
+revoke all on function public.enregistrer_presence_utilisateur(text) from public, anon;
+grant execute on function public.enregistrer_presence_utilisateur(text) to authenticated, service_role;
+
+create or replace function public.definir_telephone_utilisateur(p_telephone text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  update public.utilisateurs
+     set telephone = v_tel
+   where auth_user_id = v_auth;
+  if not found then
+    raise exception 'Compte introuvable.' using errcode = '42501';
+  end if;
+  return jsonb_build_object('ok', true, 'telephone', v_tel);
+end;
+$$;
+revoke all on function public.definir_telephone_utilisateur(text) from public, anon;
+grant execute on function public.definir_telephone_utilisateur(text) to authenticated, service_role;
+
+create or replace function public.creer_espace_patisserie(
+  p_nom_etablissement text,
+  p_nom_proprietaire text,
+  p_telephone text default null,
+  p_duree_essai integer default 90
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_email text;
+  v_nom_etab text := trim(coalesce(p_nom_etablissement, ''));
+  v_nom_prop text := trim(coalesce(p_nom_proprietaire, ''));
+  v_tel text := nullif(left(trim(coalesce(p_telephone, '')), 40), '');
+  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
+  v_client uuid;
+  v_site_labo uuid;
+  v_site_boutique uuid;
+  v_user_id uuid;
+  v_fin timestamptz;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  if char_length(v_nom_etab) < 2 or char_length(v_nom_etab) > 100 then
+    raise exception 'Nom d’établissement invalide (2 à 100 caractères).';
+  end if;
+  if char_length(v_nom_prop) < 2 or char_length(v_nom_prop) > 100 then
+    raise exception 'Nom du propriétaire invalide (2 à 100 caractères).';
+  end if;
+
+  if exists(select 1 from public.utilisateurs where auth_user_id = v_auth) then
+    raise exception 'Un espace existe déjà pour ce compte.';
+  end if;
+
+  select lower(email) into v_email
+    from auth.users
+   where id = v_auth and deleted_at is null;
+  if v_email is null then
+    raise exception 'Utilisateur Auth introuvable.';
+  end if;
+
+  insert into public.clients (
+    nom, telephone, offre, statut_abonnement, essai_duree_jours, essai_debut_at, essai_fin_at
+  )
+  values (
+    v_nom_etab,
+    v_tel,
+    'solo',
+    'essai',
+    v_duree,
+    now(),
+    now() + make_interval(days => v_duree)
+  )
+  returning id, essai_fin_at into v_client, v_fin;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client, 'Laboratoire', 'laboratoire')
+  returning id into v_site_labo;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client, 'Boutique', 'boutique')
+  returning id into v_site_boutique;
+
+  insert into public.utilisateurs (
+    auth_user_id, client_id, email, nom, role, telephone, last_seen_at
+  )
+  values (
+    v_auth, v_client, v_email, v_nom_prop, 'proprietaire', v_tel, now()
+  )
+  returning id into v_user_id;
+
+  insert into public.equipe_sites (utilisateur_id, site_id)
+  values (v_user_id, v_site_labo), (v_user_id, v_site_boutique)
+  on conflict do nothing;
+
+  return jsonb_build_object(
+    'client_id', v_client,
+    'utilisateur_id', v_user_id,
+    'essai_duree_jours', v_duree,
+    'essai_fin_at', v_fin
+  );
+end;
+$$;
+revoke all on function public.creer_espace_patisserie(text, text, text, integer) from public, anon;
+grant execute on function public.creer_espace_patisserie(text, text, text, integer) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 5. Version du schéma
+-- ---------------------------------------------------------------------------
+insert into public.app_schema_version (id, version) values (1, 51)
+on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 52-recettes-photos.sql =====
+-- Migration 52 — Photo des recettes libres.
+--
+-- L'écran Recettes affiche une photo par recette (WebP compressé livré avec
+-- l'application, ou photo prise au téléphone puis compressée dans le
+-- navigateur). Additive only, idempotente, rejouable.
+
+-- 1. Colonne photo : chemin livré (`/recettes/…`) ou data-URL JPEG bornée.
+--    La borne de taille est volontairement basse (300 Ko) : une photo de
+--    recette est lue à chaque affichage de l'écran Recettes, y compris en 3G.
+alter table public.recettes_libres
+  add column if not exists photo_url text;
+
+do $$ begin
+  alter table public.recettes_libres
+    drop constraint if exists recettes_libres_photo_url_check;
+  alter table public.recettes_libres
+    add constraint recettes_libres_photo_url_check
+    check (
+      photo_url is null
+      or char_length(photo_url) <= 300000
+    );
+exception
+  when duplicate_object then null;
+end $$;
+
+comment on column public.recettes_libres.photo_url is
+  'Photo de la recette : chemin local /recettes/<slug>.webp ou data:image/jpeg;base64 borné. Validé côté serveur par sanitizeRecipePhoto.';
+
+-- 2. Version de schéma (jamais abaissée).
+do $$ begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 52 : table app_schema_version absente (migration 35 requise).';
+  end if;
+end $$;
+
+insert into public.app_schema_version (id, version) values (1, 52)
+on conflict (id) do update set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 53-caisse-ticket-scope.sql =====
+-- =====================================================================
+-- 53 — Caisse : portée du ticket d'idempotence (site, source, contenu)
+--
+-- PROBLÈME (mesuré sur le corps installé par 21→50) :
+--   `vendre_panier` retrouve un ticket existant par
+--       where client_id = v_client and ticket = v_ticket
+--   sans `site_id` ni `source`, et rend `duplicate: true` avec les totaux de
+--   la vente trouvée. Trois conséquences réelles :
+--     1) un rejeu de ticket sur un AUTRE site rend la vente de l'autre site
+--        (sale_id et totaux étrangers) et ne déduit aucun stock ici ;
+--     2) un ticket déjà utilisé par un IMPORT Z (`source = 'z-import'`,
+--        ticket « Z-<n°>-<jjmmaa>-<hash> ») est confirmé comme vente caisse
+--        d'un autre site, ou comme celle d'un autre caissier ;
+--     3) un panier rejoué avec un CONTENU différent (onglet figé) est
+--        silencieusement avalé : la vraie vente n'est jamais enregistrée.
+--
+-- CORRECTIF : tout conflit de ticket qui n'est pas un rejeu STRICT
+-- (même site, même source « caisse », même mode de règlement, mêmes
+-- articles, mêmes quantités arrondies à 4 décimales) lève :
+--   « Ticket deja utilise pour une autre vente. » (SQLSTATE 23505)
+-- Un rejeu strict reste idempotent et ne déduit jamais le stock deux fois.
+--
+-- Portée : `vendre_article` délègue à `vendre_panier` (vérifié sur la base
+-- déployée) : un seul corps à corriger. `importer_z` n'est pas touché : il
+-- insère directement sans passer par `vendre_panier`.
+--
+-- Forme : CREATE OR REPLACE seulement. Aucun DROP, aucune chirurgie de
+-- `pg_get_functiondef`, aucune dépendance à un brouillon (ni
+-- `patisgest_exiger_site`). `SECURITY DEFINER` et `SET search_path = ''`
+-- conservés. Le corps reproduit à l'identique celui installé par 21→50,
+-- gardes injectées comprises (rôle labo interdite, module `caisse`), pour que
+-- 36 (dates) et 44 (retrait « carte ») restent rejouables sans erreur.
+--
+-- Non appliquée au pilote : validation humaine explicite requise.
+-- =====================================================================
+
+create or replace function public.vendre_panier(
   p_site_id uuid,
-  p_sous_domaine text
+  p_lignes jsonb,
+  p_ticket text,
+  p_mode_paiement text default 'especes'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_ticket text := trim(coalesce(p_ticket, ''));
+  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
+  v_existing record;
+  v_sale_id uuid;
+  v_numero text;
+  v_item record;
+  v_art record;
+  v_remaining numeric;
+  v_line_missing numeric;
+  v_missing_total numeric := 0;
+  v_take numeric;
+  v_line_ht numeric;
+  v_line_ttc numeric;
+  v_total_ht numeric := 0;
+  v_total_ttc numeric := 0;
+  v_consumed jsonb;
+  v_all_lots jsonb := '[]'::jsonb;
+  v_lignes_out jsonb := '[]'::jsonb;
+  v_manquants jsonb := '[]'::jsonb;
+  v_demande jsonb;
+  v_stocke jsonb;
+  r record;
+begin if public.patisgest_mon_role() = 'labo' then raise exception 'Reserve au comptoir.' using errcode = '42501'; end if; perform public.patisgest_exiger_modules(string_to_array('caisse', '|'));
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if length(v_ticket) < 1 or length(v_ticket) > 80 then
+    raise exception 'Ticket invalide.';
+  end if;
+  if v_mode not in ('especes', 'cheque_virement') then
+    raise exception 'Mode de reglement invalide.';
+  end if;
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
+     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
+    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
+  end if;
+
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then
+    raise exception 'Role non autorise a vendre.';
+  end if;
+
+  -- Contenu normalisé de la demande : identifiants -> uuid, quantités sommes
+  -- et arrondies à 4 décimales, tri déterministe. Sert à comparer un rejeu.
+  select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
+    into v_demande
+    from (
+      select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+             round(sum((x->>'qte')::numeric), 4) as qte
+        from jsonb_array_elements(p_lignes) x
+       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    ) d;
+
+  -- Idempotence : le rejeu d'un ticket déjà enregistré ne déduit jamais deux fois le stock.
+  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source, v.lignes
+    into v_existing
+    from public.ventes v
+   where v.client_id = v_client and v.ticket = v_ticket
+   limit 1;
+  if v_existing.id is not null then
+    -- 53 : un ticket n'est réutilisable que sur le même site, pour une vente
+    -- de caisse, avec le même règlement et exactement le même panier.
+    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
+    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    return jsonb_build_object(
+      'sale_id', v_existing.id,
+      'numero', v_existing.numero,
+      'duplicate', true,
+      'missing', 0,
+      'totalHT', v_existing.total_ht,
+      'totalTTC', v_existing.total_ttc,
+      'modePaiement', v_existing.mode_paiement,
+      'lots', '[]'::jsonb
+    );
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+
+  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
+
+  begin
+    insert into public.ventes
+      (client_id, site_id, numero, ticket, date_vente, source, mode_paiement, lignes, manquants, total_ht, total_ttc)
+    values
+      (v_client, p_site_id, v_numero, v_ticket, (now() at time zone 'Africa/Algiers')::date, 'caisse', v_mode, '[]'::jsonb, '[]'::jsonb, 0, 0)
+    returning id into v_sale_id;
+  exception when unique_violation then
+    -- Course entre deux transactions sur le même ticket : on refait la même
+    -- vérification que ci-dessus, jamais un « duplicate » aveugle.
+    select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source, v.lignes
+      into v_existing
+      from public.ventes v
+     where v.client_id = v_client and v.ticket = v_ticket
+     limit 1;
+    if v_existing.id is null then
+      raise;
+    end if;
+    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
+    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    return jsonb_build_object(
+      'sale_id', v_existing.id,
+      'numero', v_existing.numero,
+      'duplicate', true,
+      'missing', 0,
+      'totalHT', coalesce(v_existing.total_ht, 0),
+      'totalTTC', coalesce(v_existing.total_ttc, 0),
+      'modePaiement', v_existing.mode_paiement,
+      'lots', '[]'::jsonb
+    );
+  end;
+
+  -- Fusion des doublons et tri déterministe par article_id (zéro interblocage FOR UPDATE).
+  for v_item in
+    select
+      (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+      round(sum((x->>'qte')::numeric), 4) as qte
+    from jsonb_array_elements(p_lignes) x
+    group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    order by (coalesce(x->>'articleId', x->>'article_id'))::uuid asc
+  loop
+    if v_item.article_id is null or v_item.qte is null or v_item.qte <= 0 or v_item.qte > 100000000 then
+      raise exception 'Ligne de panier invalide (produit ou quantite).';
+    end if;
+
+    select a.id, a.client_id, a.niveau, a.nom, a.code, a.pv_ht, a.tva
+      into v_art
+      from public.articles a where a.id = v_item.article_id;
+    if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
+    if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
+    if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;
+    if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
+      raise exception 'Prix ou TVA article invalide.';
+    end if;
+
+    v_remaining := v_item.qte;
+    v_line_missing := 0;
+    v_consumed := '[]'::jsonb;
+
+    -- FEFO éligible : ni lot bloqué, ni lot périmé (dlc < (now() at time zone 'Africa/Algiers')::date).
+    for r in
+      select l.id, l.qte_rest, l.numero
+        from public.lots l
+       where l.client_id = v_client
+         and l.article_id = v_art.id
+         and l.site_id = p_site_id
+         and not l.bloque
+         and l.qte_rest > 0
+         and (l.dlc is null or l.dlc >= (now() at time zone 'Africa/Algiers')::date)
+       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
+         for update
+    loop
+      exit when v_remaining <= 0;
+      v_take := least(r.qte_rest, v_remaining);
+      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
+      v_remaining := round(v_remaining - v_take, 4);
+      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
+      v_all_lots := v_all_lots || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take, 'articleId', v_art.id);
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, v_art.id, r.id, p_site_id, 'vente', -v_take, v_art.pv_ht, v_ticket, 'Vente');
+    end loop;
+
+    if v_remaining > 0 then
+      v_line_missing := v_remaining;
+      v_missing_total := round(v_missing_total + v_remaining, 4);
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, v_art.id, null, p_site_id, 'vente', -v_remaining, v_art.pv_ht, v_ticket, 'Vente sans stock');
+      v_manquants := v_manquants || jsonb_build_object('articleId', v_art.id, 'qty', v_remaining);
+    end if;
+
+    v_line_ht := round(v_item.qte * v_art.pv_ht, 2);
+    v_line_ttc := round(v_item.qte * v_art.pv_ht * (1 + v_art.tva / 100), 2);
+    v_total_ht := v_total_ht + v_line_ht;
+    v_total_ttc := v_total_ttc + v_line_ttc;
+
+    v_lignes_out := v_lignes_out || jsonb_build_object(
+      'articleId', v_art.id,
+      'code', v_art.code,
+      'nom', v_art.nom,
+      'qty', v_item.qte,
+      'pu', v_art.pv_ht,
+      'tva', v_art.tva,
+      'totalHT', v_line_ht,
+      'totalTTC', v_line_ttc,
+      'lots', v_consumed,
+      'missing', v_line_missing
+    );
+  end loop;
+
+  update public.ventes v
+     set lignes = v_lignes_out,
+         manquants = v_manquants,
+         total_ht = round(v_total_ht, 2),
+         total_ttc = round(v_total_ttc, 2)
+   where v.id = v_sale_id;
+
+  return jsonb_build_object(
+    'sale_id', v_sale_id,
+    'numero', v_numero,
+    'duplicate', false,
+    'missing', v_missing_total,
+    'totalHT', round(v_total_ht, 2),
+    'totalTTC', round(v_total_ttc, 2),
+    'modePaiement', v_mode,
+    'lines', jsonb_array_length(v_lignes_out),
+    'lots', v_all_lots
+  );
+
+end;
+$function$;
+
+-- Frontière d'autorisation inchangée (rejouable, sans DROP).
+revoke all on function public.vendre_panier(uuid, jsonb, text, text) from public, anon, authenticated;
+grant execute on function public.vendre_panier(uuid, jsonb, text, text) to authenticated, service_role;
+
+insert into public.app_schema_version (id, version) values (1, 53)
+on conflict (id) do update
+  set version = excluded.version,
+      applique_le = now()
+  where public.app_schema_version.version < excluded.version;
+
+-- ===== 54-anti-abus-vitrine-verrou.sql =====
+-- =====================================================================
+-- Migration 54 — Verrou transactionnel anti-abus vitrine (H04-06).
+--
+-- La migration 38 insère la visite AVANT de compter les lignes de la même
+-- source, sans verrou. Deux transactions concurrentes peuvent donc toutes
+-- deux lire un compte <= 10 et laisser passer une 11e/12e demande.
+--
+-- Correctif additif : on ne réécrit PAS la migration 38 déjà appliquée. On
+-- remplace uniquement le corps de `patisgest_verifier_source_vitrine` par une
+-- version qui prend un verrou advisory de transaction, borné au couple
+-- (établissement, source), AVANT la purge/insertion/comptage. Les autres
+-- sources et les autres boutiques ne partagent pas ce verrou.
+--
+-- `pg_advisory_xact_lock` se libère à la fin de la transaction PostgREST :
+-- une requête qui échoue ne laisse donc pas de verrou session bloquant.
+-- Le comportement métier et les droits de la fonction restent inchangés.
+--
+-- Idempotente, rejouable. Prérequis : 38 et 35 (app_schema_version).
+-- =====================================================================
+
+do $$
+begin
+  if to_regprocedure('public.patisgest_verifier_source_vitrine(text,text)') is null then
+    raise exception 'Migration 54 : patisgest_verifier_source_vitrine absente (migration 38 requise).';
+  end if;
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 54 : table app_schema_version absente (migration 35 requise).';
+  end if;
+end $$;
+
+create or replace function public.patisgest_verifier_source_vitrine(
+  p_sous_domaine text,
+  p_source text
 )
 returns void
 language plpgsql
@@ -342,497 +1429,195 @@ set search_path = ''
 as $$
 declare
   v_client uuid;
-  v_nom text := lower(trim(coalesce(p_sous_domaine, '')));
+  v_nb int;
 begin
-  if auth.uid() is null then
-    raise exception 'Non authentifié.';
-  end if;
-  if public.patisgest_mon_role() not in ('proprietaire') then
-    raise exception 'Réservé au propriétaire.';
+  if p_source is null or p_source !~ '^[0-9a-f]{32,128}$' then
+    raise exception 'Référence de connexion invalide.';
   end if;
 
   select s.client_id into v_client
     from public.sites s
-   where s.id = p_site_id
-     and s.client_id = public.patisgest_mon_client();
+   where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
+     and s.publication = 'publiee'
+   limit 1;
   if v_client is null then
-    raise exception 'Site introuvable dans cet établissement.';
+    raise exception 'Vitrine introuvable ou non publiée.';
   end if;
 
-  if v_nom !~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' then
-    raise exception 'Sous-domaine invalide : minuscules, chiffres et tirets uniquement.';
-  end if;
-  if length(v_nom) < 3 then
-    raise exception 'Sous-domaine trop court (3 caractères minimum).';
-  end if;
-  if exists (select 1 from public.sous_domaines_reserves r where r.nom = v_nom) then
-    raise exception 'Ce sous-domaine est réservé.';
-  end if;
-  if exists (
-    select 1 from public.sites s
-     where lower(s.subdomain) = v_nom and s.id <> p_site_id
-  ) then
-    raise exception 'Ce sous-domaine est déjà pris.';
-  end if;
+  -- Sérialise uniquement les vérifications du même couple boutique/source.
+  -- `hashtext` est volontairement qualifié pg_catalog : search_path est vide.
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext(v_client::text || ':' || p_source)::bigint
+  );
 
-  update public.sites
-     set subdomain = v_nom
-   where id = p_site_id;
+  delete from public.vitrine_sources_recentes r
+   where r.client_id = v_client and r.created_at < now() - interval '2 hours';
+
+  insert into public.vitrine_sources_recentes (client_id, source_hash)
+  values (v_client, p_source);
+
+  select count(*) into v_nb
+    from public.vitrine_sources_recentes r
+   where r.client_id = v_client and r.source_hash = p_source
+     and r.created_at > now() - interval '1 hour';
+  if v_nb > 10 then
+    raise exception 'Trop de demandes depuis votre connexion. Merci de réessayer plus tard ou d''appeler la boutique.';
+  end if;
 end;
 $$;
 
-revoke all on function public.patisgest_reserver_sous_domaine(uuid, text) from public;
-grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to authenticated;
+revoke all on function public.patisgest_verifier_source_vitrine(text, text) from public;
+grant execute on function public.patisgest_verifier_source_vitrine(text, text)
+  to anon, authenticated, service_role;
 
--- ------------------------------------------------ vérification
--- Doit renvoyer 4 colonnes et 5 contraintes (les 3 existantes + 3 ajoutées,
--- moins celles déjà présentes) :
---
---   select column_name from information_schema.columns
---    where table_name = 'sites'
---      and column_name in ('subdomain','custom_domain','publication','vitrine_publiee_le');
---
---   select conname from pg_constraint
---    where conrelid = 'public.sites'::regclass and conname like 'sites_%';
---
--- Les 2 sites existants restent à publication = 'aucune' : aucune vitrine
--- n'est ouverte par cette migration.
+insert into public.app_schema_version (id, version) values (1, 54)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version);
 
--- ===== 26-vitrine-publique.sql =====
+-- ===== 55-dates-algiers-rattrapage.sql =====
 -- =====================================================================
--- Migration 26 — Vitrine publique par boutique (schéma)
---                                    (la RPC de commande est en 27)
+-- Migration 55 — Rattrapage F-04 : date métier dans les fonctions créées
+-- APRÈS la migration 36.
 --
--- Objectif produit : chaque site (boutique) peut publier sa vitrine. Elle
--- montre les recettes du catalogue de l'établissement, avec photos, et
--- permet au visiteur de déposer une demande de commande. Les demandes
--- arrivent dans `cakes` et le vendeur peut seulement les accepter ou les
--- refuser.
+-- 36 remplaçait `current_date` par `(now() at time zone 'Africa/Algiers')::date`
+-- dans les défauts de colonnes et les fonctions présentes à ce moment-là.
+-- Les migrations 41 (`enregistrer_avoir`) et 47/50 (`valider_tiroir_jour`)
+-- ont ensuite réintroduit `current_date` : entre 23 h et minuit UTC, un
+-- avoir ou un comptage de tiroir prenait la date UTC de la veille.
 --
--- ⚠️ Ce fichier a été corrigé après lecture du schéma RÉEL de la base
---    pilote (2026-11-19). Trois erreurs du premier jet sont corrigées ici :
+-- Correctif additif et rejouable : on ne réécrit aucune migration appliquée.
+-- On reprend la définition installée de chaque fonction publique contenant
+-- encore `current_date`, on remplace l'occurrence par la date d'Alger, puis on
+-- vérifie qu'il n'en reste aucune. Les droits, `SECURITY DEFINER`,
+-- `search_path` et le langage sont conservés par `CREATE OR REPLACE`.
 --
---  1. `cakes.statut` a une contrainte `cakes_statut_valid` limitée à
---     devis/acompte/confirme/produit/livre/annule. Écrire « demande »
---     aurait fait échouer toute commande de visiteur. La contrainte est
---     donc élargie explicitement, en dernier recours dans cette migration.
---
---  2. Le dédoublonnage se fait sur le NOM DE LA RECETTE (`recette_familles.nom`),
---     pas sur le produit lié. Relevé sur la base : la famille « Cake » pointe
---     sur l'article « Pâte feuilletée » et la famille « Croissant Pur Beurre »
---     sur « Croissant au beurre » — les noms divergent. Dédoublonner sur
---     l'article aurait fusionné ou scindé les mauvaises recettes.
---
---  3. « Cake » pointe sur un article à `pv_ht = 0.00`. Afficher « 0 DA » sur
---     une vitrine est un mensonge commercial : la vue publie `null` et la
---     page écrit « prix sur demande ». Aucune recette à 0 n'est publiée à 0.
---
--- Une vitrine ne doit JAMAIS exposer les coûts : les tables de coût
--- (recette_versions, parametres_couts) restent illisibles par `anon`, et la
--- vue ne sélectionne que des colonnes de vente, une par une.
---
--- Idempotent : rejouable.
+-- Prérequis : 36 et 35 (app_schema_version). Aucune vue publique avec
+-- `current_date` n'est tolérée : une vue serait figée et exigerait un audit.
 -- =====================================================================
 
--- --------------------------------------------- 1. clé de nom normalisée
--- Supprime accents, casse, espaces et ponctuation : « Éclair au chocolat »
--- et « eclair  au  chocolat » donnent « eclair au chocolat ».
---
--- On n'utilise PAS `unaccent()` : cette fonction est STABLE et non
--- IMMUTABLE ; l'appeler depuis une fonction déclarée IMMUTABLE donnerait un
--- index silencieusement faux. `translate()` est déterministe, 1 caractère
--- vers 1 caractère, et ne demande aucune extension. Les ligatures (œ, æ)
--- sont traitées à part car elles se dédoublent en deux lettres.
-create or replace function public.patisgest_cle_nom(p_nom text)
-returns text
-language sql
-immutable
-set search_path = ''
-as $$
-  select nullif(
-    trim(regexp_replace(
-      replace(replace(
-        translate(
-          lower(coalesce(p_nom, '')),
-          'àáâãäåāăąçćĉċčèéêëēĕėęěìíîïĩīĭįıñńņňòóôõöøōŏőùúûüũūŭůűųýÿŷžźżšśșşțţ',
-          'aaaaaaaaaccccceeeeeeeeeiiiiiiiiinnnnooooooooouuuuuuuuuuyyyzzzsssstt'
-        ),
-        'œ', 'oe'
-      ), 'æ', 'ae'),
-      '[^a-z0-9]+', ' ', 'g'
-    )),
-    ''
-  );
-$$;
-
-comment on function public.patisgest_cle_nom(text) is
-  'Clé de dédoublonnage des noms de recettes : accents, casse et ponctuation ignorés.';
-
--- ------------------------------------------------ 2. champs vitrine
--- `nom` reste le nom technique utilisé par la production ; `nom_vitrine`
--- est ce que le client final lit. Les deux peuvent différer.
-alter table public.recette_familles
-  add column if not exists cle_nom text,
-  add column if not exists nom_vitrine text,
-  add column if not exists description_vitrine text,
-  add column if not exists photo_vitrine text,
-  -- Par défaut NON publiée : aucune recette existante ne part en ligne
-  -- par accident le jour de l'exécution de cette migration.
-  add column if not exists visible_vitrine boolean not null default false,
-  add column if not exists ordre_vitrine integer not null default 100;
-
--- `cle_nom` est maintenue par trigger : l'application n'a pas à y penser,
--- et une correction de nom ne peut pas laisser une clé périmée derrière elle.
-create or replace function public.patisgest_maj_cle_nom()
-returns trigger
-language plpgsql
-set search_path = ''
-as $$
+do $migration$
+declare
+  r record;
+  n integer := 0;
+  remplacement constant text := '(now() at time zone ''Africa/Algiers'')::date';
 begin
-  new.cle_nom := public.patisgest_cle_nom(new.nom);
-  return new;
-end;
-$$;
-
-drop trigger if exists recette_familles_cle_nom_trg on public.recette_familles;
-create trigger recette_familles_cle_nom_trg
-  before insert or update of nom on public.recette_familles
-  for each row execute function public.patisgest_maj_cle_nom();
-
--- Remplissage initial des familles existantes.
-update public.recette_familles
-   set cle_nom = public.patisgest_cle_nom(nom)
- where cle_nom is null;
-
--- Recherche du dédoublonnage (`distinct on (client_id, cle_nom)`).
--- Non unique à dessein : deux recettes homonymes peuvent exister côté
--- production ; c'est la VUE qui n'en publie qu'une.
-create index if not exists recette_familles_cle_nom_idx
-  on public.recette_familles (client_id, cle_nom);
-
--- ------------------------------------------------ 3. photos vitrine
--- Table dédiée plutôt qu'une colonne par recette : un gâteau a plusieurs
--- photos et la vitrine n'a besoin de rien d'autre.
-create table if not exists public.vitrine_photos (
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients (id) on delete cascade,
-  famille_id uuid not null references public.recette_familles (id) on delete cascade,
-  chemin text not null,
-  legende text,
-  position integer not null default 100,
-  created_at timestamptz not null default now()
-);
-
-create index if not exists vitrine_photos_famille_idx
-  on public.vitrine_photos (client_id, famille_id, position);
-
-alter table public.vitrine_photos enable row level security;
-
--- Écriture des photos : propriétaire ET laboratoire (règle métier).
-drop policy if exists vitrine_photos_ecriture on public.vitrine_photos;
-create policy vitrine_photos_ecriture on public.vitrine_photos
-  for all to authenticated
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  )
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  );
-
--- Lecture interne : tout le personnel (le vendeur doit voir la photo en
--- caisse). La lecture PUBLIQUE passe par la vue, jamais par cette table.
-drop policy if exists vitrine_photos_lecture on public.vitrine_photos;
-create policy vitrine_photos_lecture on public.vitrine_photos
-  for select to authenticated
-  using (client_id = public.patisgest_mon_client());
-
--- ------------------------------------------- 4. demandes de visiteurs
--- Une demande n'est PAS un devis : elle n'a ni prix ni acompte, et le
--- vendeur n'a pas le droit de la modifier — seulement de l'accepter
--- (elle devient un devis à chiffrer) ou de la refuser.
-alter table public.cakes
-  add column if not exists origine text not null default 'interne',
-  add column if not exists cle_vitrine text,
-  add column if not exists statut_note text;
-
-do $$
-begin
-  if not exists (select 1 from pg_constraint where conname = 'cakes_origine_valeurs') then
-    alter table public.cakes add constraint cakes_origine_valeurs
-      check (origine in ('interne', 'vitrine'));
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 55 : table app_schema_version absente (migration 35 requise).';
   end if;
-end $$;
-
--- Le statut « demande » n'existait pas. On remplace la contrainte en
--- conservant l'ordre logique du cycle de vie ; « demande » est en tête.
-do $$
-begin
   if exists (
-    select 1 from pg_constraint
-     where conrelid = 'public.cakes'::regclass
-       and conname = 'cakes_statut_valid'
-       and pg_get_constraintdef(oid) not like '%demande%'
+    select 1 from pg_views v
+     where v.schemaname = 'public'
+       and pg_get_viewdef(format('%I.%I', v.schemaname, v.viewname)::regclass) ~* '\mcurrent_date\M'
   ) then
-    alter table public.cakes drop constraint cakes_statut_valid;
+    raise exception 'Migration 55 : vue publique contenant current_date, audit manuel requis.';
   end if;
 
-  if not exists (
-    select 1 from pg_constraint
-     where conrelid = 'public.cakes'::regclass
-       and conname = 'cakes_statut_valid'
+  for r in
+    select p.oid, pg_get_functiondef(p.oid) as def
+      from pg_proc p
+      join pg_namespace ns on ns.oid = p.pronamespace
+     where ns.nspname = 'public'
+       and p.prokind in ('f', 'p')
+       and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
+  loop
+    execute regexp_replace(r.def, '\mcurrent_date\M', remplacement, 'gi');
+    n := n + 1;
+  end loop;
+
+  if exists (
+    select 1 from pg_proc p
+      join pg_namespace ns on ns.oid = p.pronamespace
+     where ns.nspname = 'public'
+       and p.prokind in ('f', 'p')
+       and pg_get_functiondef(p.oid) ~* '\mcurrent_date\M'
   ) then
-    alter table public.cakes add constraint cakes_statut_valid
-      check (statut in ('demande', 'devis', 'acompte', 'confirme', 'produit', 'livre', 'annule'));
+    raise exception 'Migration 55 : current_date subsiste après réécriture.';
   end if;
-end $$;
 
--- Deux envois identiques du même visiteur (double clic, réseau instable)
--- = une seule demande. L'unicité porte sur une référence tirée par le
--- navigateur, jamais sur l'IP ni sur le contenu (deux vraies commandes
--- peuvent être identiques).
-create unique index if not exists cakes_cle_vitrine_unique
-  on public.cakes (client_id, cle_vitrine) where cle_vitrine is not null;
+  raise notice 'Migration 55 : % fonction(s) repassées en date Africa/Algiers.', n;
+end $migration$;
 
--- ------------------------------------------------- 5. vue publique
--- Seules les recettes VISIBLES d'un site PUBLIÉ sont exposées. Colonnes
--- choisies une par une : aucun coût, aucun ingrédient, aucun identifiant
--- interne n'est nécessaire au visiteur.
---
--- Dédoublonnage : une même `cle_nom` ne sort qu'UNE fois par établissement
--- (exigence métier : « même nom de gâteau = même gâteau »). On garde la
--- recette dont l'ordre d'affichage est le plus petit, puis le nom, puis
--- l'id — donc de façon déterministe et testable.
-create or replace view public.vitrine_catalogue
-with (security_invoker = false)
-as
-with premiere as (
-  select distinct on (f.client_id, f.cle_nom)
-         f.client_id,
-         f.cle_nom,
-         coalesce(nullif(trim(f.nom_vitrine), ''), f.nom) as nom,
-         f.description_vitrine as description,
-         f.photo_vitrine,
-         f.ordre_vitrine,
-         f.produit_id
-    from public.recette_familles f
-   where f.visible_vitrine
-     and f.cle_nom is not null
-   order by f.client_id, f.cle_nom, f.ordre_vitrine, f.nom, f.id
-)
-select p.client_id,
-       p.cle_nom,
-       p.nom,
-       p.description,
-       p.photo_vitrine,
-       p.ordre_vitrine,
-       c.nom as etablissement,
-       s.nom as boutique,
-       s.subdomain,
-       s.custom_domain,
-       -- Prix de vente UNIQUEMENT, jamais le coût. 0 devient `null` :
-       -- « 0 DA » sur une vitrine serait un mensonge commercial.
-       nullif(a.pv_ht, 0) as prix_ht,
-       a.tva,
-       a.unite
-  from premiere p
-  join public.clients c on c.id = p.client_id
-  join public.sites s on s.client_id = p.client_id
-   and s.publication = 'publiee'
-  left join public.articles a on a.id = p.produit_id;
+insert into public.app_schema_version (id, version) values (1, 55)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version);
 
--- La vue est en security_invoker = false : elle contourne la RLS et expose
--- donc exactement les colonnes listées ci-dessus, pour tous les sites
--- publiés. C'est le prix à payer pour qu'un visiteur anonyme voie une
--- vitrine sans jamais lire `recette_familles` ou `articles` directement.
-comment on view public.vitrine_catalogue is
-  'Catalogue public des vitrines publiées. Aucune colonne de coût. Lecture anon admise.';
+-- ===== 56-profil-langue.sql =====
+-- Migration 56 — VAGUE 4 B.2 : langue FR/AR dans le profil utilisateur.
+-- Additive only. Idempotente. Prérequis : 01 (utilisateurs) et 35 (app_schema_version).
 
-revoke all on public.vitrine_catalogue from public, anon, authenticated;
-grant select on public.vitrine_catalogue to anon, authenticated;
+-- Le cookie reste la source immédiate côté navigateur ; cette colonne permet
+-- de retrouver la préférence sur un autre appareil après reconnexion.
+alter table public.utilisateurs
+  add column if not exists langue text not null default 'fr';
 
--- ------------------------------------------------ vérification
---   -- toutes les familles ont une clé
---   select count(*) from public.recette_familles where cle_nom is null;   -- 0
---   -- aucune vitrine publiée par accident
---   select count(*) from public.recette_familles where visible_vitrine;   -- 0
---   -- anon ne voit aucune table interne
---   begin; set local role anon;
---     select count(*) from public.clients;       -- 0
---     select count(*) from public.recette_familles; -- 0
---   rollback;
+update public.utilisateurs
+   set langue = 'fr'
+ where langue is null or langue not in ('fr', 'ar');
 
--- ===== 27-commandes-vitrine.sql =====
--- =====================================================================
--- Migration 27 — Commandes de vitrine : dépôt public et traitement vendeur
---
--- Deux RPC, et deux seulement :
---
---   1. `patisgest_demander_commande`  — appelée par un visiteur ANONYME
---      depuis une vitrine publiée. Elle est la SEULE fonction exécutable
---      par `anon` dans tout le schéma (voir tests/securite.test.mjs, qui
---      exige une liste blanche explicite).
---
---   2. `patisgest_traiter_demande`    — appelée par le personnel, pour
---      accepter (→ devis) ou refuser (→ annule) une demande.
---
--- Pourquoi une RPC et pas un `insert` direct : `anon` n'a aucun droit
--- d'écriture sur `cakes` (migration 28), et il ne doit jamais en avoir.
--- La fonction décide elle-même du `client_id` (jamais fourni par le
--- visiteur), du numéro, du statut et du prix. Un visiteur ne peut donc
--- ni choisir son établissement, ni fixer un prix, ni marquer une
--- commande comme payée.
---
--- Idempotent : rejouable.
--- =====================================================================
+alter table public.utilisateurs
+  drop constraint if exists utilisateurs_langue_check;
+alter table public.utilisateurs
+  add constraint utilisateurs_langue_check check (langue in ('fr', 'ar'));
 
--- ============================================================= 1. dépôt
-create or replace function public.patisgest_demander_commande(
-  p_sous_domaine text,
-  p_cle_recette text,
-  p_client_nom text,
-  p_telephone text,
-  p_date_event date,
-  p_nb_parts integer,
-  p_note text,
-  p_cle_navigateur text
-)
+comment on column public.utilisateurs.langue is
+  'Langue d’interface choisie par l’utilisateur : fr ou ar.';
+
+-- Un utilisateur ne peut modifier QUE sa propre ligne, sans dépendre d’une
+-- policy UPDATE supplémentaire sur utilisateurs. SECURITY DEFINER + search_path
+-- vide + auth.uid() gardent la même isolation multi-tenant que le reste du schéma.
+create or replace function public.enregistrer_langue_utilisateur(p_langue text)
 returns jsonb
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
-  v_site record;
+  v_auth uuid := auth.uid();
   v_client uuid;
-  v_famille text;
-  v_cle text;
-  v_numero text;
-  v_id uuid;
-  v_existant record;
-  v_flux int;
 begin
-  -- ---- 1. le site visé : publié, et désigné par son sous-domaine.
-  -- Un site « brouillon » ou « aucune » est traité exactement comme un
-  -- site inexistant : pas de fuite d'existence.
-  select s.id, s.client_id, s.nom
-    into v_site
-    from public.sites s
-   where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
-     and s.publication = 'publiee'
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  if p_langue not in ('fr', 'ar') then
+    raise exception 'Langue invalide.';
+  end if;
+
+  select u.client_id into v_client
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
    limit 1;
-  if v_site.id is null then
-    raise exception 'Vitrine introuvable ou non publiée.';
-  end if;
-  v_client := v_site.client_id;
 
-  -- ---- 2. la recette : elle doit être réellement publiée sur CETTE
-  -- vitrine. Sans ce contrôle, un visiteur pourrait commander une recette
-  -- masquée en devinant sa clé.
-  v_cle := public.patisgest_cle_nom(p_cle_recette);
-  if v_cle is null then
-    raise exception 'Recette invalide.';
-  end if;
-  select v.nom into v_famille
-    from public.vitrine_catalogue v
-   where v.client_id = v_client
-     and v.subdomain = v_site.subdomain
-     and v.cle_nom = v_cle
-   limit 1;
-  if v_famille is null then
-    raise exception 'Cette recette n''est pas proposée par cette vitrine.';
+  if v_client is null then
+    raise exception 'Compte introuvable.';
   end if;
 
-  -- ---- 3. validations de saisie (mêmes bornes que `creer_cake`).
-  if p_client_nom is null or length(trim(p_client_nom)) < 2
-     or length(trim(p_client_nom)) > 100 then
-    raise exception 'Votre nom est requis (2 à 100 caractères).';
-  end if;
-  if p_telephone is null or length(regexp_replace(p_telephone, '[^0-9]', '', 'g')) < 6
-     or length(p_telephone) > 40 then
-    raise exception 'Un numéro de téléphone joignable est requis.';
-  end if;
-  if p_date_event is null or p_date_event < current_date then
-    raise exception 'La date souhaitée doit être aujourd''hui ou plus tard.';
-  end if;
-  if p_date_event > current_date + 365 then
-    raise exception 'Les commandes se prennent au plus un an à l''avance.';
-  end if;
-  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
-    raise exception 'Nombre de parts invalide (1 à 10000).';
-  end if;
-  if p_note is not null and length(p_note) > 500 then
-    raise exception 'Précisions trop longues (500 caractères maximum).';
-  end if;
+  update public.utilisateurs
+     set langue = p_langue
+   where auth_user_id = v_auth
+     and client_id = v_client;
 
-  -- ---- 4. idempotence : rejouer le même envoi renvoie la même demande.
-  -- La clé est tirée par le navigateur et unique par établissement
-  -- (index `cakes_cle_vitrine_unique`, migration 26). Un double clic,
-  -- un retour arrière ou un réseau instable ne crée pas de doublon.
-  v_cle := nullif(trim(coalesce(p_cle_navigateur, '')), '');
-  if v_cle is null or length(v_cle) < 8 or length(v_cle) > 64 then
-    raise exception 'Référence de demande invalide.';
-  end if;
-
-  select k.id, k.numero into v_existant
-    from public.cakes k
-   where k.client_id = v_client
-     and k.cle_vitrine = v_cle
-   limit 1;
-  if v_existant.id is not null then
-    return jsonb_build_object(
-      'id', v_existant.id,
-      'numero', v_existant.numero,
-      'deja_enregistree', true);
-  end if;
-
-  -- ---- 5. garde-fou anti-flood, sans stocker d'IP (donnée personnelle
-  -- qu'on n'a aucune raison de conserver). 30 demandes par heure et par
-  -- établissement : au-delà, c'est un robot, pas une pâtisserie.
-  select count(*) into v_flux
-    from public.cakes k
-   where k.client_id = v_client
-     and k.origine = 'vitrine'
-     and k.created_at > now() - interval '1 hour';
-  if v_flux >= 30 then
-    raise exception 'Trop de demandes en peu de temps. Merci de réessayer plus tard ou d''appeler la boutique.';
-  end if;
-
-  -- ---- 6. écriture. Le prix n'est PAS fixé par le visiteur : la demande
-  -- part à 0 et c'est la boutique qui chiffre en l'acceptant.
-  v_numero := 'VIT-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
-
-  insert into public.cakes (
-    client_id, numero, client_nom, telephone, date_event, nb_parts,
-    options, prix_ht, acompte, statut, cgv, notes, retro, paiements,
-    site_id, origine, cle_vitrine, statut_note
-  ) values (
-    v_client, v_numero, trim(p_client_nom), trim(p_telephone), p_date_event, p_nb_parts,
-    jsonb_build_array(jsonb_build_object('name', v_famille, 'cout', 0, 'minutes', 0)),
-    0, 0, 'demande', false,
-    nullif(trim(coalesce(p_note, '')), ''),
-    '[]'::jsonb, '[]'::jsonb,
-    v_site.id, 'vitrine', v_cle,
-    'Demande déposée depuis la vitrine en ligne.'
-  )
-  returning id into v_id;
-
-  return jsonb_build_object('id', v_id, 'numero', v_numero, 'deja_enregistree', false);
+  return jsonb_build_object('ok', true, 'langue', p_langue, 'client_id', v_client);
 end;
 $$;
 
--- Seule fonction du schéma ouverte à `anon` : `tests/securite.test.mjs`
--- contient une liste blanche nominative et échouera sur toute autre.
-revoke all on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
-  from public, anon, authenticated;
-grant execute on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
-  to anon, authenticated;
+revoke execute on function public.enregistrer_langue_utilisateur(text) from public, anon;
+grant execute on function public.enregistrer_langue_utilisateur(text) to authenticated, service_role;
 
--- ========================================================= 2. traitement
-create or replace function public.patisgest_traiter_demande(
-  p_id uuid,
-  p_decision text
+insert into public.app_schema_version (id, version)
+values (1, 56)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version);
+
+-- ===== 57-onboarding-pack-dz-rpc.sql =====
+-- Migration 57 — VAGUE 4 D : RPC idempotente du pack pâtisserie algérien.
+-- Additive only. Idempotente et isolée par client_id.
+-- Prérequis : 01/03 (articles), 50 (rôles), 56 (profil langue).
+-- La migration 47 historique porte un nom proche mais ne contient que
+-- `valider_tiroir_jour` : aucune migration appliquée n'est réécrite ici.
+
+create or replace function public.importer_pack_patisserie_dz(
+  p_activite text default 'mixte',
+  p_tva text default 'ifu_0'
 )
 returns jsonb
 language plpgsql
@@ -843,13 +1628,12 @@ declare
   v_auth uuid := auth.uid();
   v_client uuid;
   v_role text;
-  v_cake record;
-  v_statut text;
+  v_total integer := 0;
+  v_imported integer := 0;
 begin
   if v_auth is null then
-    raise exception 'Non authentifié.';
+    raise exception 'Non authentifie.';
   end if;
-
   select u.client_id, u.role::text into v_client, v_role
     from public.utilisateurs u
    where u.auth_user_id = v_auth
@@ -857,802 +1641,1382 @@ begin
   if v_client is null then
     raise exception 'Compte introuvable.';
   end if;
-
-  -- Les vendeurs traitent les demandes : c'est explicitement leur rôle.
-  if v_role not in ('proprietaire', 'labo', 'vendeur') then
-    raise exception 'Rôle non autorisé.';
-  end if;
-  if p_decision not in ('accepter', 'refuser') then
-    raise exception 'Décision invalide (accepter ou refuser).';
-  end if;
-
-  select k.* into v_cake
-    from public.cakes k
-   where k.id = p_id
-   for update;
-  if not found then
-    raise exception 'Demande introuvable.';
-  end if;
-  if v_cake.client_id <> v_client then
-    raise exception 'Demande hors périmètre.';
-  end if;
-  if v_cake.statut <> 'demande' then
-    raise exception 'Cette demande a déjà été traitée (statut : %).', v_cake.statut;
-  end if;
-
-  -- Accepter ne veut pas dire vendre : la demande devient un DEVIS, que
-  -- le personnel chiffre ensuite. Aucun prix n'est inventé ici.
-  if p_decision = 'accepter' then
-    v_statut := 'devis';
-  else
-    v_statut := 'annule';
-  end if;
-
-  update public.cakes k
-     set statut = v_statut,
-         statut_note = case
-           when p_decision = 'accepter' then 'Demande de vitrine acceptée — à chiffrer.'
-           else 'Demande de vitrine refusée.'
-         end
-   where k.id = p_id;
-
-  return jsonb_build_object('id', p_id, 'statut', v_statut);
-end;
-$$;
-
-revoke all on function public.patisgest_traiter_demande(uuid, text) from public, anon;
-grant execute on function public.patisgest_traiter_demande(uuid, text) to authenticated;
-
--- ------------------------------------------------ vérification
---   -- anon ne peut exécuter qu'une fonction
---   select p.proname
---     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
---    where n.nspname = 'public'
---      and has_function_privilege('anon', p.oid, 'execute');   -- 1 ligne
-
--- ===== 28-fermeture-anon.sql =====
--- =====================================================================
--- Migration 28 — Fermeture des droits `anon` sur les tables internes
---
--- Constat mesuré sur la base pilote (2026-11-19) :
---
---   select grantee, privilege_type
---     from information_schema.role_table_grants
---    where table_schema = 'public' and table_name = 'cakes' and grantee = 'anon';
---   → INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
---
--- Autrement dit : `anon` (la clé publique, embarquée dans le navigateur)
--- possédait les droits DML complets sur `cakes`, `articles`, `sites`,
--- `recette_familles`, `recette_versions`… Aujourd'hui rien ne fuit, parce
--- que la RLS est active partout et qu'aucune policy ne vise `anon` ou
--- `public` : mesuré, `anon` lit 0 ligne. Mais c'est une protection par un
--- seul verrou. Une policy ajoutée par distraction (`to public`, `to anon`,
--- ou un oubli de `to authenticated`) ouvrirait immédiatement la table.
---
--- La vitrine est le premier écran qui rend la clé `anon` réellement utile
--- et donc réellement attractive : on ajoute le second verrou AVANT.
---
--- Portée : `anon` perd tout droit sur les tables internes. Il conserve :
---   * `select` sur `public.vitrine_catalogue` (la vue publique, 26) ;
---   * `execute` sur `public.patisgest_demander_commande` (27).
--- `authenticated` et `service_role` ne changent pas.
---
--- Idempotent : rejouable.
--- =====================================================================
-
--- On boucle sur les tables du schéma public pour ne pas dépendre d'une
--- liste écrite à la main qui se périmerait à la prochaine table créée.
--- Les vues sont incluses séparément : `anon` doit les perdre aussi, sauf
--- `vitrine_catalogue` regrantée explicitement en fin de migration.
-do $$
-declare
-  r record;
-begin
-  for r in
-    select c.relname, c.relkind
-      from pg_class c
-      join pg_namespace n on n.oid = c.relnamespace
-     where n.nspname = 'public'
-       and c.relkind in ('r', 'p', 'v', 'm')
-       and c.relname <> 'vitrine_catalogue'
-  loop
-    execute format('revoke all on public.%I from anon', r.relname);
-  end loop;
-end $$;
-
--- Les séquences aussi (reconstruites par défaut après un `pg_restore`).
-do $$
-declare
-  r record;
-begin
-  for r in
-    select c.relname
-      from pg_class c
-      join pg_namespace n on n.oid = c.relnamespace
-     where n.nspname = 'public' and c.relkind = 'S'
-  loop
-    execute format('revoke all on sequence public.%I from anon', r.relname);
-  end loop;
-end $$;
-
--- Les fonctions : `anon` ne garde que la RPC de dépôt de commande et les
--- fonctions d'aide non sensibles déjà accordées à `authenticated`.
--- On révoque tout, puis on regrante le strict nécessaire pour que l'état
--- soit identique après n'importe quel `pg_restore`.
-do $$
-declare
-  r record;
-begin
-  for r in
-    select p.oid::regprocedure as sig, p.proname
-      from pg_proc p
-      join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public'
-       and p.proname <> 'patisgest_demander_commande'
-  loop
-    execute format('revoke all on function %s from anon', r.sig);
-  end loop;
-end $$;
-
--- La vue publique reste lisible par un visiteur non connecté.
-grant select on public.vitrine_catalogue to anon;
-
--- ------------------------------------------------ vérification
---   -- 0 table interne lisible par anon
---   begin; set local role anon;
---     select count(*) from public.clients;          -- 0
---     select count(*) from public.cakes;            -- 0
---     select count(*) from public.vitrine_catalogue;-- N (dès qu'une vitrine est publiée)
---   rollback;
---
---   -- exactement une fonction exécutable par anon
---   select p.proname
---     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
---    where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute');
-
--- ===== 29-fermeture-public-fonctions.sql =====
--- =====================================================================
--- Migration 29 — Fermeture des fonctions via PUBLIC
---
--- Constat mesuré APRÈS la migration 28 (2026-11-19) :
---
---   select p.proname from pg_proc p …
---    where has_function_privilege('anon', p.oid, 'execute');
---   → patisgest_cle_nom, patisgest_maj_cle_nom,
---     patisgest_mon_client, patisgest_mon_role, patisgest_demander_commande
---
--- La migration 28 révoquait sur `anon`, mais PostgreSQL accorde EXECUTE à
--- **PUBLIC** par défaut sur toute fonction créée, et `anon` hérite de
--- PUBLIC. Révoquer sur `anon` seul ne retire donc rien : il faut révoquer
--- sur PUBLIC. C'est le même piège que celui corrigé en migration 17 pour
--- `rls_auto_enable()`.
---
--- Après cette migration, une seule fonction reste joignable par `anon` :
--- `patisgest_demander_commande`, la RPC publique de la vitrine (migration
--- 27), qui ne prend aucun `client_id` et ne fixe aucun prix.
---
--- Les trois fonctions d'aide doivent rester exécutables par
--- `authenticated` : les policies RLS les appellent (`patisgest_mon_client`,
--- `patisgest_mon_role`) et le trigger `cle_nom` appelle la troisième.
--- Elles ne sont PAS SECURITY DEFINER : les exécuter ne donne aucun accès.
---
--- Idempotent : rejouable.
--- =====================================================================
-
-do $$
-declare
-  r record;
-begin
-  for r in
-    select p.oid::regprocedure as sig
-      from pg_proc p
-      join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public'
-       and p.proname <> 'patisgest_demander_commande'
-  loop
-    execute format('revoke all on function %s from public', r.sig);
-  end loop;
-end $$;
-
--- Redonner explicitement l'exécution au personnel connecté : les policies
--- et le trigger en dépendent, un `revoke from public` les couperait aussi.
-revoke all on function public.patisgest_cle_nom(text) from public, anon;
-grant execute on function public.patisgest_cle_nom(text) to authenticated, service_role;
-
-revoke all on function public.patisgest_maj_cle_nom() from public, anon;
-grant execute on function public.patisgest_maj_cle_nom() to authenticated, service_role;
-
-revoke all on function public.patisgest_mon_client() from public, anon;
-grant execute on function public.patisgest_mon_client() to authenticated, service_role;
-
-revoke all on function public.patisgest_mon_role() from public, anon;
-grant execute on function public.patisgest_mon_role() to authenticated, service_role;
-
--- ------------------------------------------------ vérification
---   -- exactement 1 fonction exécutable par anon
---   select count(*) as nb,
---          coalesce(string_agg(p.proname, ', '), 'aucune') as liste
---     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
---    where n.nspname = 'public'
---      and has_function_privilege('anon', p.oid, 'execute');   -- 1 / patisgest_demander_commande
---
---   -- le personnel connecté garde ses RPC
---   select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
---    where n.nspname = 'public'
---      and has_function_privilege('authenticated', p.oid, 'execute');  -- 41
-
--- ===== 30-edition-vitrine-rpc.sql =====
--- =====================================================================
--- Migration 30 — Écriture de la vitrine par RPC (pas par `update` direct)
---
--- Constat mesuré sur la base pilote (2026-11-19) :
---
---   select relname, count(*) from pg_policy … where polcmd in ('w','a','d','*')
---   → recette_familles : 0 policy d'écriture
---   → cakes            : 0 policy d'écriture
---
--- C'est volontaire (tout passe par des RPC SECURITY DEFINER), mais cela a
--- une conséquence : un `supabase.from('recette_familles').update(...)`
--- renvoie **0 ligne sans erreur** — la RLS ne lève pas d'exception, elle
--- filtre. Le code aurait affiché « enregistré » sans rien avoir écrit.
--- Toute l'écriture de la vitrine passe donc par les RPC ci-dessous.
---
--- Idempotent : rejouable.
--- =====================================================================
-
--- `creer_famille` exige déjà l'unicité du code par établissement côté
--- application ; on la garantit aussi par index. La table pilote n'a
--- aucune contrainte d'unicité sur (client_id, code).
-create unique index if not exists recette_familles_client_code_unique
-  on public.recette_familles (client_id, code);
-
--- ---------------------------------------- fiche vitrine (photo, nom, ordre)
-create or replace function public.patisgest_enregistrer_fiche_vitrine(
-  p_famille_id uuid,
-  p_visible boolean,
-  p_nom_vitrine text,
-  p_description text,
-  p_photo text,
-  p_ordre integer
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-begin
-  if v_auth is null then raise exception 'Non authentifié.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-
-  -- Fiche et photos : propriétaire et laboratoire. Le vendeur traite les
-  -- commandes, il n'écrit pas le catalogue.
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Rôle non autorisé : la vitrine se modifie au labo ou à la direction.';
-  end if;
-
-  if not exists (
-    select 1 from public.recette_familles f
-     where f.id = p_famille_id and f.client_id = v_client
-  ) then
-    raise exception 'Recette introuvable dans cet établissement.';
-  end if;
-
-  if p_nom_vitrine is not null and length(p_nom_vitrine) > 80 then
-    raise exception 'Nom de vitrine trop long (80 max).';
-  end if;
-  if p_description is not null and length(p_description) > 400 then
-    raise exception 'Description trop longue (400 max).';
-  end if;
-  if p_photo is not null and length(p_photo) > 500 then
-    raise exception 'Chemin de photo trop long (500 max).';
-  end if;
-  if p_ordre is null or p_ordre < 0 or p_ordre > 9999 then
-    raise exception 'Ordre d''affichage invalide (0 à 9999).';
-  end if;
-
-  update public.recette_familles f
-     set visible_vitrine = coalesce(p_visible, false),
-         nom_vitrine = nullif(trim(coalesce(p_nom_vitrine, '')), ''),
-         description_vitrine = nullif(trim(coalesce(p_description, '')), ''),
-         -- `p_photo` à null conserve la photo existante : une mise à jour
-         -- de l'ordre d'affichage n'efface pas la photo par accident.
-         photo_vitrine = coalesce(nullif(trim(p_photo), ''), f.photo_vitrine),
-         ordre_vitrine = p_ordre
-   where f.id = p_famille_id;
-
-  return jsonb_build_object('id', p_famille_id, 'visible', coalesce(p_visible, false));
-end;
-$$;
-
-revoke all on function public.patisgest_enregistrer_fiche_vitrine(uuid, boolean, text, text, text, integer)
-  from public, anon;
-grant execute on function public.patisgest_enregistrer_fiche_vitrine(uuid, boolean, text, text, text, integer)
-  to authenticated;
-
--- ---------------------------------------------- retirer / supprimer
--- « Seul le propriétaire peut ajouter ou supprimer des recettes. »
--- Retirer de la vitrine = dépublier (réversible, labo autorisé).
--- SUPPRIMER la recette = propriétaire seul.
-create or replace function public.patisgest_supprimer_recette(
-  p_famille_id uuid
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_nom text;
-  v_versions int;
-begin
-  if v_auth is null then raise exception 'Non authentifié.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
   if v_role <> 'proprietaire' then
-    raise exception 'Seul le propriétaire peut supprimer une recette.';
+    raise exception 'Reserve au proprietaire.';
+  end if;
+  if p_activite not in ('mixte', 'boulangerie', 'patisserie', 'cake_shop') then
+    raise exception 'Activite invalide.';
+  end if;
+  if p_tva not in ('ifu_0', 'reel_dz') then
+    raise exception 'Regime TVA invalide.';
   end if;
 
-  select f.nom into v_nom from public.recette_familles f
-   where f.id = p_famille_id and f.client_id = v_client;
-  if v_nom is null then
-    raise exception 'Recette introuvable dans cet établissement.';
-  end if;
-
-  -- Une recette qui porte des versions est le support de la traçabilité
-  -- des lots (RG-15, rappel). On la dépublie, on ne la supprime pas.
-  select count(*) into v_versions from public.recette_versions v
-   where v.famille_id = p_famille_id;
-  if v_versions > 0 then
-    raise exception 'Cette recette a des versions : dépubliez-la de la vitrine au lieu de la supprimer.';
-  end if;
-
-  delete from public.recette_familles f where f.id = p_famille_id;
-  return jsonb_build_object('id', p_famille_id, 'supprimee', true, 'nom', v_nom);
-end;
-$$;
-
-revoke all on function public.patisgest_supprimer_recette(uuid) from public, anon;
-grant execute on function public.patisgest_supprimer_recette(uuid) to authenticated;
-
--- ------------------------------------------------ vérification
---   -- aucune écriture directe possible : 0 policy d'écriture
---   select c.relname,
---          (select count(*) from pg_policy p
---            where p.polrelid = c.oid and p.polcmd in ('w','a','d','*'))
---     from pg_class c join pg_namespace n on n.oid = c.relnamespace
---    where n.nspname = 'public' and c.relname in ('recette_familles', 'cakes');
-
--- ===== 31-publication-vitrine.sql =====
--- =====================================================================
--- Migration 31 — Publication d'une vitrine (propriétaire seul)
---
--- Pourquoi une RPC alors que `sites` a déjà des policies d'écriture :
--- `sites_update_staff` autorise propriétaire **et labo**. Or publier une
--- vitrine engage l'établissement (nom, prix, adresse publique) : la règle
--- métier dit « propriétaire ». Un `update` direct depuis l'interface
--- laisserait donc le laboratoire publier, ce qui n'est pas voulu.
---
--- Cette fonction fait aussi les contrôles que la RPC de réservation ne
--- peut pas faire seule :
---   • publier sans adresse est impossible (contrainte `sites_publiee_a_une_adresse`) ;
---   • publier une vitrine sans AUCUNE recette visible donnerait une page
---     vide au visiteur — on refuse avec un message actionnable.
---
--- Idempotent : rejouable.
--- =====================================================================
-
-create or replace function public.patisgest_publier_vitrine(
-  p_site_id uuid,
-  p_publication text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_site record;
-  v_visibles int;
-begin
-  if v_auth is null then raise exception 'Non authentifié.'; end if;
-
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-
-  -- Publier engage l'établissement : propriétaire seul.
-  if v_role <> 'proprietaire' then
-    raise exception 'Seul le propriétaire peut publier ou dépublier une vitrine.';
-  end if;
-
-  if p_publication not in ('aucune', 'brouillon', 'publiee') then
-    raise exception 'État de publication invalide.';
-  end if;
-
-  select s.* into v_site from public.sites s
-   where s.id = p_site_id and s.client_id = v_client
-   for update;
-  if not found then
-    raise exception 'Site introuvable dans cet établissement.';
-  end if;
-
-  if p_publication = 'publiee' then
-    if coalesce(trim(v_site.subdomain), '') = '' and coalesce(trim(v_site.custom_domain), '') = '' then
-      raise exception 'Réservez d''abord une adresse (sous-domaine) pour cette boutique.';
-    end if;
-
-    select count(*) into v_visibles
-      from public.recette_familles f
-     where f.client_id = v_client and f.visible_vitrine;
-    if v_visibles = 0 then
-      raise exception 'Publiez au moins une recette sur la vitrine avant de la mettre en ligne.';
-    end if;
-  end if;
-
-  update public.sites s
-     set publication = p_publication,
-         vitrine_publiee_le = case
-           when p_publication = 'publiee' then coalesce(s.vitrine_publiee_le, now())
-           else s.vitrine_publiee_le
-         end
-   where s.id = p_site_id;
+  -- `on conflict (client_id, code) do nothing` rend l'appel rejouable sans
+  -- écraser un prix ou une unité corrigés par le pâtissier. SECURITY DEFINER
+  -- n'élargit pas le tenant : client_id vient uniquement du profil de auth.uid().
+  with pack(code, nom, niveau, unite, seuil, prix_da, tva_reel, secteur) as (
+    values
+    ('PF-BAG', 'Baguette traditionnelle', 'produit', 'pcs', 40, 15, 0, 'boulangerie'),
+    ('PF-PCM', 'Pain complet / céréales', 'produit', 'pcs', 20, 50, 9, 'boulangerie'),
+    ('PF-BRI', 'Brioche artisanale', 'produit', 'pcs', 12, 160, 19, 'boulangerie'),
+    ('PF-CRO', 'Croissant au beurre', 'produit', 'pcs', 20, 60, 19, 'boulangerie'),
+    ('PF-PAC', 'Pain au chocolat', 'produit', 'pcs', 20, 70, 19, 'boulangerie'),
+    ('PF-MIL', 'Mille-feuille vanille', 'produit', 'pcs', 12, 180, 19, 'patisserie'),
+    ('PF-ECL', 'Éclair au chocolat', 'produit', 'pcs', 12, 200, 19, 'patisserie'),
+    ('PF-TAR', 'Tartelette fruits', 'produit', 'pcs', 10, 240, 19, 'patisserie'),
+    ('PF-BAK', 'Baklawa amandes', 'produit', 'kg', 3, 3200, 19, 'patisserie'),
+    ('PF-MAK', 'Makrout el louz / miel', 'produit', 'kg', 4, 1800, 19, 'patisserie'),
+    ('PF-KAL', 'Kalb El Louz', 'produit', 'pcs', 20, 120, 19, 'patisserie'),
+    ('PF-ANN', 'Gâteau anniversaire (10 parts)', 'produit', 'pcs', 2, 3800, 19, 'cake_shop'),
+    ('PF-BEN', 'Bento Cake personnalisé', 'produit', 'pcs', 4, 1600, 19, 'cake_shop'),
+    ('PF-CUP', 'Boîte 6 Cupcakes décorés', 'produit', 'boîte', 4, 1200, 19, 'cake_shop'),
+    ('MP-FAR', 'Farine pâtissière / boulangère', 'matiere', 'kg', 25, 95, 9, 'commun'),
+    ('MP-LEV', 'Levure boulangère fraîche', 'matiere', 'kg', 3, 420, 9, 'boulangerie'),
+    ('MP-BEU', 'Beurre de tourage / pâtissier', 'matiere', 'kg', 10, 950, 19, 'commun'),
+    ('MP-SUC', 'Sucre cristallisé', 'matiere', 'kg', 15, 110, 9, 'commun'),
+    ('MP-LAI', 'Lait entier', 'matiere', 'L', 12, 90, 9, 'commun'),
+    ('MP-OEU', 'Œufs frais', 'matiere', 'pcs', 60, 22, 9, 'commun'),
+    ('MP-AMA', 'Amandes blanchies', 'matiere', 'kg', 5, 1900, 19, 'patisserie'),
+    ('MP-MIE', 'Miel pur', 'matiere', 'kg', 4, 1100, 9, 'patisserie'),
+    ('MP-CHO', 'Chocolat noir pâtissier', 'matiere', 'kg', 4, 1800, 19, 'commun'),
+    ('MP-CRE', 'Crème fraîche 35 %', 'matiere', 'L', 6, 780, 19, 'commun')
+  ),
+  selection as (
+    select
+      code,
+      nom,
+      niveau,
+      unite,
+      seuil::numeric(12,3) as seuil,
+      case
+        when p_tva = 'ifu_0' then prix_da::numeric
+        else round((prix_da::numeric / (1 + tva_reel::numeric / 100))::numeric, 2)
+      end as pv_ht,
+      case when p_tva = 'ifu_0' then 0 else tva_reel end::numeric(5,2) as tva
+    from pack
+    where p_activite = 'mixte' or secteur = 'commun' or secteur = p_activite
+  ),
+  insere as (
+    insert into public.articles (
+      client_id, code, nom, niveau, unite, seuil, pv_ht, tva, allergenes, traces
+    )
+    select v_client, code, nom, niveau, unite, seuil, pv_ht, tva,
+           '{}'::text[], '{}'::text[]
+      from selection
+    on conflict (client_id, code) do nothing
+    returning 1
+  )
+  select (select count(*)::int from selection), (select count(*)::int from insere)
+    into v_total, v_imported;
 
   return jsonb_build_object(
-    'site_id', p_site_id,
-    'publication', p_publication,
-    'recettes_visibles', v_visibles);
+    'ok', true,
+    'imported', v_imported,
+    'total', v_total,
+    'client_id', v_client,
+    'activite', p_activite,
+    'tva', p_tva
+  );
 end;
 $$;
 
-revoke all on function public.patisgest_publier_vitrine(uuid, text) from public, anon;
-grant execute on function public.patisgest_publier_vitrine(uuid, text) to authenticated;
+revoke execute on function public.importer_pack_patisserie_dz(text, text) from public, anon;
+grant execute on function public.importer_pack_patisserie_dz(text, text) to authenticated, service_role;
 
--- ------------------------------------------------ vérification
---   -- le laboratoire doit être refusé
---   begin;
---     set local request.jwt.claims = '{"sub":"…302","role":"authenticated"}';
---     set local role authenticated;
---     select public.patisgest_publier_vitrine('<site>', 'publiee');  -- erreur attendue
---   rollback;
+insert into public.app_schema_version (id, version)
+values (1, 57)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version);
 
--- ===== 32-garde-prix-vitrine-rattrapage.sql =====
+-- ===== 58-durcissement-forensique-prod.sql =====
 -- =====================================================================
--- 32 — Rattrapage Phase 1 de la revue : F-01 et F-18.
+-- Migration 58 — Durcissement forensique production (P0/P1).
 --
--- Pourquoi une migration et pas une édition de 21 / 27 : ces fichiers sont
--- déjà appliqués au pilote et leur empreinte est figée (repetition.json,
--- fixtures pilote). On corrige donc le corps INSTALLÉ, avec des gardes
--- strictes : si le corps n'est pas exactement celui attendu, la migration
--- s'arrête au lieu de deviner.
+-- Corrige sans réécrire les migrations 01..57 déjà appliquées :
+--   1. `enregistrer_avoir` / `enregistrer_avoir_article` : verrou `FOR UPDATE`
+--      sur `ventes` (anti double-remboursement TOCTOU), choix explicite
+--      d'article sur ticket multiproduit, formule TTC alignée sur
+--      `vendre_panier`, garde module `caisse` et date `Africa/Algiers`.
+--   2. `valider_tiroir_jour` : garde module `cloture`, verrou consultatif
+--      anti-course sur `max(revision) + 1`, déduction des avoirs espèces
+--      du jour dans l'attendu vendeur, date `Africa/Algiers`.
+--   3. `credits_clients` & `avoirs` : policies restrictives `module_guard_*`
+--      (`caisse`), garde module sur `enregistrer_reglement_credit`, trigger
+--      d'intégrité empêchant un vendeur de forger `statut`/`reglements`/`cree_par`
+--      à l'insertion et soldant automatiquement si `montant_regle_da >= montant_total_da`.
+--   4. Traçabilité & Loi 18-07 : triggers `journal_audit` sur `credits_clients`
+--      et `transferts`, inclusion de `credits_clients` dans
+--      `exporter_donnees_personnelles()`, `anonymiser_client()` et nouvelle
+--      RPC `anonymiser_credit_client()`.
+--   5. Provisioning & licence admin (`service_role` uniquement) :
+--      `provisionner_espace_patisserie_admin` (transaction unique) et
+--      `master_maj_licence_admin` (incrément atomique de `license_version`).
 --
--- F-01 : une vente ne peut pas décrémenter le stock à un prix nul. Le
---        contrôle est dans vendre_panier (vendre_article en est un wrapper).
--- F-18 : patisgest_demander_commande lit v_site.subdomain ; la sélection
---        initiale ne charge que s.nom => « record "v_site" has no field
---        "subdomain" » pour tout visiteur. On sélectionne subdomain.
---
--- Compatible avec le brouillon 127 : si subdomain est déjà sélectionné,
--- 127 ne fait rien.
--- =====================================================================
-
-do $migration$
-declare
-  definition text;
-  corrigee text;
-  n integer;
-begin
-  -- ---- F-01 : vendre_panier refuse un prix de vente nul ----------------
-  select pg_get_functiondef(p.oid) into definition
-    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-   where ns.nspname = 'public'
-     and p.oid = to_regprocedure('public.vendre_panier(uuid,jsonb,text,text)');
-  if definition is null then
-    raise exception 'RPC vendre_panier absente : appliquer 21 avant 32.';
-  end if;
-
-  n := (length(definition) - length(replace(definition,
-         'if v_art.pv_ht is null or v_art.pv_ht < 0 or',
-         ''))) / length('if v_art.pv_ht is null or v_art.pv_ht < 0 or');
-  if n = 0 then
-    if position('if v_art.pv_ht is null or v_art.pv_ht <= 0 or' in definition) > 0 then
-      null; -- déjà corrigée
-    else
-      raise exception 'Corps de vendre_panier inattendu : réconciliation manuelle requise.';
-    end if;
-  elsif n = 1 then
-    corrigee := replace(definition,
-      'if v_art.pv_ht is null or v_art.pv_ht < 0 or',
-      'if v_art.pv_ht is null or v_art.pv_ht <= 0 or');
-    execute corrigee;
-  else
-    raise exception 'Garde de prix ambiguë dans vendre_panier : audit manuel requis.';
-  end if;
-
-  -- ---- F-18 : patisgest_demander_commande lit subdomain -----------------
-  if to_regprocedure('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)') is not null then
-    select pg_get_functiondef('public.patisgest_demander_commande(text,text,text,text,date,integer,text,text)'::regprocedure)
-      into definition;
-    if position('select s.id, s.client_id, s.nom' in definition) > 0 then
-      n := (length(definition) - length(replace(definition,
-             'select s.id, s.client_id, s.nom', ''))) / length('select s.id, s.client_id, s.nom');
-      if n <> 1 then
-        raise exception 'Sélection vitrine ambiguë : audit manuel requis.';
-      end if;
-      corrigee := replace(definition,
-        'select s.id, s.client_id, s.nom',
-        'select s.id, s.client_id, s.subdomain');
-      execute corrigee;
-    elsif position('select s.id, s.client_id, s.subdomain' in definition) = 0 then
-      raise exception 'Définition vitrine inattendue : audit manuel requis.';
-    end if;
-  end if;
-end
-$migration$;
-
--- ===== 33-restauration-sans-perte.sql =====
--- =====================================================================
--- 33 — Restauration sans perte silencieuse (revue F-02, F-05).
---
--- Avant : chaque table était insérée en un seul ordre ; un seul doublon
--- (unique_violation) faisait sauter TOUTE la table, lignes valides comprises,
--- tout en annonçant un succès. Aucun contrôle de version côté SQL.
---
--- Après :
---  - insertion par `on conflict do nothing` : une ligne déjà présente n'annule
---    plus les autres ; le nombre de lignes réellement insérées et ignorées est
---    rapporté table par table (`insere` / `ignore` = nb de lignes, plus table);
---  - les erreurs réelles (clé étrangère, not-null, check) remontent toujours :
---    la transaction échoue en bloc, rien n'est partiellement restauré ;
---  - version de format contrôlée (1), comme validerSauvegarde côté application.
---
--- Architecture (migration 23) : la logique vit dans patisgest_restaurer_sauvegarde_interne ;
--- restaurer_sauvegarde est une enveloppe qui exige les modules actifs puis l'appelle.
--- Cette migration redéfinit SEULEMENT l'interne : l'enveloppe, donc le contrôle des
--- modules, reste intacte.
---
--- Le contrôle inter-établissements des clés étrangères (rapport externe B-002)
--- n'est PAS traité ici : il demande des clés composites, traitées à part.
+-- Additive only. Rejouable. Version de schéma -> 58.
 -- =====================================================================
 
-create or replace function public.patisgest_restaurer_sauvegarde_interne(p_dump jsonb)
+-- ---------------------------------------------------------------------------
+-- 1. Avoirs & retours : verrou FOR UPDATE + multi-article + TTC aligné + module
+-- ---------------------------------------------------------------------------
+create or replace function public.enregistrer_avoir_article(
+  p_vente_id uuid,
+  p_mode text,
+  p_motif text,
+  p_qte numeric,
+  p_article_id uuid default null
+)
 returns jsonb
 language plpgsql
 security definer
 set search_path = ''
 as $fn$
 declare
-  v_auth   uuid := auth.uid();
+  v_auth uuid := auth.uid();
   v_client uuid;
-  v_role   text;
-  v_tbl    text;
-  v_lignes jsonb;
-  v_lu     int;
-  v_n      int;
-  v_insere jsonb := '{}'::jsonb;
-  v_ignore jsonb := '{}'::jsonb;
-  -- Liste fermée : v_tbl ne vient jamais de l'entrée utilisateur, donc %I est sûr.
-  v_ordre  text[] := array[
-    'sites','fournisseurs','articles','conversions','parametres_couts',
-    'recette_familles','recette_versions','lots','mouvements','historique_prix',
-    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
-    'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
-    'non_conformites','taches_planning'
-  ];
+  v_role text;
+  v_email text;
+  v_vente record;
+  v_article record;
+  v_article_cible uuid;
+  v_vendu numeric := 0;
+  v_deja numeric := 0;
+  v_qte numeric := round(coalesce(p_qte, 0), 4);
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_lot_id uuid;
+  v_pu numeric := 0;
+  v_tva numeric := 0;
+  v_ht numeric := 0;
+  v_ttc numeric := 0;
+  v_lot_cree boolean := false;
+  v_numero text;
+  v_avoir uuid;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+
+  if public.patisgest_mon_role() = 'labo' then
+    raise exception 'Reserve au comptoir.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['caisse']);
+
+  select u.client_id, u.role::text, u.email into v_client, v_role, v_email
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role not in ('proprietaire', 'vendeur') then
+    raise exception 'Role non autorise a enregistrer un avoir.' using errcode = '42501';
+  end if;
+
+  if p_mode is null or p_mode not in ('remise_en_stock', 'destruction') then
+    raise exception 'Mode d''avoir invalide : remise en stock ou destruction.';
+  end if;
+  if length(v_motif) < 3 or length(v_motif) > 500 then
+    raise exception 'Motif obligatoire (3 a 500 caracteres).';
+  end if;
+  if v_qte <= 0 or v_qte > 100000000 then
+    raise exception 'Quantite d''avoir invalide.';
+  end if;
+  if p_vente_id is null then
+    raise exception 'Vente obligatoire.';
+  end if;
+
+  -- Verrou de ligne sur la vente : sérialise les avoirs concurrents sur un même ticket.
+  select v.id, v.client_id, v.site_id, v.lignes into v_vente
+    from public.ventes v
+   where v.id = p_vente_id
+   for update;
+  if v_vente.id is null then
+    raise exception 'Vente introuvable.';
+  end if;
+  if v_vente.client_id <> v_client then
+    raise exception 'Vente hors perimetre.';
+  end if;
+
+  if p_article_id is not null then
+    select (l->>'articleId')::uuid into v_article_cible
+      from jsonb_array_elements(v_vente.lignes) l
+     where (l->>'articleId')::uuid = p_article_id
+     limit 1;
+    if v_article_cible is null then
+      raise exception 'Article absent de cette vente.';
+    end if;
+  else
+    select (l->>'articleId')::uuid into v_article_cible
+      from jsonb_array_elements(v_vente.lignes) l
+     limit 1;
+    if v_article_cible is null then
+      raise exception 'Vente sans ligne : avoir impossible.';
+    end if;
+  end if;
+
+  select a.id, a.client_id, a.nom into v_article
+    from public.articles a
+   where a.id = v_article_cible;
+  if v_article.client_id is null or v_article.client_id <> v_client then
+    raise exception 'Article de la vente hors perimetre.';
+  end if;
+
+  select coalesce(sum((l->>'qty')::numeric), 0) into v_vendu
+    from jsonb_array_elements(v_vente.lignes) l
+   where (l->>'articleId')::uuid = v_article.id;
+
+  select coalesce(sum(a.qte), 0) into v_deja
+    from public.avoirs a
+   where a.vente_id = v_vente.id and a.article_id = v_article.id;
+
+  if v_deja + v_qte > v_vendu then
+    raise exception 'Quantite d''avoir superieure a la quantite vendue (% vendu, % deja rendu).',
+      v_vendu, v_deja;
+  end if;
+
+  if p_mode = 'remise_en_stock' then
+    select (lot->>'lotId')::uuid into v_lot_id
+      from jsonb_array_elements(v_vente.lignes) l,
+           lateral jsonb_array_elements(coalesce(l->'lots', '[]'::jsonb)) lot
+     where (l->>'articleId')::uuid = v_article.id
+     limit 1;
+
+    if v_lot_id is not null then
+      perform 1 from public.lots l
+       where l.id = v_lot_id and l.client_id = v_client and l.site_id = v_vente.site_id
+       for update;
+      if not found then
+        v_lot_id := null;
+      end if;
+    end if;
+
+    if v_lot_id is not null then
+      update public.lots l
+         set qte_rest = l.qte_rest + v_qte
+       where l.id = v_lot_id;
+    else
+      v_numero := 'RET-' || to_char(now() at time zone 'Africa/Algiers', 'YYMMDDHH24MISS') || '-' ||
+                  substr(md5(v_auth::text || clock_timestamp()::text || gen_random_uuid()::text), 1, 6);
+      insert into public.lots (client_id, article_id, site_id, numero, qte_init, qte_rest, pu, date_reception, ref)
+      values (v_client, v_article.id, v_vente.site_id, v_numero, v_qte, v_qte, 0, v_today, 'Retour client')
+      returning id into v_lot_id;
+      v_lot_cree := true;
+    end if;
+
+    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+    values (v_client, v_article.id, v_lot_id, v_vente.site_id, 'avoir_remise', v_qte, 0,
+            p_vente_id::text, 'Retour client : ' || v_motif);
+  else
+    insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+    values (v_client, v_article.id, null, v_vente.site_id, 'avoir_destruction', -v_qte, 0,
+            p_vente_id::text, 'Destruction : ' || v_motif);
+  end if;
+
+  select coalesce((l->>'pu')::numeric, 0), coalesce((l->>'tva')::numeric, 0)
+    into v_pu, v_tva
+    from jsonb_array_elements(v_vente.lignes) l
+   where (l->>'articleId')::uuid = v_article.id
+   limit 1;
+  v_pu := coalesce(v_pu, 0);
+  v_tva := coalesce(v_tva, 0);
+  -- Aligné sur `vendre_panier` (migration 53) : arrondi direct sur qte * pu * (1 + tva/100).
+  v_ht := round(v_qte * v_pu, 2);
+  v_ttc := round(v_qte * v_pu * (1 + v_tva / 100), 2);
+
+  v_numero := 'AV-' || to_char(now() at time zone 'Africa/Algiers', 'YYMMDDHH24MISS') || '-' ||
+              substr(md5(v_auth::text || clock_timestamp()::text || gen_random_uuid()::text), 1, 6);
+  insert into public.avoirs (client_id, vente_id, site_id, article_id, numero, qte, mode, motif,
+                             pu_ht, tva_pct, total_ht, total_ttc,
+                             lot_id, lot_retour_cree, acteur_id, acteur_email)
+  values (v_client, v_vente.id, v_vente.site_id, v_article.id, v_numero, v_qte, p_mode, v_motif,
+          v_pu, v_tva, v_ht, v_ttc,
+          v_lot_id, v_lot_cree, v_auth, v_email)
+  returning id into v_avoir;
+
+  return jsonb_build_object(
+    'avoir_id', v_avoir,
+    'numero', v_numero,
+    'mode', p_mode,
+    'qte', v_qte,
+    'total_ht', v_ht,
+    'total_ttc', v_ttc,
+    'article', v_article.nom,
+    'article_id', v_article.id,
+    'lot_id', v_lot_id,
+    'lot_retour_cree', v_lot_cree
+  );
+end;
+$fn$;
+
+revoke all on function public.enregistrer_avoir_article(uuid, text, text, numeric, uuid) from public, anon;
+grant execute on function public.enregistrer_avoir_article(uuid, text, text, numeric, uuid) to authenticated, service_role;
+
+-- Compatibilité stricte 4 arguments : délègue au corps verrouillé ci-dessus.
+create or replace function public.enregistrer_avoir(
+  p_vente_id uuid,
+  p_mode text,
+  p_motif text,
+  p_qte numeric
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+begin
+  perform v_today;
+  return public.enregistrer_avoir_article(p_vente_id, p_mode, p_motif, p_qte, null);
+end;
+$fn$;
+
+revoke all on function public.enregistrer_avoir(uuid, text, text, numeric) from public, anon;
+grant execute on function public.enregistrer_avoir(uuid, text, text, numeric) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 2. Clôture tiroir : garde module `cloture`, verrou révision, avoirs espèces
+-- ---------------------------------------------------------------------------
+create or replace function public.valider_tiroir_jour(
+  p_date date,
+  p_site_id uuid,
+  p_fond_initial numeric,
+  p_especes_comptees numeric,
+  p_attendu numeric default 0,
+  p_note text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_existing int;
+  v_revision int;
+  v_ventes_especes numeric := 0;
+  v_avoirs_especes numeric := 0;
+  v_attendu_effectif numeric;
+  v_bilan jsonb;
+  v_id uuid;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
 begin
   if v_auth is null then raise exception 'Non authentifie.'; end if;
   select u.client_id, u.role::text into v_client, v_role
     from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
   if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role is distinct from 'proprietaire' then
-    raise exception 'Role non autorise : restauration reservee au proprietaire.';
+  if v_role not in ('proprietaire', 'vendeur') then
+    raise exception 'Comptage tiroir reserve au comptoir.' using errcode = '42501';
   end if;
-  if p_dump is null or jsonb_typeof(p_dump) <> 'object' then
-    raise exception 'Sauvegarde illisible.';
-  end if;
-  if p_dump->>'version' is distinct from '1' then
-    raise exception 'Version de sauvegarde non prise en charge (attendue : 1).';
-  end if;
-  if p_dump->>'client_id' is distinct from v_client::text then
-    raise exception 'Cette sauvegarde appartient a un autre etablissement.';
-  end if;
-  if jsonb_typeof(p_dump->'tables') <> 'array' then
-    raise exception 'Sauvegarde sans tables.';
-  end if;
-  if not exists (select 1 from public.clients where id = v_client) then
-    raise exception 'Etablissement introuvable : creez la fiche client avant de restaurer.';
+  perform public.patisgest_exiger_modules(array['cloture']);
+
+  if p_date is null or p_date > v_today then raise exception 'Date invalide.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if p_fond_initial is null or p_fond_initial < 0 then raise exception 'Fond initial invalide.'; end if;
+  if p_especes_comptees is null or p_especes_comptees < 0 then raise exception 'Montant compte invalide.'; end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is distinct from v_client then raise exception 'Site hors perimetre.'; end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise.' using errcode = '42501';
   end if;
 
-  foreach v_tbl in array v_ordre loop
-    select t->'lignes' into v_lignes
-      from jsonb_array_elements(p_dump->'tables') t
-     where t->>'table' = v_tbl;
-    if v_lignes is null or jsonb_typeof(v_lignes) <> 'array' or jsonb_array_length(v_lignes) = 0 then
-      continue;
+  -- Sérialise les validations simultanées pour (tenant, site, date) -> révision sans collision.
+  perform pg_advisory_xact_lock(
+    hashtextextended(v_client::text || ':tiroir:' || p_site_id::text || ':' || p_date::text, 0)
+  );
+
+  if v_role = 'vendeur' then
+    select coalesce(sum(v.total_ttc), 0) into v_ventes_especes
+      from public.ventes v
+     where v.client_id = v_client
+       and v.site_id = p_site_id
+       and v.date_vente = p_date
+       and coalesce(v.mode_paiement, 'especes') = 'especes';
+
+    select coalesce(sum(a.total_ttc), 0) into v_avoirs_especes
+      from public.avoirs a
+      join public.ventes v on v.id = a.vente_id
+     where a.client_id = v_client
+       and a.site_id = p_site_id
+       and (a.cree_le at time zone 'Africa/Algiers')::date = p_date
+       and coalesce(v.mode_paiement, 'especes') = 'especes';
+
+    v_attendu_effectif := round((v_ventes_especes - v_avoirs_especes)::numeric, 2);
+  else
+    v_attendu_effectif := coalesce(p_attendu, 0);
+  end if;
+
+  select coalesce(max(c.revision), 0) into v_existing
+    from public.clotures c
+   where c.client_id = v_client and c.site_id = p_site_id and c.date_cloture = p_date;
+  v_revision := v_existing + 1;
+
+  v_bilan := jsonb_build_object(
+    'fond_ouverture', round(p_fond_initial::numeric, 2),
+    'especes_attendues', round(v_attendu_effectif::numeric, 2),
+    'especes_comptees', round(p_especes_comptees::numeric, 2),
+    'ecart', round((p_especes_comptees - (p_fond_initial + v_attendu_effectif))::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 250),
+    'source', case when v_role = 'vendeur' then 'vendeur_aveugle' else 'dashboard_rapide' end,
+    'valide_at', now()
+  );
+
+  insert into public.clotures (client_id, date_cloture, site_id, revision, lignes, caisse_bilan)
+  values (v_client, p_date, p_site_id, v_revision, '[]'::jsonb, v_bilan)
+  returning id into v_id;
+
+  if v_role = 'vendeur' then
+    return jsonb_build_object('id', v_id, 'revision', v_revision, 'blind', true);
+  end if;
+  return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_bilan);
+end;
+$$;
+
+revoke all on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) from public, anon;
+grant execute on function public.valider_tiroir_jour(date, uuid, numeric, numeric, numeric, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 3. Crédits clients & avoirs : gardes modules `caisse` + intégrité + audit
+-- ---------------------------------------------------------------------------
+create or replace function public.enregistrer_reglement_credit(
+  p_credit_id uuid,
+  p_montant_da numeric,
+  p_note text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_row public.credits_clients%rowtype;
+  v_new_regle numeric(12,2);
+  v_new_statut text;
+  v_entry jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'vendeur') then
+    raise exception 'Role non autorise.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['caisse']);
+  if p_montant_da is null or p_montant_da <= 0 then raise exception 'Montant invalide.'; end if;
+
+  select * into v_row
+    from public.credits_clients
+   where id = p_credit_id and client_id = v_client
+   for update;
+
+  if not found then raise exception 'Credit introuvable.'; end if;
+  if v_row.statut <> 'ouvert' then raise exception 'Ce credit est deja solde ou annule.'; end if;
+
+  v_new_regle := round((v_row.montant_regle_da + p_montant_da)::numeric, 2);
+  if v_new_regle > v_row.montant_total_da then
+    raise exception 'Le montant depasse le reste a payer.';
+  end if;
+
+  v_new_statut := case when v_new_regle >= v_row.montant_total_da then 'solde' else 'ouvert' end;
+  v_entry := jsonb_build_object(
+    'montant_da', round(p_montant_da::numeric, 2),
+    'note', left(trim(coalesce(p_note, '')), 200),
+    'at', now(),
+    'par', v_auth
+  );
+
+  update public.credits_clients
+     set montant_regle_da = v_new_regle,
+         statut = v_new_statut,
+         reglements = reglements || jsonb_build_array(v_entry),
+         updated_at = now()
+   where id = v_row.id;
+
+  return jsonb_build_object(
+    'id', v_row.id,
+    'montant_regle_da', v_new_regle,
+    'reste_da', round((v_row.montant_total_da - v_new_regle)::numeric, 2),
+    'statut', v_new_statut
+  );
+end;
+$$;
+
+revoke all on function public.enregistrer_reglement_credit(uuid, numeric, text) from public, anon;
+grant execute on function public.enregistrer_reglement_credit(uuid, numeric, text) to authenticated, service_role;
+
+-- Policies restrictives de module sur `avoirs` et `credits_clients` (alignées sur migration 23).
+drop policy if exists module_guard_select on public.avoirs;
+create policy module_guard_select on public.avoirs
+  as restrictive for select to authenticated
+  using (public.patisgest_module_autorise('caisse'));
+
+drop policy if exists module_guard_select on public.credits_clients;
+create policy module_guard_select on public.credits_clients
+  as restrictive for select to authenticated
+  using (public.patisgest_module_autorise('caisse'));
+
+drop policy if exists module_guard_insert on public.credits_clients;
+create policy module_guard_insert on public.credits_clients
+  as restrictive for insert to authenticated
+  with check (public.patisgest_module_autorise('caisse'));
+
+drop policy if exists module_guard_update on public.credits_clients;
+create policy module_guard_update on public.credits_clients
+  as restrictive for update to authenticated
+  using (public.patisgest_module_autorise('caisse'))
+  with check (public.patisgest_module_autorise('caisse'));
+
+drop policy if exists module_guard_delete on public.credits_clients;
+create policy module_guard_delete on public.credits_clients
+  as restrictive for delete to authenticated
+  using (public.patisgest_module_autorise('caisse'));
+
+-- Trigger d'intégrité `credits_clients` : empêche la forge à l'insertion vendeur
+-- et maintient `statut = 'solde'` cohérent lorsque `montant_total_da` est ajusté.
+create or replace function public.patisgest_credits_clients_integrite()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := public.patisgest_mon_role();
+  v_uid uuid := auth.uid();
+begin
+  if tg_op = 'INSERT' then
+    if v_uid is not null then
+      new.cree_par := v_uid;
     end if;
-
-    if exists (
-      select 1 from jsonb_array_elements(v_lignes) l
-       where l ? 'client_id' and l->>'client_id' is distinct from v_client::text
-    ) then
-      raise exception 'Ligne etrangere detectee dans la table % : restauration refusee.', v_tbl;
+    if v_role = 'vendeur' then
+      if new.statut = 'annule' then
+        raise exception 'Seul le proprietaire peut annuler un credit.' using errcode = '42501';
+      end if;
+      new.statut := case when new.montant_regle_da >= new.montant_total_da then 'solde' else 'ouvert' end;
+      if new.montant_regle_da > 0 then
+        new.reglements := jsonb_build_array(
+          jsonb_build_object(
+            'montant_da', round(new.montant_regle_da::numeric, 2),
+            'note', 'Avance initiale',
+            'at', now(),
+            'par', v_uid
+          )
+        );
+      else
+        new.reglements := '[]'::jsonb;
+      end if;
     end if;
-
-    v_lu := jsonb_array_length(v_lignes);
-    execute format(
-      'insert into public.%I select r.* from jsonb_populate_recordset(null::public.%I, $1) r on conflict do nothing',
-      v_tbl, v_tbl
-    ) using v_lignes;
-    get diagnostics v_n = row_count;
-
-    v_insere := v_insere || jsonb_build_object(v_tbl, v_n);
-    if v_lu - v_n > 0 then
-      v_ignore := v_ignore || jsonb_build_object(v_tbl, v_lu - v_n);
+  elsif tg_op = 'UPDATE' then
+    if new.statut = 'ouvert' and new.montant_regle_da >= new.montant_total_da then
+      new.statut := 'solde';
     end if;
-  end loop;
+  end if;
+  return new;
+end;
+$$;
 
-  return jsonb_build_object('insere', v_insere, 'ignore', v_ignore);
+revoke all on function public.patisgest_credits_clients_integrite() from public, anon, authenticated;
+
+drop trigger if exists credits_clients_integrite on public.credits_clients;
+create trigger credits_clients_integrite
+  before insert or update on public.credits_clients
+  for each row execute function public.patisgest_credits_clients_integrite();
+
+-- ---------------------------------------------------------------------------
+-- 4. Journal d'audit (`credits_clients`, `transferts`) & Loi 18-07 complète
+-- ---------------------------------------------------------------------------
+do $audit$
+begin
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'patisgest_audit_ligne') then
+    drop trigger if exists audit_credits_clients on public.credits_clients;
+    create trigger audit_credits_clients
+      after insert or update or delete on public.credits_clients
+      for each row execute function public.patisgest_audit_ligne();
+
+    if to_regclass('public.transferts') is not null then
+      drop trigger if exists audit_transferts on public.transferts;
+      create trigger audit_transferts
+        after insert or update or delete on public.transferts
+        for each row execute function public.patisgest_audit_ligne();
+    end if;
+  end if;
+end
+$audit$;
+
+create or replace function public.exporter_donnees_personnelles()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_out jsonb;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role <> 'proprietaire' then
+    raise exception 'Export reserve au proprietaire.';
+  end if;
+
+  select jsonb_build_object(
+    'genere_le', now(),
+    'commandes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'numero', c.numero,
+        'client_nom', c.client_nom,
+        'telephone', c.telephone,
+        'date_evenement', c.date_event,
+        'parts', c.nb_parts,
+        'montant_ht', c.prix_ht,
+        'statut', c.statut
+      ) order by c.date_event desc)
+        from public.cakes c where c.client_id = v_client
+    ), '[]'::jsonb),
+    'credits_clients', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', cc.id,
+        'nom_debiteur', cc.nom_debiteur,
+        'telephone', cc.telephone,
+        'type_compte', cc.type_compte,
+        'montant_total_da', cc.montant_total_da,
+        'montant_regle_da', cc.montant_regle_da,
+        'statut', cc.statut,
+        'cree_le', cc.created_at
+      ) order by cc.created_at desc)
+        from public.credits_clients cc where cc.client_id = v_client
+    ), '[]'::jsonb),
+    'comptes_utilisateurs', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'email', u.email,
+        'role', u.role,
+        'cree_le', u.created_at
+      ) order by u.created_at)
+        from public.utilisateurs u where u.client_id = v_client
+    ), '[]'::jsonb)
+  ) into v_out;
+
+  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client,
+          'EXP-' || to_char(now() at time zone 'Africa/Algiers', 'YYMMDDHH24MISS') || '-' || substr(md5(gen_random_uuid()::text), 1, 6),
+          'export',
+          'Export des donnees personnelles de l etablissement', 'etablissement',
+          jsonb_array_length(coalesce(v_out->'commandes', '[]'::jsonb))
+            + jsonb_array_length(coalesce(v_out->'credits_clients', '[]'::jsonb)),
+          v_auth)
+  on conflict (client_id, reference) do nothing;
+
+  return v_out;
 end;
 $fn$;
 
--- Droits inchangés : l'interne n'est appelable que par l'enveloppe (définie en 23).
-revoke all on function public.patisgest_restaurer_sauvegarde_interne(jsonb) from public, anon, authenticated;
+revoke all on function public.exporter_donnees_personnelles() from public, anon;
+grant execute on function public.exporter_donnees_personnelles() to authenticated;
 
--- ===== 34-cout-of-partiel.sql =====
--- =====================================================================
--- 34 — Coût des OF partiellement produits (revue F-20, rapport externe B-004).
---
--- Bug : terminer_of calcule le coût unitaire avec `v_known / p_qte`, où p_qte
--- est la quantité du lot partiel. Or les consommations (v_known) sont
--- enregistrées UNE fois, au lancement, pour toute la quantité prévue. Chaque
--- lot partiel réimpute donc la totalité : 1 000 DA de matières, lots 50 + 50
--- => 2 000 DA comptés au lieu de 1 000.
---
--- Correction : diviser par la quantité PRÉVUE de l'OF, la même pour tous les lots.
---
--- Portée : seules les NOUVELLES clôtures de lots sont corrigées. Les coûts
--- déjà enregistrés ne sont pas modifiés ; leur revue est une décision séparée.
--- Garde stricte : la migration refuse de s'appliquer si le corps installé n'est
--- pas exactement celui attendu (une seule occurrence de la formule).
--- =====================================================================
-
-do $migration$
+create or replace function public.anonymiser_client(
+  p_numero_commande text,
+  p_motif text,
+  p_reference text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
 declare
-  definition text;
-  corrigee   text;
-  n          integer;
-  ancien     constant text := 'v_known / p_qte + v_overhead_unit';
-  nouveau    constant text := 'v_known / nullif(v_of.qte_prevue, 0) + v_overhead_unit';
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_ref text := btrim(coalesce(p_reference, ''));
+  v_numero text := btrim(coalesce(p_numero_commande, ''));
+  v_tel text;
+  v_touche integer := 0;
+  v_n integer := 0;
+  v_credits_n integer := 0;
+  v_demande uuid;
 begin
-  select pg_get_functiondef(p.oid) into definition
-    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-   where ns.nspname = 'public'
-     and p.oid = to_regprocedure('public.terminer_of(uuid,numeric,text,date)');
-  if definition is null then
-    raise exception 'RPC terminer_of absente : appliquer 07 avant 34.';
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Anonymisation reservee au proprietaire.'; end if;
+  if length(v_motif) < 3 then raise exception 'Motif obligatoire.'; end if;
+  if length(v_ref) < 3 then raise exception 'Reference de la demande obligatoire.'; end if;
+  if v_numero = '' then raise exception 'Commande a anonymiser obligatoire.'; end if;
+
+  select nullif(regexp_replace(coalesce(c.telephone, ''), '\D', '', 'g'), '') into v_tel
+    from public.cakes c
+   where c.client_id = v_client and c.numero = v_numero
+   limit 1;
+
+  update public.cakes c
+     set client_nom = 'Client anonymise (' || v_ref || ')',
+         telephone = null
+   where c.client_id = v_client and c.numero = v_numero;
+  get diagnostics v_n = row_count;
+  v_touche := v_touche + v_n;
+  if v_n = 0 then
+    raise exception 'Commande introuvable.';
   end if;
 
-  n := (length(definition) - length(replace(definition, ancien, ''))) / length(ancien);
-  if n = 1 then
-    corrigee := replace(definition, ancien, nouveau);
-    execute corrigee;
-  elsif n = 0 and position(nouveau in definition) > 0 then
-    null; -- déjà corrigée : migration rejouable sans effet
+  if v_tel is not null and length(v_tel) >= 8 then
+    update public.credits_clients cc
+       set nom_debiteur = 'Client anonymise (' || v_ref || ')',
+           telephone = '',
+           updated_at = now()
+     where cc.client_id = v_client
+       and regexp_replace(coalesce(cc.telephone, ''), '\D', '', 'g') = v_tel;
+    get diagnostics v_credits_n = row_count;
+    v_touche := v_touche + v_credits_n;
+  end if;
+
+  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client, v_ref, 'anonymisation', v_motif, v_numero, v_touche, v_auth)
+  on conflict (client_id, reference) do update set lignes_affectees = excluded.lignes_affectees
+  returning id into v_demande;
+
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
+    execute $trace$
+      select public.patisgest_journaliser($1, $2, $3, $4, $5)
+    $trace$ using v_client, 'donnees_personnelles.anonymisation', 'demandes_donnees',
+                 v_demande, jsonb_build_object('operation', 'ANONYMIZATION', 'credits_touches', v_credits_n);
+  end if;
+
+  return jsonb_build_object(
+    'demande_id', v_demande,
+    'reference', v_ref,
+    'lignes_affectees', v_touche,
+    'credits_anonymises', v_credits_n,
+    'commandes_conservees', (select count(*) from public.cakes where client_id = v_client),
+    'ventes_conservees', (select count(*) from public.ventes where client_id = v_client)
+  );
+end;
+$fn$;
+
+revoke all on function public.anonymiser_client(text, text, text) from public, anon;
+grant execute on function public.anonymiser_client(text, text, text) to authenticated;
+
+create or replace function public.anonymiser_credit_client(
+  p_credit_id uuid,
+  p_motif text,
+  p_reference text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_ref text := btrim(coalesce(p_reference, ''));
+  v_n integer := 0;
+  v_demande uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Anonymisation reservee au proprietaire.'; end if;
+  if p_credit_id is null then raise exception 'Credit obligatoire.'; end if;
+  if length(v_motif) < 3 then raise exception 'Motif obligatoire.'; end if;
+  if length(v_ref) < 3 then raise exception 'Reference de la demande obligatoire.'; end if;
+
+  update public.credits_clients cc
+     set nom_debiteur = 'Client anonymise (' || v_ref || ')',
+         telephone = '',
+         updated_at = now()
+   where cc.client_id = v_client and cc.id = p_credit_id;
+  get diagnostics v_n = row_count;
+  if v_n = 0 then raise exception 'Credit introuvable.'; end if;
+
+  insert into public.demandes_donnees (client_id, reference, type, motif, cible, lignes_affectees, acteur_id)
+  values (v_client, v_ref, 'anonymisation', v_motif, 'credit:' || p_credit_id::text, v_n, v_auth)
+  on conflict (client_id, reference) do update set lignes_affectees = excluded.lignes_affectees
+  returning id into v_demande;
+
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public' and p.proname = 'patisgest_journaliser') then
+    execute $trace$
+      select public.patisgest_journaliser($1, $2, $3, $4, $5)
+    $trace$ using v_client, 'donnees_personnelles.anonymisation_credit', 'demandes_donnees',
+                 v_demande, jsonb_build_object('operation', 'ANONYMIZATION');
+  end if;
+
+  return jsonb_build_object(
+    'demande_id', v_demande,
+    'reference', v_ref,
+    'lignes_affectees', v_n
+  );
+end;
+$fn$;
+
+revoke all on function public.anonymiser_credit_client(uuid, text, text) from public, anon;
+grant execute on function public.anonymiser_credit_client(uuid, text, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 5. RPCs atomiques d'administration (`service_role` uniquement)
+-- ---------------------------------------------------------------------------
+create or replace function public.provisionner_espace_patisserie_admin(
+  p_auth_user_id uuid,
+  p_nom_etab text,
+  p_nom_prop text,
+  p_email text,
+  p_telephone text default null,
+  p_duree_essai integer default 90,
+  p_mode_gratuit boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_now timestamptz := now();
+  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
+  v_fin timestamptz := v_now + make_interval(days => v_duree);
+  v_client_id uuid;
+  v_site_labo uuid;
+  v_site_boutique uuid;
+  v_util_id uuid;
+begin
+  if p_auth_user_id is null then raise exception 'Utilisateur Auth obligatoire.'; end if;
+  if length(btrim(coalesce(p_nom_etab, ''))) < 2 then raise exception 'Nom etablissement invalide.'; end if;
+  if length(btrim(coalesce(p_nom_prop, ''))) < 2 then raise exception 'Nom proprietaire invalide.'; end if;
+  if position('@' in coalesce(p_email, '')) < 2 then raise exception 'Email invalide.'; end if;
+
+  insert into public.clients (
+    nom, telephone, offre, statut_abonnement,
+    essai_duree_jours, essai_debut_at, essai_fin_at,
+    paye_at, paye_par_master
+  )
+  values (
+    btrim(p_nom_etab),
+    nullif(btrim(coalesce(p_telephone, '')), ''),
+    'solo',
+    case when coalesce(p_mode_gratuit, false) then 'paye' else 'essai' end,
+    v_duree,
+    v_now,
+    v_fin,
+    case when coalesce(p_mode_gratuit, false) then v_now else null end,
+    case when coalesce(p_mode_gratuit, false) then 'mode-gratuit' else null end
+  )
+  returning id into v_client_id;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client_id, 'Laboratoire', 'laboratoire')
+  returning id into v_site_labo;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client_id, 'Boutique', 'boutique')
+  returning id into v_site_boutique;
+
+  insert into public.utilisateurs (
+    auth_user_id, client_id, email, nom, role, telephone, last_seen_at
+  )
+  values (
+    p_auth_user_id,
+    v_client_id,
+    lower(btrim(p_email)),
+    btrim(p_nom_prop),
+    'proprietaire',
+    nullif(btrim(coalesce(p_telephone, '')), ''),
+    v_now
+  )
+  returning id into v_util_id;
+
+  insert into public.equipe_sites (utilisateur_id, site_id)
+  values (v_util_id, v_site_labo), (v_util_id, v_site_boutique);
+
+  return jsonb_build_object(
+    'client_id', v_client_id,
+    'utilisateur_id', v_util_id,
+    'site_labo_id', v_site_labo,
+    'site_boutique_id', v_site_boutique,
+    'essai_fin_at', v_fin
+  );
+end;
+$$;
+
+revoke all on function public.provisionner_espace_patisserie_admin(uuid, text, text, text, text, integer, boolean)
+  from public, anon, authenticated;
+grant execute on function public.provisionner_espace_patisserie_admin(uuid, text, text, text, text, integer, boolean)
+  to service_role;
+
+create or replace function public.master_maj_licence_admin(
+  p_client_id uuid,
+  p_action text,
+  p_duree_essai integer default null,
+  p_statut text default null,
+  p_master_email text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_row record;
+  v_duree integer;
+  v_fin timestamptz;
+  v_next_ver integer;
+begin
+  if p_client_id is null then raise exception 'Client obligatoire.'; end if;
+
+  select c.id, c.essai_debut_at, coalesce(c.license_version, 1) as license_version
+    into v_row
+    from public.clients c
+   where c.id = p_client_id
+   for update;
+  if v_row.id is null then raise exception 'Client introuvable.'; end if;
+
+  v_next_ver := v_row.license_version + 1;
+
+  if p_action = 'duree_essai' then
+    v_duree := least(90, greatest(60, coalesce(p_duree_essai, 90)));
+    v_fin := coalesce(v_row.essai_debut_at, now()) + make_interval(days => v_duree);
+    update public.clients
+       set essai_duree_jours = v_duree,
+           essai_fin_at = v_fin,
+           license_version = v_next_ver
+     where id = p_client_id;
+  elsif p_action = 'marquer_paye' then
+    update public.clients
+       set statut_abonnement = 'paye',
+           paye_at = now(),
+           paye_par_master = nullif(btrim(coalesce(p_master_email, '')), ''),
+           license_version = v_next_ver
+     where id = p_client_id;
+  elsif p_action = 'changer_statut' then
+    if p_statut not in ('essai', 'paye', 'suspendu') then
+      raise exception 'Statut invalide.';
+    end if;
+    update public.clients
+       set statut_abonnement = p_statut,
+           license_version = v_next_ver
+     where id = p_client_id;
   else
-    raise exception 'Formule de coût de terminer_of inattendue (occurrences : %) : audit manuel requis.', n;
+    raise exception 'Action licence invalide.';
   end if;
-end
-$migration$;
 
--- ===== 35-version-schema-app.sql =====
--- =====================================================================
--- 35 — Version de schéma vérifiée par l'application (revue F-19).
---
--- Problème : l'application lit des vues et des colonnes qui peuvent être
--- absentes d'une base déployée à une autre version. Sans marqueur, l'erreur
--- remonte en « relation does not exist » au milieu d'un écran.
---
--- Correction : une table à une seule ligne donne la version du schéma.
--- L'application la lit au chargement de l'espace et refuse de fonctionner si
--- elle est absente ou inférieure à la version qu'elle attend (src/lib/schema-version.ts).
---
--- Rejouable : création idempotente, la version n'est jamais abaissée.
--- Lecture réservée aux utilisateurs authentifiés ; aucune écriture côté client.
--- =====================================================================
+  return jsonb_build_object('client_id', p_client_id, 'license_version', v_next_ver);
+end;
+$$;
 
-create table if not exists public.app_schema_version (
-  id          smallint primary key default 1 check (id = 1),
-  version     integer not null check (version > 0),
-  applique_le timestamptz not null default now()
-);
+revoke all on function public.master_maj_licence_admin(uuid, text, integer, text, text)
+  from public, anon, authenticated;
+grant execute on function public.master_maj_licence_admin(uuid, text, integer, text, text)
+  to service_role;
 
+-- ---------------------------------------------------------------------------
+-- 6. Version de schéma -> 58
+-- ---------------------------------------------------------------------------
 insert into public.app_schema_version (id, version)
-values (1, 35)
+values (1, 58)
 on conflict (id) do update
-  set version = excluded.version,
-      applique_le = now()
-  where public.app_schema_version.version < excluded.version;
+  set version = greatest(public.app_schema_version.version, excluded.version),
+      applique_le = now();
 
-alter table public.app_schema_version enable row level security;
+-- ===== 59-correctifs-audit-forensique.sql =====
+-- =====================================================================
+-- Migration 59 — Correctifs de l'audit forensique (vague P0-A).
+--
+-- Regroupe les correctifs SQL prioritaires des rapports S01..S20 :
+--   1. Confidentialité par rôle : le vendeur ne lit plus les coûts, salaires,
+--      recettes, clôtures ni ventes (S03-F001) ; le labo ne lit plus les
+--      avoirs (S03-F003).
+--   2. Trigger `patisgest_articles_labo_sans_prix` : un UPDATE par le labo
+--      préserve les prix existants au lieu de les remettre à 0 (S03-F002).
+--   3. Multi-sites : `vendre_panier` et `enregistrer_avoir_article` exigent
+--      `patisgest_site_autorise()` (S03-F004, S07-F002) ; un avoir ne remet
+--      plus en stock dans un lot bloqué ou périmé (S03-F006).
+--   4. Alertes patron : insertion strictement non approuvée et non usurpée
+--      (S19-F002).
+--   5. Vitrine : les RPC de commande ne sont plus appelables par `anon`
+--      (S04-F001) — le serveur Next.js passe par le client service_role.
+--   6. Médias : `recettes_libres.photo_url` n'accepte plus d'URL externe ni
+--      de data:image SVG (S12-F004).
+--   7. Unicité des lots insensible à la casse et aux espaces (S08-F001).
+--   8. `creer_of` : verrou consultatif, comparaison stricte du contenu et
+--      contrôle de site (S07-F001).
+--   9. Sauvegarde/restauration : 6 tables métier réintégrées et client_id
+--      obligatoire sur chaque ligne (S18-F001) ; `journal_audit` reste
+--      volontairement exclu (piste d'audit non restaurable).
+--  10. Loi 18-07 : export étendu et anonymisation insensible au format du
+--      téléphone (S19-F003).
+--
+-- Reste hors de cette migration (voir PLAN-AUDIT) :
+--   * S03-F003 (recettes_libres) : le masquage des prix suppose une vue
+--     dédiée + adaptation de l'écran Recettes (P1).
+--   * S08-F001 (bon fournisseur nommé « TR-… ») : demande une colonne dédiée
+--     aux miroirs de transfert (P2).
+--
+-- Additive only. Rejouable. Version de schéma -> 59.
+-- =====================================================================
 
-revoke all on public.app_schema_version from public, anon, authenticated;
-grant select on public.app_schema_version to authenticated;
-
--- Création conditionnelle de la politique de lecture (sans DROP : rejouable).
-do $$
-begin
-  if not exists (
-    select 1 from pg_policies
-     where schemaname = 'public'
-       and tablename = 'app_schema_version'
-       and policyname = 'app_schema_version_lecture'
-  ) then
-    create policy app_schema_version_lecture on public.app_schema_version
-      for select to authenticated using (true);
+do $$ begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 59 : table app_schema_version absente (migration 35 requise).';
   end if;
 end $$;
 
--- ===== 36-dates-algiers.sql =====
--- =====================================================================
--- 36 — Dates métier à Oran (revue F-04, partie SQL).
---
--- Problème : `current_date` suit le fuseau de la session, en UTC côté Supabase.
--- Entre 23 h et minuit à Oran (UTC+1), une vente, un mouvement ou une réception
--- reçoivent la date du lendemain… ou de la veille selon l'heure : la journée
--- comptable est décalée.
---
--- Correction : toutes les occurrences `current_date` des fonctions publiques et
--- les valeurs par défaut de colonnes sont remplacées par la date du fuseau
--- Africa/Algiers. Réécriture par la définition installée (pg_get_functiondef),
--- avec gardes : toute forme inattendue fait échouer la migration entière.
---
--- Limite connue : les VUES publiques contenant `current_date` font échouer la
--- migration (non réécrites ici) ; à auditer avant de relancer.
--- Rejouable : sans occurrence restante, la migration ne change rien.
--- =====================================================================
+-- ---------------------------------------------------------------------------
+-- 1. Confidentialité vendeur : aucune lecture directe des tables financières.
+-- ---------------------------------------------------------------------------
+do $$ declare t text; begin
+  foreach t in array array[
+    'parametres_couts','historique_prix','bons_commande','recette_versions',
+    'clotures','z_imports','ventes','avoirs'
+  ] loop
+    execute format('drop policy if exists %I on public.%I', 'vendeur_sans_couts_' || t, t);
+    execute format(
+      'create policy %I on public.%I as restrictive for select to authenticated using (public.patisgest_mon_role() <> %L)',
+      'vendeur_sans_couts_' || t, t, 'vendeur'
+    );
+  end loop;
+end $$;
 
-do $migration$
-declare
-  r        record;
-  remplacement constant text := '(now() at time zone ''Africa/Algiers'')::date';
-  n_defauts integer := 0;
-  n_fonctions integer := 0;
+-- Le labo ne lit plus les avoirs (montants remboursés, prix d'achat figés).
+do $$ declare t text; begin
+  foreach t in array array['avoirs'] loop
+    execute format('drop policy if exists %I on public.%I', 'labo_sans_finance_' || t, t);
+    execute format(
+      'create policy %I on public.%I as restrictive for select to authenticated using (public.patisgest_mon_role() <> %L)',
+      'labo_sans_finance_' || t, t, 'labo'
+    );
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 2. Trigger articles : un UPDATE du labo ne détruit plus les prix de vente.
+-- ---------------------------------------------------------------------------
+create or replace function public.patisgest_articles_labo_sans_prix()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
 begin
-  if exists (
-    select 1 from pg_views v
-     where v.schemaname = 'public'
-       and pg_get_viewdef(format('%I.%I', v.schemaname, v.viewname)::regclass) ~* '\mcurrent_date\M'
-  ) then
-    raise exception 'Vue publique contenant current_date : audit manuel requis avant 36.';
+  if public.patisgest_mon_role() = 'labo' then
+    if tg_op = 'INSERT' then
+      new.pv_ht := 0;
+      new.tva := 0;
+    else
+      -- Le labo peut modifier seuil, allergènes, DLC… jamais le prix.
+      new.pv_ht := old.pv_ht;
+      new.tva := old.tva;
+    end if;
+  end if;
+  return new;
+end
+$$;
+revoke all on function public.patisgest_articles_labo_sans_prix() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 2 bis. Rattrapage d'affectation de sites.
+--
+-- La 59 rend `patisgest_site_autorise()` obligatoire dans la caisse. Or
+-- `equipe_sites` (migration 50) n'a jamais été alimenté : sans ce rattrapage,
+-- tous les vendeurs existants seraient refusés à la première vente après
+-- déploiement. On affecte donc, UNE SEULE FOIS, chaque membre qui n'a AUCUNE
+-- affectation à tous les sites compatibles de son établissement (le vendeur
+-- uniquement sur les boutiques). Le propriétaire peut ensuite restreindre
+-- depuis Paramètres ; une affectation existante n'est jamais modifiée.
+-- ---------------------------------------------------------------------------
+insert into public.equipe_sites (utilisateur_id, site_id)
+select u.id, s.id
+  from public.utilisateurs u
+  join public.sites s on s.client_id = u.client_id
+ where u.role in ('labo', 'vendeur')
+   and (u.role <> 'vendeur' or s.type = 'boutique')
+   and not exists (select 1 from public.equipe_sites a where a.utilisateur_id = u.id)
+on conflict do nothing;
+
+-- ---------------------------------------------------------------------------
+-- 3. Alertes patron : insertion non approuvée, non usurpée, sans DELETE.
+-- ---------------------------------------------------------------------------
+revoke delete on public.notifications_patron from authenticated;
+
+drop policy if exists notifications_patron_insert on public.notifications_patron;
+create policy notifications_patron_insert on public.notifications_patron
+  for insert to authenticated
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo', 'vendeur')
+    and auteur_id = auth.uid()
+    and traite_statut = 'en_attente'
+    and traite_par is null
+    and traite_at is null
+    and prix_final_da is null
+  );
+
+-- ---------------------------------------------------------------------------
+-- 4. Vitrine : plus aucune RPC de commande ouverte à `anon`.
+--    L'action Next.js serveur appelle ces RPC avec le client service_role.
+-- ---------------------------------------------------------------------------
+revoke all on function public.patisgest_verifier_source_vitrine(text, text)
+  from public, anon, authenticated;
+grant execute on function public.patisgest_verifier_source_vitrine(text, text)
+  to service_role;
+
+revoke all on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
+  from public, anon, authenticated;
+grant execute on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text)
+  to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 5. Photo des recettes libres : chemin livré ou data-URL binaire bornée.
+-- ---------------------------------------------------------------------------
+alter table public.recettes_libres
+  drop constraint if exists recettes_libres_photo_url_check;
+alter table public.recettes_libres
+  add constraint recettes_libres_photo_url_check
+  check (
+    photo_url is null
+    or (
+      char_length(photo_url) <= 220000
+      and (
+        photo_url ~ '^/(recettes|apparence)/[a-z0-9-]+\.(webp|jpg|jpeg|png)$'
+        or photo_url ~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$'
+      )
+    )
+  );
+
+-- ---------------------------------------------------------------------------
+-- 6. Unicité des réceptions : insensible à la casse et aux espaces, et
+--    fondée sur une colonne dédiée aux miroirs de transfert (S08-F001).
+--
+-- Avant : l'index excluait les lignes dont `ref` commençait par `TR-`. Or
+-- `ref` est une référence LIBRE saisie à la réception (numéro de bon du
+-- fournisseur) : un lot reçu sous la référence « TR-1A2B3C4D » échappait à
+-- l'unicité, et deux réceptions identiques passaient. Le préfixe est donc
+-- remplacé par la colonne `miroir_transfert`, que seule la RPC de transfert
+-- renseigne.
+-- ---------------------------------------------------------------------------
+alter table public.lots
+  add column if not exists miroir_transfert boolean not null default false;
+
+-- Rattrapage : les miroirs créés par `transferer_article` portent exactement
+-- `TR-` suivi de 8 caractères hexadécimaux (générateur des migrations 08/21).
+update public.lots
+   set miroir_transfert = true
+ where not miroir_transfert
+   and ref ~ '^TR-[0-9A-F]{8}$';
+
+do $$ declare v_doublon int; begin
+  select count(*) into v_doublon from (
+    select 1
+      from public.lots
+     where not miroir_transfert
+     group by client_id, article_id, site_id, lower(btrim(numero))
+    having count(*) > 1
+  ) d;
+  if v_doublon > 0 then
+    raise exception 'Migration 59 refusee : % doublon(s) de lot a la casse pres. Corriger les donnees avant de contraindre.', v_doublon
+      using errcode = 'P0001';
+  end if;
+end $$;
+
+drop index if exists public.lots_reception_unique;
+create unique index lots_reception_unique
+  on public.lots (client_id, article_id, site_id, lower(btrim(numero)))
+  where not miroir_transfert;
+
+comment on index public.lots_reception_unique is
+  'RI-04 : un lot reçu directement est unique par (client, article, site, numéro) — comparaison insensible à la casse et aux espaces depuis la migration 59. Les miroirs de transfert (colonne miroir_transfert) en sont exclus, pas les références commençant par TR-.';
+
+-- ---------------------------------------------------------------------------
+-- 7. `vendre_panier` : contrôle du site autorisé.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.vendre_panier(p_site_id uuid, p_lignes jsonb, p_ticket text, p_mode_paiement text DEFAULT 'especes'::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_site_client uuid;
+  v_ticket text := trim(coalesce(p_ticket, ''));
+  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
+  v_existing record;
+  v_sale_id uuid;
+  v_numero text;
+  v_item record;
+  v_art record;
+  v_remaining numeric;
+  v_line_missing numeric;
+  v_missing_total numeric := 0;
+  v_take numeric;
+  v_line_ht numeric;
+  v_line_ttc numeric;
+  v_total_ht numeric := 0;
+  v_total_ttc numeric := 0;
+  v_consumed jsonb;
+  v_all_lots jsonb := '[]'::jsonb;
+  v_lignes_out jsonb := '[]'::jsonb;
+  v_manquants jsonb := '[]'::jsonb;
+  v_demande jsonb;
+  v_stocke jsonb;
+  r record;
+begin if public.patisgest_mon_role() = 'labo' then raise exception 'Reserve au comptoir.' using errcode = '42501'; end if; perform public.patisgest_exiger_modules(string_to_array('caisse', '|'));
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if length(v_ticket) < 1 or length(v_ticket) > 80 then
+    raise exception 'Ticket invalide.';
+  end if;
+  if v_mode not in ('especes', 'cheque_virement') then
+    raise exception 'Mode de reglement invalide.';
+  end if;
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
+     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
+    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
   end if;
 
-  for r in
-    select c.relname, a.attname, pg_get_expr(d.adbin, d.adrelid) as expr
-      from pg_attrdef d
-      join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
-      join pg_class c on c.oid = d.adrelid
-      join pg_namespace ns on ns.oid = c.relnamespace
-     where ns.nspname = 'public'
-       and pg_get_expr(d.adbin, d.adrelid) ~* '\mcurrent_date\M'
-  loop
-    if lower(trim(r.expr)) <> 'current_date' then
-      raise exception 'Défaut inattendu sur %.% : % — audit manuel requis.', r.relname, r.attname, r.expr;
-    end if;
-    execute format('alter table public.%I alter column %I set default %s', r.relname, r.attname, remplacement);
-    n_defauts := n_defauts + 1;
-  end loop;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role not in ('proprietaire', 'labo', 'vendeur') then
+    raise exception 'Role non autorise a vendre.';
+  end if;
 
-  for r in
-    select pg_get_functiondef(p.oid) as def
+  -- Contenu normalisé de la demande : identifiants -> uuid, quantités sommes
+  -- et arrondies à 4 décimales, tri déterministe. Sert à comparer un rejeu.
+  select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
+    into v_demande
+    from (
+      select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+             round(sum((x->>'qte')::numeric), 4) as qte
+        from jsonb_array_elements(p_lignes) x
+       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    ) d;
+
+  -- Idempotence : le rejeu d'un ticket déjà enregistré ne déduit jamais deux fois le stock.
+  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source, v.lignes
+    into v_existing
+    from public.ventes v
+   where v.client_id = v_client and v.ticket = v_ticket
+   limit 1;
+  if v_existing.id is not null then
+    -- 53 : un ticket n'est réutilisable que sur le même site, pour une vente
+    -- de caisse, avec le même règlement et exactement le même panier.
+    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
+    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    return jsonb_build_object(
+      'sale_id', v_existing.id,
+      'numero', v_existing.numero,
+      'duplicate', true,
+      'missing', 0,
+      'totalHT', v_existing.total_ht,
+      'totalTTC', v_existing.total_ttc,
+      'modePaiement', v_existing.mode_paiement,
+      'lots', '[]'::jsonb
+    );
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+  -- Migration 59 : un caissier ne vend que sur un site qui lui est affecte.
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
+  end if;
+
+  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
+
+  begin
+    insert into public.ventes
+      (client_id, site_id, numero, ticket, date_vente, source, mode_paiement, lignes, manquants, total_ht, total_ttc)
+    values
+      (v_client, p_site_id, v_numero, v_ticket, (now() at time zone 'Africa/Algiers')::date, 'caisse', v_mode, '[]'::jsonb, '[]'::jsonb, 0, 0)
+    returning id into v_sale_id;
+  exception when unique_violation then
+    -- Course entre deux transactions sur le même ticket : on refait la même
+    -- vérification que ci-dessus, jamais un « duplicate » aveugle.
+    select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source, v.lignes
+      into v_existing
+      from public.ventes v
+     where v.client_id = v_client and v.ticket = v_ticket
+     limit 1;
+    if v_existing.id is null then
+      raise;
+    end if;
+    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
+    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    return jsonb_build_object(
+      'sale_id', v_existing.id,
+      'numero', v_existing.numero,
+      'duplicate', true,
+      'missing', 0,
+      'totalHT', coalesce(v_existing.total_ht, 0),
+      'totalTTC', coalesce(v_existing.total_ttc, 0),
+      'modePaiement', v_existing.mode_paiement,
+      'lots', '[]'::jsonb
+    );
+  end;
+
+  -- Fusion des doublons et tri déterministe par article_id (zéro interblocage FOR UPDATE).
+  for v_item in
+    select
+      (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
+      round(sum((x->>'qte')::numeric), 4) as qte
+    from jsonb_array_elements(p_lignes) x
+    group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
+    order by (coalesce(x->>'articleId', x->>'article_id'))::uuid asc
+  loop
+    if v_item.article_id is null or v_item.qte is null or v_item.qte <= 0 or v_item.qte > 100000000 then
+      raise exception 'Ligne de panier invalide (produit ou quantite).';
+    end if;
+
+    select a.id, a.client_id, a.niveau, a.nom, a.code, a.pv_ht, a.tva
+      into v_art
+      from public.articles a where a.id = v_item.article_id;
+    if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
+    if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
+    if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;
+    if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
+      raise exception 'Prix ou TVA article invalide.';
+    end if;
+
+    v_remaining := v_item.qte;
+    v_line_missing := 0;
+    v_consumed := '[]'::jsonb;
+
+    -- FEFO éligible : ni lot bloqué, ni lot périmé (dlc < (now() at time zone 'Africa/Algiers')::date).

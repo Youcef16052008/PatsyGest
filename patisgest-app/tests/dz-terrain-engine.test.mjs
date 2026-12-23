@@ -283,8 +283,9 @@ test('Sécurité & RBAC : séparation patron/labo/vendeur dans actions-dz-terrai
   assert.match(actionsSrc, /upsertWholesalerDebtCloudAction[\s\S]{0,450}ctx\.role !== "proprietaire"/);
   assert.match(actionsSrc, /payWholesalerDebtCloudAction[\s\S]{0,450}ctx\.role !== "proprietaire"/);
 
-  // Pointage ouvert à propriétaire + labo uniquement (aucun salaire stocké)
-  assert.match(actionsSrc, /upsertExpressAttendanceCloudAction[\s\S]{0,450}ctx\.role !== "proprietaire" && ctx\.role !== "labo"/);
+  // Pointage réservé au propriétaire depuis RT-06 (aucun salaire stocké).
+  assert.match(actionsSrc, /upsertExpressAttendanceCloudAction[\s\S]{0,450}ctx\.role !== "proprietaire"/);
+  assert.doesNotMatch(actionsSrc, /upsertExpressAttendanceCloudAction[\s\S]{0,450}ctx\.role !== "proprietaire" && ctx\.role !== "labo"/);
   assert.doesNotMatch(sqlSrc, /create table if not exists public\.pointages_express[\s\S]*salaire/i);
 
   // RLS SQL stricte sur toutes les nouvelles tables

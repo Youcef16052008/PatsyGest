@@ -333,9 +333,9 @@
   },
   {
    "file": "38-anti-abus-vitrine-source.sql",
-   "sha256": "733d8520a41587074e086a7b7aa3116520a780e2aaea3d53cfabe371dc96b963",
+   "sha256": "7beab3c2d2316aa6cda7ff565c919866707f2a6bf2a2c049ab77c15b67ead2f7",
    "hors_fixture_pilote": true,
-   "note": "Revue B-008 : anti-abus vitrine par source (HMAC serveur, purge 2 h, 10/h par source) ; plafond global 30 -> 300. Non appliquée au pilote."
+   "note": "Revue B-008 : anti-abus vitrine par source (HMAC serveur, purge 2 h, 10/h par source) ; plafond global 30 -> 300, rejouable sans écraser le quota dynamique 74. Non appliquée au pilote."
   },
   {
    "file": "39-limites-tenant-restauration-sites-vitrine.sql",
@@ -521,6 +521,106 @@
    "sha256": "87fa8cee22e7be57dd0415f7b447e5d3319d85f8eb38f1feb07218be338780b0",
    "hors_fixture_pilote": true,
    "note": "Solidification intégrité complète : Owner-Switch sur les 10 vues de rôles, restauration silencieuse avec une seule trace d'audit, garde sorties_tiroir + verrou jour clos, avoirs espèces plafonnés et règlements de crédits espèces dans le tiroir, prorata TVA exact par taux dans vendre_panier_complet, RPC atomiques labo-safe et administratives, version 69."
+  },
+  {
+   "file": "70-conformite-fiscale-dz-2027.sql",
+   "sha256": "04cc8c8332be7f165f0e81e7943b217a83f5d30012c982e17d3a9cf71d85547c",
+   "hors_fixture_pilote": true,
+   "note": "Conformité fiscale Algérie 2027 (CTCA Art. 51 bis, LF 2027) : scellement SHA-256 chaîné & inaltérabilité sur ventes/avoirs/clotures, timbre fiscal espèces plafonné 10 000 DA, RPC verifier_chaine_fiscale_dz, version 70 (guide Migration 69 renumérotée, 69 déjà livrée)."
+  },
+  {
+   "file": "71-qodra-flow-roi-audit.sql",
+   "sha256": "274df8c173cd109fcb8f2daa13bf9cfe561722286e9912ac3a6316e23df16172",
+   "hors_fixture_pilote": true
+  },
+  {
+   "file": "72-verite-caisse-et-antivol.sql",
+   "sha256": "0945c67e6e9758adc73e1625c889466b96a14b286ce5aac744fbdf978b6c1e1c",
+   "hors_fixture_pilote": true,
+   "source_sha256": "103d201e6228dc7238567372db558b5cd212248f224c2f7896dd66d51a68275d",
+   "note": "Sprint 1 Vérité Comptable Unique & Anti-Vol Caissier (ML-09..16, RT-01..04) : patisgest_synthese_jour_caisse + RPC synthese_jour_caisse, site_id obligatoire sur règlements crédits, zéro double déduction sorties_tiroir, avoirs propriétaire-seul avec prorata remise et mode echange neutre, vue vendeur_ventes plafonnée à 3 tickets, plafonds sorties_tiroir et remise vendeur avec PIN patron vérifié côté serveur, version 72. Renumérotation : 71-qodra-flow-roi-audit.sql est conservée."
+  },
+  {
+   "file": "73-cakes-labo-stock-couts.sql",
+   "sha256": "c2727ba1b7e1898acd654fe329b276dadae99464280f9b26a64fb5d0abb55e55",
+   "hors_fixture_pilote": true,
+   "source_sha256": "03d538a73bc2be7b4a897cc0f8c03a2b1c3008ebc6e6eb167c3e1b754c75f568",
+   "note": "Sprint 2 Comptoir-Labo, Commandes Gâteaux & Précision Matières/Coûts (ML-01..08, ML-17, Track 2) : persistance DB frais/caution/paiements gâteaux + synthèse journalière sans double-compte acompte + déduction lot OF à la livraison + seuil 30 % TTC + édition/annulation contrôlées + code_suivi vitrine + avancement labo DB + précision 6 décimales + lots historiques préservés + héritage PU labo prix_a_valider + fournisseur_id historique_prix + coût OF complet MO/manquants/pertes, version 73. Renumérotation : 71-qodra-flow-roi-audit.sql est conservée."
+  },
+  {
+   "file": "74-terrain-dz-offline-securite.sql",
+   "sha256": "4a30c9d821cfb23829d70aa5fb212353762f2157a7aace4163b6e994fdea8fec",
+   "hors_fixture_pilote": true,
+   "source_sha256": "e987a77d2f5dc18db81200052a6acf5e9375055d7132c09b7f9f463807465b8a",
+   "note": "Sprint 3 Mode Hors-Ligne Fiable, Terrain DZ & Sécurité Pilote Mono-Site (ML-20, Track 5.1, Lot D.4) : vendre_panier_complet avec date_vente_originale (<=7j) et pu_fige/prix_ttc_fige tracé en journal_audit, importer_pack_patisserie_dz persistant regime_fiscal (IFU/REEL) + 35 articles DZ + stock_initialise/p_stock_depart, quota vitrine Rush Aïd configurable (clients.vitrine_max_commandes_heure défaut 120/h), version 74. Renumérotation : 71-qodra-flow-roi-audit.sql est conservée."
+  },
+  {
+   "file": "75-hotfix-pilote-securite-caisse.sql",
+   "sha256": "76f7b0249726a6956b08d1569017c77a8f858931abdf23c908efe24fec867106",
+   "hors_fixture_pilote": true,
+   "source_sha256": "d92553910ebe24d742425d1fa868f2dccdc62b536b4df8e557f6ddf9ce0ad271",
+   "note": "Hotfix 3.1 Pre-Flight Pilote Mono-Site : suppression de la surcharge 2 arguments obsolète d'importer_pack_patisserie_dz, alignement du marqueur idempotent valider_tiroir_jour pour le rejeu 62-suite-pro-dz.sql, version 75. Renumérotation : 71-qodra-flow-roi-audit.sql est conservée."
+  },
+  {
+   "file": "76-patch-pre-pilote.sql",
+   "sha256": "e5b5434c0e030ab1f02e445ef3257cc8127945f9ba558f4be5a78ffe3609dd3e",
+   "hors_fixture_pilote": true,
+   "source_sha256": "28aa60205af7c35fd877f41a495f4c6e6d6dc8f7ba0fd10a8d981a8887fca68c",
+   "note": "Patch pré-pilote chirurgical 75 : fermeture backdoor prixTtcFige vendeur (RT-01), révocation PostgREST restaurer_sauvegarde + protection tables fiscales (RT-04), plafonds sorties_tiroir et crédit POS vendeur 0 DA + PIN patron (RT-02/RT-03), révocation écriture labo pointages_express (RT-06), cautions présentoir non-CA dans synthese_jour_caisse (ML-10), stock départ pack DZ PF 50 % PV HT (ML-04), coût standard OF sur qte_prevue (ML-05), version 76. Renumérotation : 71-qodra-flow-roi-audit.sql est conservée."
+  },
+  {
+   "file": "77-catalogue-maitre-dz-2026.sql",
+   "sha256": "655c2757e4b345d1a88200feb6dfa2d1d16d44ff2b88e67bfb67d5682eb3ed82",
+   "hors_fixture_pilote": true,
+   "note": "Catalogue Maître DZ 2026 : métadonnées, import atomique idempotent matières / bases / produits finis, fiches actives, valorisation de stock initial au coût estimé, version 77."
+  },
+  {
+   "file": "78-onboarding-oauth-et-profil-shop.sql",
+   "sha256": "646f9e79343d8812c1cc7fe1fe47b9d27de7570884efb4567853aef516eaae05",
+   "hors_fixture_pilote": true,
+   "note": "Connexion sociale et assistant /bienvenue : profil boutique DZ, protection des comptes existants, provisionnement atomique idempotent réservé au propriétaire, mode mono/multi et clôture de l'onboarding, version 78."
+  },
+  {
+   "file": "79-phase1-m1-m2-m3-unification.sql",
+   "sha256": "aebd5db634272cf840ef3f2b6539bab986cf8da3d68958ddd0d06be9459c4e76",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 1 du playbook au schéma 78 existant, version 79."
+  },
+  {
+   "file": "80-phase2-m4-m5-m6-m7-unification.sql",
+   "sha256": "9f638c055dc1799e1d4156a6224d808cdbbb83cf5ea6b5d707b5bf1f4c2e1077",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 2 du playbook au schéma 78 existant, version 80."
+  },
+  {
+   "file": "81-phase3-m8-m9-m11-m14-m15-unification.sql",
+   "sha256": "e85504b2d6eea996af85e69ba44c7e3c0aed5747c123ed61bbd396190101f16f",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 3 du playbook au schéma 78 existant, version 81."
+  },
+  {
+   "file": "82-phase4-m10-m12-m13-unification.sql",
+   "sha256": "f42f576e5cdd3662307ea39d1d4239803ef2844523f09bda137a9b9e0db9032a",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 4 du playbook au schéma 78 existant, version 82."
+  },
+  {
+   "file": "83-phase5-m16-qodra-flow-unification.sql",
+   "sha256": "9a053a3eb8ef4f33f0f862daf1f4f2cc8dd2ad7543d4065fd77b37f766a4ebcc",
+   "hors_fixture_pilote": true,
+   "note": "Adaptation phase 5 du playbook au schéma 78 existant, version 83."
+  },
+  {
+   "file": "84-verrouillage-pilote-pin-flow-export.sql",
+   "sha256": "64b09ae661bf689c0a4a091384a442951254cb75ee96cb88dba3676588c65d1b",
+   "hors_fixture_pilote": true,
+   "note": "Migration 84 : isolation PIN patron dans caisse_secrets, bcrypt, verrouillage 15 min après 5 échecs et RPC de statut."
+  },
+  {
+   "file": "85-ticket2-antivol-fefo-security.sql",
+   "sha256": "58463026ff89d216861a26afb23ca8372cc8e31a960be98e06e7af51e5f06fd5",
+   "hors_fixture_pilote": true,
+   "note": "Migration 85 : ticket 2 — sorties_tiroir propriétaire unique, FEFO created_at, autorisation sites transferts, security_barrier."
   }
  ],
  "exclus": [

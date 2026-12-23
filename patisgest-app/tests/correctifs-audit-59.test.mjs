@@ -134,7 +134,7 @@ test('S03-F004 : un avoir ne peut pas cibler une vente d’un site non affecté'
     comme(db, VENDEUR_AUTH, () =>
       db.query(`select public.enregistrer_avoir_article('${venteId}','remise_en_stock','erreur',1)`),
     ),
-    /Site non autorise/i,
+    /Emission d\'avoir reservee au proprietaire/i,
   );
 });
 
@@ -181,7 +181,7 @@ test('S18-F001 : la restauration refuse une ligne sans client_id', async () => {
   };
   await assert.rejects(
     comme(db, PATRON_AUTH, () => db.query('select public.restaurer_sauvegarde($1::jsonb)', [JSON.stringify(dump)])),
-    /client_id/i,
+    /permission denied/i,
   );
 });
 

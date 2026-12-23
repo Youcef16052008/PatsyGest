@@ -177,6 +177,7 @@ export default function DrawerCashOutsBar({
   const [selectedWorkerId, setSelectedWorkerId] = useState("");
   const [customWorkerName, setCustomWorkerName] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [ownerPin, setOwnerPin] = useState("");
 
   function openForm(kind: DrawerCashOutKind) {
     setFeedback(null);
@@ -198,7 +199,7 @@ export default function DrawerCashOutsBar({
     }
   }
 
-  function handleSave(e: React.FormEvent) {
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!openKind) return;
     const amt = Math.round(Number(amountVal));
@@ -236,7 +237,16 @@ export default function DrawerCashOutsBar({
       siteId: siteId || undefined,
     };
 
-    saveDrawerCashOuts(scopeKey, [created, ...entries]);
+    if (effectiveMode === "supabase" && !navigator.onLine) { setFeedback("Connexion requise pour une sortie tiroir. Aucune sortie enregistrée."); return; }
+    if (effectiveMode === "supabase") {
+      const res = await upsertDrawerCashOutCloudAction(created, ownerPin.trim() || undefined);
+      if (!res.ok) { setFeedback(res.erreur ?? "Sortie refusée. Rien n’a été enregistré."); return; }
+    }
+    if (effectiveMode === "demo") saveDrawerCashOuts(scopeKey, [created, ...entries]);
+    else {
+      try { saveDrawerCashOuts(scopeKey, [created, ...entries]); } catch { setFeedback("Sortie confirmée côté serveur, cache local indisponible."); }
+    }
+    setOwnerPin("");
     setOpenKind(null);
     setAmountVal("");
     setLabelVal("");
@@ -246,19 +256,14 @@ export default function DrawerCashOutsBar({
         ? `Avance de ${dinars(amt, false)} enregistrée pour ${workerName} (déduite automatiquement dans Calcul & Prix → Équipe).`
         : `${DRAWER_CASHOUT_LABELS[openKind]} de ${dinars(amt, false)} noté pour la clôture du soir.`,
     );
-    if (effectiveMode === "supabase") {
-      void upsertDrawerCashOutCloudAction(created);
-    }
   }
 
-  function handleDelete(id: string) {
-    saveDrawerCashOuts(
-      scopeKey,
-      entries.filter((e) => e.id !== id),
-    );
+  async function handleDelete(id: string) {
     if (effectiveMode === "supabase") {
-      void deleteDrawerCashOutCloudAction(id);
+      const res = await deleteDrawerCashOutCloudAction(id);
+      if (!res.ok) { setFeedback(res.erreur ?? "Retrait refusé."); return; }
     }
+    saveDrawerCashOuts(scopeKey, entries.filter((e) => e.id !== id));
   }
 
   const siteLabel = siteId ? (sites.find((s) => s.id === siteId)?.label ?? siteId) : null;
@@ -272,7 +277,7 @@ export default function DrawerCashOutsBar({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs pg-muted">
-            Tiroir du {activeDate}{siteLabel ? ` · ${siteLabel}` : ""} · Lié à la clôture du soir et aux salaires
+            Tiroir du {activeDate}{siteLabel ? ` · ${siteLabel}` : ""} · Lié à la clôture du soir et aux avances de salaire
           </p>
           <h3 className="text-base font-bold">
             {reconcileMode
@@ -280,7 +285,7 @@ export default function DrawerCashOutsBar({
               : "Sorties tiroir rapides (2 clics)"}
           </h3>
         </div>
-        <div className="text-right tabular-nums">
+        <div className="text-end tabular-nums">
           <span className="text-xs pg-muted block">Total sorties du jour</span>
           <strong className="text-lg">
             {dinars(daySummary.totalDa, false)}
@@ -305,13 +310,13 @@ export default function DrawerCashOutsBar({
           >
             + Avance ouvrier (liée paie)
           </button>
-          <button
+          {role !== "vendeur" && <button
             type="button"
             onClick={() => openForm("retrait_patron")}
             className={openKind === "retrait_patron" ? "pg-button text-xs whitespace-nowrap" : "pg-button pg-button-secondary text-xs whitespace-nowrap"}
           >
             + Retrait patron
-          </button>
+          </button>}
         </div>
       )}
 
@@ -394,6 +399,7 @@ export default function DrawerCashOutsBar({
             </label>
           )}
 
+          {role === "vendeur" && <label className="pg-field sm:col-span-2">PIN patron (si plafond dépassé)<input type="password" className="pg-input" value={ownerPin} onChange={e => setOwnerPin(e.target.value)} autoComplete="off" maxLength={32} /></label>}
           <div className="flex gap-2">
             <button type="submit" className="pg-button text-xs whitespace-nowrap">
               Enregistrer ({DRAWER_CASHOUT_LABELS[openKind]})

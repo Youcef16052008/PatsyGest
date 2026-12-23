@@ -372,11 +372,11 @@ export default function HaccpOneTapPanel({
         </h3>
         <table className="mt-2 text-xs">
           <thead>
-            <tr className="border-b text-left">
+            <tr className="border-b text-start">
               <th className="py-1">Date / heure</th>
               <th>Équipement</th>
-              <th className="text-right">Temp.</th>
-              <th className="text-right">Seuil</th>
+              <th className="text-end">Temp.</th>
+              <th className="text-end">Seuil</th>
               <th>Statut</th>
               <th>Action</th>
               <th>Agent</th>
@@ -387,8 +387,8 @@ export default function HaccpOneTapPanel({
               <tr key={r.id} className="border-b">
                 <td className="py-1 tabular-nums">{r.at.replace("T", " ").slice(0, 16)}</td>
                 <td>{r.unitName}</td>
-                <td className="text-right tabular-nums font-semibold">{r.tempC} °C</td>
-                <td className="text-right tabular-nums">
+                <td className="text-end tabular-nums font-semibold">{r.tempC} °C</td>
+                <td className="text-end tabular-nums">
                   {r.minC} à {r.maxC} °C
                 </td>
                 <td className={r.status === "alert" ? "font-bold text-amber-700" : ""}>

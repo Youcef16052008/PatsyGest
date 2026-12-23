@@ -30,7 +30,7 @@ test('erreurs : permission refusée ne révèle pas le nom de table', () => {
   const e = { code: '42501', message: 'permission denied for table parametres_couts' };
   const msg = messageUtilisateur(e, 'Export refusé');
   assert.equal(msg.includes('parametres_couts'), false);
-  assert.ok(/administrateur/i.test(msg));
+  assert.ok(/patron|support/i.test(msg));
 });
 
 test('erreurs : table inexistante (déploiement incomplet) ne fuit pas le schéma', () => {
@@ -58,6 +58,12 @@ test('erreurs : code inconnu → message générique avec demande de support', (
   assert.ok(/support/i.test(msg));
 });
 
+test('erreurs : P0001 technique est masqué, P0001 métier reste actionnable', () => {
+  assert.equal(estErreurMetier({ code: 'P0001', message: 'Article introuvable.' }), true);
+  assert.equal(estErreurMetier({ code: 'P0001', message: 'Relation public.clients introuvable, client_id invalide.' }), false);
+  assert.match(messageUtilisateur({ code: 'P0001', message: 'Relation public.clients introuvable, client_id invalide.' }, 'Vente refusée'), /support/i);
+});
+
 test('erreurs : P0001 sans message n’est pas considéré comme métier', () => {
   assert.equal(estErreurMetier({ code: 'P0001', message: '' }), false);
   assert.equal(estErreurMetier({ code: 'P0001' }), false);
@@ -71,7 +77,7 @@ test('erreurs : le détail technique reste disponible pour les logs', () => {
 
 test('erreurs-db : un NOT NULL (23502) parle de fichier incomplet, sans jargon Postgres', () => {
   const m = messageUtilisateur({ code: '23502', message: 'null value in column "pu" violates not-null constraint' }, 'Restauration refusée');
-  assert.ok(/incomplet|modifié/.test(m), 'le message doit orienter vers la cause réelle');
+  assert.ok(/manque|obligatoire/.test(m), 'le message doit orienter vers la cause réelle');
   assert.equal(/column|constraint|pu\b/.test(m), false, 'aucun jargon Postgres à l’écran');
 });
 
@@ -88,8 +94,8 @@ test('lot : une double réception dit quoi corriger, pas « vérifiez la saisie 
     { code: '23505', message: 'duplicate key value violates unique constraint "lots_reception_unique"' },
     'Réception refusée',
   );
-  assert.match(msg, /numéro de lot existe déjà/);
-  assert.match(msg, /Corrigez la quantité du lot existant/);
+  assert.match(msg, /numéro d’arrivage existe déjà/);
+  assert.match(msg, /Modifiez l’arrivage existant/);
   // Le détail technique ne doit pas fuir dans le message utilisateur.
   assert.doesNotMatch(msg, /lots_reception_unique/);
 });
@@ -99,6 +105,6 @@ test('lot : une autre violation d’unicité reste générique', () => {
     { code: '23505', message: 'duplicate key value violates unique constraint "autre_contrainte"' },
     'Création refusée',
   );
-  assert.doesNotMatch(msg, /numéro de lot/);
-  assert.match(msg, /existe déjà ou viole une règle/);
+  assert.doesNotMatch(msg, /numéro d’arrivage/);
+  assert.match(msg, /existe déjà ou n’est pas autorisée/);
 });

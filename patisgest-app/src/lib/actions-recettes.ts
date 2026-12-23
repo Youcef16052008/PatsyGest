@@ -39,7 +39,7 @@ export async function createFamilleReal(_prev: RecettesState, formData: FormData
     const resultat = data as { famille_id?: string } | null;
     return { succes: `Famille ${code} créée.`, familleId: resultat?.famille_id };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }
 
@@ -83,25 +83,6 @@ export async function createVersionReal(_prev: RecettesState, formData: FormData
     revalidatePath("/tableau-de-bord");
     return { succes: `Version ${r?.version} créée${r?.active ? " et activée" : ""}.` };
   } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
-  }
-}
-
-/** Activation d'une version (RPC activer_version) : la précédente est désactivée. */
-export async function activateVersionReal(_prev: RecettesState, formData: FormData): Promise<RecettesState> {
-  const denied = await requireWriter();
-  if (denied) return denied;
-  const versionId = String(formData.get("versionId") ?? "").trim();
-  if (!/^[0-9a-f-]{36}$/i.test(versionId)) return { erreur: "Version invalide." };
-  try {
-    const supabase = await createClient();
-    const { data, error } = await supabase.rpc("activer_version", { p_version_id: versionId });
-    if (error) return { erreur: mapError(error) };
-    const r = data as { version?: number } | null;
-    revalidatePath("/recettes");
-    revalidatePath("/tableau-de-bord");
-    return { succes: `Version ${r?.version} activée (les autres sont désactivées).` };
-  } catch {
-    return { erreur: "Supabase est inaccessible depuis ce serveur." };
+    return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
   }
 }

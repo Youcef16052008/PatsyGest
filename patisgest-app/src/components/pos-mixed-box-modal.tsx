@@ -23,6 +23,8 @@ export default function PosMixedBoxModal({
     deductions: { articleId: string; qty: number }[];
     packagingId: string;
     packagingDa: number;
+    fixedBoxPriceDa?: number | null;
+    componentsTotalDa: number;
     summaryLabel: string;
   }) => void;
   onClose: () => void;
@@ -82,6 +84,8 @@ export default function PosMixedBoxModal({
       deductions: summary.deductions,
       packagingId: pkg.id,
       packagingDa: summary.packagingDa,
+      fixedBoxPriceDa: fixedNum,
+      componentsTotalDa: summary.componentsTotalDa,
       summaryLabel: `Boîte panachée ${summary.totalGrams} g (${detail})`,
     });
   }

@@ -75,7 +75,7 @@ after(async () => {
 
 test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et déduction tiroir vendeur', async () => {
   const { db, version } = etat;
-  assert.equal(version, 69, "la chaîne active doit atteindre la migration 69");
+  assert.ok(version >= 69, "la chaîne active doit atteindre au moins la migration 69");
 
   // Vérifier la présence structurelle du verrou FOR UPDATE et pg_advisory_xact_lock dans les définitions compilées
   const defs = await db.query(`
@@ -113,11 +113,12 @@ test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et
         [vente.sale_id, ART_2],
       ),
     ),
-    /Reserve au comptoir|non autorise/i,
+    /reservee au proprietaire|non autorise/i,
   );
 
-  // Rembourser le 2e article du ticket (ART_2, 0.3334 kg) — impossible avant migration 58 !
-  const avoir2 = await commeRole(db, A_VEND, async () => {
+  await assert.rejects(commeRole(db, A_VEND, () => db.query(`select public.enregistrer_avoir_article($1::uuid, 'destruction', 'Refus vendeur', 0.1, $2::uuid)`, [vente.sale_id, ART_2])), /reservee au proprietaire/i);
+  // Rembourser le 2e article du ticket (ART_2, 0.3334 kg) — le propriétaire seul depuis 72.
+  const avoir2 = await commeRole(db, A_PROP, async () => {
     const r = await db.query(
       `select public.enregistrer_avoir_article($1::uuid, 'remise_en_stock', 'Client change d avis', 0.3334, $2::uuid) as res`,
       [vente.sale_id, ART_2],
@@ -134,13 +135,13 @@ test('Migration 58 SQL : avoir multi-articles, verrou FOR UPDATE, TTC aligné et
 
   // Un 2e avoir sur le même article ART_2 doit être rejeté (plafond atteint)
   await assert.rejects(
-    commeRole(db, A_VEND, () =>
+    commeRole(db, A_PROP, () =>
       db.query(
         `select public.enregistrer_avoir_article($1::uuid, 'destruction', 'Double avoir', 0.1, $2::uuid)`,
         [vente.sale_id, ART_2],
       ),
     ),
-    /superieure a la quantite vendue/i,
+    /superieure a la quantite vendue|superieure au reste de la vente/i,
   );
 
   // Clôture tiroir aveugle vendeur : doit déduire l'avoir espèces (3.97 DA) des ventes espèces (241.97 DA) => attendu = 238.00 DA

@@ -1,6 +1,6 @@
 "use client";
 
-import { logIgnoredError } from "../lib/safe-error.ts";
+import { logIgnoredError } from "../lib/safe-error";
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   DASHBOARD_WORKSPACE_TABS,
@@ -14,6 +14,8 @@ import {
   writeStarterFocusMode,
 } from "@/lib/dz-terrain-engine";
 import { Icon, type IconName } from "./workspace-icons";
+import { useLocale } from "./locale-provider";
+import { Tabs, type TabOption } from "./ui";
 
 export const DASHBOARD_TAB_EVENT = "patisgest-dashboard-tab";
 export const DASHBOARD_OPEN_SIG_EVENT = "patisgest-open-sig";
@@ -45,6 +47,20 @@ const TAB_ICONS: Record<DashboardWorkspaceTab, IconName> = {
   conseils: "trend",
 };
 
+const TAB_LABELS_EN: Record<DashboardWorkspaceTab, { label: string; short: string }> = {
+  jour: { label: "Today’s view", short: "Today" },
+  operations: { label: "POS, Credits & Attendance", short: "Credits" },
+  reseau: { label: "Network & Finance", short: "Network" },
+  conseils: { label: "Advisor", short: "Advisor" },
+};
+
+const TAB_LABELS_AR: Record<DashboardWorkspaceTab, { label: string; short: string }> = {
+  jour: { label: "نظرة اليوم", short: "اليوم" },
+  operations: { label: "الكاسة والديون والحضور", short: "العمليات" },
+  reseau: { label: "الشبكة والمالية", short: "الشبكة" },
+  conseils: { label: "المستشار", short: "المستشار" },
+};
+
 export default function DashboardShellTabs({
   headerSlot,
   alertsSlot,
@@ -72,6 +88,9 @@ export default function DashboardShellTabs({
   statusSummary: string;
   hasNetwork: boolean;
 }) {
+  const { locale } = useLocale();
+  const isAr = locale === "ar";
+  const isEn = locale === "en";
   const [activeTab, setActiveTab] = useState<DashboardWorkspaceTab>("jour");
   const starterFocus = useSyncExternalStore(subscribeStarterFocus, readStarterFocusMode, () => true);
 
@@ -158,61 +177,51 @@ export default function DashboardShellTabs({
   const effectiveTab: DashboardWorkspaceTab =
     starterFocus && (activeTab === "reseau" || activeTab === "conseils") ? "jour" : activeTab;
 
+  const tabOptions: TabOption<DashboardWorkspaceTab>[] = visibleTabs.map((tab) => ({
+    id: tab.id,
+    label: isAr
+      ? TAB_LABELS_AR[tab.id].label
+      : isEn
+        ? TAB_LABELS_EN[tab.id].label
+        : tab.id === "operations"
+          ? "Caisse, Crédits & Pointage"
+          : tab.label,
+    shortLabel: isAr
+      ? TAB_LABELS_AR[tab.id].short
+      : isEn
+        ? TAB_LABELS_EN[tab.id].short
+        : tab.id === "operations"
+          ? "Crédits & Pointage"
+          : tab.shortLabel,
+    title: tab.description,
+    icon: <Icon name={TAB_ICONS[tab.id]} size={15} />,
+    count: badges[tab.id],
+  }));
+
   return (
     <div className="pg-dash-shell space-y-5">
       {headerSlot}
 
       {alertsSlot}
 
-      {/* Clean segmented workspace navigation bar */}
-      <div className="pg-dash-workspace-bar" aria-label="Navigation du tableau de bord">
+      {/* Unified accessible workspace navigation bar */}
+      <div className="pg-dash-workspace-bar" aria-label={isAr ? "تنقل لوحة التحكم" : isEn ? "Dashboard navigation" : "Navigation du tableau de bord"}>
         <div className="pg-dash-tabs-scroll">
-          <div className="pg-dash-tablist" role="tablist" aria-label="Espaces du tableau de bord">
-            {visibleTabs.map((tab) => {
-              const selected = effectiveTab === tab.id;
-              const count = badges[tab.id];
-              const displayLabel =
-                tab.id === "operations" ? "Caisse, Crédits & Pointage" : tab.label;
-              const displayShort =
-                tab.id === "operations" ? "Crédits & Pointage" : tab.shortLabel;
-              return (
-                <button
-                  key={tab.id}
-                  id={`pg-tab-${tab.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-controls={`pg-panel-${tab.id}`}
-                  onClick={() => activateTab(tab.id)}
-                  className="pg-dash-tab whitespace-nowrap shrink-0"
-                  data-active={selected ? "true" : "false"}
-                  title={tab.description}
-                >
-                  <Icon name={TAB_ICONS[tab.id]} size={15} />
-                  <span className="pg-dash-tab-full">{displayLabel}</span>
-                  <span className="pg-dash-tab-short">{displayShort}</span>
-                  {count > 0 && (
-                    <span className="pg-dash-tab-count tabular-nums" aria-label={`${count} éléments`}>
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <Tabs
+            tabs={tabOptions}
+            value={effectiveTab}
+            onChange={(tabId) => activateTab(tabId)}
+            ariaLabel={isAr ? "أقسام لوحة التحكم" : isEn ? "Dashboard sections" : "Espaces du tableau de bord"}
+            variant="underline"
+            idPrefix="pg-tab"
+            panelIdPrefix="pg-panel"
+          />
         </div>
 
         <div className="pg-dash-bar-meta">
           <span className="pg-dash-status-line" title={statusSummary}>
             {statusSummary}
           </span>
-          <button
-            type="button"
-            onClick={() => writeStarterFocusMode(!starterFocus)}
-            className="pg-dash-sig-trigger whitespace-nowrap shrink-0"
-          >
-            {starterFocus ? "Afficher tout l’atelier" : "Mode Essentiel"}
-          </button>
           {!starterFocus && hasNetwork && effectiveTab !== "reseau" && (
             <button
               type="button"
@@ -224,7 +233,7 @@ export default function DashboardShellTabs({
               }
               className="pg-dash-sig-trigger whitespace-nowrap shrink-0"
             >
-              Rentabilité &amp; SIG
+              {isAr ? "حصيلة الشهر" : isEn ? "Monthly profit" : "Bilan du mois"}
             </button>
           )}
         </div>

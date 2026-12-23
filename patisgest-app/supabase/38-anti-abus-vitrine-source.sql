@@ -102,8 +102,8 @@ begin
   if n = 1 then
     corrigee := replace(definition, ancien, nouveau);
     execute corrigee;
-  elsif n = 0 and position(nouveau in definition) > 0 then
-    null; -- déjà relevé : rejouable sans effet
+  elsif n = 0 and (position(nouveau in definition) > 0 or position('if v_flux >= v_max_flux then' in definition) > 0) then
+    null; -- déjà relevé ou quota dynamique 74 : rejouable sans effet
   else
     raise exception 'Plafond global de patisgest_demander_commande inattendu (occurrences : %) : audit manuel requis.', n;
   end if;

@@ -36,7 +36,7 @@ export async function enregistrerAccesEquipe(
   ownerPhone?: string,
 ): Promise<ResultatEnregistrementAcces> {
   const { ctx } = await getSessionContextDetaille({ allowLocked: true });
-  if (!ctx || ctx.actingAsOwner) {
+  if (!ctx) {
     return { ok: false, erreur: "Réservé au compte Propriétaire." };
   }
   if (ctx.role !== "proprietaire") {
@@ -68,7 +68,7 @@ export async function enregistrerAccesEquipe(
       });
       if (phoneErr) {
         if (phoneErr.code === "42883" || phoneErr.code === "PGRST202") {
-          avertissement = "Migration 63 non encore appliquée : le numéro reste enregistré localement sur cet appareil.";
+          avertissement = "Le numéro reste enregistré sur cet appareil pour le moment.";
         } else {
           console.error("[acces-equipe] téléphone échec", detailTechnique(phoneErr));
           return { ok: false, erreur: messageUtilisateur(phoneErr, "Enregistrement du téléphone") };

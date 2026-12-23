@@ -1,6 +1,7 @@
 "use client";
 import { useId, useState } from "react";
 import { dateLisible, dinars, type VentesJour } from "@/lib/workspace-data";
+import { Badge } from "./ui";
 import { Notice } from "./workspace-ui";
 
 export default function SalesChart({ series }: { series: VentesJour[] | null }) {
@@ -42,7 +43,7 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
 
   return (
     <section
-      className="pg-card pg-card-pad pg-chart-card rounded-2xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-5"
+      className="pg-card pg-card-pad pg-chart-card rounded-xl border border-[var(--pg-border)] bg-[var(--pg-surface)] p-5"
       aria-labelledby={`${id}-title`}
     >
       <div className="pg-card-head">
@@ -106,13 +107,10 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
             </div>
 
             {!activeDay && deltaPct !== null && (
-              <span
-                className="text-xs font-bold tabular-nums"
-                style={{ color: deltaPct >= 0 ? "#16a34a" : "#dc2626" }}
-              >
+              <Badge tone={deltaPct >= 0 ? "success" : "danger"}>
                 {deltaPct >= 0 ? "▲ +" : "▼ "}
                 {deltaPct.toFixed(1)} % vs {period}j préc.
-              </span>
+              </Badge>
             )}
           </div>
 
@@ -132,8 +130,8 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
             <svg viewBox="-12 0 572 145" preserveAspectRatio="none" aria-hidden="true">
               <defs>
                 <linearGradient id={`${id}-fill`} x2="0" y2="1">
-                  <stop stopColor="#2563eb" stopOpacity=".28" />
-                  <stop offset="1" stopColor="#2563eb" stopOpacity=".02" />
+                  <stop stopColor="var(--ds-chart-primary)" stopOpacity=".24" />
+                  <stop offset="1" stopColor="var(--ds-chart-primary)" stopOpacity=".02" />
                 </linearGradient>
               </defs>
               {[13, 45, 77, 109, 141].map((y) => (
@@ -151,7 +149,7 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
                   y1={avgY}
                   x2="548"
                   y2={avgY}
-                  stroke="#d97706"
+                  stroke="var(--ds-chart-accent)"
                   strokeWidth="1.4"
                   strokeDasharray="5 4"
                   vectorEffect="non-scaling-stroke"
@@ -167,7 +165,11 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
                   const isToday = i === jours.length - 1;
                   const isPeak = i === peakIdx && d.ttc > 0;
                   const isHovered = hoveredIdx === i;
-                  const fill = isPeak ? "#16a34a" : isToday ? "#2563eb" : "currentColor";
+                  const fill = isPeak
+                    ? "var(--ds-chart-primary)"
+                    : isToday
+                      ? "var(--ds-chart-secondary)"
+                      : "var(--ds-chart-muted)";
                   return (
                     <rect
                       key={d.day}
@@ -177,7 +179,7 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
                       height={h}
                       rx={4}
                       fill={fill}
-                      opacity={hoveredIdx !== null ? (isHovered ? 1 : 0.38) : isToday || isPeak ? 0.95 : 0.72}
+                      opacity={hoveredIdx !== null ? (isHovered ? 1 : 0.38) : isToday || isPeak ? 0.95 : 0.55}
                       className="cursor-pointer transition-opacity duration-150"
                       onMouseEnter={() => setHoveredIdx(i)}
                       onMouseLeave={() => setHoveredIdx(null)}
@@ -192,8 +194,8 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
                   <polyline
                     points={points}
                     fill="none"
-                    stroke="#2563eb"
-                    strokeWidth="2.6"
+                    stroke="var(--ds-chart-primary)"
+                    strokeWidth="2.4"
                     strokeLinejoin="round"
                     vectorEffect="non-scaling-stroke"
                   />
@@ -203,7 +205,7 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
                       cx={x}
                       cy={y}
                       r={hoveredIdx === i ? "5.2" : "3.6"}
-                      fill={i === peakIdx ? "#16a34a" : "#2563eb"}
+                      fill={i === peakIdx ? "var(--ds-chart-accent)" : "var(--ds-chart-primary)"}
                       className="cursor-pointer"
                       onMouseEnter={() => setHoveredIdx(i)}
                       onMouseLeave={() => setHoveredIdx(null)}
@@ -224,37 +226,39 @@ export default function SalesChart({ series }: { series: VentesJour[] | null }) 
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--pg-muted)]">
             <div className="flex flex-wrap items-center gap-3">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2.5 rounded-sm bg-[#16a34a]" /> Pic ({peakIdx >= 0 ? dinars(jours[peakIdx].ttc, false) : "—"})
+                <span className="h-2 w-2.5 rounded-sm" style={{ backgroundColor: "var(--ds-chart-primary)" }} /> Pic ({peakIdx >= 0 ? dinars(jours[peakIdx].ttc, false) : "—"})
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2.5 rounded-sm bg-[#2563eb]" /> Aujourd’hui
+                <span className="h-2 w-2.5 rounded-sm" style={{ backgroundColor: "var(--ds-chart-secondary)" }} /> Aujourd’hui
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-0.5 w-3 border-t-2 border-dashed border-[#d97706]" /> Moyenne/j
+                <span className="h-0.5 w-3 border-t-2 border-dashed" style={{ borderColor: "var(--ds-chart-accent)" }} /> Moyenne/j
               </span>
             </div>
           </div>
 
           <details className="pg-chart-data mt-2">
             <summary>Détail par jour</summary>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Tickets</th>
-                  <th scope="col">Ventes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {jours.map((j) => (
-                  <tr key={j.day}>
-                    <td>{dateLisible(j.day)}</td>
-                    <td>{j.tickets}</td>
-                    <td>{dinars(j.ttc)}</td>
+            <div className="pg-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Tickets</th>
+                    <th scope="col">Ventes</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {jours.map((j) => (
+                    <tr key={j.day}>
+                      <td>{dateLisible(j.day)}</td>
+                      <td className="tabular-nums">{j.tickets}</td>
+                      <td className="tabular-nums">{dinars(j.ttc)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </details>
         </>
       )}

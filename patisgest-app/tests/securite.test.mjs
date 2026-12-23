@@ -128,13 +128,12 @@ test('sécu : les lectures spécifiques de recettes sont aussi gardées et sans 
   }
 });
 
-test('sécu : le mode guidé ne lit les recettes que pour un rôle autorisé', () => {
+test('sécu : le guide des modules reste gardé et le double onboarding du dashboard est retiré', () => {
   const page = read('src/app/(app)/[module]/page.tsx');
   assert.match(page, /const cleGuide\s*=\s*coutsAutorises && canWrite\(ctx\.role\) \? etapePourModule/);
   const dashboard = read('src/app/(app)/tableau-de-bord/page.tsx');
   assert.match(dashboard, /const coutsAutorises\s*=\s*canReadCosts\(ctx\.role\)/);
-  assert.match(dashboard, /const afficheOnboarding\s*=\s*ctx.mode === 'supabase' && coutsAutorises && canWrite\(ctx\.role\)/);
-  assert.match(dashboard, /afficheOnboarding \? compterGuide\(ctx, db\) : null/);
+  assert.doesNotMatch(dashboard, /OnboardingPanel|compterGuide|afficheOnboarding/);
   for (const f of ['src/components/module-guide.tsx', 'src/lib/onboarding-server.ts']) {
     const source = read(f);
     const garde = source.search(/if\s*\(ctx.mode !== "supabase" \|\| !canReadCosts\(ctx\.role\) \|\| !canWrite\(ctx\.role\)\) return null/);
@@ -238,7 +237,7 @@ const gardeProprietaire = (src) =>
 test('sécu : la restauration passe par la RPC, jamais par des INSERT directs', () => {
   const src = read('src/lib/actions-restauration.ts');
   // Un INSERT direct échouerait sur les 11 tables sans policy INSERT.
-  assert.ok(/rpc\(\s*["']restaurer_sauvegarde["']/.test(src), 'la restauration doit appeler la RPC dédiée');
+  assert.ok(/rpc\(\s*["'](?:patisgest_restaurer_sauvegarde_admin|restaurer_sauvegarde)["']/.test(src), 'la restauration doit appeler la RPC dédiée');
   assert.equal(/\.from\([^)]*\)\s*\.insert\(/.test(src), false, 'aucun INSERT direct depuis le client');
   // La garde de rôle doit être côté serveur. Elle passe désormais par le
   // helper centralisé : accepter l'une OU l'autre forme, et exiger un vrai

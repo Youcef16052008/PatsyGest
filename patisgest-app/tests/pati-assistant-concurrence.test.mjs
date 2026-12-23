@@ -12,6 +12,7 @@ const enabled = process.env.PATSYGEST_ASSISTANT_DISPOSABLE_PG === '1' && !!url;
 const owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const client = '11111111-1111-4111-8111-111111111111';
 const site = '22222222-2222-4222-8222-222222222222';
+const shop = '22222222-2222-4222-8222-222222222223';
 const article = '33333333-3333-4333-8333-333333333333';
 const credit = '44444444-4444-4444-8444-444444444444';
 const key1 = '55555555-5555-4555-8555-555555555555';
@@ -55,7 +56,7 @@ test('PostgreSQL réel : deux requêtes simultanées ne créent ni double règle
       insert into auth.users(id,email) values('${owner}','pati-test@example.test');
       insert into public.clients(id,nom) values('${client}','Atelier test');
       insert into public.utilisateurs(client_id,auth_user_id,email,nom,role) values('${client}','${owner}','pati-test@example.test','Propriétaire','proprietaire');
-      insert into public.sites(id,client_id,nom,type) values('${site}','${client}','Labo','laboratoire');
+      insert into public.sites(id,client_id,nom,type) values('${site}','${client}','Labo','laboratoire'),('${shop}','${client}','Boutique','boutique');
       insert into public.articles(id,client_id,code,nom,niveau,unite) values('${article}','${client}','FAR','Farine','matiere','kg');
       insert into public.credits_clients(id,client_id,nom_debiteur,montant_total_da) values('${credit}','${client}','Client',1000);
     `);
@@ -67,13 +68,13 @@ test('PostgreSQL réel : deux requêtes simultanées ne créent ni double règle
         return (await connection.query(sql, values)).rows[0].r;
       } finally { await connection.end(); }
     }
-    const payment = 'select public.pati_encaisser_credit($1,$2,$3) r';
-    const paid = await Promise.all([call(payment, [credit, 300, key1]), call(payment, [credit, 300, key1])]);
+    const payment = 'select public.pati_encaisser_credit($1,$2,$3,$4) r';
+    const paid = await Promise.all([call(payment, [credit, 300, key1, shop]), call(payment, [credit, 300, key1, shop])]);
     assert.deepEqual(paid.map(x => x.duplicate).sort(), [false, true]);
     const balances = await db.query('select montant_regle_da, jsonb_array_length(reglements) n from public.credits_clients where id=$1', [credit]);
     assert.equal(Number(balances.rows[0].montant_regle_da), 300); assert.equal(balances.rows[0].n, 1);
-    await assert.rejects(call(payment, [credit, 301, key1]), /Cle deja utilisee/);
-    const competingPayments = await Promise.allSettled([call(payment, [credit, 100, key3]), call(payment, [credit, 200, key3])]);
+    await assert.rejects(call(payment, [credit, 301, key1, shop]), /Cle deja utilisee/);
+    const competingPayments = await Promise.allSettled([call(payment, [credit, 100, key3, shop]), call(payment, [credit, 200, key3, shop])]);
     assert.equal(competingPayments.filter(x => x.status === 'fulfilled').length, 1);
     const payError = competingPayments.find(x => x.status === 'rejected');
     assert.match(payError.reason.message, /Cle deja utilisee/);

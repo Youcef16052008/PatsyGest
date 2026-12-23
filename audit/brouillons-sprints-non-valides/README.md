@@ -1,0 +1,5 @@
+# Brouillons SQL non validés — ne pas exécuter
+
+Ces fichiers sont des adaptations renumérotées des migrations du playbook, pas des migrations validées pour cette branche. Ils sont conservés sous l'extension `.sql.txt`, hors du répertoire `supabase/` et du manifeste de déploiement. Ils n'ont pas été validés fonctionnellement ou en sécurité et ne doivent pas être copiés dans une chaîne active ou appliqués à une base.
+
+Les 16 blocs de la partie 1 fournie ont été vérifiés par taille et SHA-256. Les quatre brouillons correspondent aux migrations source sauf renumérotation et commentaires associés ; le brouillon 73 omet aussi une ligne de commentaire décorative. Le test `patisgest-app/tests/sprint-playbook-reference.test.mjs` reproduit la comparaison. Deux défauts bloquants sont reproduits avec PGlite par `patisgest-app/tests/audit-sprints-sql.mjs` ; ce diagnostic échoue volontairement tant que les brouillons sont vulnérables. Le rapport `audit/RAPPORT-POST-SPRINTS-1-2-3.md` décrit les vérifications, les résultats et les problèmes connus. Les versions 72–75 ne sont que des numéros envisagés, non des versions déployées ni certifiées.

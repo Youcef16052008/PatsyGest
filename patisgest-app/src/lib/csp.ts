@@ -29,7 +29,26 @@ export function creerNonce(): string {
  * l'hydratation et ne leur applique pas le nonce. Le risque résiduel (injection
  * de CSS) n'équivaut pas à l'exécution de script.
  */
-export function construireCsp(nonce: string): string {
+function extraireOriginesSupabase(supabaseUrl: string | undefined): string[] {
+  const brut = (supabaseUrl ?? "").trim();
+  if (!brut) return [];
+  try {
+    const u = new URL(brut);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return [];
+    const wsProtocol = u.protocol === "https:" ? "wss:" : "ws:";
+    return [u.origin, `${wsProtocol}//${u.host}`];
+  } catch {
+    return [];
+  }
+}
+
+export function construireCsp(nonce: string, supabaseUrl?: string): string {
+  const originesConnect = new Set<string>([
+    "'self'",
+    "https://*.supabase.co",
+    "wss://*.supabase.co",
+    ...extraireOriginesSupabase(supabaseUrl),
+  ]);
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
@@ -37,7 +56,7 @@ export function construireCsp(nonce: string): string {
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "media-src 'self' blob:",
-    "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+    `connect-src ${Array.from(originesConnect).join(" ")}`,
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "frame-src 'none'",

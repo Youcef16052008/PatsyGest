@@ -39,6 +39,7 @@ declare
  v_motif text := trim(coalesce(p_motif,'')); v_matiere numeric; v_quantite numeric; v_montant numeric;
  v_energie numeric; v_emballage numeric; v_frais numeric; v_rendement numeric; v_produit uuid;
  v_n integer; v_distinct integer; v_quantite_lots numeric; v_alloue numeric; v_incoherent boolean;
+ v_precision integer; v_core text;
 begin
  if v_auth is null then raise exception 'Non authentifie.'; end if;
  perform public.patisgest_exiger_modules(array['production']);
@@ -79,6 +80,14 @@ begin
  if jsonb_typeof(v_of.lots_produits) is distinct from 'array' or jsonb_array_length(v_of.lots_produits)=0 then
    raise exception 'Lots produits inconnus : reconciliation matiere refusee.';
  end if;
+ -- La phase 2 produit des prix à quatre décimales. Refuser toute autre
+ -- définition inconnue plutôt que de valider un coût avec une mauvaise précision.
+ select pg_get_functiondef(to_regprocedure('public.patisgest_terminer_of_core(uuid,numeric,text,date,boolean)')) into v_core;
+ if position('round((v_total_batch_cost / v_denom)::numeric, 4)' in coalesce(v_core, '')) > 0 then
+   v_precision := 4;
+ else
+   raise exception 'Modele de cout de production inconnu : reconciliation refusee.';
+ end if;
  -- Recalculer les arrondis effectivement imputés par chaque clôture. Vérifier
  -- la provenance et l'intégrité des lots avant de compenser le résidu dans la
  -- perte ; ne jamais réévaluer les lots ou corriger des coûts historiques.
@@ -88,7 +97,7 @@ begin
           or l.site_id is distinct from v_of.site_id or l.article_id is distinct from v_produit or l.ref is distinct from v_of.numero
           or jsonb_typeof(e.val->'qty') is distinct from 'number' or (e.val->>'qty')::numeric <= 0
           or l.qte_init is distinct from (e.val->>'qty')::numeric
-          or l.pu is distinct from round(v_matiere / v_of.qte_prevue, 2))
+          or l.pu is distinct from round(v_matiere / v_of.qte_prevue, v_precision))
    into v_n, v_distinct, v_quantite_lots, v_alloue, v_incoherent
    from jsonb_array_elements(v_of.lots_produits) e(val)
    left join public.lots l on l.id=(e.val->>'lotId')::uuid;

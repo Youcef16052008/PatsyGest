@@ -19,7 +19,9 @@
 export const FORMAT_SAUVEGARDE = "patisgest-sauvegarde";
 export const VERSION_FORMAT = 1;
 // Laisse une marge pour l’enveloppe multipart (Next.js et hébergeur).
-export const MAX_OCTETS_SAUVEGARDE = 4 * 1024 * 1024;
+export const MAX_OCTETS_SAUVEGARDE = 16 * 1024 * 1024;
+/** Au-delà de 4 Mio, le panneau utilise la route dédiée (Next limite les Server Actions à 4.25 MB). */
+export const MAX_OCTETS_ACTION_SAUVEGARDE = 4 * 1024 * 1024;
 /**
  * Plafond de la route `POST /api/sauvegarde/restaurer` (16 Mio).
  *
@@ -31,7 +33,9 @@ export const MAX_OCTETS_SAUVEGARDE = 4 * 1024 * 1024;
  * puisse l'afficher sans importer la route : importer un `route.ts` depuis un
  * composant client embarquait tout le graphe serveur dans le bundle.
  */
-export const MAX_OCTETS_RESTAURATION = 16 * 1024 * 1024;
+export const MAX_OCTETS_RESTAURATION = MAX_OCTETS_SAUVEGARDE;
+
+export type RestaurationState = { erreur?: string; succes?: string; analyse?: { table: string; lignes: number }[]; total?: number; insere?: { table: string; lignes: number }[] };
 
 /** Ordre de restauration : chaque table ne dépend que de celles avant elle. */
 export const ORDRE_RESTAURATION = [
@@ -98,6 +102,7 @@ export const TABLES_EXCLUES: { table: string; raison: string }[] = [
   { table: "equipe_revocations", raison: "historique des identités révoquées non restauré par le format actuel, si la fonctionnalité équipe est installée" },
   { table: "journal_audit", raison: "piste d'audit immuable (NF-10 / RI-06) non réimportable par conception" },
   { table: "offline_operations", raison: "journal technique d'idempotence hors-ligne non lisible directement (migration 62)" },
+  { table: "caisse_secrets", raison: "secret PIN patron non exporté par conception — à reconfigurer après restauration" },
   { table: "vitrine_photos", raison: "photos et métadonnées de vitrine non restaurées par le format actuel, si la vitrine est installée" },
   { table: "sous_domaines_reserves", raison: "liste globale des noms réservés non restaurée par le format actuel, si la vitrine est installée" },
   { table: "storage", raison: "fichiers Supabase Storage non inclus dans cet export JSON" },
@@ -146,6 +151,12 @@ export function sourceLectureExport(table: string): string {
   return SOURCE_LECTURE_EXPORT[table] ?? table;
 }
 
+/** Colonnes autorisées après révocation du PIN dans clients. */
+export const COLONNES_EXPORT: Record<string, string> = {
+  clients: "id, nom, adresse, telephone, nif, nis, rc, offre, created_at, statut_abonnement, essai_duree_jours, essai_debut_at, essai_fin_at, paye_at, paye_par_master, license_version, telephone_contact_equipe, ai, regime_fiscal, profil_metier_json, plafond_sortie_vendeur_da, plafond_sorties_jour_vendeur_da, plafond_remise_vendeur_pct, encaisser_timbre_fiscal, vitrine_max_commandes_heure, stock_initialise, plafond_credit_vendeur_da, onboarding_completed, wilaya, instagram_handle, facebook_page, metiers, structure_mode, plafond_commandes_jour",
+};
+export function colonnesExport(table: string): string { return COLONNES_EXPORT[table] ?? "*"; }
+
 /**
  * Tables racines : elles ne s'insèrent pas, elles existent déjà. Sur une base
  * vierge, `clients` doit être créé avant toute ligne enfant, sinon les 21 clés
@@ -163,6 +174,8 @@ export type TableSauvegardee = { table: string; lignes: Record<string, unknown>[
 export type Sauvegarde = {
   format: typeof FORMAT_SAUVEGARDE;
   version: number;
+  /** Version du schéma SQL liée à la signature HMAC. */
+  schema_version?: number;
   genere_le: string;
   client_id: string;
   client_nom: string;
@@ -170,6 +183,8 @@ export type Sauvegarde = {
   tables: TableSauvegardee[];
   /** Empreinte du contenu (détecte un fichier tronqué ou modifié). */
   empreinte: string;
+  /** Signature cryptographique côté serveur (RT-08). */
+  signature_hmac?: string;
   /** Tables non incluses, pour que l'utilisateur sache ce qu'il n'a pas. */
   exclues: { table: string; raison: string }[];
 };
@@ -208,7 +223,13 @@ export function construireSauvegarde(
   const parNom = new Map(tables.map((t) => [t.table, t]));
   const ordonnees: TableSauvegardee[] = ORDRE_RESTAURATION
     .filter((t) => parNom.has(t))
-    .map((t) => ({ table: t, lignes: parNom.get(t)!.lignes ?? [] }));
+    .map((t) => {
+      const lignes = parNom.get(t)!.lignes ?? [];
+      return { table: t, lignes: t === "clients" ? lignes.map((row) => {
+        if (!row || typeof row !== "object") return row;
+        const copie = { ...row }; delete copie.pin_patron_hash; return copie;
+      }) : lignes };
+    });
   const corps = { client_id: clientId, tables: ordonnees };
   return {
     format: FORMAT_SAUVEGARDE,
@@ -279,7 +300,7 @@ export async function lireFichierSauvegarde(
   clientId: string,
 ): Promise<{ dump: Sauvegarde } | { erreur: string }> {
   if (!(fichier instanceof File) || fichier.size === 0) return { erreur: "Choisissez un fichier de sauvegarde." };
-  if (fichier.size > MAX_OCTETS_SAUVEGARDE) return { erreur: "Fichier trop volumineux (4 Mio maximum)." };
+  if (fichier.size > MAX_OCTETS_SAUVEGARDE) return { erreur: "Fichier trop volumineux (16 Mio maximum)." };
 
   try {
     const brut: unknown = JSON.parse(await fichier.text());

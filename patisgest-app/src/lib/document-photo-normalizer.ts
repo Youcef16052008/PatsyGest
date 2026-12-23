@@ -4,6 +4,7 @@
  */
 
 import { matchCatalogArticle, parseSupplierInvoiceText, type CatalogMatchOption } from "./invoice-photo-parser.ts";
+import { convertQuantityAndUnitPrice, getUnitFamily, normalizeUnit, toStorageUnit, type CanonicalUnit, type UnitFamily } from "./units-dz.ts";
 
 export type AnalyzedDocumentType =
   | "fournisseur"
@@ -38,41 +39,77 @@ export type AnalyzedDocumentResult = {
   items: AnalyzedStockItem[];
 };
 
+export type InputStockUnit = StockUnit | "cl";
+
+type UnitSpec = {
+  canonical: CanonicalUnit;
+  storage: StockUnit;
+  family: UnitFamily;
+  toBase: number;
+};
+
+function parseUnitSpec(raw: string | undefined): UnitSpec {
+  const canonical = normalizeUnit(raw);
+  if (!canonical) return { canonical: "pcs", storage: "pcs", family: "count", toBase: 1 };
+  return { canonical, storage: toStorageUnit(canonical), family: getUnitFamily(canonical), toBase: 1 };
+}
+
 export function normalizeStockUnit(raw: string | undefined): StockUnit {
-  const u = (raw ?? "").trim().toLowerCase();
-  if (["kg", "kilo", "kilos", "kilogramme", "kilogrammes"].includes(u)) return "kg";
-  if (["g", "gr", "gramme", "grammes"].includes(u)) return "g";
-  if (["l", "lt", "litre", "litres"].includes(u)) return "L";
-  if (["ml", "millilitre", "millilitres", "cl"].includes(u)) return "ml";
-  return "pcs";
+  return parseUnitSpec(raw).storage;
+}
+
+function roundQty6(value: number): number {
+  const rounded = Math.round(value * 1_000_000) / 1_000_000;
+  if (rounded > 0) return rounded;
+  // Conserve jusqu'à 6 chiffres significatifs pour les micro-dosages (< 0.000001)
+  return value > 0 ? Number(value.toPrecision(6)) : 0;
+}
+
+export function isCentilitreUnit(raw: string | undefined): boolean {
+  return parseUnitSpec(raw).canonical === "cl";
+}
+
+function roundPricePrecise(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round(value * 10000) / 10000;
 }
 
 /**
  * Convertit une quantité et son prix unitaire vers l'unité de stockage cible
- * (ex: 500 g -> 0.5 kg, 250 ml -> 0.25 L) tout en gardant le coût total cohérent.
+ * (ex: 500 g -> 0.5 kg, 50 cl -> 500 ml, 0.04 g -> 0.00004 kg) tout en gardant
+ * le coût total exact et en rejetant les dimensions incompatibles (masse vs volume).
  */
 export function convertStockUnitQuantityAndPrice(
   quantity: number,
-  fromUnit: StockUnit,
+  fromUnit: InputStockUnit | string,
   targetUnitRaw: string | undefined,
   unitPriceDa: number,
-): { quantity: number; unitPriceDa: number; targetUnit: StockUnit } {
-  const targetUnit = normalizeStockUnit(targetUnitRaw ?? fromUnit);
-  const safeQty = Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
-  const safePu = Number.isFinite(unitPriceDa) && unitPriceDa >= 0 ? unitPriceDa : 0;
-
-  let factor = 1;
-  if (fromUnit === "g" && targetUnit === "kg") factor = 0.001;
-  else if (fromUnit === "kg" && targetUnit === "g") factor = 1000;
-  else if (fromUnit === "ml" && targetUnit === "L") factor = 0.001;
-  else if (fromUnit === "L" && targetUnit === "ml") factor = 1000;
-
-  const convertedQty = Math.round(safeQty * factor * 10000) / 10000;
-  const convertedPu = factor === 1 ? Math.round(safePu * 100) / 100 : Math.round((safePu / factor) * 100) / 100;
+): {
+  quantity: number;
+  unitPriceDa: number;
+  targetUnit: StockUnit;
+  valid: boolean;
+  incompatible: boolean;
+  error?: string;
+} {
+  const targetUnit = toStorageUnit(targetUnitRaw ?? fromUnit);
+  const result = convertQuantityAndUnitPrice(quantity, unitPriceDa, fromUnit, targetUnit, "fr");
+  if (!result.valid) {
+    return {
+      quantity: 0,
+      unitPriceDa: 0,
+      targetUnit,
+      valid: false,
+      incompatible: result.incompatible,
+      error: result.error,
+    };
+  }
   return {
-    quantity: convertedQty > 0 ? convertedQty : safeQty,
-    unitPriceDa: convertedPu,
+    quantity: result.qty,
+    unitPriceDa: result.unitPriceDa,
     targetUnit,
+    valid: true,
+    incompatible: false,
   };
 }
 
@@ -119,25 +156,44 @@ export function normalizeAnalyzedDocument(
       const designation = String(it.designation ?? "").trim().slice(0, 120);
       let quantity = Number(it.quantity ?? 0);
       if (!Number.isFinite(quantity) || quantity <= 0) quantity = 1;
-      const unit = normalizeStockUnit(it.unit);
+      const rawSpec = parseUnitSpec(it.unit);
+      const unit = rawSpec.storage;
       let unitPriceDa = Number(it.unitPriceDa ?? 0);
       let lineTotalDa = Number(it.lineTotalDa ?? 0);
       if (!Number.isFinite(unitPriceDa) || unitPriceDa < 0) unitPriceDa = 0;
       if (!Number.isFinite(lineTotalDa) || lineTotalDa < 0) lineTotalDa = 0;
       if (unitPriceDa === 0 && lineTotalDa > 0 && quantity > 0) {
-        unitPriceDa = Math.round((lineTotalDa / quantity) * 100) / 100;
+        unitPriceDa = roundPricePrecise(lineTotalDa / quantity);
       }
       if (lineTotalDa === 0 && unitPriceDa > 0) {
         lineTotalDa = Math.round(quantity * unitPriceDa * 100) / 100;
       }
+      // ML-01 : conversion explicite cl -> ml (×10 sur qté, ÷10 sur PU) sans jamais assimiler 1 cl à 1 ml
+      if (rawSpec.canonical === "cl") {
+        const clConv = convertStockUnitQuantityAndPrice(quantity, "cl", "ml", unitPriceDa);
+        quantity = clConv.quantity;
+        unitPriceDa = clConv.unitPriceDa;
+        if (unitPriceDa > 0) lineTotalDa = Math.round(quantity * unitPriceDa * 100) / 100;
+      }
 
       const matched = matchCatalogArticle(designation, [...catalog]);
+      let finalUnit: StockUnit = unit;
+      if (matched) {
+        const targetUnit = normalizeStockUnit(matched.unite);
+        const conv = convertStockUnitQuantityAndPrice(quantity, unit, targetUnit, unitPriceDa);
+        if (conv.valid) {
+          quantity = conv.quantity;
+          unitPriceDa = conv.unitPriceDa;
+          finalUnit = conv.targetUnit;
+          if (unitPriceDa > 0) lineTotalDa = Math.round(quantity * unitPriceDa * 100) / 100;
+        }
+      }
       return {
         id: `ai-${Date.now()}-${idx}`,
         designation,
-        quantity: Math.round(quantity * 1000) / 1000,
-        unit,
-        unitPriceDa: Math.round(unitPriceDa * 100) / 100,
+        quantity: roundQty6(quantity),
+        unit: finalUnit,
+        unitPriceDa: roundPricePrecise(unitPriceDa),
         lineTotalDa: Math.round(lineTotalDa * 100) / 100,
         matchedArticleId: matched?.id ?? null,
         matchedArticleName: matched?.nom ?? null,
@@ -177,23 +233,23 @@ export function parseNaturalDeliveryText(
   const results: AnalyzedStockItem[] = [];
   for (let idx = 0; idx < chunks.length; idx++) {
     const chunk = chunks[idx];
-    // Format A : "20 kg de farine 95 DA" ou "100L creme liquide"
+    // Format A : "20 kg de farine 95 DA" ou "50 cl vanille 300 DA"
     const mQtyFirst = chunk.match(
-      /^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|l|lt|litres?|ml|pcs|u|boites?|cartons?)?\s*(?:de\s+|d['’]\s*)?(.+)$/i,
+      /^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|l|lt|litres?|cl|ml|pcs|u|boites?|cartons?)?\s*(?:de\s+|d['’]\s*)?(.+)$/i,
     );
     // Format B : "Farine 20 kg 95 DA"
     const mNameFirst = chunk.match(
-      /^([a-zA-ZÀ-ÿ0-9\s'’.-]+?)\s*[:\-]?\s*(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|l|lt|litres?|ml|pcs|u)?(?:\s*[x×@]?\s*(\d+(?:[.,]\d+)?)\s*(?:da|dzd)?)?$/i,
+      /^([a-zA-ZÀ-ÿ0-9\s'’.-]+?)\s*[:\-]?\s*(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|l|lt|litres?|cl|ml|pcs|u)?(?:\s*[x×@]?\s*(\d+(?:[.,]\d+)?)\s*(?:da|dzd)?)?$/i,
     );
 
     let designation = "";
     let quantity = 1;
-    let unit: StockUnit = "kg";
+    let rawUnitToken = "kg";
     let unitPriceDa = 0;
 
     if (mQtyFirst && /[a-zA-ZÀ-ÿ]{2,}/.test(mQtyFirst[3])) {
       quantity = Number(mQtyFirst[1].replace(",", "."));
-      unit = normalizeStockUnit(mQtyFirst[2] || "pcs");
+      rawUnitToken = mQtyFirst[2] || "pcs";
       const rest = mQtyFirst[3].trim();
       const priceMatch = rest.match(/(\d+(?:[.,]\d+)?)\s*(?:da|dzd)\b/i);
       if (priceMatch) {
@@ -203,7 +259,7 @@ export function parseNaturalDeliveryText(
     } else if (mNameFirst) {
       designation = mNameFirst[1].trim();
       quantity = Number(mNameFirst[2].replace(",", "."));
-      unit = normalizeStockUnit(mNameFirst[3] || "kg");
+      rawUnitToken = mNameFirst[3] || "kg";
       unitPriceDa = mNameFirst[4] ? Number(mNameFirst[4].replace(",", ".")) : 0;
     } else {
       continue;
@@ -214,13 +270,18 @@ export function parseNaturalDeliveryText(
       continue;
     }
     const matched = matchCatalogArticle(designation, [...catalog]);
+    const targetUnit = matched ? normalizeStockUnit(matched.unite) : normalizeStockUnit(rawUnitToken);
+    const conv = convertStockUnitQuantityAndPrice(quantity, rawUnitToken, targetUnit, unitPriceDa);
+    const finalQty = conv.valid ? conv.quantity : roundQty6(quantity);
+    const finalPu = conv.valid ? conv.unitPriceDa : roundPricePrecise(unitPriceDa);
+    const finalUnit = conv.valid ? conv.targetUnit : normalizeStockUnit(rawUnitToken);
     results.push({
       id: `txt-${Date.now()}-${idx}`,
       designation,
-      quantity: Math.round(quantity * 1000) / 1000,
-      unit: matched ? normalizeStockUnit(matched.unite) : unit,
-      unitPriceDa: Math.round(unitPriceDa * 100) / 100,
-      lineTotalDa: Math.round(quantity * unitPriceDa * 100) / 100,
+      quantity: finalQty,
+      unit: finalUnit,
+      unitPriceDa: finalPu,
+      lineTotalDa: Math.round(finalQty * finalPu * 100) / 100,
       matchedArticleId: matched?.id ?? null,
       matchedArticleName: matched?.nom ?? null,
       shouldCreateArticle: !matched,
@@ -230,10 +291,52 @@ export function parseNaturalDeliveryText(
   return results;
 }
 
-function detectUnitInLine(rawLine: string): StockUnit {
+function detectRawUnitInLine(rawLine: string): string | null {
   const m = rawLine.match(/\b\d+(?:[.,]\d+)?\s*(kg|kilos?|g|gr|l|lt|litres?|ml|cl|pcs|u)\b/i);
-  if (m) return normalizeStockUnit(m[1]);
-  return "kg";
+  return m ? m[1] : null;
+}
+
+/**
+ * ML-02 : Ré-affecte une ligne OCR/facture vers un article du catalogue en convertissant
+ * proprement quantité et prix unitaire lorsque l'unité source et l'unité catalogue appartiennent
+ * à la même famille (ex. 500 g -> 0.5 kg, 250 ml -> 0.25 L, 50 cl -> 0.5 L).
+ */
+export function retargetStockItemToArticle(
+  item: AnalyzedStockItem,
+  article: { id: string; nom: string; unite: string } | null | undefined,
+): AnalyzedStockItem {
+  if (!article) {
+    return {
+      ...item,
+      matchedArticleId: null,
+      matchedArticleName: null,
+      shouldCreateArticle: true,
+    };
+  }
+  const targetUnit = normalizeStockUnit(article.unite);
+  const conv = convertStockUnitQuantityAndPrice(item.quantity, item.unit, targetUnit, item.unitPriceDa);
+  if (conv.valid) {
+    const lineTotalDa =
+      conv.unitPriceDa > 0
+        ? Math.round(conv.quantity * conv.unitPriceDa * 100) / 100
+        : item.lineTotalDa;
+    return {
+      ...item,
+      quantity: conv.quantity,
+      unit: conv.targetUnit,
+      unitPriceDa: conv.unitPriceDa,
+      lineTotalDa,
+      matchedArticleId: article.id,
+      matchedArticleName: article.nom,
+      shouldCreateArticle: false,
+    };
+  }
+  return {
+    ...item,
+    matchedArticleId: article.id,
+    matchedArticleName: article.nom,
+    shouldCreateArticle: false,
+  };
 }
 
 function extractAmountFromUtilityText(text: string): number {
@@ -316,10 +419,26 @@ export function parseOcrTextToAnalyzedDocument(
       continue;
     }
     const matched = line.matched ? catalog.find((c) => c.id === line.articleId) ?? null : null;
-    const detectedUnit = detectUnitInLine(line.rawText);
-    const unit = matched ? normalizeStockUnit(matched.unite) : detectedUnit;
-    const qty = Math.round(line.qte * 1000) / 1000;
-    const pu = Math.round(line.puDa * 100) / 100;
+    const rawUnitToken = detectRawUnitInLine(line.rawText) ?? (matched ? matched.unite : "kg");
+    const targetUnit = matched ? normalizeStockUnit(matched.unite) : normalizeStockUnit(rawUnitToken);
+    const conv = convertStockUnitQuantityAndPrice(line.qte, rawUnitToken, targetUnit, line.puDa);
+    const qty = conv.valid ? conv.quantity : roundQty6(line.qte);
+    const unit = conv.valid ? conv.targetUnit : normalizeStockUnit(rawUnitToken);
+    const isSubToBase =
+      conv.valid &&
+      ((rawUnitToken.toLowerCase() === "g" && targetUnit === "kg") ||
+        (rawUnitToken.toLowerCase() === "ml" && targetUnit === "L"));
+    const explicitPerBaseUnit = /\/\s*(?:kg|kilo|l|litre)\b/i.test(line.rawText);
+    const explicitPerSubUnit = /\/\s*(?:g|gr|gramme|ml)\b/i.test(line.rawText);
+    let pu = conv.valid ? conv.unitPriceDa : roundPricePrecise(line.puDa);
+    if (isSubToBase && line.puDa > 0 && qty > 0) {
+      if (explicitPerBaseUnit) {
+        pu = roundPricePrecise(line.puDa);
+      } else if (!explicitPerSubUnit && line.qte >= 10 && line.puDa >= 5) {
+        // Sur facture/ticket DZ, "500 g 600 DA" exprime le total ligne (600 DA) et non 600 DA/g.
+        pu = roundPricePrecise(line.puDa / qty);
+      }
+    }
     items.push({
       id: `ocr-${Date.now()}-${idx}`,
       designation: cleanDesignation.slice(0, 120),

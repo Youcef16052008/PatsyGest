@@ -63,8 +63,8 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
     stock.push({ id: article.id, name: article.nom, code: article.code, unit: article.unite, quantity: Math.round(qty * 10000) / 10000 });
     const expired = lots.some(l => !l.bloque && l.qte > 0 && l.dlc && l.dlc < snapshot.today);
     const soon = valid.some(l => l.dlc && l.dlc <= plusJours(snapshot.today, 2));
-    if (expired) alerts.push({ articleId: article.id, name: article.nom, text: "DLC dépassée" });
-    if (soon) alerts.push({ articleId: article.id, name: article.nom, text: "DLC proche (48 h)" });
+    if (expired) alerts.push({ articleId: article.id, name: article.nom, text: "Date limite dépassée" });
+    if (soon) alerts.push({ articleId: article.id, name: article.nom, text: "Date limite proche (48 h)" });
     if (qty <= 0) alerts.push({ articleId: article.id, name: article.nom, text: "Rupture" });
     else if (article.seuil > 0 && qty <= article.seuil) alerts.push({ articleId: article.id, name: article.nom, text: "Stock bas" });
   }
@@ -100,4 +100,30 @@ export function buildCockpitSummary(snapshot: CockpitSnapshot): CockpitSummary {
   });
   const supplierWhatsappHref = supplierItems.length ? whatsappUrl(null, `Salam, demande de prix pour ${snapshot.shopName ?? "notre boutique"} :\n${supplierItems.map(i => `• ${i.name} : ${i.label}`).join("\n")}\nMerci de confirmer disponibilité et conditionnements.`) : null;
   return { analysis: snapshot.analysis, todayRevenueDa, yesterdayRevenueDa, weekRevenueDa, monthRevenueDa, stock, allDebtors, openCreditsDa: sumOpenCreditsDa(snapshot.credits), cashVarianceDa, alerts, debtors, suggestedProduction, cakes, supplierItems, supplierWhatsappHref };
+}
+
+import type { AssistantLocale, AssistantResponse, AssistantSnapshot, CockpitSummary as RichCockpitSummary } from "./types";
+import { parseAssistantCommand } from "./nlu-deterministic";
+import { handleActionIntent } from "./handlers-actions";
+import { answerReadQuestion } from "./read-response";
+import { dinars } from "../workspace-data";
+
+function legacySnapshot(snapshot: AssistantSnapshot): CockpitSnapshot {
+  return { today: snapshot.today, shopName: snapshot.shopName, sites: snapshot.sites, articles: snapshot.articles, lots: snapshot.lots, sales: snapshot.sales, closings: snapshot.closings, credits: snapshot.credits, cakes: snapshot.cakes.map(c => ({ id: c.id, numero: c.numero, client: c.client, telephone: c.telephone, date: c.eventDate, parts: c.portions, balanceDa: c.resteDa, status: c.statut })) };
+}
+export function buildRichCockpitSummary(snapshot: AssistantSnapshot, locale: AssistantLocale = "fr"): RichCockpitSummary {
+  const old = buildCockpitSummary(legacySnapshot(snapshot));
+  const todaySales = snapshot.sales.filter(s => s.date.slice(0, 10) === snapshot.today);
+  return { shopName: snapshot.shopName, today: snapshot.today, mode: snapshot.mode, sourceLabel: snapshot.mode === "demo" ? "Démonstration" : "Données Cloud", kpis: { todayRevenueDa: old.todayRevenueDa, todayTickets: todaySales.reduce((n, s) => n + (s.ticketCount ?? 1), 0), openCreditsDa: old.openCreditsDa, overdueCreditsCount: snapshot.credits.filter(c => c.statut === "ouvert" && c.dateEcheance && c.dateEcheance < snapshot.today && creditBalanceDa(c) > 0).length, urgentAlertsCount: old.alerts.length, cashVarianceDa: old.cashVarianceDa }, urgencies: old.alerts.map(a => ({ title: a.name, subtitle: a.text, tone: "warning" })), upcomingCakes: old.cakes.map(c => ({ title: c.name, subtitle: c.date, value: dinars(c.balanceDa, false), whatsappHref: c.whatsappHref })), topDebtors: old.debtors.map(d => ({ title: d.name, value: dinars(d.balanceDa, false), whatsappHref: d.whatsappHref })), suggestedProduction: old.suggestedProduction.map(p => ({ title: p.name, value: `${p.quantity} ${p.unit}` })), supplierWhatsappHref: old.supplierWhatsappHref, supplierItemsCount: old.supplierItems.length };
+}
+export function runAssistantEngine(text: string, snapshot: AssistantSnapshot, locale: AssistantLocale = "fr"): AssistantResponse {
+  const catalog = { articles: snapshot.articles, recipes: snapshot.recipes, clients: snapshot.credits.map(c => ({ id: c.id, nom: c.nomDebiteur, telephone: c.telephone, balanceDa: creditBalanceDa(c) })) };
+  const parsed = parseAssistantCommand(text, catalog, snapshot.today);
+  const src = snapshot.mode === "demo" ? "Démonstration" : "Données Cloud";
+  const baseId = crypto.randomUUID();
+  const periodLabel = parsed.targetDate;
+  const action = handleActionIntent({ parsed, snapshot, isAr: locale === "ar", src, periodLabel, baseId });
+  if (action) return action;
+  const summary = answerReadQuestion(text, buildCockpitSummary(legacySnapshot(snapshot)), locale);
+  return { id: baseId, intent: parsed.intent, confidence: parsed.confidence, title: locale === "ar" ? "المساعد" : "PâtiAssistant", summary, sourceLabel: src, periodLabel, kpis: [], rows: [], links: [], quickSuggestions: [], pendingAction: null, isUnknown: parsed.intent === "inconnu" };
 }

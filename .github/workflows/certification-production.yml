@@ -17,9 +17,9 @@ concurrency:
   cancel-in-progress: false
 
 # Le secret SUPABASE_DB_URL existant est périmé (authentification refusée). La
-# concurrence PostgreSQL réelle est certifiée par le service PostgreSQL 17 et par
-# le rejeu 01→57 sur le pilote via le connecteur Supabase, sans modifier de
-# secret (décision `secrets=existing`). La pile hébergée est certifiée par la
+# concurrence PostgreSQL réelle est certifiée par le service PostgreSQL 17
+# jetable et par le rejeu 01→78, sans modifier de secret (décision
+# `secrets=existing`). La pile hébergée est certifiée par la
 # sonde /api/health/stack de Vercel, qui utilise ses propres variables.
 
 jobs:
@@ -45,7 +45,7 @@ jobs:
 
   postgres-reel:
     if: github.event_name == 'workflow_dispatch'
-    name: Concurrence sur PostgreSQL 17 réel (chaîne 01→57)
+    name: Concurrence sur PostgreSQL 17 réel (chaîne 01→78)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -91,7 +91,7 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       CERT_BASE_URL: ${{ inputs.base_url || 'https://patsy-gest.vercel.app' }}
-      CERT_EXPECTED_SCHEMA_VERSION: '65'
+      CERT_EXPECTED_SCHEMA_VERSION: '85'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

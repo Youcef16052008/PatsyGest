@@ -14,7 +14,8 @@ test('service worker : purge les anciens HTML et ne cache aucune navigation, RSC
   fetch:(req)=>{ throw new Error('appel réseau inattendu : ' + (req && req.url)); },
   // `Response` n'existe pas dans un contexte vm nu : on fournit le minimum
   // dont le service worker a besoin pour sa page d'excuse.
-  Response: class { constructor(body, init={}) { this.body = body; this.status = init.status ?? 200; this.headers = init.headers ?? {}; } },
+  Headers: class { constructor(init={}) { this.values = new Map(Object.entries(init)); } set(k,v) { this.values.set(k,v); } get(k) { return this.values.get(k); } },
+  Response: class { constructor(body, init={}) { this.body = body; this.status = init.status ?? 200; this.statusText = init.statusText ?? ''; this.headers = init.headers ?? {}; } },
  };
  vm.runInNewContext(await readFile(new URL('../public/sw.js',import.meta.url),'utf8'),context);
  let action;
@@ -34,6 +35,7 @@ test('service worker : purge les anciens HTML et ne cache aucune navigation, RSC
   // lève) : on exige une réponse 503 explicite, jamais une exception.
   const r = await reponse;
   assert.equal(r.status, 503, `${url} : pas de donnée servie hors cache vide`);
+  assert.equal(r.headers.get('X-PatisGest-Offline'), '1', `${url} : marqueur hors-ligne explicite`);
  }
 
  // RSC, API et écritures ne sont toujours pas interceptés du tout.

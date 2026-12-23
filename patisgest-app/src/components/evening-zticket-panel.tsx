@@ -42,12 +42,17 @@ export default function EveningZTicketPanel({
   revenueTodayDa,
   cashSalesDa,
   cardOrBaridiSalesDa,
+  cashExpectedDa,
   cashCountedDa = null,
   cashVarianceDa = null,
   tomorrowCakesCount = 0,
   tomorrowCakesBalanceDa = 0,
   openB2bCreditsDa = 0,
+  timbreFiscalDa = 0,
+  cautionsNetEspecesDa = 0,
+  available = true,
   compact = false,
+  synthese,
 }: {
   scopeKey: string;
   cashOutScopeId?: string;
@@ -57,12 +62,19 @@ export default function EveningZTicketPanel({
   revenueTodayDa: number;
   cashSalesDa: number;
   cardOrBaridiSalesDa: number;
+  cashExpectedDa?: number;
   cashCountedDa?: number | null;
   cashVarianceDa?: number | null;
   tomorrowCakesCount?: number;
   tomorrowCakesBalanceDa?: number;
   openB2bCreditsDa?: number;
+  timbreFiscalDa?: number;
+  cautionsNetEspecesDa?: number;
+  available?: boolean;
   compact?: boolean;
+  /** Synthèse journalière renvoyée par le serveur ; conservée pour
+   *  l'export de clôture (le panneau reste autonome hors ligne). */
+  synthese?: unknown;
 }) {
   const [lang, setLang] = useState<"fr" | "ar">("fr");
   const [phone, setPhone] = useState(ownerPhoneDefault);
@@ -103,7 +115,9 @@ export default function EveningZTicketPanel({
     drawerMarketDa: dayOuts.achatMarcheDa,
     drawerAdvancesDa: dayOuts.avanceOuvrierDa,
     drawerOwnerDa: dayOuts.retraitPatronDa,
-    cashExpectedDa: cashSalesDa,
+    cashExpectedDa: cashExpectedDa ?? cashSalesDa,
+    timbreFiscalDa,
+    cautionsNetEspecesDa,
     cashCountedDa,
     cashVarianceDa,
     tomorrowCakesCount,
@@ -169,6 +183,7 @@ export default function EveningZTicketPanel({
         </div>
       </div>
 
+      {!available && <p role="status" className="pg-notice" data-kind="warning">Synthèse caisse indisponible : aucun ticket Z ne peut être envoyé.</p>}
       <div className="flex flex-wrap items-end gap-3">
         <label className="pg-field flex-1 min-w-[200px] max-w-xs">
           WhatsApp du propriétaire
@@ -182,7 +197,8 @@ export default function EveningZTicketPanel({
         </label>
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href={waHref}
+            href={available ? waHref : undefined}
+            aria-disabled={!available}
             target="_blank"
             rel="noopener noreferrer"
             className="pg-button text-xs min-h-[42px] whitespace-nowrap shrink-0"
@@ -191,6 +207,7 @@ export default function EveningZTicketPanel({
           </a>
           <button
             type="button"
+            disabled={!available}
             onClick={() => void handleCopy()}
             className="pg-button pg-button-secondary text-xs min-h-[42px] whitespace-nowrap shrink-0"
           >
@@ -198,6 +215,7 @@ export default function EveningZTicketPanel({
           </button>
           <button
             type="button"
+            disabled={!available}
             onClick={() => window.print()}
             className="pg-button pg-button-secondary text-xs min-h-[42px] whitespace-nowrap shrink-0"
           >

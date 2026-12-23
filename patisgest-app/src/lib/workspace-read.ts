@@ -179,16 +179,23 @@ export async function lireLots(db: WorkspaceDB, clientId: string, role: "proprie
 }
 
 export async function lireProduction(db: WorkspaceDB, clientId: string, sites: WorkspaceSite[] | null, apercu?: string, role: "proprietaire" | "labo" | "vendeur" = "proprietaire"): Promise<ProductionItem[] | null> {
-  type OrderRow = { id: string; numero: string; statut: string; qte_prevue: number; qte_realisee: number; date_prevue: string; site_id: string; titre: string | null; devis: string | null; version: number | null };
+  type OrderRow = { id: string; numero: string; statut: string; qte_prevue: number; qte_realisee: number; date_prevue: string; site_id: string; kitchen_stage?: string | null; titre: string | null; devis: string | null; version: number | null };
   const source = role === "labo" ? "labo_ordres_fabrication" : role === "vendeur" ? "vendeur_ordres_fabrication" : "ordres_fabrication";
-  const rows = await lirePages<OrderRow>((start, end) => {
+  let stageAvailable = true;
+  const rows = await lirePages<OrderRow>(async (start, end) => {
     // Ne pas charger le snapshot complet (ingrédients/coûts) pour le tableau.
-    let select = db.from(source).select("id, numero, statut, qte_prevue, qte_realisee, date_prevue, site_id, titre:snapshot->>recette, devis:snapshot->>devis, version:snapshot->>version").eq("client_id", clientId);
-    if (apercu) select = select.or(`statut.in.(planifie,encours,partiel),date_prevue.gte.${plusJours(apercu, -6)}`);
-    return select.order("date_prevue").order("id").range(start, end).overrideTypes<OrderRow[], { merge: false }>();
+    const build = (cols: string) => {
+      let select = db.from(source).select(cols).eq("client_id", clientId);
+      if (apercu) select = select.or(`statut.in.(planifie,encours,partiel),date_prevue.gte.${plusJours(apercu, -6)}`);
+      return select.order("date_prevue").order("id").range(start, end).overrideTypes<OrderRow[], { merge: false }>();
+    };
+    const base = "id, numero, statut, qte_prevue, qte_realisee, date_prevue, site_id, titre:snapshot->>recette, devis:snapshot->>devis, version:snapshot->>version";
+    const primary = await build(stageAvailable ? base.replace("site_id,", "site_id, kitchen_stage,") : base);
+    if (start === 0 && stageAvailable && primary.error && ["42703", "PGRST204"].includes(primary.error.code ?? "") && /kitchen_stage/i.test(primary.error.message ?? "")) { stageAvailable = false; return build(base); }
+    return primary;
   });
   const noms = new Map(sites?.map(s => [s.id, s.label]));
-  return rows?.map(o => ({ id: o.id, numero: o.numero, title: o.titre || "Fabrication", devis: o.devis, version: o.version == null ? null : Number(o.version), statut: o.statut, planned: Number(o.qte_prevue), done: Number(o.qte_realisee), date: o.date_prevue ?? "", site: noms.get(o.site_id) ?? "" })) ?? null;
+  return rows?.map(o => ({ id: o.id, numero: o.numero, title: o.titre || "Fabrication", devis: o.devis, version: o.version == null ? null : Number(o.version), statut: o.statut, kitchenStage: o.kitchen_stage ?? null, planned: Number(o.qte_prevue), done: Number(o.qte_realisee), date: o.date_prevue ?? "", site: noms.get(o.site_id) ?? "" })) ?? null;
 }
 
 export async function lireVentesJours(db: WorkspaceDB, clientId: string, today: string) {
@@ -198,13 +205,21 @@ export async function lireVentesJours(db: WorkspaceDB, clientId: string, today: 
   return rows?.map(v => ({ date: v.date_vente, totalTTC: Number(v.total_ttc) })) ?? null;
 }
 
-export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, articles: readonly StockArticle[], sites: readonly WorkspaceSite[], role: "proprietaire" | "labo" | "vendeur" = "proprietaire"): Promise<SaleSummary[] | null> {
+export async function lireHistoriqueCaisse(
+  db: WorkspaceDB,
+  clientId: string,
+  articles: readonly StockArticle[],
+  sites: readonly WorkspaceSite[],
+  role: "proprietaire" | "labo" | "vendeur" = "proprietaire",
+): Promise<SaleSummary[] | null> {
   type VenteHistRow = {
     id: string;
     numero?: string | null;
     source: string;
     mode_paiement?: string | null;
+    paiements_detail?: unknown;
     vente_a_credit?: boolean;
+    timbre_fiscal_da?: number | null;
     site_id: string;
     date_vente: string | null;
     created_at: string;
@@ -212,19 +227,30 @@ export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, ar
     lignes: unknown;
   };
   let rows: VenteHistRow[] | null = null;
-  const source = role === "vendeur" ? "vendeur_ventes" : "ventes";
-  let full = await db.from(source).select("id, numero, source, mode_paiement, vente_a_credit, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id", clientId)
-    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50).overrideTypes<VenteHistRow[], {merge:false}>();
-  if (full.error && ["42703","PGRST204"].includes(full.error.code)) {
-    full = await db.from("ventes").select("id, numero, source, mode_paiement, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id",clientId)
-      .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(50).overrideTypes<VenteHistRow[], {merge:false}>();
+  const primaryTable = role === "vendeur" ? "vendeur_ventes" : "ventes";
+  // RT-01 : le vendeur en clôture aveugle ne consulte que les 3 derniers tickets.
+  const histLimit = role === "vendeur" ? 3 : 50;
+  const selectFrom = (table: string, cols: string) =>
+    db.from(table).select(cols).eq("client_id", clientId)
+      .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(histLimit)
+      .overrideTypes<VenteHistRow[], { merge: false }>();
+
+  const primaryCols =
+    primaryTable === "vendeur_ventes"
+      ? "id, numero, source, mode_paiement, paiements_detail, vente_a_credit, site_id, date_vente, created_at, total_ttc, lignes"
+      : "id, numero, source, mode_paiement, paiements_detail, vente_a_credit, timbre_fiscal_da, site_id, date_vente, created_at, total_ttc, lignes";
+  let full = await selectFrom(primaryTable, primaryCols);
+  if (full.error && primaryTable === "vendeur_ventes" && ["42P01", "PGRST205"].includes(full.error.code ?? "")) {
+    full = await selectFrom("ventes", "id, numero, source, mode_paiement, paiements_detail, vente_a_credit, timbre_fiscal_da, site_id, date_vente, created_at, total_ttc, lignes");
+  }
+  if (full.error && ["42703", "PGRST204"].includes(full.error.code ?? "")) {
+    full = await selectFrom("ventes", "id, numero, source, mode_paiement, site_id, date_vente, created_at, total_ttc, lignes");
   }
   if (!full.error) {
     rows = (full.data ?? []) as VenteHistRow[];
   } else {
     // Repli pré-migration 21 (colonne `mode_paiement` pas encore ajoutée).
-    const legacy = await db.from("ventes").select("id, numero, source, site_id, date_vente, created_at, total_ttc, lignes").eq("client_id", clientId)
-      .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50);
+    const legacy = await selectFrom("ventes", "id, numero, source, site_id, date_vente, created_at, total_ttc, lignes");
     if (legacy.error) return null;
     rows = (legacy.data ?? []) as VenteHistRow[];
   }
@@ -235,12 +261,18 @@ export async function lireHistoriqueCaisse(db: WorkspaceDB, clientId: string, ar
     totalTTC: Number(v.total_ttc), source: v.source, modePaiement: v.vente_a_credit ? "credit" : v.mode_paiement ?? null,
     items: (Array.isArray(v.lignes) ? v.lignes : []).flatMap(l => {
       if (!l || typeof l !== "object") return [];
-      const row = l as { type?: string; articleId?: string; nom?: string; qty?: number };
+      const row = l as { type?: string; articleId?: string; nom?: string; qty?: number; totalTTC?: number };
       if (row.type === "remise" || row.type === "emballage") return [];
       const qte = Number(row.qty);
       if (!Number.isFinite(qte) || qte <= 0) return [];
       const product = row.articleId ? produits.get(row.articleId) : undefined;
-      return [{ name: product?.nom ?? row.nom ?? "Produit non répertorié", quantity: qte, unit: product?.unite }];
+      return [{
+        ...(row.articleId ? { articleId: row.articleId } : {}),
+        name: product?.nom ?? row.nom ?? "Produit non répertorié",
+        quantity: qte,
+        unit: product?.unite,
+        ...(row.totalTTC != null && Number.isFinite(Number(row.totalTTC)) ? { totalTTC: Number(row.totalTTC) } : {}),
+      }];
     }),
   }));
 }
@@ -253,6 +285,9 @@ export type VenteRapprochementRow = {
   totalTTC: number;
   source: string | null;
   modePaiement: string | null;
+  paiementsDetail?: unknown;
+  venteACredit?: boolean;
+  timbreFiscalDa?: number;
   /**
    * `totalTTC` est le montant réellement encaissé pour la ligne au moment de la
    * vente : sans lui, le CA par produit était recalculé avec le prix catalogue
@@ -278,26 +313,26 @@ export async function lireVentesPeriode(
     total_ttc: number;
     source?: string | null;
     mode_paiement?: string | null;
+    paiements_detail?: unknown;
     vente_a_credit?: boolean;
+    timbre_fiscal_da?: number | null;
     lignes: unknown;
   };
-  let withMode = true, withCredit = true;
+  let withMode = true;
+  const optional = new Set(["paiements_detail", "vente_a_credit", "timbre_fiscal_da"]);
   const out: VenteRapprochementRow[] = [];
   for (let offset = 0; offset < 20_000; offset += PAGE_SIZE) {
-    const cols = withMode
-      ? `site_id, date_vente, total_ttc, source, mode_paiement, ${withCredit ? "vente_a_credit, " : ""}lignes`
-      : "site_id, date_vente, total_ttc, source, lignes";
+    const cols = ["site_id", "date_vente", "total_ttc", "source", ...(withMode ? ["mode_paiement"] : []), ...optional, "lignes"].join(", ");
     let q = db.from("ventes").select(cols).eq("client_id", clientId).gte("date_vente", depuis);
     if (jusqua) q = q.lte("date_vente", jusqua);
     const res = await q.order("date_vente", { ascending: false }).order("id").range(offset, offset + PAGE_SIZE - 1).overrideTypes<Raw[], { merge: false }>();
     if (res.error) {
-      if (withCredit && offset === 0 && ["42703","PGRST204"].includes(res.error.code)) {
-        withCredit = false; offset -= PAGE_SIZE; continue;
-      }
-      if (withMode && offset === 0 && ["42703","PGRST204"].includes(res.error.code)) {
-        withMode = false;
-        offset -= PAGE_SIZE;
-        continue;
+      if (offset === 0 && ["42703","PGRST204"].includes(res.error.code)) {
+        const message = String(res.error.message ?? "");
+        const named = [...optional].filter(name => message.includes(name));
+        if (named.length) { for (const name of named) optional.delete(name); offset -= PAGE_SIZE; continue; }
+        if (optional.size) { if (message && !/column|does not exist|schema cache/i.test(message)) return null; for (const name of optional) optional.delete(name); offset -= PAGE_SIZE; continue; }
+        if (withMode) { withMode = false; offset -= PAGE_SIZE; continue; }
       }
       return null;
     }
@@ -309,6 +344,9 @@ export async function lireVentesPeriode(
         totalTTC: Number(v.total_ttc ?? 0),
         source: v.source ?? null,
         modePaiement: v.vente_a_credit ? "credit" : v.mode_paiement ?? null,
+        ...(v.paiements_detail !== undefined ? { paiementsDetail: v.paiements_detail } : {}),
+        ...(v.vente_a_credit !== undefined ? { venteACredit: Boolean(v.vente_a_credit) } : {}),
+        ...(v.timbre_fiscal_da !== undefined && v.timbre_fiscal_da !== null ? { timbreFiscalDa: Number(v.timbre_fiscal_da) } : {}),
         lignes: Array.isArray(v.lignes)
           ? (v.lignes as { articleId?: string; qty?: number; totalTTC?: number; total_ttc?: number }[]).flatMap((l) => {
               const qty = Number(l?.qty);

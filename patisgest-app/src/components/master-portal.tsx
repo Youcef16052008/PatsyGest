@@ -244,13 +244,13 @@ function ClientActionsRow({ client, nowMs }: { client: MasterClientRow; nowMs: n
       )}
 
       <div className="mt-4 overflow-x-auto">
-        <table className="w-full text-left text-xs">
+        <table className="w-full text-start text-xs">
           <thead>
             <tr className="border-b border-slate-200 text-slate-500">
-              <th className="py-1.5 pr-3">Utilisateur</th>
-              <th className="py-1.5 pr-3">Rôle</th>
-              <th className="py-1.5 pr-3">Téléphone alerte</th>
-              <th className="py-1.5 pr-3">Dernière connexion</th>
+              <th className="py-1.5 pe-3">Utilisateur</th>
+              <th className="py-1.5 pe-3">Rôle</th>
+              <th className="py-1.5 pe-3">Téléphone alerte</th>
+              <th className="py-1.5 pe-3">Dernière connexion</th>
               <th className="py-1.5">Alerte &gt; 1h</th>
             </tr>
           </thead>
@@ -262,12 +262,12 @@ function ClientActionsRow({ client, nowMs }: { client: MasterClientRow; nowMs: n
               const stale = mins !== null && mins > 60;
               return (
                 <tr key={u.id} className="border-b border-slate-100">
-                  <td className="py-1.5 pr-3 font-medium">
+                  <td className="py-1.5 pe-3 font-medium">
                     {u.nom || u.email} <span className="text-slate-400">({u.email})</span>
                   </td>
-                  <td className="py-1.5 pr-3">{u.role}</td>
-                  <td className="py-1.5 pr-3">{u.telephone || "—"}</td>
-                  <td className={`py-1.5 pr-3 ${stale ? "font-bold text-rose-700" : "text-slate-600"}`}>
+                  <td className="py-1.5 pe-3">{u.role}</td>
+                  <td className="py-1.5 pe-3">{u.telephone || "—"}</td>
+                  <td className={`py-1.5 pe-3 ${stale ? "font-bold text-rose-700" : "text-slate-600"}`}>
                     {mins === null ? "Jamais vue" : mins <= 1 ? "En ligne" : `Il y a ${mins} min`}
                   </td>
                   <td className="py-1.5">
@@ -337,7 +337,7 @@ export default function MasterPortal({
           <strong>Mode « tout gratuit » actif.</strong> Aucun essai ne s’écoule et aucun paiement
           n’est demandé dans l’application : les comptes créés ici sont actifs sans échéance.
           L’essai daté et la validation des paiements se réactivent avec{" "}
-          <code>PATISGEST_MODE_GRATUIT=0</code>.
+          <code>NEXT_PUBLIC_PATISGEST_MODE_GRATUIT=0</code> (ou en retirant le drapeau gratuit).
         </div>
       )}
 
@@ -475,27 +475,27 @@ export default function MasterPortal({
           Historique des alertes de déconnexion (&gt; 1h)
         </h2>
         <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-start text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500">
-                <th className="py-2 pr-3">Date</th>
-                <th className="py-2 pr-3">Établissement</th>
-                <th className="py-2 pr-3">Utilisateur hors-ligne</th>
-                <th className="py-2 pr-3">Destinataires</th>
-                <th className="py-2 pr-3">Canaux</th>
+                <th className="py-2 pe-3">Date</th>
+                <th className="py-2 pe-3">Établissement</th>
+                <th className="py-2 pe-3">Utilisateur hors-ligne</th>
+                <th className="py-2 pe-3">Destinataires</th>
+                <th className="py-2 pe-3">Canaux</th>
                 <th className="py-2">Statut</th>
               </tr>
             </thead>
             <tbody>
               {alerts.map((a) => (
                 <tr key={a.id} className="border-b border-slate-100">
-                  <td className="py-2 pr-3">{new Date(a.createdAt).toLocaleString("fr-FR")}</td>
-                  <td className="py-2 pr-3 font-semibold">{a.clientNom}</td>
-                  <td className="py-2 pr-3">
+                  <td className="py-2 pe-3">{new Date(a.createdAt).toLocaleString("fr-FR")}</td>
+                  <td className="py-2 pe-3 font-semibold">{a.clientNom}</td>
+                  <td className="py-2 pe-3">
                     {a.utilisateurNom || "—"} ({a.role})
                   </td>
-                  <td className="py-2 pr-3">{a.telephoneCible || "—"}</td>
-                  <td className="py-2 pr-3">{a.canaux.join(", ") || "—"}</td>
+                  <td className="py-2 pe-3">{a.telephoneCible || "—"}</td>
+                  <td className="py-2 pe-3">{a.canaux.join(", ") || "—"}</td>
                   <td className="py-2 font-bold">{a.statut}</td>
                 </tr>
               ))}
