@@ -93,6 +93,7 @@ export interface FlowBottleneckDiagnosis {
   isBinding: boolean;
   marginalUnlockStep: number;
   marginalUnlockGainDa: number;
+  exact: boolean;
   compromiseHint: string;
   ownerUnlockHint: string;
 }
@@ -144,7 +145,12 @@ export interface StockRunwayIngredientInput {
   unitCostDa: number;
   onOrderQty?: number;
   confidence?: "reliable" | "cold_start" | "missing_data";
-  burnSource?: "mouvements_30j" | "recettes_demo" | "cold_start" | "missing_data";
+  burnSource?:
+    | "mouvements_30j"
+    | "recettes_demo"
+    | "cold_start"
+    | "snapshot"
+    | "missing_data";
 }
 export interface WholesalePackRounding {
   packLabel: string;

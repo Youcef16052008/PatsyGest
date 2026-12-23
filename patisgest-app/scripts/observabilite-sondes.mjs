@@ -58,7 +58,7 @@ async function mesurerRequete(cible, headers = {}, fetchImpl = globalThis.fetch)
 export async function verifierSondes({
   baseUrl = "https://patsy-gest.vercel.app",
   cronSecret = "",
-  expectedSchema = 84,
+  expectedSchema = 85,
   warnMs = 3000,
   skipStack = false,
   fetchImpl = globalThis.fetch,
@@ -253,7 +253,7 @@ async function principal() {
   const rapport = await verifierSondes({
     baseUrl: process.env.APP_URL || process.env.CERT_BASE_URL || "https://patsy-gest.vercel.app",
     cronSecret: process.env.CRON_SECRET ?? "",
-    expectedSchema: Number(process.env.CERT_EXPECTED_SCHEMA_VERSION ?? "84"),
+    expectedSchema: Number(process.env.CERT_EXPECTED_SCHEMA_VERSION ?? "85"),
     warnMs: Number(process.env.OBS_WARN_MS ?? "3000"),
     skipStack: process.env.OBS_SKIP_STACK === "1",
   });

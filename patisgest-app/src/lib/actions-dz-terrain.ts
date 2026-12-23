@@ -208,7 +208,7 @@ export async function upsertDrawerCashOutCloudAction(
   erreur?: string;
 }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session expirée. Veuillez vous reconnecter." };
   if (ctx.role !== "proprietaire" && ctx.role !== "vendeur") {
     return { ok: false, erreur: "Sorties tiroir réservées à la boutique." };
   }
@@ -320,7 +320,7 @@ export async function deleteDrawerCashOutCloudAction(entryId: string): Promise<{
   erreur?: string;
 }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session expirée. Veuillez vous reconnecter." };
   if (!canDeleteDrawerCashOut(ctx.role)) {
     return { ok: false, erreur: "Seul le propriétaire peut supprimer une sortie tiroir." };
   }
@@ -364,7 +364,7 @@ export async function upsertCakeDzMetaCloudAction(
   meta: CakeDzMeta,
 ): Promise<{ ok: boolean; tableAvailable?: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session expirée. Veuillez vous reconnecter." };
   if (ctx.role !== "proprietaire" && ctx.role !== "vendeur") {
     return { ok: false, erreur: "Modification réservée au comptoir ou au propriétaire." };
   }
@@ -456,7 +456,7 @@ export async function savePricingHubConfigCloudAction(input: {
   starterFocus?: boolean;
 }): Promise<{ ok: boolean; tableAvailable?: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session expirée. Veuillez vous reconnecter." };
   if (ctx.role !== "proprietaire") {
     return { ok: false, erreur: "Calcul & Prix est strictement réservé au propriétaire." };
   }
@@ -508,7 +508,7 @@ export async function upsertExpressAttendanceCloudAction(input: {
   note?: string;
 }): Promise<{ ok: boolean; entry?: ExpressAttendanceEntry; tableAvailable?: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session expirée. Veuillez vous reconnecter." };
   if (ctx.role !== "proprietaire") {
     return { ok: false, erreur: "Pointage strictement réservé au propriétaire." };
   }
@@ -571,7 +571,7 @@ export async function upsertWholesalerDebtCloudAction(entry: WholesalerDebtEntry
   erreur?: string;
 }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session expirée. Veuillez vous reconnecter." };
   if (ctx.role !== "proprietaire") {
     return { ok: false, erreur: "Le carnet grossistes est réservé au propriétaire." };
   }
@@ -631,7 +631,7 @@ export async function payWholesalerDebtCloudAction(input: {
   note?: string;
 }): Promise<{ ok: boolean; tableAvailable?: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session expirée. Veuillez vous reconnecter." };
   if (ctx.role !== "proprietaire") return { ok: false, erreur: "Réservé au propriétaire." };
   const disabled = await lireModulesDesactives(ctx);
   if (disabled === null || disabled.has("achats")) {

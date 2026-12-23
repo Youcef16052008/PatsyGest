@@ -79,7 +79,7 @@ export type ImpactActionState = {
 export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormData): Promise<CoutsState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
   if (!estProprietaireSeul(ctx.role)) return { erreur: "Réservé au propriétaire." };
   // Saisie à la journée : le taux horaire RC-04 est dérivé (salaire ÷ heures payées).
   const salaire = Number(formData.get("salaireJournalier"));
@@ -124,7 +124,7 @@ export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormDat
 export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Promise<CoutsState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
   if (!canReadCosts(ctx.role)) return { erreur: "Coûts de revient réservés au propriétaire." };
   const produitId = String(formData.get("produitId") ?? "").trim();
   const qte = Number(formData.get("qte"));
@@ -340,7 +340,7 @@ export async function analyserHausseMatiereReal(
 ): Promise<ImpactActionState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
   if (!canReadCosts(ctx.role)) return { erreur: "Analyse des coûts réservée au propriétaire." };
 
   const articleId = String(formData.get("articleId") ?? "").trim();
@@ -562,7 +562,7 @@ export async function updateArticleSellingPriceAction(
 ): Promise<PricingUpdateState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
   if (!canManagePrices(ctx.role)) {
     return { erreur: "Accès refusé : seul le propriétaire peut fixer les prix de vente." };
   }
@@ -640,7 +640,7 @@ export async function updateRawMaterialPurchasePriceAction(
 ): Promise<PricingUpdateState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Session expirée. Veuillez vous reconnecter." };
   if (!canManagePrices(ctx.role)) {
     return { erreur: "Accès refusé : seul le propriétaire peut modifier les coûts matières." };
   }

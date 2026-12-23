@@ -14,8 +14,8 @@ import {
 import { lirePages } from "@/lib/pagination";
 import { messageUtilisateur } from "@/lib/erreurs-db";
 import { estProprietaireSeul } from "@/lib/permissions";
-import {
-  validerLignesAvoirsComptables,
+import { centsToDa } from "@/lib/money-dz";
+import { validerLignesAvoirsComptables,
   validerLignesVentesComptables,
 } from "@/lib/export-comptable-lignes";
 
@@ -297,6 +297,9 @@ export async function GET(request: Request) {
             l.timbreFiscal,
             l.sens,
             l.anomalie,
+            centsToDa(l.ventilationTva.tva0Cents),
+            centsToDa(l.ventilationTva.tva9Cents),
+            centsToDa(l.ventilationTva.tva19Cents),
           ] as ValeurCsv[],
       ),
     );

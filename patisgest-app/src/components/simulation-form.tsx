@@ -92,7 +92,7 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
           </div>
           <p className="mt-2 text-xs text-slate-500">
             Coût connu uniquement (matières FEFO) : main-d&apos;œuvre et hors-œuvre viennent
-            au Sprint3 avec les formules RC-01..06.
+            au Sprint3 avec les formules de coût complètes.
           </p>
         </section>
       )}
