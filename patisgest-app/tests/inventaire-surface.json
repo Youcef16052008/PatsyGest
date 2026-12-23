@@ -60,10 +60,6 @@
       "deleteExpenseBillAction",
       "updateExpenseBillAction"
     ],
-    "src/lib/actions-clotures.ts": [
-      "saisirCloture",
-      "validerComptageTiroir"
-    ],
     "src/lib/actions-couts.ts": [
       "analyserHausseMatiereReal",
       "ficheCoutReal",
