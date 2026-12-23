@@ -44,7 +44,7 @@ async function createSession(email) {
   return { session, authId: created.user.id };
 }
 
-test('Onboarding réel : chaîne 01→84, Auth, PostgREST, catalogue et licence', { timeout: 240000 }, async () => {
+test('Onboarding réel : chaîne 01→85, Auth, PostgREST, catalogue et licence', { timeout: 240000 }, async () => {
   try {
     const existing = await sql`select to_regclass('public.clients') as table_name`;
     assert.equal(existing[0].table_name, null, 'La base doit être vierge');
@@ -62,8 +62,8 @@ test('Onboarding réel : chaîne 01→84, Auth, PostgREST, catalogue et licence'
     `);
 
     const files = chaineDeploiement();
-    assert.equal(files.length, 83, '83 fichiers de schéma, seed exclu');
-    assert.equal(files.at(-1), '84-verrouillage-pilote-pin-flow-export.sql');
+    assert.equal(files.length, 84, '84 fichiers de schéma, seed exclu');
+    assert.equal(files.at(-1), '85-ticket2-antivol-fefo-security.sql');
     assert.ok(files.includes('78-onboarding-oauth-et-profil-shop.sql'));
     for (const file of files) {
       if (file.startsWith('07-')) await sql.unsafe("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
@@ -77,7 +77,7 @@ test('Onboarding réel : chaîne 01→84, Auth, PostgREST, catalogue et licence'
 
     const sourceVersion = await readFile(new URL('../../src/lib/schema-version.ts', import.meta.url), 'utf8');
     const requiredVersion = Number(sourceVersion.match(/VERSION_SCHEMA_REQUISE\s*=\s*(\d+)/)?.[1]);
-    assert.equal(requiredVersion, 84);
+    assert.equal(requiredVersion, 85);
     assert.equal((await sql`select version from public.app_schema_version where id=1`)[0]?.version, requiredVersion);
     assert.equal((await sql`select to_regprocedure('public.provisionner_compte_onboarding_dz(text,text,text,text,text,text,text[],text,text,text,boolean)') as signature`)[0].signature, null, 'Ancienne surcharge avec mode gratuit supprimée');
 

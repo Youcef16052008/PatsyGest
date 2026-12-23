@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /*
  * Garde-fou « qualité des textes DZ ».
@@ -15,7 +16,7 @@ import { join } from 'node:path';
  * données, de RPC ou de nom de champ n’est verrouillée ici.
  */
 
-const racine = new URL('..', import.meta.url).pathname;
+const racine = fileURLToPath(new URL('..', import.meta.url));
 const lire = (chemin) => readFileSync(join(racine, chemin), 'utf8');
 /** Le code source brut contient des commentaires techniques : on ne teste que le visible. */
 const lireVisible = (chemin) =>

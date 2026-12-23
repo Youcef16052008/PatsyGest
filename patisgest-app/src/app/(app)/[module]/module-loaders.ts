@@ -5,7 +5,8 @@ import { computePriceAlerts } from "@/lib/price-alerts";
 import { computeCashReconciliation, computeReconciliation, type CashDrawerDeclaration, type ClosingRecord, type SaleRecord } from "@/lib/reconciliation";
 import { lireVentesPeriode } from "@/lib/workspace-read";
 import { parseSyntheseJourCaisse, type DailyCashSynthese } from "@/lib/daily-cash-truth";
-import { computeActiveCumpByArticle, computeConnectedRecipeUnitCosts, type ConnectedCostVersion } from "@/lib/connected-recipe-costs";
+import { computeConnectedRecipeUnitCosts, type ConnectedCostVersion } from "@/lib/connected-recipe-costs";
+import { computeCanonicalUnitCostMap, computeEffectiveOverheadPctFromDb } from "@/lib/recipe-cost-engine";
 import { lireLotsPourArticles, type ClientLots } from "@/lib/lots-batch";
 import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
 import type { QuickPriceAlert } from "@/components/ingredient-impact-panel";
@@ -64,7 +65,7 @@ export async function loadSimulationModuleData(supabase: Awaited<ReturnType<type
   const [famRes, sArtRes, lotsRes, histRes, fourRes, sitesRes, chargesRes, ventes30Res] = await Promise.all([
     supabase.from("recette_familles").select("id, produit_id").eq("client_id", clientId),
     supabase.from("articles").select("id, code, nom, niveau, unite, pv_ht, tva, seuil").eq("client_id", clientId).order("nom").limit(400),
-    supabase.from("lots").select("article_id, qte_rest, pu, date_reception, bloque").eq("client_id", clientId).order("date_reception", { ascending: false }).limit(1500),
+    supabase.from("lots").select("article_id, qte_rest, pu, date_reception, bloque, dlc").eq("client_id", clientId).order("date_reception", { ascending: false }).limit(1500),
     supabase.from("historique_prix").select("article_id, fournisseur_id, date_prix, pu").eq("client_id", clientId).order("date_prix", { ascending: false }).limit(300),
     supabase.from("fournisseurs").select("id, nom").eq("client_id", clientId),
     supabase.from("sites").select("id, nom, type").eq("client_id", clientId).order("nom"),
@@ -109,7 +110,7 @@ export async function loadSimulationModuleData(supabase: Awaited<ReturnType<type
     }
   }
 
-  const lotRows = (lotsRes.data ?? []) as { article_id: string; qte_rest: number; pu: number; date_reception: string; bloque: boolean }[];
+  const lotRows = (lotsRes.data ?? []) as { article_id: string; qte_rest: number; pu: number; date_reception: string; bloque: boolean; dlc?: string | null }[];
   const stockQtyByArt = new Map<string, number>();
   for (const l of lotRows) {
     if (!l.bloque && Number(l.qte_rest) > 0) {
@@ -120,14 +121,32 @@ export async function loadSimulationModuleData(supabase: Awaited<ReturnType<type
   for (const [artId, entry] of latestByArt.entries()) {
     if (entry.pu > 0) latestPuFallback.set(artId, entry.pu);
   }
-  const lotPuByArt = computeActiveCumpByArticle(lotRows, latestPuFallback);
+  // ML-06 : CUMP canonique depuis les lots actifs non bloqués non expirés,
+  // repli dernier prix d'achat (jamais pv_ht), plus overhead serveur (charges/revenu).
+  const activeLotRows = lotRows.filter(
+    (l) => !l.bloque && Number(l.qte_rest ?? 0) > 0 && (!l.dlc || l.dlc >= today),
+  );
+  const lotCostByArt = computeCanonicalUnitCostMap({
+    lots: activeLotRows,
+    fallbackPuByArticle: latestPuFallback,
+    asOf: today,
+  });
+  const lotPuByArt = new Map([...lotCostByArt.entries()].map(([id, entry]) => [id, entry.unitCostDa]));
 
   const [versionsRes, conversionsRes, costingLots] = await Promise.all([
     supabase.from("recette_versions").select("id,famille_id,version,active,rendement_qte,cuisson_perte_pct,ingredients").eq("client_id",clientId).limit(1000),
     supabase.from("conversions").select("unite_from,unite_to,facteur").eq("client_id",clientId).limit(1000),
     lireLotsPourArticles(supabase as unknown as ClientLots,clientId,allArts.map(a=>a.id)),
   ]);
-  const materialCosts = !versionsRes.error && !costingLots.erreur ? computeConnectedRecipeUnitCosts({ today, articles: allArts, families, versions: (versionsRes.data ?? []).map(v=>({...v,mo_min:0,energie:0,emballage:0,frais_generaux:0})) as ConnectedCostVersion[], lotsByArticle: costingLots.lots, hourlyRate: null, chargesPct: 0, costScope: "materials", conversions: (conversionsRes.data ?? []).map(c=>({from:c.unite_from,to:c.unite_to,factor:Number(c.facteur)})), fallbackUnitCostByArticle: lotPuByArt }) : {};
+  const liveMonthlyRevenueDa = Math.round((ventes30Res?.rows ?? []).reduce((s, v) => s + Number(v.totalTTC ?? 0), 0));
+  const chargesMigrationMissing = Boolean(chargesRes.error && (chargesRes.error.code === "42P01" || /charges_factures/i.test(chargesRes.error.message ?? "")));
+  const chargeBills = chargesMigrationMissing ? [] : ((chargesRes.data ?? []) as ChargeFactureRow[]);
+  const effectiveOverheadPct = computeEffectiveOverheadPctFromDb({
+    chargeBills30dDa: chargeBills.reduce((s, c) => s + Number(c.montant_da ?? 0), 0),
+    monthlyRevenueDa: liveMonthlyRevenueDa,
+    sigOverheadPct: 0,
+  }).effectiveOverheadPct;
+  const materialCosts = !versionsRes.error && !costingLots.erreur ? computeConnectedRecipeUnitCosts({ today, articles: allArts, families, versions: (versionsRes.data ?? []).map(v=>({...v,mo_min:0,energie:0,emballage:0,frais_generaux:0})) as ConnectedCostVersion[], lotsByArticle: costingLots.lots, hourlyRate: null, chargesPct: effectiveOverheadPct, costScope: "materials", conversions: (conversionsRes.data ?? []).map(c=>({from:c.unite_from,to:c.unite_to,factor:Number(c.facteur)})), fallbackUnitCostByArticle: lotPuByArt }) : {};
   const hubSites: WorkspaceSite[] = ((sitesRes.data ?? []) as { id: string; nom: string; type?: string | null }[]).map((s) => ({
     id: s.id,
     label: s.nom,
@@ -174,9 +193,6 @@ export async function loadSimulationModuleData(supabase: Awaited<ReturnType<type
     availableQty: m.stockQty,
     seuil: Number(artById.get(m.id)?.seuil ?? 0),
   }));
-  const liveMonthlyRevenueDa = Math.round((ventes30Res?.rows ?? []).reduce((s, v) => s + Number(v.totalTTC ?? 0), 0));
-  const chargesMigrationMissing = Boolean(chargesRes.error && (chargesRes.error.code === "42P01" || /charges_factures/i.test(chargesRes.error.message ?? "")));
-  const chargeBills = chargesMigrationMissing ? [] : ((chargesRes.data ?? []) as ChargeFactureRow[]);
   const siteOptions = hubSites.map((s) => ({ id: s.id, label: s.label }));
   const ingredients = allArts
     .filter((a) => a.niveau !== "produit")
@@ -215,13 +231,14 @@ export async function loadSimulationModuleData(supabase: Awaited<ReturnType<type
 export async function loadRecettesModuleData(supabase: Awaited<ReturnType<typeof createClient>>, clientId: string) {
   const [artRes, lotRes, histRes, sigRes, cloudRes] = await Promise.all([
     supabase.from("articles").select("id, code, nom, niveau, unite, seuil").eq("client_id", clientId).order("nom").limit(200),
-    supabase.from("lots").select("article_id, qte_rest, pu, bloque").eq("client_id", clientId).gt("pu", 0).order("date_reception", { ascending: false }).limit(1500),
+    supabase.from("lots").select("article_id, qte_rest, pu, bloque, dlc").eq("client_id", clientId).gt("pu", 0).order("date_reception", { ascending: false }).limit(1500),
     supabase.from("historique_prix").select("article_id, pu, date_prix").eq("client_id", clientId).order("date_prix", { ascending: false }).limit(500),
     supabase.from("sig_configurations").select("config_json").eq("client_id", clientId).maybeSingle(),
     loadFreeRecipesCloud(),
   ]);
+  const today = jourLocal();
   const artRows = (artRes.data ?? []) as { id: string; code: string; nom: string; niveau: string; unite: string; seuil?: number }[];
-  const lotRows = (lotRes.data ?? []) as { article_id: string; qte_rest: number; pu: number; bloque: boolean }[];
+  const lotRows = (lotRes.data ?? []) as { article_id: string; qte_rest: number; pu: number; bloque: boolean; dlc?: string | null }[];
   const histRows = (histRes.data ?? []) as { article_id: string; pu: number; date_prix: string }[];
   const qtyByArt = new Map<string, number>();
   for (const l of lotRows) {
@@ -234,7 +251,15 @@ export async function loadRecettesModuleData(supabase: Awaited<ReturnType<typeof
       histPuFallback.set(h.article_id, Number(h.pu));
     }
   }
-  const puByArt = computeActiveCumpByArticle(lotRows, histPuFallback);
+  const activeLotRows = lotRows.filter(
+    (l) => !l.bloque && Number(l.qte_rest ?? 0) > 0 && (!l.dlc || l.dlc >= today),
+  );
+  const puByArtMap = computeCanonicalUnitCostMap({
+    lots: activeLotRows,
+    fallbackPuByArticle: histPuFallback,
+    asOf: today,
+  });
+  const puByArt = new Map([...puByArtMap.entries()].map(([id, entry]) => [id, entry.unitCostDa]));
   const rawSig = (sigRes?.data as { config_json?: Record<string, unknown> | null } | null)?.config_json ?? null;
   const rawOverhead = Number(rawSig?.overheadRatePct ?? rawSig?.overhead_rate_pct ?? 0);
   const initialSigOverheadPct = Number.isFinite(rawOverhead) && rawOverhead > 0 ? Math.round(rawOverhead * 100) / 100 : null;

@@ -1,5 +1,7 @@
 import { jourLocal } from "./workspace-data.ts";
 
+import { convertQuantity } from "./units-dz.ts";
+
 export type FreeUnit = "g" | "kg" | "ml" | "cl" | "L" | "pcs";
 export type FreePriceBasis = "total" | "par_kg" | "par_L" | "par_unite";
 
@@ -106,11 +108,8 @@ type CostRecipe = Pick<FreeRecipe, "portions" | "emballageDa" | "cuissonMoDa" | 
 
 /** Conversion symétrique, sans confondre masse, volume et pièces. */
 export function subRecipeQuantity(qty: number, from: string, to: string): number | null {
-  const norm = (u: string) => ({ kilo: "kg", kilos: "kg", litre: "l", litres: "l", pièces: "pcs", parts: "pcs", part: "pcs", pce: "pcs", piece:"pcs", pieces:"pcs", unité:"pcs", unités:"pcs", unite:"pcs", unites:"pcs", pièce: "pcs" }[u.toLowerCase()] ?? u.toLowerCase());
-  const units: Record<string, [string, number]> = { g: ["mass", 1], kg: ["mass", 1000], ml: ["volume", 1], cl: ["volume", 10], l: ["volume", 1000], pcs: ["count", 1] };
-  const a = units[norm(from)], b = units[norm(to)];
-  if (!Number.isFinite(qty) || qty < 0 || !a || !b || a[0] !== b[0]) return null;
-  return qty * a[1] / b[1];
+  // ML-05 : unités centralisées dans units-dz (masse/volume/pièces, micro-doses).
+  return convertQuantity(qty, from, to);
 }
 
 function ingredientPriceUnitCompatible(line: FreeIngredientLine): boolean {

@@ -258,6 +258,341 @@ export function buildFlowOptimizationInputFromTomorrowPlan(p: {
     maxBatchesPerProduct: cfg.maxBatchesPerProduct,
   };
 }
+function finiteNonNegative(value: unknown): number | null {
+  if (typeof value === "number")
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+function snapshotIngredientRows(
+  snapshot: Record<string, unknown> | null | undefined,
+): Map<string, Record<string, unknown>> {
+  const rows = new Map<string, Record<string, unknown>>();
+  const raw = snapshot?.ingredients;
+  if (!Array.isArray(raw)) return rows;
+  for (const value of raw) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const item = value as Record<string, unknown>;
+    const id =
+      typeof item.article_id === "string"
+        ? item.article_id
+        : typeof item.articleId === "string"
+          ? item.articleId
+          : null;
+    if (id) rows.set(id, item);
+  }
+  return rows;
+}
+
+function firmOrderDemandByArticle(
+  snapshot: Record<string, unknown> | null | undefined,
+): Map<string, number> {
+  const demand = new Map<string, number>();
+  const firm = snapshot?.firm_orders;
+  const orders =
+    firm && typeof firm === "object"
+      ? (firm as Record<string, unknown>).productions
+      : null;
+  if (!Array.isArray(orders)) return demand;
+  for (const value of orders) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const order = value as Record<string, unknown>;
+    const needs = order.besoins ?? order.besoin;
+    if (!Array.isArray(needs)) continue;
+    for (const needValue of needs) {
+      if (!needValue || typeof needValue !== "object" || Array.isArray(needValue))
+        continue;
+      const need = needValue as Record<string, unknown>;
+      const id =
+        typeof need.article_id === "string"
+          ? need.article_id
+          : typeof need.articleId === "string"
+            ? need.articleId
+            : typeof need.id === "string"
+              ? need.id
+              : null;
+      const qty =
+        finiteNonNegative(need.qte ?? need.qty ?? need.quantity) ?? 0;
+      if (id && qty > 0)
+        demand.set(id, (demand.get(id) ?? 0) + qty);
+    }
+  }
+  return demand;
+}
+
+function closingLeftoverByArticle(
+  closings: readonly MultiShopClosing[] | undefined,
+  today: string,
+): Map<string, Map<string, number>> {
+  const byDate = new Map<string, Map<string, number>>();
+  for (const closing of closings ?? []) {
+    if (!closing || typeof closing.date !== "string") continue;
+    const day = closing.date.slice(0, 10);
+    if (day > today) continue;
+    const byArticle = byDate.get(day) ?? new Map<string, number>();
+    for (const line of closing.lignes ?? []) {
+      if (!line?.articleId) continue;
+      const leftover =
+        Math.max(0, Number(line.jete ?? 0)) +
+        Math.max(0, Number(line.reporte ?? 0));
+      if (Number.isFinite(leftover) && leftover > 0)
+        byArticle.set(line.articleId, (byArticle.get(line.articleId) ?? 0) + leftover);
+    }
+    byDate.set(day, byArticle);
+  }
+  return byDate;
+}
+
+function consecutiveUnsoldStats(
+  closings: readonly MultiShopClosing[] | undefined,
+  today: string,
+  articleId: string,
+): { days: number; avg: number } {
+  const byDate = closingLeftoverByArticle(closings, today);
+  const dates = [...byDate.keys()]
+    .filter((day) => day <= today)
+    .sort((a, b) => b.localeCompare(a));
+  const start = dates[0];
+  if (!start) return { days: 0, avg: 0 };
+  let cursor = start,
+    total = 0,
+    days = 0;
+  while (days < 3660) {
+    const leftover = byDate.get(cursor)?.get(articleId) ?? 0;
+    if (!(leftover > 0)) break;
+    total += leftover;
+    days++;
+    const previous = plusJours(cursor, -1);
+    if (previous >= cursor) break;
+    cursor = previous;
+  }
+  return {
+    days,
+    avg: days ? Math.round((total / days) * 100) / 100 : 0,
+  };
+}
+
+export interface FlowOptimizerWorkspaceBuild {
+  input: FlowOptimizationInput | null;
+  missing: string[];
+  warnings: string[];
+}
+
+export function buildFlowOptimizationInputFromWorkspace(p: {
+  today: string;
+  articles: readonly (StockArticle & { prixTTC?: number })[];
+  lots: readonly StockLot[];
+  sales: readonly DashboardSale[];
+  unitCostsByArticleId: Readonly<Record<string, number | null>>;
+  snapshot: Record<string, unknown> | null;
+  ovenTrayCapacity?: number;
+  labMinuteCapacity?: number;
+  strategyConfig?: FlowStrategyConfig;
+}): FlowOptimizerWorkspaceBuild {
+  const cfg = p.strategyConfig ?? DEFAULT_FLOW_STRATEGY_CONFIG;
+  const snapshot = p.snapshot;
+  const snapshotIngredients =
+    snapshot && Array.isArray(snapshot.ingredients) ? snapshot.ingredients : [];
+  const snapshotShowcase =
+    snapshot && Array.isArray(snapshot.showcase_remaining)
+      ? snapshot.showcase_remaining
+      : [];
+  const avgSales = new Map<string, number>();
+  const cutoff = plusJours(p.today, -6);
+  for (const sale of p.sales) {
+    const day = sale.date.slice(0, 10);
+    if (day < cutoff || day > p.today) continue;
+    for (const line of sale.lignes) {
+      if (!line.articleId || !(line.qty > 0)) continue;
+      avgSales.set(line.articleId, (avgSales.get(line.articleId) ?? 0) + line.qty);
+    }
+  }
+  for (const [id, total] of avgSales) avgSales.set(id, total / 7);
+
+  const resources: FlowResource[] = snapshotIngredients.flatMap((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+    const row = value as Record<string, unknown>;
+    const id = typeof row.article_id === "string" ? row.article_id : null;
+    if (!id) return [];
+    const name = typeof row.nom === "string" ? row.nom : id;
+    const unit = typeof row.unite === "string" ? row.unite : "kg";
+    const pack = inferAlgerianWholesalePack(name, unit);
+    return [
+      {
+        id,
+        name,
+        unit,
+        kind: "ingredient",
+        available: finiteNonNegative(row.usable_stock) ?? 0,
+        unitCostDa: finiteNonNegative(row.unit_cost_da) ?? 0,
+        packSize: pack.packSize,
+        packLabel: pack.packLabel,
+      },
+    ];
+  });
+
+  const products: FlowProductCandidate[] = snapshotShowcase.flatMap((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+    const row = value as Record<string, unknown>;
+    const id = typeof row.article_id === "string" ? row.article_id : null;
+    if (!id) return [];
+    const price =
+      finiteNonNegative(row.selling_price_ttc_da) ??
+      finiteNonNegative(row.pv_ht_da) ??
+      0;
+    const cost = finiteNonNegative(row.unit_cost_da) ?? 0;
+    const batchYield = finiteNonNegative(row.batch_yield) ?? 1;
+    const labMinutes = finiteNonNegative(row.lab_minutes_per_batch) ?? 30;
+    const ovenTrays = finiteNonNegative(row.oven_trays_per_batch) ?? 1;
+    const firm = finiteNonNegative(row.firm_order_batches) ?? 0;
+    const target =
+      finiteNonNegative(row.showcase_target_batches) ??
+      Math.ceil(avgSales.get(id) ?? 0);
+    const existing = Math.floor(
+      (finiteNonNegative(row.usable_stock) ?? 0) / batchYield,
+    );
+    const consumptions = Array.isArray(row.consumptions)
+      ? row.consumptions.flatMap((entry) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry))
+            return [];
+          const need = entry as Record<string, unknown>;
+          const resourceId =
+            typeof need.resource_id === "string"
+              ? need.resource_id
+              : typeof need.resourceId === "string"
+                ? need.resourceId
+                : null;
+          const qty = finiteNonNegative(
+            need.qty_per_batch ?? need.qtyPerBatch,
+          );
+          return resourceId && qty != null
+            ? [{ resourceId, qtyPerBatch: qty }]
+            : [];
+        })
+      : [];
+    return [
+      {
+        id,
+        code: typeof row.code === "string" ? row.code : id,
+        name: typeof row.nom === "string" ? row.nom : id,
+        unit: typeof row.unite === "string" ? row.unite : "pcs",
+        batchYield,
+        sellingPriceDa: price,
+        unitCostDa: cost,
+        marginPerBatchDa:
+          price > 0 && cost > 0 ? batchYield * (price - cost) : 0,
+        firmOrderBatches: firm,
+        showcaseTargetBatches: target,
+        existingShowcaseBatches: existing,
+        ovenTraysPerBatch: ovenTrays,
+        labMinutesPerBatch: labMinutes,
+        consumptions,
+      },
+    ];
+  });
+
+  if (resources.length === 0) {
+    for (const a of p.articles.filter((x) => x.niveau !== "produit")) {
+      const stock = p.lots
+        .filter(
+          (l) =>
+            l.articleId === a.id && !l.bloque && (!l.dlc || l.dlc >= p.today),
+        )
+        .reduce((s, l) => s + l.qte, 0);
+      const cost = p.unitCostsByArticleId[a.id] ?? 0;
+      if (stock <= 0 && cost <= 0) continue;
+      const pack = inferAlgerianWholesalePack(a.nom, a.unite);
+      resources.push({
+        id: a.id,
+        name: a.nom,
+        unit: a.unite,
+        kind: "ingredient",
+        available: stock,
+        unitCostDa: cost,
+        packSize: pack.packSize,
+        packLabel: pack.packLabel,
+      });
+    }
+  }
+
+  if (products.length === 0) {
+    for (const a of p.articles.filter((x) => x.niveau === "produit")) {
+      const price = a.prixTTC ?? 0;
+      const cost = p.unitCostsByArticleId[a.id] ?? 0;
+      if (!(price > 0) || !(cost > 0)) continue;
+      products.push({
+        id: a.id,
+        code: a.code,
+        name: a.nom,
+        unit: a.unite,
+        batchYield: 1,
+        sellingPriceDa: price,
+        unitCostDa: cost,
+        marginPerBatchDa: price - cost,
+        firmOrderBatches: 0,
+        showcaseTargetBatches: Math.ceil(avgSales.get(a.id) ?? 0),
+        existingShowcaseBatches: 0,
+        ovenTraysPerBatch: 1,
+        labMinutesPerBatch: 30,
+        consumptions: [],
+      });
+    }
+  }
+
+  const missing: string[] = [];
+  if (resources.length === 0)
+    missing.push("Aucune matière première disponible (snapshot ou workspace).");
+  if (products.length === 0)
+    missing.push("Aucun produit vitrine avec prix et coût réels.");
+  if (
+    products.some(
+      (x) => !(x.sellingPriceDa > 0) || !(x.unitCostDa > 0),
+    )
+  )
+    missing.push("Un ou plusieurs produits ont un prix ou un coût manquant.");
+  if (missing.length) return { input: null, missing, warnings: [] };
+
+  const warnings: string[] = [];
+  if (
+    snapshotShowcase.length > 0 &&
+    !snapshotShowcase.some(
+      (value) =>
+        value &&
+        typeof value === "object" &&
+        finiteNonNegative(
+          (value as Record<string, unknown>).batch_yield,
+        ) != null,
+    )
+  )
+    warnings.push(
+      "Le snapshot ne fournit pas les rendus de recette : le mix est calculé en unités vitrine.",
+    );
+  if (products.some((x) => x.consumptions.length === 0))
+    warnings.push(
+      "Aucune consommation de recette fournie : le mix ne consomme pas de matières.",
+    );
+
+  return {
+    input: {
+      targetDate: p.today,
+      resources,
+      products,
+      ovenTrayCapacity: p.ovenTrayCapacity ?? 16,
+      labMinuteCapacity: p.labMinuteCapacity ?? 480,
+      maxNodes: 40000,
+      strategyPreset: cfg.preset,
+      minVarietyFloor: cfg.minVarietyFloor,
+      maxBatchesPerProduct: cfg.maxBatchesPerProduct,
+    },
+    missing,
+    warnings,
+  };
+}
+
 export function buildStockRunwayInputsFromWorkspace(p: {
   today: string;
   horizonDays?: number;
@@ -268,39 +603,103 @@ export function buildStockRunwayInputsFromWorkspace(p: {
   lots: readonly StockLot[];
   sales: readonly DashboardSale[];
   demoState?: State | null;
+  isDemo?: boolean;
+  snapshot?: Record<string, unknown> | null;
+  unitCostsByArticleId?: Readonly<Record<string, number | null>>;
+  leadTimeDays?: number;
 }): StockRunwayIngredientInput[] {
+  const isDemo = p.isDemo === true;
+  const snapshot = p.snapshot ?? null;
+  const snapshotRows = snapshotIngredientRows(snapshot);
+  const firmDemand = firmOrderDemandByArticle(snapshot);
+  const historyDays = finiteNonNegative(snapshot?.sales_history_days) ?? 30;
+  const cutoff = plusJours(p.today, -30);
+  const salesByArticle = new Map<
+    string,
+    { total: number; days: Set<string> }
+  >();
+  for (const sale of p.sales) {
+    const day = sale.date.slice(0, 10);
+    if (day < cutoff || day > p.today) continue;
+    for (const line of sale.lignes) {
+      if (!line.articleId || !(line.qty > 0)) continue;
+      const entry =
+        salesByArticle.get(line.articleId) ??
+        { total: 0, days: new Set<string>() };
+      entry.total += line.qty;
+      entry.days.add(day);
+      salesByArticle.set(line.articleId, entry);
+    }
+  }
+  const demoCost = (a: StockArticle & { prixTTC?: number }) =>
+    p.demoState?.lots
+      .filter((l) => l.articleId === a.id)
+      .at(-1)?.pu ?? 0;
   return p.articles
     .filter((a) => a.niveau !== "produit")
     .map((a) => {
-      const eligible = p.lots.filter(
-          (l) =>
-            l.articleId === a.id && !l.bloque && (!l.dlc || l.dlc >= p.today),
-        ),
-        qty = eligible.reduce((s, l) => s + l.qte, 0),
-        unitCost =
-          p.demoState?.lots.filter((l) => l.articleId === a.id).at(-1)?.pu ?? 0;
+      const row = snapshotRows.get(a.id);
+      const snapshotBurn = finiteNonNegative(
+        row?.avg_daily_burn ?? row?.avg_daily_showcase_burn,
+      );
+      const snapshotStock = finiteNonNegative(row?.usable_stock);
+      const snapshotOnOrder = finiteNonNegative(row?.on_order_qty);
+      const snapshotLead = finiteNonNegative(row?.lead_time_days);
+      const snapshotOrders = finiteNonNegative(
+        row?.confirmed_orders_need,
+      );
+      const sold = salesByArticle.get(a.id);
+      const salesBurn = sold && sold.total > 0 ? sold.total / historyDays : 0;
+      const burn =
+        snapshotBurn != null && snapshotBurn > 0
+          ? snapshotBurn
+          : salesBurn > 0
+            ? salesBurn
+            : 0;
+      const orders =
+        snapshotOrders != null
+          ? snapshotOrders
+          : (firmDemand.get(a.id) ?? 0);
+      const realCost = p.unitCostsByArticleId?.[a.id] ?? null;
+      const unitCost =
+        realCost != null && realCost > 0
+          ? realCost
+          : isDemo
+            ? demoCost(a)
+            : 0;
+      const leadTime = snapshotLead ?? p.leadTimeDays ?? 2;
+      const confidence =
+        burn > 0
+          ? historyDays >= 21 || (sold && sold.days.size >= 21)
+            ? "reliable"
+            : "cold_start"
+          : "missing_data";
+      const burnSource =
+        burn > 0
+          ? snapshotBurn != null && snapshotBurn === burn
+            ? "snapshot"
+            : "mouvements_30j"
+          : isDemo
+            ? "recettes_demo"
+            : "missing_data";
       return {
         articleId: a.id,
         code: a.code,
         name: a.nom,
         unit: a.unite,
-        usableStock: qty,
+        usableStock: snapshotStock ?? p.lots
+          .filter(
+            (l) =>
+              l.articleId === a.id && !l.bloque && (!l.dlc || l.dlc >= p.today),
+          )
+          .reduce((s, l) => s + l.qte, 0),
+        onOrderQty: snapshotOnOrder ?? undefined,
         safetyStock: a.seuil,
-        confirmedOrdersNeed: 0,
-        avgDailyShowcaseBurn: (() => {
-          const cutoff = plusJours(p.today, -30);
-          const soldPerDay = p.sales
-            .filter((sale) => sale.date.slice(0, 10) >= cutoff && sale.date.slice(0, 10) <= p.today)
-            .flatMap((sale) => sale.lignes)
-            .filter((line) => line.articleId === a.id)
-            .reduce((sum, line) => sum + Math.max(0, line.qty), 0) / 30;
-          if (soldPerDay > 0) return soldPerDay;
-          // La consommation synthétique est réservée aux données de démonstration et étiquetée.
-          return p.demoState ? a.seuil * 0.2 : 0;
-        })(),
-        confidence: p.sales.some((sale) => sale.date.slice(0, 10) >= plusJours(p.today, -30) && sale.lignes.some((line) => line.articleId === a.id)) ? "reliable" : p.demoState ? "cold_start" : "missing_data",
-        burnSource: p.sales.some((sale) => sale.date.slice(0, 10) >= plusJours(p.today, -30) && sale.lignes.some((line) => line.articleId === a.id)) ? "mouvements_30j" : p.demoState ? "recettes_demo" : "missing_data",
-        leadTimeDays: 2,
+        confirmedOrdersNeed: orders,
+        avgDailyShowcaseBurn: burn,
+        confidence,
+        burnSource,
+        leadTimeDays: leadTime,
         unitCostDa: unitCost,
       };
     });
@@ -321,18 +720,19 @@ export function buildShowcaseRescueInputsFromWorkspace(p: {
     .filter((a) => a.niveau === "produit")
     .map((a) => {
       const sold = p.sales
-          .filter((s) => s.date.slice(0, 10) === p.today)
-          .flatMap((s) => s.lignes)
-          .filter((l) => l.articleId === a.id)
-          .reduce((n, l) => n + l.qty, 0),
-        row = p.dailyProduction?.rows.find((r) => r.articleId === a.id),
-        remaining =
-          row?.keptRemaining ??
-          p.lots
-            .filter((l) => l.articleId === a.id && !l.bloque)
-            .reduce((n, l) => n + l.qte, 0),
-        price = a.prixTTC ?? 0,
-        cost = p.unitCostsByArticleId[a.id] ?? 0;
+        .filter((s) => s.date.slice(0, 10) === p.today)
+        .flatMap((s) => s.lignes)
+        .filter((l) => l.articleId === a.id)
+        .reduce((n, l) => n + l.qty, 0);
+      const row = p.dailyProduction?.rows.find((r) => r.articleId === a.id);
+      const remaining =
+        row?.keptRemaining ??
+        p.lots
+          .filter((l) => l.articleId === a.id && !l.bloque)
+          .reduce((n, l) => n + l.qte, 0);
+      const price = a.prixTTC ?? 0;
+      const cost = p.unitCostsByArticleId[a.id] ?? 0;
+      const unsoldStreak = consecutiveUnsoldStats(p.closings, p.today, a.id);
       return {
         articleId: a.id,
         name: a.nom,
@@ -347,8 +747,8 @@ export function buildShowcaseRescueInputsFromWorkspace(p: {
             .flatMap((s) => s.lignes)
             .filter((l) => l.articleId === a.id)
             .reduce((n, l) => n + l.qty, 0) / 7,
-        consecutiveUnsoldDays: 0,
-        avgRecentUnsoldQty: 0,
+        consecutiveUnsoldDays: unsoldStreak.days,
+        avgRecentUnsoldQty: unsoldStreak.avg,
       };
     });
 }
@@ -389,18 +789,46 @@ export function applyCloudStockContext(
   inputs: readonly StockRunwayIngredientInput[],
   snapshot: Record<string, unknown>,
 ): StockRunwayIngredientInput[] {
-  if (!Array.isArray(snapshot.ingredients)) return [];
-  const rows = new Map<string, { stock: number; order: number; cost: number }>();
-  for (const value of snapshot.ingredients) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-    const item = value as Record<string, unknown>;
-    if (typeof item.article_id !== "string") continue;
-    const raw = [item.usable_stock, item.on_order_qty, item.unit_cost_da];
-    if (raw.some((n) => n == null || !Number.isFinite(Number(n)) || Number(n) < 0)) continue;
-    rows.set(item.article_id, { stock: Number(raw[0]), order: Number(raw[1]), cost: Number(raw[2]) });
+  const rows = new Map<
+    string,
+    { stock: number; order: number; cost: number; complete: boolean }
+  >();
+  const rawIngredients = snapshot?.ingredients;
+  if (Array.isArray(rawIngredients)) {
+    for (const value of rawIngredients) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const item = value as Record<string, unknown>;
+      if (typeof item.article_id !== "string") continue;
+      const stock = finiteNonNegative(item.usable_stock);
+      const order = finiteNonNegative(item.on_order_qty);
+      const cost = finiteNonNegative(item.unit_cost_da);
+      if (stock == null || order == null) continue;
+      rows.set(item.article_id, {
+        stock,
+        order,
+        cost: cost ?? 0,
+        complete: cost != null && cost > 0,
+      });
+    }
   }
-  return inputs.flatMap((input) => {
+  return inputs.map((input) => {
     const row = rows.get(input.articleId);
-    return row ? [{ ...input, usableStock: row.stock, onOrderQty: row.order, unitCostDa: row.cost }] : [];
+    if (!row)
+      return {
+        ...input,
+        usableStock: 0,
+        onOrderQty: 0,
+        unitCostDa: 0,
+        confidence: "missing_data" as const,
+        burnSource: "missing_data" as const,
+      };
+    return {
+      ...input,
+      usableStock: row.stock,
+      onOrderQty: row.order,
+      unitCostDa: row.cost,
+      confidence: row.complete ? input.confidence : "missing_data",
+      burnSource: row.complete ? input.burnSource : "missing_data",
+    };
   });
 }
