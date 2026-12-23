@@ -26,8 +26,6 @@ function solve(
   items: FlowProductCandidate[],
   caps: number[],
   resourceIds: string[],
-  oven: number,
-  lab: number,
   maxNodes: number,
 ) {
   let nodes = 0,
@@ -193,8 +191,6 @@ export function optimizeProductionMix(
     residualProducts,
     rem,
     ids,
-    resources.at(-2)!.cap,
-    resources.at(-1)!.cap,
     solveBudget,
   );
   const alloc = solved.alloc.map((x, i) => x + variety[i]);
@@ -323,18 +319,13 @@ export function optimizeProductionMix(
           ? 60
           : c.packSize || 1;
     let gain = 0;
+    let altExact = false;
     if (isBinding && feasible) {
       const pert = caps.slice();
       pert[i] += step;
-      const alt = solve(
-        residualProducts,
-        pert,
-        ids,
-        resources.at(-2)!.cap + (i === resources.length - 2 ? step : 0),
-        resources.at(-1)!.cap + (i === resources.length - 1 ? step : 0),
-        solveBudget,
-      );
-      gain = Math.max(0, round(alt.value - solved.value));
+      const alt = solve(residualProducts, pert, ids, solveBudget);
+      altExact = alt.exact;
+      gain = altExact ? Math.max(0, round(alt.value - solved.value)) : 0;
     }
     const deficit = Math.max(0, c.firm - c.cap),
       hint = deficit
@@ -353,6 +344,7 @@ export function optimizeProductionMix(
       isBinding,
       marginalUnlockStep: step,
       marginalUnlockGainDa: gain,
+      exact: isBinding && feasible ? solved.exact && altExact : solved.exact,
       compromiseHint: hint,
       ownerUnlockHint: gain
         ? `${hint} +${gain} DA de marge potentielle.`

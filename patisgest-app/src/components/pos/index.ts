@@ -1,0 +1,11 @@
+export { default as CashWorkspace } from "../cash-workspace";
+export { default as SaleComposer } from "../sale-composer";
+export { default as SaleForm } from "../sale-form";
+export { default as SaleHistory } from "../sale-history";
+export { default as SaleTicket } from "../sale-ticket";
+export { default as CreditsWorkspace } from "../credits-workspace";
+export { default as CashClosingQuick } from "../cash-closing-quick";
+export { default as SellerBlindClosing } from "../seller-blind-closing";
+export { ClosingOperations } from "../closing-operations";
+export { default as ClotureForm } from "../cloture-form";
+export { default as AvoirForm } from "../avoir-form";

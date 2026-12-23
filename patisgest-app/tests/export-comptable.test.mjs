@@ -62,11 +62,10 @@ test('§8.3 : un écart de TVA est détecté, pas arrondi sous le tapis', () => 
   // 19 % de 1000 = 190, mais la vente annonce 150 : incohérence.
   const r = ecrituresComptables({ ventes: [vente({ totalTTC: 1150 })], avoirs: [] });
   const c = controleEquilibre(r);
-  // La somme tient par construction (TVA déduite du TTC), mais la ligne est
-  // incohérente avec le taux déclaré : c'est l'anomalie qui interdit le versement.
-  assert.equal(c.ok, true);
-  assert.equal(c.verse, false, 'on ne verse pas un export qui ne tombe pas juste');
-  assert.equal(c.ecart, 0, 'la TVA est déduite du TTC, donc Σ tient : c’est l’anomalie qui bloque');
+  // 19 % de 1000 = 190, mais la vente annonce TTC 1150 : l'écart est de 40.
+  assert.equal(c.ok, false, 'l’écart d’encaissement invalide l’export');
+  assert.equal(c.verse, false, 'on ne verse pas un export incohérent');
+  assert.equal(Math.abs(c.ecart), 40, 'la TVA recalculée au taux ne masque pas l’écart');
   assert.equal(c.anomalies, 1, 'la ligne incohérente est comptée');
 });
 
@@ -100,5 +99,5 @@ test('§8.3 : le compte auxiliaire est stable et propre (pas de doublon de casse
 });
 
 test('§8.3 : les en-têtes suivent exactement le format du CDC', () => {
-  assert.deepEqual(entetesComptables, ['date', 'piece', 'compte_auxiliaire', 'ht', 'tva', 'ttc', 'timbre_fiscal', 'sens', 'anomalie']);
+  assert.deepEqual(entetesComptables, ['date', 'piece', 'compte_auxiliaire', 'ht', 'tva', 'ttc', 'timbre_fiscal', 'sens', 'anomalie', 'tva_0_da', 'tva_9_da', 'tva_19_da']);
 });

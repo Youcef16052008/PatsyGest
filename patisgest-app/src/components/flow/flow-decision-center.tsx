@@ -20,6 +20,7 @@ import {
   applyCloudStockContext,
   buildFlowDecisionCards,
   buildFlowOptimizationInputFromDemo,
+  buildFlowOptimizationInputFromWorkspace,
   buildMultiBoutiqueVelocityInputs,
   buildShowcaseRescueInputsFromWorkspace,
   buildStockRunwayInputsFromWorkspace,
@@ -45,6 +46,7 @@ import {
   type FlowDecisionSource,
   type FlowStrategyConfig,
   type FlowStrategyPreset,
+  type FlowOptimizationResult,
   type MarginSentinelItem,
 } from "@/lib/flow-engine";
 import {
@@ -82,6 +84,7 @@ export interface FlowDecisionCenterProps {
   closings?: readonly MultiShopClosing[];
   sites?: WorkspaceSite[] | null;
   multiShopSales?: MultiShopSale[] | null;
+  canViewMoney?: boolean;
 }
 type Tab = "decisions" | "optimizer" | "runway" | "rescue" | "strategy";
 const sources: Record<FlowDecisionSource, string> = {
@@ -232,25 +235,105 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
       }),
     [entries, p.today, p.sales, p.closings, p.articles],
   );
-  const opt = useMemo(() => {
-    if (!state) return null;
-    const input = buildFlowOptimizationInputFromDemo({
-      state, targetDate: plusJours(p.today, 1), strategyConfig: config, closings: p.closings,
-    });
-    if (input.products.some((item) => !Number.isFinite(item.unitCostDa) || item.unitCostDa <= 0 || !Number.isFinite(item.sellingPriceDa) || item.sellingPriceDa <= 0)) return null;
-    return optimizeProductionMix(input);
-  }, [state, p.today, config, p.closings]);
+  const money = p.canViewMoney ?? true;
+  const optState = useMemo(() => {
+    if (p.mode === "demo") {
+      if (!state)
+        return {
+          result: null,
+          missing: ["Espace de démonstration indisponible."],
+          warnings: [],
+        };
+      const input = buildFlowOptimizationInputFromDemo({
+        state,
+        targetDate: plusJours(p.today, 1),
+        strategyConfig: config,
+        closings: p.closings,
+      });
+      if (
+        input.products.some(
+          (item) =>
+            !Number.isFinite(item.unitCostDa) ||
+            item.unitCostDa <= 0 ||
+            !Number.isFinite(item.sellingPriceDa) ||
+            item.sellingPriceDa <= 0,
+        )
+      )
+        return {
+          result: null,
+          missing: ["Prix ou coût manquant pour un produit de démonstration."],
+          warnings: [],
+        };
+      return {
+        result: optimizeProductionMix(input),
+        missing: [],
+        warnings: [],
+      };
+    }
+    if (p.mode === "supabase") {
+      if (!context)
+        return {
+          result: null,
+          missing: ["Le contexte Supabase n'est pas disponible."],
+          warnings: [],
+        };
+      const built = buildFlowOptimizationInputFromWorkspace({
+        today: plusJours(p.today, 1),
+        articles: p.articles ?? [],
+        lots: p.lots ?? [],
+        sales: p.sales ?? [],
+        unitCostsByArticleId: p.unitCostsByArticleId,
+        snapshot: context,
+        strategyConfig: config,
+      });
+      if (!built.input)
+        return {
+          result: null,
+          missing: built.missing,
+          warnings: built.warnings,
+        };
+      return {
+        result: optimizeProductionMix(built.input),
+        missing: [],
+        warnings: built.warnings,
+      };
+    }
+    return {
+      result: null,
+      missing: ["Mode non pris en charge."],
+      warnings: [],
+    };
+  }, [
+    p.mode,
+    state,
+    context,
+    p.today,
+    p.articles,
+    p.lots,
+    p.sales,
+    p.unitCostsByArticleId,
+    config,
+    p.closings,
+  ]);
+  const opt = optState.result;
   const runway = useMemo(() => {
     if (!p.articles || !p.lots || (p.mode === "supabase" && !context)) return null;
     const inputs = buildStockRunwayInputsFromWorkspace({
-      today: p.today, horizonDays: config.runwayHorizonDays, articles: p.articles,
-      lots: p.lots, sales: p.sales ?? [], demoState: state,
+      today: p.today,
+      horizonDays: config.runwayHorizonDays,
+      articles: p.articles,
+      lots: p.lots,
+      sales: p.sales ?? [],
+      demoState: state,
+      isDemo: p.mode === "demo",
+      snapshot: p.mode === "supabase" ? context : null,
+      unitCostsByArticleId: p.unitCostsByArticleId,
     });
     return computeStockRunwayRadar({
       ingredients: p.mode === "supabase" ? applyCloudStockContext(inputs, context!) : inputs,
       horizonDays: config.runwayHorizonDays, shopName: p.shop,
     });
-  }, [p.articles, p.lots, p.sales, p.today, p.shop, p.mode, context, config.runwayHorizonDays, state]);
+  }, [p.articles, p.lots, p.sales, p.today, p.shop, p.mode, context, config.runwayHorizonDays, state, p.unitCostsByArticleId]);
   const cash = useMemo(
     () =>
       runway
@@ -617,13 +700,26 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
         </div>
       )}
       {tab === "optimizer" &&
-        (state ? (
+        (p.mode === "supabase" ? (
+          optState.result ? (
+            <ProductionOptimizerView
+              opt={optState.result}
+              warnings={optState.warnings}
+              canViewMoney={money}
+            />
+          ) : (
+            <MissingDataPrompt
+              title="Optimiseur de production indisponible"
+              items={optState.missing}
+            />
+          )
+        ) : state ? (
           <FlowPlanningOptimizer
             mode="demo"
             scopeKey={p.scopeKey}
             demoState={state}
             targetDate={plusJours(p.today, 1)}
-            canViewMoney
+            canViewMoney={money}
             canEdit
             embeddedInDashboard
             onDemoSaveState={demo?.save}
@@ -984,6 +1080,109 @@ export default function FlowDecisionCenter(p: FlowDecisionCenterProps) {
     </section>
   );
 }
+function MissingDataPrompt({
+  title,
+  items,
+}: {
+  title: string;
+  items: readonly string[];
+}) {
+  return (
+    <section className="rounded-xl border border-amber-300 bg-amber-50 p-4">
+      <h3 className="font-bold">{title}</h3>
+      <ul className="mt-2 list-disc pl-4 text-sm text-amber-900">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ProductionOptimizerView({
+  opt,
+  warnings,
+  canViewMoney,
+}: {
+  opt: FlowOptimizationResult;
+  warnings: readonly string[];
+  canViewMoney: boolean;
+}) {
+  return (
+    <section className="space-y-3 rounded-xl border p-4">
+      <header>
+        <h3 className="font-bold">Mix optimal &amp; vagues</h3>
+        <p className="mt-1 text-xs text-[var(--pg-muted)]">
+          Calculé sur le snapshot réel du {opt.targetDate} ·{" "}
+          {opt.algorithm} · {opt.nodesExplored} nœuds ·{" "}
+          {opt.solveTimeMs.toFixed(1)} ms.
+        </p>
+      </header>
+      {warnings.length > 0 && (
+        <ul className="list-disc pl-4 text-xs text-amber-900">
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      )}
+      {!canViewMoney && (
+        <p className="rounded-lg bg-slate-100 p-2 text-xs">
+          Accès financier restreint : quantités et goulots uniquement.
+        </p>
+      )}
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[700px] text-start text-sm">
+          <thead>
+            <tr className="border-b text-xs">
+              <th className="p-2">Produit</th>
+              <th className="p-2">Optimal</th>
+              <th className="p-2">Total</th>
+              {canViewMoney && <th className="p-2 text-end">Marge vitrine</th>}
+              {canViewMoney && <th className="p-2 text-end">Marge totale</th>}
+              <th className="p-2">Commandes fermes manquantes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {opt.rows.map((row) => (
+              <tr key={row.productId} className="border-b">
+                <td className="p-2">
+                  {row.name}
+                  <div className="text-xs text-[var(--pg-muted)]">
+                    {row.recipeId ?? "sans recette"}
+                  </div>
+                </td>
+                <td className="p-2">{row.optimalShowcaseBatches} fournées</td>
+                <td className="p-2">
+                  {row.totalUnits} {row.unit}
+                </td>
+                {canViewMoney && (
+                  <td className="p-2 text-end">
+                    {dinars(row.showcaseMarginDa, false)}
+                  </td>
+                )}
+                {canViewMoney && (
+                  <td className="p-2 text-end">
+                    {dinars(row.totalMarginDa, false)}
+                  </td>
+                )}
+                <td className="p-2">{row.firmOrderUnmetBatches}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {opt.primaryBottleneck && (
+        <p className="rounded-lg bg-slate-100 p-2 text-xs">
+          Goulot n°1 : {opt.primaryBottleneck.resourceName} —{" "}
+          {canViewMoney
+            ? `+${dinars(opt.primaryBottleneck.marginalUnlockGainDa, false)} déblocable`
+            : "quantité déblocable"}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function Metric({
   label,
   value,
