@@ -9,6 +9,13 @@ const allowedDevOrigins = [
     : []),
 ];
 
+// Aucune URL de projet Supabase ni de branche n'est codée en dur : le mode
+// test isolé reste un opt-in explicite de preview et suppose une URL publique.
+const isolatedTestPreview =
+  process.env.VERCEL_ENV === "preview" &&
+  process.env.PATISGEST_ISOLATED_TEST_PREVIEW === "1" &&
+  Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL);
+
 const nextConfig: NextConfig = {
   output: "standalone",
   // Les scripts du dépôt lancent Next depuis patisgest-app (deux lockfiles).
@@ -19,12 +26,8 @@ const nextConfig: NextConfig = {
   env: {
     PATISGEST_PREVIEW_BLOCKED: process.env.VERCEL_ENV === "preview" ? "1" : "0",
     // Drapeau non secret figé : jamais de promotion d'un build relié au test.
-    PATISGEST_ISOLATED_TEST_BUILD: process.env.VERCEL_ENV === "preview" &&
-      process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
-    PATISGEST_ISOLATED_TEST_ENABLED: process.env.VERCEL_ENV === "preview" &&
-      process.env.PATISGEST_ISOLATED_TEST_PREVIEW === "1" &&
-      process.env.VERCEL_GIT_COMMIT_REF === "arena/265d0f29-patsygest" &&
-      process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
+    PATISGEST_ISOLATED_TEST_BUILD: isolatedTestPreview ? "1" : "0",
+    PATISGEST_ISOLATED_TEST_ENABLED: isolatedTestPreview ? "1" : "0",
     // RT-07 : le mode gratuit est un opt-in explicite. La variable publique
     // est aussi disponible côté navigateur ; conserver le nom serveur historique.
     NEXT_PUBLIC_PATISGEST_MODE_GRATUIT:
@@ -66,6 +69,12 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: securityHeaders,
+      },
+      {
+        source: "/hors-ligne",
+        headers: [
+          { key: "X-Patisgest-Offline-Shell", value: "1" },
+        ],
       },
       {
         source: "/vitrine/suivi/:path*",

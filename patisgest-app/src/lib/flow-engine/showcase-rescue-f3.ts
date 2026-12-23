@@ -50,15 +50,27 @@ export function computeShowcaseRescueReport(p: {
       unsold = Math.max(0, remaining - expected),
       trim = days >= 4 ? 20 : days >= 3 ? 15 : 0;
     if (!unsold && !trim) continue;
-    const ratio = produced ? unsold / produced : 0,
-      discount = ratio >= 0.45 ? 35 : ratio >= 0.25 ? 25 : 20,
-      costFloor = cost ? ceil10(cost * floor) : 0,
-      target = price ? floor10(price * (1 - discount / 100)) : 0,
-      promo = !missingPricingData && costFloor <= price ? Math.min(price, Math.max(costFloor, target)) : 0,
-      actual =
-        promo > 0 && promo < price
-          ? Math.round(((price - promo) / price) * 100)
-          : 0;
+    const zeroUnsold = unsold <= 0;
+    const ratio = produced ? unsold / produced : 0;
+    const discount = zeroUnsold
+      ? 0
+      : ratio >= 0.45
+        ? 35
+        : ratio >= 0.25
+          ? 25
+          : 20;
+    const costFloor = cost ? ceil10(cost * floor) : 0;
+    const target = zeroUnsold || !price ? price : floor10(price * (1 - discount / 100));
+    const promo = zeroUnsold
+      ? price
+      : !missingPricingData && costFloor <= price
+        ? Math.min(price, Math.max(costFloor, target))
+        : 0;
+    const actual =
+      zeroUnsold || promo <= 0 || promo >= price
+        ? 0
+        : Math.round(((price - promo) / price) * 100);
+    const estimatedCash = zeroUnsold ? 0 : actual > 0 ? Math.round(unsold * promo) : 0;
     items.push({
       articleId: x.articleId,
       name: x.name,
@@ -71,13 +83,13 @@ export function computeShowcaseRescueReport(p: {
       costFloorPriceDa: costFloor,
       recommendedDiscountPct: actual,
       recommendedPromoPriceDa: promo,
-      estimatedRescueCashDa: actual > 0 ? Math.round(unsold * promo) : 0,
+      estimatedRescueCashDa: estimatedCash,
       missingPricingData,
       confidence: missingPricingData ? "missing_data" : coldStart ? "cold_start" : "reliable",
       marginPerPromoUnitDa: promo > 0 ? Math.round(promo - cost) : 0,
       autoTrimTomorrowPct: trim,
       consecutiveUnsoldDays: days,
-      reason: `${unsold} invendu(s) probable(s)${missingPricingData ? " · prix ou coût manquant : renseigner la fiche" : costFloor > price ? " · coût trop élevé pour proposer une réduction" : ""}${trim ? ` · invendus ${days} jours → -${trim}% demain` : ""}`,
+      reason: `${unsold} invendu(s) probable(s)${zeroUnsold ? " · aucun invendu : pas de réduction" : ""}${missingPricingData ? " · prix ou coût manquant : renseigner la fiche" : costFloor > price ? " · coût trop élevé pour proposer une réduction" : ""}${trim ? ` · invendus ${days} jours → -${trim}% demain` : ""}`,
     });
   }
   items.sort(

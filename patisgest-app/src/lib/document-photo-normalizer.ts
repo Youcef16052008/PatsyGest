@@ -4,6 +4,7 @@
  */
 
 import { matchCatalogArticle, parseSupplierInvoiceText, type CatalogMatchOption } from "./invoice-photo-parser.ts";
+import { convertQuantityAndUnitPrice, getUnitFamily, normalizeUnit, toStorageUnit, type CanonicalUnit, type UnitFamily } from "./units-dz.ts";
 
 export type AnalyzedDocumentType =
   | "fournisseur"
@@ -41,38 +42,20 @@ export type AnalyzedDocumentResult = {
 export type InputStockUnit = StockUnit | "cl";
 
 type UnitSpec = {
-  canonical: InputStockUnit;
+  canonical: CanonicalUnit;
   storage: StockUnit;
-  family: "mass" | "volume" | "count";
+  family: UnitFamily;
   toBase: number;
 };
 
 function parseUnitSpec(raw: string | undefined): UnitSpec {
-  const u = (raw ?? "").trim().toLowerCase();
-  if (["kg", "kilo", "kilos", "kilogramme", "kilogrammes"].includes(u)) {
-    return { canonical: "kg", storage: "kg", family: "mass", toBase: 1000 };
-  }
-  if (["g", "gr", "gramme", "grammes"].includes(u)) {
-    return { canonical: "g", storage: "g", family: "mass", toBase: 1 };
-  }
-  if (["l", "lt", "litre", "litres"].includes(u)) {
-    return { canonical: "L", storage: "L", family: "volume", toBase: 1000 };
-  }
-  if (["cl", "centilitre", "centilitres"].includes(u)) {
-    return { canonical: "cl", storage: "ml", family: "volume", toBase: 10 };
-  }
-  if (["ml", "millilitre", "millilitres"].includes(u)) {
-    return { canonical: "ml", storage: "ml", family: "volume", toBase: 1 };
-  }
-  return { canonical: "pcs", storage: "pcs", family: "count", toBase: 1 };
+  const canonical = normalizeUnit(raw);
+  if (!canonical) return { canonical: "pcs", storage: "pcs", family: "count", toBase: 1 };
+  return { canonical, storage: toStorageUnit(canonical), family: getUnitFamily(canonical), toBase: 1 };
 }
 
 export function normalizeStockUnit(raw: string | undefined): StockUnit {
   return parseUnitSpec(raw).storage;
-}
-
-export function isCentilitreUnit(raw: string | undefined): boolean {
-  return parseUnitSpec(raw).canonical === "cl";
 }
 
 function roundQty6(value: number): number {
@@ -80,6 +63,10 @@ function roundQty6(value: number): number {
   if (rounded > 0) return rounded;
   // Conserve jusqu'à 6 chiffres significatifs pour les micro-dosages (< 0.000001)
   return value > 0 ? Number(value.toPrecision(6)) : 0;
+}
+
+export function isCentilitreUnit(raw: string | undefined): boolean {
+  return parseUnitSpec(raw).canonical === "cl";
 }
 
 function roundPricePrecise(value: number): number {
@@ -105,51 +92,21 @@ export function convertStockUnitQuantityAndPrice(
   incompatible: boolean;
   error?: string;
 } {
-  const fromSpec = parseUnitSpec(fromUnit);
-  const targetSpec = parseUnitSpec(targetUnitRaw ?? fromSpec.storage);
-  const targetUnit = targetSpec.storage;
-
-  if (!Number.isFinite(quantity) || quantity <= 0) {
+  const targetUnit = toStorageUnit(targetUnitRaw ?? fromUnit);
+  const result = convertQuantityAndUnitPrice(quantity, unitPriceDa, fromUnit, targetUnit, "fr");
+  if (!result.valid) {
     return {
       quantity: 0,
       unitPriceDa: 0,
       targetUnit,
       valid: false,
-      incompatible: false,
-      error: "Quantité invalide (nombre strictement positif requis).",
+      incompatible: result.incompatible,
+      error: result.error,
     };
   }
-  const safePu = Number.isFinite(unitPriceDa) && unitPriceDa >= 0 ? unitPriceDa : 0;
-
-  if (fromSpec.family !== targetSpec.family) {
-    return {
-      quantity: 0,
-      unitPriceDa: 0,
-      targetUnit,
-      valid: false,
-      incompatible: true,
-      error: `Unités incompatibles : impossible de convertir « ${fromSpec.canonical} » vers « ${targetUnit} ».`,
-    };
-  }
-
-  const factor = fromSpec.toBase / targetSpec.toBase;
-  const rawConvertedQty = quantity * factor;
-  const convertedQty = roundQty6(rawConvertedQty);
-  if (!(convertedQty > 0)) {
-    return {
-      quantity: 0,
-      unitPriceDa: 0,
-      targetUnit,
-      valid: false,
-      incompatible: false,
-      error: "Quantité convertie trop faible pour être enregistrée.",
-    };
-  }
-
-  const convertedPu = factor === 1 ? roundPricePrecise(safePu) : roundPricePrecise(safePu / factor);
   return {
-    quantity: convertedQty,
-    unitPriceDa: convertedPu,
+    quantity: result.qty,
+    unitPriceDa: result.unitPriceDa,
     targetUnit,
     valid: true,
     incompatible: false,

@@ -116,7 +116,15 @@ self.addEventListener("fetch", (event) => {
         // Le cache de la coquille est un confort : son échec ne doit pas
         // empêcher de servir la page quand le réseau est là.
         try {
-          if (response.ok && response.type === "basic") {
+          if (
+            response.ok &&
+            response.type === "basic" &&
+            !response.redirected &&
+            (response.headers.get("content-type") || "")
+              .toLowerCase()
+              .includes("text/html") &&
+            response.headers.get("x-patisgest-offline-shell") === "1"
+          ) {
             const cache = await caches.open(CACHE_COQUILLE);
             await cache.put(COQUILLE, response.clone());
           }

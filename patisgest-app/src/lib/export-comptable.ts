@@ -24,6 +24,13 @@
  */
 
 import { calculerTimbreFiscalDz } from "./fiscalite-dz.ts";
+import { centsToDa, daToCents, roundHalfUp } from "./money-dz.ts";
+
+export type VentilationTvaCentimes = {
+  tva0Cents: number;
+  tva9Cents: number;
+  tva19Cents: number;
+};
 
 export type LigneTvaComptable = {
   ht?: number;
@@ -70,6 +77,8 @@ export type EcritureComptable = {
   credit: number;
   sens: "vente" | "avoir";
   anomalie: boolean;
+  /** Ventilation TVA par taux, recalculée à partir des lignes stockées (ou de l'en-tête). */
+  ventilationTva: VentilationTvaCentimes;
 };
 
 export const entetesComptables = [
@@ -81,12 +90,36 @@ export const entetesComptables = [
   "ttc",
   "timbre_fiscal",
   "sens",
-  "anomalie",
-] as const;
+    "anomalie",
+    "tva_0_da",
+    "tva_9_da",
+    "tva_19_da",
+  ] as const;
 
-const versCentimes = (da: number) => Math.round((da + Math.sign(da) * Number.EPSILON) * 100);
-const depuisCentimes = (centimes: number) => centimes / 100;
-const arrondi2 = (n: number) => depuisCentimes(versCentimes(n));
+const versCentimes = daToCents;
+const depuisCentimes = centsToDa;
+const arrondi2 = (n: number) => centsToDa(daToCents(n));
+
+const TVA_RATES = [0, 9, 19] as const;
+const ventilationVide = (): VentilationTvaCentimes => ({ tva0Cents: 0, tva9Cents: 0, tva19Cents: 0 });
+
+function tauxBucket(taux: number): keyof VentilationTvaCentimes | null {
+  if (taux === 0) return "tva0Cents";
+  if (taux === 9) return "tva9Cents";
+  if (taux === 19) return "tva19Cents";
+  return null;
+}
+
+function ajouterVentilation(v: VentilationTvaCentimes, taux: number, tvaCents: number, signe: 1 | -1): void {
+  const bucket = tauxBucket(taux);
+  if (!bucket) return;
+  v[bucket] += signe * tvaCents;
+}
+
+/** TTC attendu d'une ligne à HT et taux, au centime (half-up, pas de tolérance proportionnelle). */
+function attenduTtcCents(htCents: number, taux: number): number {
+  return roundHalfUp((htCents * (100 + taux)) / 100);
+}
 
 /** Compte auxiliaire stable : dérivé du site, normalisé. */
 export function compteAuxiliaire(site: string): string {
@@ -125,90 +158,87 @@ function ligne(
   const ht = nonFini ? 0 : arrondi2(htBrut);
   const ttc = nonFini ? 0 : arrondi2(ttcBrut);
   const timbreFiscal = nonFini ? 0 : arrondi2(Math.max(0, timbreBrut));
-  // La TVA est ce qui a été encaissé en plus du HT : TTC − HT. C'est la seule
-  // valeur qu'on puisse affirmer (le taux peut avoir changé en cours de mois).
-  const tva = nonFini ? 0 : depuisCentimes(versCentimes(ttc) - versCentimes(ht));
-  // Contrôle indépendant :
-  //  - Si le ticket mélange plusieurs taux (ex: Baguette 0 % + Gâteau 19 %),
-  //    on vérifie l'équilibre ligne par ligne ou via l'encadrement [minTva, maxTva].
-  //  - Sinon (taux unique), on tolère l'écart d'arrondi cumulé multi-lignes
-  //    (ML-16 : 0,01 DA × nb_lignes) ou on vérifie la somme exacte des TTC lignes.
+
+  const ventilation = ventilationVide();
   let anomalie = nonFini;
+  let htFinal = ht;
+  let tvaFinal = nonFini ? 0 : arrondi2(ttc - ht);
+  let ttcFinal = ttc;
+
   if (!nonFini) {
-    const nbLignes = src.lignes?.length ?? 0;
-    const tauxDistincts = Array.from(
-      new Set(
-        (src.lignes ?? [])
-          .map((l) => l.tva)
-          .filter((t): t is number => typeof t === "number" && Number.isFinite(t)),
-      ),
-    );
-    if (tauxDistincts.length > 1) {
-      let sommeLignesTTC = 0;
-      let toutesChiffrees = true;
-      for (const l of src.lignes ?? []) {
-        const lineTva = typeof l.tva === "number" && Number.isFinite(l.tva) ? l.tva : 0;
-        const lineHt =
+    const detail = src.lignes ?? [];
+    if (detail.length > 0) {
+      let sommeHt = 0;
+      let sommeTtc = 0;
+      let sommeTva = 0;
+      let complet = true;
+      for (const l of detail) {
+        const taux = typeof l.tva === "number" && Number.isFinite(l.tva) ? l.tva : null;
+        const htLigne =
           typeof l.ht === "number" && Number.isFinite(l.ht)
             ? l.ht
             : typeof l.qte === "number" && typeof l.puHT === "number"
               ? l.qte * l.puHT
               : null;
-        if (typeof l.ttc === "number" && Number.isFinite(l.ttc)) {
-          sommeLignesTTC += l.ttc;
-        } else if (lineHt !== null) {
-          sommeLignesTTC += lineHt * (1 + lineTva / 100);
-        } else {
-          toutesChiffrees = false;
+        const ttcLigne = typeof l.ttc === "number" && Number.isFinite(l.ttc) ? l.ttc : null;
+        if (taux === null || htLigne === null || ttcLigne === null || !TVA_RATES.some((r) => r === taux)) {
+          complet = false;
+          break;
         }
-      }
-      if (toutesChiffrees && nbLignes > 0) {
-        const tolMultiTaux = Math.max(0.05, arrondi2(0.01 * nbLignes));
-        anomalie = Math.abs(arrondi2(sommeLignesTTC - ttc)) > tolMultiTaux;
-      } else {
-        const minTTC = arrondi2(ht * (1 + Math.min(...tauxDistincts) / 100));
-        const maxTTC = arrondi2(ht * (1 + Math.max(...tauxDistincts) / 100));
-        const tolMultiTaux = Math.max(0.02, arrondi2(0.01 * nbLignes));
-        anomalie = ttc < minTTC - tolMultiTaux || ttc > maxTTC + tolMultiTaux;
-      }
-    } else {
-      const attenduTTC = arrondi2(ht * (1 + tauxBrut / 100));
-      const ecartGlobal = Math.abs(arrondi2(attenduTTC - ttc));
-      // ML-16 : sur un ticket multi-lignes au même taux, chaque ligne est arrondie
-      // au centime indépendamment ; la somme des TTC peut différer de round(ΣHT*(1+tva))
-      // jusqu'à 0,01 DA par ligne sans être une anomalie comptable.
-      const toleranceArrondi = nbLignes > 1 ? arrondi2(0.01 * nbLignes) : 0.01;
-      if (ecartGlobal <= toleranceArrondi) {
-        anomalie = false;
-      } else if (nbLignes > 1) {
-        let sommeLignesTTC = 0;
-        let toutesLignesTtc = true;
-        for (const l of src.lignes ?? []) {
-          if (typeof l.ttc === "number" && Number.isFinite(l.ttc)) {
-            sommeLignesTTC += l.ttc;
-          } else {
-            toutesLignesTtc = false;
-            break;
-          }
+        const htC = daToCents(htLigne);
+        const ttcC = daToCents(ttcLigne);
+        if (Math.abs(attenduTtcCents(htC, taux) - ttcC) > 1) {
+          complet = false;
+          break;
         }
-        anomalie = !(toutesLignesTtc && Math.abs(arrondi2(sommeLignesTTC - ttc)) <= 0.01);
+        const tvaC = ttcC - htC;
+        sommeHt += htC;
+        sommeTtc += ttcC;
+        sommeTva += tvaC;
+        ajouterVentilation(ventilation, taux, tvaC, 1);
+      }
+      if (complet) {
+        htFinal = centsToDa(sommeHt);
+        ttcFinal = centsToDa(sommeTtc);
+        tvaFinal = centsToDa(sommeTva);
+        if (Math.abs(daToCents(htBrut) - sommeHt) > 1 || Math.abs(daToCents(ttcBrut) - sommeTtc) > 1) {
+          anomalie = true;
+        }
       } else {
         anomalie = true;
       }
+    } else {
+      const htC = daToCents(htBrut);
+      const ttcC = daToCents(ttcBrut);
+      const tvaAttenduC = attenduTtcCents(htC, tauxBrut) - htC;
+      if (Math.abs(attenduTtcCents(htC, tauxBrut) - ttcC) > 1) anomalie = true;
+      // TVA recalculée depuis HT et le taux, pas déduite du TTC annoncé.
+      tvaFinal = centsToDa(tvaAttenduC);
+      htFinal = ht;
+      ttcFinal = ttc;
+      const bucket = tauxBucket(tauxBrut);
+      if (bucket) ventilation[bucket] = tvaAttenduC;
+      else anomalie = true;
     }
   }
+
   return {
     date: src.date,
     piece: src.numero,
     compteAuxiliaire: compteAuxiliaire(src.site),
-    ht: arrondi2(signe * ht),
-    tva: arrondi2(signe * tva),
-    ttc: arrondi2(signe * ttc),
+    ht: arrondi2(signe * htFinal),
+    tva: arrondi2(signe * tvaFinal),
+    ttc: arrondi2(signe * ttcFinal),
     timbreFiscal,
-    debit: sens === "vente" ? arrondi2(ttc) : 0,
-    credit: sens === "avoir" ? arrondi2(ttc) : 0,
+    debit: sens === "vente" ? arrondi2(ttcFinal) : 0,
+    credit: sens === "avoir" ? arrondi2(ttcFinal) : 0,
     sens,
     anomalie,
+    ventilationTva: {
+      tva0Cents: signe * ventilation.tva0Cents,
+      tva9Cents: signe * ventilation.tva9Cents,
+      tva19Cents: signe * ventilation.tva19Cents,
+    },
   };
 }
 
@@ -393,36 +423,76 @@ export function construireSyntheseG50Centimes(input: {
 }): SyntheseG50Centimes {
   const acc = new Map<number, { ht: number; tva: number; ttc: number; pieces: Set<string> }>();
   const nonVentilees: string[] = [];
+
   const ajouter = (rate: number, htDa: number, ttcDa: number, sign: 1 | -1, piece: string, pieceKey = piece) => {
-    if (![0, 9, 19].includes(rate) || !Number.isFinite(htDa) || !Number.isFinite(ttcDa)) {
+    if (!TVA_RATES.some((r) => r === rate) || !Number.isFinite(htDa) || !Number.isFinite(ttcDa)) {
       nonVentilees.push(piece);
       return;
     }
-    const ht = versCentimes(htDa), ttc = versCentimes(ttcDa), tva = ttc - ht;
+    const ht = versCentimes(htDa);
+    const ttc = versCentimes(ttcDa);
+    if (Math.abs(attenduTtcCents(ht, rate) - ttc) > 1) {
+      nonVentilees.push(piece);
+      return;
+    }
+    const tva = ttc - ht;
     const row = acc.get(rate) ?? { ht: 0, tva: 0, ttc: 0, pieces: new Set<string>() };
-    row.ht += sign * ht; row.tva += sign * tva; row.ttc += sign * ttc; row.pieces.add(pieceKey);
+    row.ht += sign * ht;
+    row.tva += sign * tva;
+    row.ttc += sign * ttc;
+    row.pieces.add(pieceKey);
     acc.set(rate, row);
   };
+
   for (const v of input.ventes) {
     const detail = v.lignes ?? [];
-    const rates = [...new Set(detail.map((x) => x.tva).filter((x): x is number => typeof x === "number" && Number.isFinite(x)))];
-    if (rates.length > 1) {
-      let complete = true;
+    if (detail.length > 0) {
+      let complet = true;
       for (const line of detail) {
-        const ht = typeof line.ht === "number" ? line.ht : typeof line.qte === "number" && typeof line.puHT === "number" ? line.qte * line.puHT : null;
-        if (typeof line.tva !== "number" || ht === null || typeof line.ttc !== "number") { complete = false; break; }
-        ajouter(line.tva, ht, line.ttc, 1, v.numero, v.id);
+        const rate = typeof line.tva === "number" ? line.tva : null;
+        const ht =
+          typeof line.ht === "number"
+            ? line.ht
+            : typeof line.qte === "number" && typeof line.puHT === "number"
+              ? line.qte * line.puHT
+              : null;
+        const ttc = typeof line.ttc === "number" ? line.ttc : null;
+        if (rate === null || ht === null || ttc === null || !TVA_RATES.some((r) => r === rate)) {
+          complet = false;
+          break;
+        }
+        if (Math.abs(attenduTtcCents(versCentimes(ht), rate) - versCentimes(ttc)) > 1) {
+          complet = false;
+          break;
+        }
       }
-      if (!complete) nonVentilees.push(v.numero);
+      if (!complet) {
+        nonVentilees.push(v.numero);
+        continue;
+      }
+      for (const line of detail) {
+        const rate = line.tva as number;
+        const ht = (line.ht ?? (line.qte as number) * (line.puHT as number)) as number;
+        const ttc = line.ttc as number;
+        ajouter(rate, ht, ttc, 1, v.numero, v.id);
+      }
     } else {
-      const rate = rates[0] ?? v.tva;
-      ajouter(rate, v.totalHT, v.totalTTC, 1, v.numero);
+      ajouter(v.tva, v.totalHT, v.totalTTC, 1, v.numero);
     }
   }
   for (const a of input.avoirs) ajouter(a.tva, a.totalHT, a.totalTTC, -1, a.numero);
+
   return {
     complete: nonVentilees.length === 0,
-    lignes: [...acc.entries()].sort(([a], [b]) => a - b).map(([tauxTvaPct, row]) => ({ tauxTvaPct, baseHtCentimes: row.ht, tvaCentimes: row.tva, ttcCentimes: row.ttc, pieces: row.pieces.size })),
+    lignes: [...acc.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([tauxTvaPct, row]) => ({
+        tauxTvaPct,
+        baseHtCentimes: row.ht,
+        tvaCentimes: row.tva,
+        ttcCentimes: row.ttc,
+        pieces: row.pieces.size,
+      })),
     piecesNonVentilees: [...new Set(nonVentilees)].sort(),
   };
 }
@@ -438,6 +508,8 @@ export type ControleEquilibre = {
   totalTTC: number;
   totalTimbreFiscal: number;
   anomalies: number;
+  /** Ventilation TVA par taux, recalculée à partir des lignes stockées (centimes). */
+  ventilationTva: VentilationTvaCentimes;
 };
 
 /**
@@ -451,11 +523,15 @@ export function controleEquilibre(lignes: EcritureComptable[]): ControleEquilibr
   let ttcCents = 0;
   let timbreCents = 0;
   let anomalies = 0;
+  const ventilationTva = ventilationVide();
   for (const l of lignes) {
     htCents += versCentimes(l.ht);
     tvaCents += versCentimes(l.tva);
     ttcCents += versCentimes(l.ttc);
     timbreCents += versCentimes(l.timbreFiscal ?? 0);
+    ventilationTva.tva0Cents += l.ventilationTva?.tva0Cents ?? 0;
+    ventilationTva.tva9Cents += l.ventilationTva?.tva9Cents ?? 0;
+    ventilationTva.tva19Cents += l.ventilationTva?.tva19Cents ?? 0;
     if (l.anomalie) anomalies += 1;
   }
   const ht = depuisCentimes(htCents);
@@ -463,21 +539,18 @@ export function controleEquilibre(lignes: EcritureComptable[]): ControleEquilibr
   const ttc = depuisCentimes(ttcCents);
   const timbre = depuisCentimes(timbreCents);
   const ecart = depuisCentimes(ttcCents - (htCents + tvaCents));
-  // Deux conditions distinctes, et il faut les tenir séparées :
-  //  * `ok`      : la somme tient (Σ HT + Σ TVA = Σ TTC) ;
-  //  * `verse`   : l'export est remettable au comptable, donc la somme tient
-  //                ET aucune ligne n'est incohérente avec son taux de TVA.
-  // Un export qui « tient » arithmétiquement parce qu'on a déduit la TVA du TTC
-  // peut malgré tout contenir une ligne fausse. C'est `verse` qui bloque.
-  const ok = Math.abs(ecart) < 0.005;
+  // `ok` intègre les anomalies : une ligne incohérente ne peut pas être
+  // masquée par une somme qui tombe juste par construction.
+  const ok = Math.abs(ecart) < 0.005 && anomalies === 0;
   return {
     ok,
-    verse: ok && anomalies === 0,
+    verse: ok,
     ecart,
     totalHT: ht,
     totalTVA: tva,
     totalTTC: ttc,
     totalTimbreFiscal: timbre,
     anomalies,
+    ventilationTva,
   };
 }

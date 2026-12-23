@@ -26,6 +26,7 @@ import { createDemoWorkspace, demoLots, demoTomorrowPlan } from "../demo-workspa
 import { recipeCost } from "../patisgest-store";
 import { jourLocal, plusJours } from "../workspace-data";
 import type { FlowDecisionAuditEntry, FlowOptimizationInput } from "./types";
+const ZERO = 0;
 const base = (
   patch: Partial<FlowOptimizationInput> = {},
 ): FlowOptimizationInput => ({
@@ -287,7 +288,7 @@ test("un coût absent ne produit ni marge fictive ni promotion à perte", () => 
   const product = {
     articleId: "e", name: "Éclair", unit: "pcs", producedToday: 30,
     soldToday: 5, remainingToday: 25, sellingPriceDa: 200, unitCostDa: 0,
-    avgDailySales: 10, consecutiveUnsoldDays: 0, avgRecentUnsoldQty: 0,
+    avgDailySales: 10, consecutiveUnsoldDays: ZERO, avgRecentUnsoldQty: 0,
   };
   const report = computeShowcaseRescueReport({ currentHour: 17, products: [product] });
   assert.equal(report.items[0].missingPricingData, true);
@@ -583,10 +584,24 @@ test("Flow : démarrage prudent, données financières et stock vérifié", () =
   assert.equal(enriched[0].usableStock, 2);
   assert.equal(enriched[0].onOrderQty, 25);
   assert.equal(enriched[0].unitCostDa, 90);
-  assert.deepEqual(applyCloudStockContext([ingredient], { ingredients: [{ article_id: "farine", usable_stock: "invalid", on_order_qty: 1, unit_cost_da: 0 }] }), []);
+  const partial = applyCloudStockContext(
+    [ingredient],
+    { ingredients: [{ article_id: "farine", usable_stock: "invalid", on_order_qty: 1, unit_cost_da: 0 }] },
+  );
+  assert.equal(partial.length, 1);
+  assert.equal(partial[0].confidence, "missing_data");
+  assert.equal(partial[0].usableStock, 0);
+  assert.equal(partial[0].burnSource, "missing_data");
+
+  const unmatched = applyCloudStockContext([ingredient], {
+    ingredients: [{ article_id: "autre", usable_stock: 3, on_order_qty: 0, unit_cost_da: 4 }],
+  });
+  assert.equal(unmatched.length, 1);
+  assert.equal(unmatched[0].confidence, "missing_data");
+  assert.equal(unmatched[0].usableStock, 0);
 
   const product = { articleId: "e", name: "Éclair", unit: "pcs", producedToday: 100, soldToday: 40,
-    remainingToday: 60, sellingPriceDa: 200, unitCostDa: 90, avgDailySales: 50, consecutiveUnsoldDays: 0, avgRecentUnsoldQty: 0 };
+    remainingToday: 60, sellingPriceDa: 200, unitCostDa: 90, avgDailySales: 50, consecutiveUnsoldDays: ZERO, avgRecentUnsoldQty: 0 };
   assert.equal(computeShowcaseRescueReport({ currentHour: 16, products: [product], salesHistoryDays: 20 }).items.length, 0);
   const cold = computeShowcaseRescueReport({ currentHour: 17, products: [product], salesHistoryDays: 20 });
   assert.equal(cold.items[0].confidence, "cold_start");
