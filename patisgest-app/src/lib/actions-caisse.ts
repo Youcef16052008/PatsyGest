@@ -116,7 +116,7 @@ export async function sellCart(_prev: SaleState, formData: FormData): Promise<Sa
     return { erreur: e instanceof Error ? e.message : "Panier invalide." };
   }
 
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
 
   try {
     const supabase = await createClient();
@@ -370,7 +370,7 @@ export type ZImportResult = {
 export async function importZReal(_prev: SaleState, formData: FormData): Promise<SaleState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   if (!estProprietaireSeul(ctx.role)) return { erreur: "L’import de Z est réservé au propriétaire." };
 
   const date = String(formData.get("date") ?? "").trim();
@@ -455,7 +455,7 @@ export type AvoirResult = {
 export async function createAvoir(_prev: AvoirState, formData: FormData): Promise<AvoirState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session expirée. Reconnectez-vous." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   if (!estProprietaireSeul(ctx.role)) return { erreur: "Seul le propriétaire peut enregistrer un avoir ou retour." };
 
   const venteId = String(formData.get("venteId") ?? "").trim();
@@ -565,7 +565,7 @@ export async function configurerSecuriteCaisseAction(
 ): Promise<CashSecurityState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session expirée. Reconnectez-vous." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise pour modifier la sécurité caisse." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise pour modifier la sécurité caisse." };
   if (!estProprietaireSeul(ctx.role)) {
     return { erreur: "La configuration de la sécurité caisse est réservée au propriétaire." };
   }
@@ -683,7 +683,7 @@ export async function chargerSyntheseJourCaisseAction(input: {
   fondInitialDa?: number;
 }): Promise<{ ok: boolean; synthese?: DailyCashSynthese | null; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Connexion serveur requise." };
   if (ctx.role !== "proprietaire") return { ok: false, erreur: "Synthèse réservée au propriétaire." };
 
   const siteId = String(input.siteId ?? "").trim();

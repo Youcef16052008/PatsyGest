@@ -92,7 +92,7 @@ export async function createCreditCloud(input: {
   modeReglementInitial?: "especes" | "carte" | "mobile" | "cheque_virement";
 }): Promise<{ ok: boolean; entry?: CreditEntry; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Connexion serveur requise." };
   if (!canUseCredits(ctx.role)) return { ok: false, erreur: "Carnet réservé au comptoir." };
 
   const nom = input.nomDebiteur.trim();
@@ -170,7 +170,7 @@ export async function payCreditCloud(
   siteId?: string | null,
 ): Promise<{ ok: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Connexion serveur requise." };
   if (!canUseCredits(ctx.role)) return { ok: false, erreur: "Carnet réservé au comptoir." };
   if (!UUID_RE.test(creditId)) return { ok: false, erreur: "Crédit invalide." };
   const amount = Math.round(Number(montantDa) * 100) / 100;
@@ -212,7 +212,7 @@ export async function payCreditCloud(
 /** Annulation / clôture exceptionnelle d'une dette — propriétaire uniquement (RPC atomique FOR UPDATE). */
 export async function cancelCreditCloud(creditId: string): Promise<{ ok: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Connexion serveur requise." };
   if (!canManageCreditsAdmin(ctx.role)) {
     return { ok: false, erreur: "Seul le propriétaire peut annuler ou modifier une dette." };
   }
@@ -242,7 +242,7 @@ export async function updateCreditTotalCloud(
   note?: string,
 ): Promise<{ ok: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Connexion serveur requise." };
   if (!canManageCreditsAdmin(ctx.role)) {
     return { ok: false, erreur: "Seul le propriétaire peut modifier le montant d’une dette." };
   }

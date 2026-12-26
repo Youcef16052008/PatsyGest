@@ -152,7 +152,7 @@ export async function resolveOwnerPriceAlertCloud(
   nouveauPrixDa?: number | null,
 ): Promise<{ ok: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Connexion serveur requise." };
   if (!estProprietaireSeul(ctx.role)) return { ok: false, erreur: "Réservé au propriétaire." };
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(alertId ?? "").trim())) {
     return { ok: false, erreur: "Alerte invalide." };
