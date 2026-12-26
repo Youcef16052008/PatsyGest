@@ -6,6 +6,7 @@ import { computeCashReconciliation, computeReconciliation, type CashDrawerDeclar
 import { lireVentesPeriode } from "@/lib/workspace-read";
 import { parseSyntheseJourCaisse, type DailyCashSynthese } from "@/lib/daily-cash-truth";
 import { computeActiveCumpByArticle, computeConnectedRecipeUnitCosts, type ConnectedCostVersion } from "@/lib/connected-recipe-costs";
+import { computeSigOverheadPct } from "@/lib/module-loaders";
 import { lireLotsPourArticles, type ClientLots } from "@/lib/lots-batch";
 import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
 import type { QuickPriceAlert } from "@/components/ingredient-impact-panel";
@@ -236,8 +237,7 @@ export async function loadRecettesModuleData(supabase: Awaited<ReturnType<typeof
   }
   const puByArt = computeActiveCumpByArticle(lotRows, histPuFallback);
   const rawSig = (sigRes?.data as { config_json?: Record<string, unknown> | null } | null)?.config_json ?? null;
-  const rawOverhead = Number(rawSig?.overheadRatePct ?? rawSig?.overhead_rate_pct ?? 0);
-  const initialSigOverheadPct = Number.isFinite(rawOverhead) && rawOverhead > 0 ? Math.round(rawOverhead * 100) / 100 : null;
+  const initialSigOverheadPct = computeSigOverheadPct(rawSig);
   const stockSuggestions = artRows
     .filter((a) => a.niveau === "matiere" || a.niveau === "sous_recette")
     .map((a) => ({
