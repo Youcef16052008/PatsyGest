@@ -1,4 +1,3 @@
-  id uuid primary key default gen_random_uuid(),
   client_id uuid not null references public.clients(id) on delete cascade,
   nom text not null check (char_length(trim(nom)) between 1 and 160),
   categorie text not null default 'Pâtisserie' check (char_length(categorie) <= 80),

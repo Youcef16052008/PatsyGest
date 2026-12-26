@@ -2268,3 +2268,5 @@ begin
  c:=public.suite_exiger(array['proprietaire','vendeur'],array['caisse']);
  phone:=regexp_replace(coalesce(p_telephone,''),'[^0-9]','','g');
  if phone ~ '^0[567][0-9]{8}$' then phone:='213'||substr(phone,2); end if;
+ if phone ~ '^00213' then phone:=substr(phone,3); end if;
+ if phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide'; end if;

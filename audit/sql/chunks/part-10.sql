@@ -1,3 +1,6 @@
+end
+$fn$;
+revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;
 
 create or replace function public.terminer_of(
   p_of_id uuid,

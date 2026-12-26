@@ -16232,17 +16232,20 @@ create policy sorties_tiroir_delete_owner_only on public.sorties_tiroir
   );
 
 drop policy if exists sorties_tiroir_update_shop on public.sorties_tiroir;
-create policy sorties_tiroir_update_shop on public.sorties_tiroir
+drop policy if exists sorties_tiroir_update_owner_only on public.sorties_tiroir;
+-- B9 : aucune mise à jour (UPDATE) sur `sorties_tiroir` n'est autorisée au
+-- vendeur — seul le propriétaire peut modifier une sortie de tiroir.
+create policy sorties_tiroir_update_owner_only on public.sorties_tiroir
   for update
   using (
     client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
+    and public.patisgest_mon_role() = 'proprietaire'
     and coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false)
     and public.patisgest_site_text_autorise(site_id)
   )
   with check (
     client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
+    and public.patisgest_mon_role() = 'proprietaire'
     and coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false)
     and public.patisgest_site_text_autorise(site_id)
   );
