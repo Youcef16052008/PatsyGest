@@ -32292,6 +32292,9 @@ begin
 end
 $policies$;
 revoke all on table public.caisse_secrets from public, anon, authenticated;
+-- Révocation explicite colonne par colonne : le hash PIN du patron ne doit
+-- jamais être selectable, même si un grant table futur était ajouté.
+revoke select (pin_patron_hash) on table public.caisse_secrets from public, anon, authenticated;
 grant select, insert, update, delete on table public.caisse_secrets to service_role;
 
 -- Déplacer les hashes avant de retirer les droits de lecture historiques.

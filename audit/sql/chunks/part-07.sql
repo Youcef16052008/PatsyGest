@@ -1,7 +1,3 @@
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-    and (
-      site_id is null
-      or exists (
         select 1 from public.sites s
          where s.id = site_id
            and s.client_id = public.patisgest_mon_client()
@@ -2798,3 +2794,5 @@ begin
       into v_art
       from public.articles a where a.id = v_item.article_id;
     if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
+    if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
+    if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;

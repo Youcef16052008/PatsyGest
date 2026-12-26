@@ -1,5 +1,3 @@
-            'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,
-            'code', case when jsonb_typeof(x.val->'code') = 'string' then x.val->>'code' end,
             'nom', case when jsonb_typeof(x.val->'nom') = 'string' then x.val->>'nom' end,
             'type', case when jsonb_typeof(x.val->'type') = 'string' then x.val->>'type' end,
             'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end,
@@ -2795,3 +2793,8 @@ begin
     end if;
   end if;
   return public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, false);
+end
+$fn$;
+revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;
+
+create or replace function public.terminer_of(
