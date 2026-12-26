@@ -1,7 +1,4 @@
 {
-  "rootDirectory": "patisgest-app",
-  "framework": "nextjs",
-  "buildCommand": "next build",
   "installCommand": "npm ci --no-audit --no-fund",
-  "devCommand": "next dev -p 3000 -H 0.0.0.0"
+  "buildCommand": "next build"
 }
