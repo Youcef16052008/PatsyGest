@@ -291,6 +291,8 @@ export interface CockpitSummary {
   suggestedProduction: AssistantDetailRow[];
   supplierWhatsappHref: string | null;
   supplierItemsCount: number;
+  /** Cartes du haut du flux (brief matin, alertes…) — porté du snapshot Drive. */
+  flowTopCards?: AssistantDetailRow[];
 }
 
 /** Contrat historique des consommateurs de lecture déterministe. */
