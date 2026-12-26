@@ -3,14 +3,18 @@
  * n'est pas configurée et vérifiée, aucun accès métier n'y est autorisé.
  * Il s'agit d'un garde-fou applicatif, pas d'une modification des droits API.
  */
-type TestPreview = { build?: string; enabled?: string; branch?: string; supabaseUrl?: string };
+type TestPreview = { build?: string; enabled?: string; branch?: string; allowedBranch?: string; supabaseUrl?: string };
 
 export function previewBloquee(vercelEnv: string | undefined, buildFlag?: string, test?: TestPreview): boolean {
   // Un build de test ne peut jamais être promu en production : les valeurs
   // NEXT_PUBLIC_* y sont figées à la compilation. Même une configuration
   // partielle ou un environnement inconnu échoue fermé.
+  // La branche autorisée n'est pas codée en dur : elle est fournie par
+  // PATISGEST_ISOLATED_TEST_BRANCH (opt-in explicite du déploiement). Si elle
+  // n'est pas configurée, aucune branche ne correspond → bloqué.
   if (test?.build === "1") {
-    return !(vercelEnv === "preview" && test.enabled === "1" && test.branch === "arena/265d0f29-patsygest" &&
+    return !(vercelEnv === "preview" && test.enabled === "1" && Boolean(test.allowedBranch) &&
+      test.branch === test.allowedBranch &&
       test.supabaseUrl === "https://gmmjrzyhvihxvaqvuoxy.supabase.co");
   }
   /*
@@ -40,6 +44,7 @@ export function previewBloqueeCourante(): boolean {
     build: process.env.PATISGEST_ISOLATED_TEST_BUILD,
     enabled: process.env.PATISGEST_ISOLATED_TEST_ENABLED,
     branch: process.env.VERCEL_GIT_COMMIT_REF,
+    allowedBranch: process.env.PATISGEST_ISOLATED_TEST_BRANCH,
     supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
   });
 }
