@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { canManagePrices, canWrite, getSessionContext } from "./auth";
+import { requireAuthorizedContext } from "./server-guard";
 import { messageUtilisateur } from "./erreurs-db";
 import { evaluateEmployeePriceSubmission } from "./owner-price-guard";
 import { createClient } from "./supabase/server";
@@ -23,8 +24,9 @@ function message(error: { code?: string | null; message: string }): string {
 
 /** Création d'un article — session réelle exigée, rôle propriétaire ou labo, RLS côté serveur. */
 export async function createArticle(_prev: StockState, formData: FormData): Promise<StockState> {
-  const ctx = await getSessionContext();
-  if (!ctx || !canWrite(ctx.role)) return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
+  const guard = await requireAuthorizedContext();
+  if (!guard.ok) return { erreur: guard.erreur };
+  const ctx = guard.ctx;
   if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
 
   let input;
@@ -130,8 +132,9 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
 
 /** Réception de lot atomique (lot + mouvement) via la fonction RPC de la base. */
 export async function receiveLot(_prev: StockState, formData: FormData): Promise<StockState> {
-  const ctx = await getSessionContext();
-  if (!ctx || !canWrite(ctx.role)) return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
+  const guard = await requireAuthorizedContext();
+  if (!guard.ok) return { erreur: guard.erreur };
+  const ctx = guard.ctx;
   if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
 
   const supabase = await createClient();
@@ -282,10 +285,9 @@ export async function updateArticleAlertAction(
   _prev: StockState,
   formData: FormData,
 ): Promise<StockState> {
-  const ctx = await getSessionContext();
-  if (!ctx || !canWrite(ctx.role)) {
-    return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
-  }
+  const guard = await requireAuthorizedContext();
+  if (!guard.ok) return { erreur: guard.erreur };
+  const ctx = guard.ctx;
   if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   const articleId = String(formData.get("articleId") ?? "").trim();
   const seuil = Number(formData.get("seuil"));
