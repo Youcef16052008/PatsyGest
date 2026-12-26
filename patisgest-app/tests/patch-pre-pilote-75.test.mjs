@@ -52,7 +52,7 @@ import {
   parseOfflineOps,
   resumeAuthPausedOps,
   syncOfflineOps,
-} from '../src/lib/offline-ops-queue.ts';
+} from '../src/lib/offline-outbox.ts';
 
 /*
  * PATCH PRÉ-PILOTE CHIRURGICAL (Migration 75) — PREUVES AUTOMATISÉES COMPLÈTES
@@ -1032,7 +1032,7 @@ test('LOT 2 — ML-06, ML-07, ML-03 & ML-08 : CUMP pondéré + repli stock 0, SI
 // =============================================================================
 // LOT 3 — Impression thermique arabe (raster GS v 0) & File hors-ligne paused_auth
 // =============================================================================
-test('LOT 3 — Impression thermique arabe (détection RTL, lignes UTF-8 intactes, trame ESC/POS GS v 0) & pause/reprise offline-ops-queue sur session expirée', async () => {
+test('LOT 3 — Impression thermique arabe (détection RTL, lignes UTF-8 intactes, trame ESC/POS GS v 0) & pause/reprise offline-outbox sur session expirée', async () => {
   // 1) Impression thermique arabe
   assert.equal(hasArabicOrNonAscii('بقلاوة · قلب اللوز'), true);
   assert.equal(hasArabicOrNonAscii('Croissant Beurre'), false);

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
-import { EMPTY_OFFLINE_OPS_SNAPSHOT, snapshotOfflineOpsNavigateur, subscribeOfflineOps } from "@/lib/offline-ops-queue";
+import { EMPTY_OFFLINE_OPS_SNAPSHOT, snapshotOfflineOpsNavigateur, subscribeOfflineOps } from "@/lib/offline-outbox";
 import { useOptionalSuitePro } from "./suite-pro-provider";
 import {
   ATTENTE_SERVEUR,
