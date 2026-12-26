@@ -243,7 +243,7 @@ export function IngredientImpactConnected({
         <div>
           <h2 id="impact-title">Impact d’une hausse matière sur les recettes &amp; sous-recettes</h2>
           <p className="pg-help">
-            Compare côte à côte le coût sur vos lots FEFO utilisables en stock et le coût au prochain achat fournisseur (sous-recettes et conversions d’unités incluses).
+            Compare côte à côte le coût sur vos lots (premier à expirer en premier) utilisables en stock et le coût au prochain achat fournisseur (sous-recettes et conversions d’unités incluses).
           </p>
         </div>
       </div>
@@ -393,7 +393,7 @@ export function IngredientImpactDemo({ state, initialArticleId }: { state: State
         <div>
           <h2 id="demo-impact-title">Impact d’une hausse matière (recettes &amp; sous-recettes)</h2>
           <p className="pg-help">
-            Visualisez immédiatement quelles recettes absorbent la variation, via un ingrédient direct ou une sous-recette commune, et si vos lots FEFO actuels couvrent encore la série.
+            Visualisez immédiatement quelles recettes absorbent la variation, via un ingrédient direct ou une sous-recette commune, et si vos lots (premier à expirer en premier) actuels couvrent encore la série.
           </p>
         </div>
       </div>

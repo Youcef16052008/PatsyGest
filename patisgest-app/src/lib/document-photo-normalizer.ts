@@ -4,6 +4,12 @@
  */
 
 import { matchCatalogArticle, parseSupplierInvoiceText, type CatalogMatchOption } from "./invoice-photo-parser.ts";
+import {
+  normalizeUnit,
+  toStorageUnit,
+  convertQuantityAndUnitPrice,
+  type CanonicalUnit,
+} from "./units-dz.ts";
 
 export type AnalyzedDocumentType =
   | "fournisseur"
@@ -41,38 +47,22 @@ export type AnalyzedDocumentResult = {
 export type InputStockUnit = StockUnit | "cl";
 
 type UnitSpec = {
-  canonical: InputStockUnit;
+  canonical: CanonicalUnit;
   storage: StockUnit;
-  family: "mass" | "volume" | "count";
-  toBase: number;
 };
 
+/** Résolution canonique + unité de stockage via le noyau partagé `units-dz`. */
 function parseUnitSpec(raw: string | undefined): UnitSpec {
-  const u = (raw ?? "").trim().toLowerCase();
-  if (["kg", "kilo", "kilos", "kilogramme", "kilogrammes"].includes(u)) {
-    return { canonical: "kg", storage: "kg", family: "mass", toBase: 1000 };
-  }
-  if (["g", "gr", "gramme", "grammes"].includes(u)) {
-    return { canonical: "g", storage: "g", family: "mass", toBase: 1 };
-  }
-  if (["l", "lt", "litre", "litres"].includes(u)) {
-    return { canonical: "L", storage: "L", family: "volume", toBase: 1000 };
-  }
-  if (["cl", "centilitre", "centilitres"].includes(u)) {
-    return { canonical: "cl", storage: "ml", family: "volume", toBase: 10 };
-  }
-  if (["ml", "millilitre", "millilitres"].includes(u)) {
-    return { canonical: "ml", storage: "ml", family: "volume", toBase: 1 };
-  }
-  return { canonical: "pcs", storage: "pcs", family: "count", toBase: 1 };
+  const canonical = normalizeUnit(raw) ?? "pcs";
+  return { canonical, storage: toStorageUnit(raw) };
 }
 
 export function normalizeStockUnit(raw: string | undefined): StockUnit {
-  return parseUnitSpec(raw).storage;
+  return toStorageUnit(raw);
 }
 
 export function isCentilitreUnit(raw: string | undefined): boolean {
-  return parseUnitSpec(raw).canonical === "cl";
+  return normalizeUnit(raw) === "cl";
 }
 
 function roundQty6(value: number): number {
@@ -105,9 +95,7 @@ export function convertStockUnitQuantityAndPrice(
   incompatible: boolean;
   error?: string;
 } {
-  const fromSpec = parseUnitSpec(fromUnit);
-  const targetSpec = parseUnitSpec(targetUnitRaw ?? fromSpec.storage);
-  const targetUnit = targetSpec.storage;
+  const targetUnit = toStorageUnit(targetUnitRaw ?? fromUnit);
 
   if (!Number.isFinite(quantity) || quantity <= 0) {
     return {
@@ -119,37 +107,24 @@ export function convertStockUnitQuantityAndPrice(
       error: "Quantité invalide (nombre strictement positif requis).",
     };
   }
-  const safePu = Number.isFinite(unitPriceDa) && unitPriceDa >= 0 ? unitPriceDa : 0;
 
-  if (fromSpec.family !== targetSpec.family) {
+  // Conversion atomique qty + prix via le noyau partagé `units-dz`
+  // (arrondi half-up, invariant qty×PU préservé, rejet des dimensions incompatibles).
+  const conv = convertQuantityAndUnitPrice(quantity, unitPriceDa, fromUnit, targetUnitRaw ?? fromUnit, "fr");
+  if (!conv.valid) {
     return {
       quantity: 0,
       unitPriceDa: 0,
       targetUnit,
       valid: false,
-      incompatible: true,
-      error: `Unités incompatibles : impossible de convertir « ${fromSpec.canonical} » vers « ${targetUnit} ».`,
+      incompatible: conv.incompatible,
+      error: conv.error,
     };
   }
 
-  const factor = fromSpec.toBase / targetSpec.toBase;
-  const rawConvertedQty = quantity * factor;
-  const convertedQty = roundQty6(rawConvertedQty);
-  if (!(convertedQty > 0)) {
-    return {
-      quantity: 0,
-      unitPriceDa: 0,
-      targetUnit,
-      valid: false,
-      incompatible: false,
-      error: "Quantité convertie trop faible pour être enregistrée.",
-    };
-  }
-
-  const convertedPu = factor === 1 ? roundPricePrecise(safePu) : roundPricePrecise(safePu / factor);
   return {
-    quantity: convertedQty,
-    unitPriceDa: convertedPu,
+    quantity: conv.qty,
+    unitPriceDa: conv.unitPriceDa,
     targetUnit,
     valid: true,
     incompatible: false,

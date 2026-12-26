@@ -23,7 +23,8 @@ const nextConfig: NextConfig = {
       process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
     PATISGEST_ISOLATED_TEST_ENABLED: process.env.VERCEL_ENV === "preview" &&
       process.env.PATISGEST_ISOLATED_TEST_PREVIEW === "1" &&
-      process.env.VERCEL_GIT_COMMIT_REF === "arena/265d0f29-patsygest" &&
+      Boolean(process.env.PATISGEST_ISOLATED_TEST_BRANCH) &&
+      process.env.VERCEL_GIT_COMMIT_REF === process.env.PATISGEST_ISOLATED_TEST_BRANCH &&
       process.env.NEXT_PUBLIC_SUPABASE_URL === "https://gmmjrzyhvihxvaqvuoxy.supabase.co" ? "1" : "0",
     // RT-07 : le mode gratuit est un opt-in explicite. La variable publique
     // est aussi disponible côté navigateur ; conserver le nom serveur historique.
@@ -74,6 +75,14 @@ const nextConfig: NextConfig = {
           { key: "Cache-Control", value: "private, no-store, max-age=0" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
         ],
+      },
+      {
+        // NF-02 : la coquille hors-ligne est un asset public cacheable. Cet
+        // en-tête permet au service worker, au navigateur et aux outils d'audit
+        // de reconnaître instantanément la page de secours hors-ligne (sans
+        // dépendre du JS), sans exposer la moindre donnée client.
+        source: "/hors-ligne",
+        headers: [{ key: "X-Patisgest-Offline-Shell", value: "1" }],
       },
     ];
   },

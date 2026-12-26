@@ -7,7 +7,7 @@
  *    × 4,5 cm = 16 parts moyennes, Ø 30 cm × 4,5 cm = 21 parts).
  *  - Séparation explicite entre ingrédients redimensionnables (selon le volume
  *    ou le nombre d'unités) et frais fixes par commande (boîte, support, décor).
- *  - Formules strictement alignées sur RC-01..RC-10 (cost-sheet.ts) : parage,
+ *  - Formules strictement alignées sur parage..garde-fous (cost-sheet.ts) : parage,
  *    rendement net vendable après cuisson/découpe, MO chargée, jamais de TVA
  *    dans le coût, marge sur HT.
  *  - Garde d'honnêteté : si une ligne n'a pas de prix unitaire valide, le coût
@@ -298,7 +298,7 @@ export type EstimatorIngredient = {
   unite: string;
   /** Prix unitaire HT en DA ; `null` ou `<= 0` = prix inconnu → coût incomplet. */
   puHt: number | null;
-  /** Taux de parage RC-01 (%). */
+  /** Taux de parage parage (%). */
   paragePct: number;
   /** true = varie avec le moule / les parts ; false = quantité fixe par gâteau (ex. topper, support). */
   redimensionnable: boolean;
@@ -313,13 +313,13 @@ export type EstimatorInput = {
   /** Volume du moule de base et du moule cible (optionnels : si fournis, l'échelle suit le volume). */
   volumeBaseCm3?: number | null;
   volumeCibleCm3?: number | null;
-  /** Perte cuisson / parage final RC-02 (%). */
+  /** Perte cuisson / parage final cuisson (%). */
   pertePct: number;
   /** Temps de travail en minutes (pour le format cible). */
   moMin: number;
-  /** Taux horaire RC-04 (DA/h). */
+  /** Taux horaire MO chargée (DA/h). */
   tauxHoraire: number;
-  /** Charges sociales/patronales RC-04 (%). */
+  /** Charges sociales/patronales MO chargée (%). */
   chargesPct: number;
   /** Emballage / boîte / support fixe par commande (DA HT). */
   emballageFixe: number;
@@ -331,7 +331,7 @@ export type EstimatorInput = {
   coefficientCible: number;
   /** Prix de vente HT testé (optionnel : sinon utilise le prix HT proposé). */
   prixHtSaisi?: number | null;
-  /** Coût de référence optionnel pour les garde-fous RC-10. */
+  /** Coût de référence optionnel pour les garde-fous garde-fous. */
   coutReference?: number | null;
   lignes: EstimatorIngredient[];
 };
@@ -355,17 +355,17 @@ export type EstimatorResult = {
   coutMatieresVariables: number;
   /** Composants de recette fixes par gâteau (DA HT). */
   coutComposantsFixes: number;
-  /** Total matières RC-01 (variables + fixes, DA HT). */
+  /** Total matières parage (variables + fixes, DA HT). */
   coutMatieres: number;
   /** Emballage + énergie + frais généraux (DA HT). */
   coutFraisFixes: number;
-  /** Main-d'œuvre chargée RC-04 (DA HT). */
+  /** Main-d'œuvre chargée MO chargée (DA HT). */
   coutMo: number;
-  /** Coût complet RC-03 (hors TVA, DA HT). */
+  /** Coût complet coût total (hors TVA, DA HT). */
   coutComplet: number;
-  /** Parts / unités réellement vendables après perte RC-02. */
+  /** Parts / unités réellement vendables après perte cuisson. */
   rendementNet: number;
-  /** Coût complet par part/unité vendable RC-05 (hors TVA, DA HT). */
+  /** Coût complet par part/unité vendable coût/portion (hors TVA, DA HT). */
   coutParPartVendable: number;
   /** Coût matière seul par part/unité vendable (DA HT). */
   matiereParPartVendable: number;
@@ -376,14 +376,14 @@ export type EstimatorResult = {
   prixHtPropose: number | null;
   /** Prix HT proposé par part vendable (null si coût incomplet). */
   prixParPartHtPropose: number | null;
-  /** Marge HT et taux de marge RC-06 (null si coût incomplet ou prix nul). */
+  /** Marge HT et taux de marge marge (null si coût incomplet ou prix nul). */
   margeCommandeHt: number | null;
   margeParPartHt: number | null;
   tauxMargePct: number | null;
   gardeFous: GardeFou[];
 };
 
-/** Calcule l'estimation complète en DA selon RC-01..RC-10. */
+/** Calcule l'estimation complète en DA selon parage..garde-fous. */
 export function computeEstimationDa(input: EstimatorInput): EstimatorResult {
   const partsBase = requireRange(input.partsBase, "Parts de base", 1, 10_000);
   const partsCibles = requireRange(input.partsCibles, "Parts cibles", 1, 10_000);
@@ -958,7 +958,7 @@ export function clearEstimatorDraft(): void {
 // ===========================================================================
 // API historique / guide (compatibilité) — volume géométrique et comparateur
 // rond vs carré. Ces fonctions sont des raccourcis purs au-dessus des briques
-// RC-01..RC-10 déjà exposées ci-dessus.
+// parage..garde-fous déjà exposées ci-dessus.
 // ===========================================================================
 
 export type LegacyMoldSpec =

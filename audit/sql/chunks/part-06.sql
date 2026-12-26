@@ -1,6 +1,3 @@
- if phone ~ '^00213' then phone:=substr(phone,3); end if;
- if phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide'; end if;
- result:=public.vendre_panier(p_site_id,p_lignes,p_ticket,p_mode_paiement);
  select * into sale from public.ventes where id=(result->>'sale_id')::uuid and client_id=c and site_id=p_site_id and ticket=p_ticket;
  if not found then raise exception 'Vente non confirmee'; end if;
  -- Lier un ticket à un autre numéro au rejeu est interdit.
@@ -2604,3 +2601,10 @@ create policy charges_factures_select_owner on public.charges_factures
 
 drop policy if exists charges_factures_insert_staff on public.charges_factures;
 create policy charges_factures_insert_staff on public.charges_factures
+  for insert
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+    and (
+      site_id is null
+      or exists (

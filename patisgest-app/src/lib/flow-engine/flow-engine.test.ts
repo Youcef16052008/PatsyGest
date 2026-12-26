@@ -609,3 +609,40 @@ test("Flow : marge manquante et impact chiffré sans ventes inventées", () => {
   assert.equal(cards[0].impactDa, 0);
   assert.match(cards[0].title, /Données manquantes/);
 });
+
+test("13 buildShowcaseRescueInputsFromWorkspace dérive consecutiveUnsoldDays des clôtures (pas de 0 hardcodé)", () => {
+  // Anti-truc : F3 classait les sauvetages et calculait l'auto-trim du lendemain
+  // sur un `consecutiveUnsoldDays` fixé à 0. Les jours d'invendus doivent être
+  // dérivés des clôtures réelles passées en paramètre.
+  const today = "2026-12-26";
+  const closings = ["2026-12-25", "2026-12-24", "2026-12-23", "2026-12-22"].map(
+    (date) => ({
+      date,
+      siteId: "boutique",
+      revision: 1,
+      lignes: [{ articleId: "p1", jete: 5, reporte: 0 }],
+    }),
+  );
+  const products = buildShowcaseRescueInputsFromWorkspace({
+    today,
+    articles: [
+      {
+        id: "p1",
+        nom: "Produit 1",
+        code: "P1",
+        unite: "pièce",
+        niveau: "produit",
+        seuil: 24,
+        prixTTC: 100,
+      },
+    ],
+    lots: [],
+    sales: [],
+    unitCostsByArticleId: { p1: 40 },
+    closings,
+  });
+  assert.equal(products.length, 1);
+  // 4 clôtures récentes consécutives avec invendus → 4 jours d'invendus.
+  assert.equal(products[0].consecutiveUnsoldDays, 4);
+  assert.ok(products[0].avgRecentUnsoldQty > 0, "quantité invendue récente dérivée");
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {enqueueOfflineOp,parseOfflineOps,scopedOfflineOps,syncOfflineOps,OFFLINE_OPS_STORAGE_KEY} from '../src/lib/offline-ops-queue.ts';
+import {enqueueOfflineOp,parseOfflineOps,scopedOfflineOps,syncOfflineOps,OFFLINE_OPS_STORAGE_KEY} from '../src/lib/offline-outbox.ts';
 import {projectSuiteProOperation,validSuiteLocalValue} from '../src/lib/suite-pro-cache.ts';
 import {commitLocalBatch} from '../src/lib/local-batch.ts';
 import {applyDemoSuiteClosing,applyDemoSuitePurchaseReceipt,demoActualPurchases30Days} from '../src/lib/suite-pro-demo.ts';

@@ -1,5 +1,3 @@
-
-create or replace function public.terminer_of(
   p_of_id uuid,
   p_qte numeric,
   p_numero_lot text,
@@ -2775,3 +2773,8 @@ end $$;
 
 drop function if exists public.maj_cake_frais_caution(uuid, numeric, numeric, text);
 drop function if exists public.maj_cake_frais_caution(uuid, numeric, numeric, text, text, uuid);
+
+create or replace function public.maj_cake_frais_caution(
+  p_id uuid,
+  p_frais_livraison_da numeric default null,
+  p_caution_presentoir_da numeric default null,

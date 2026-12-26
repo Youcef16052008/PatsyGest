@@ -1,8 +1,3 @@
-
-create or replace function public.maj_cake_frais_caution(
-  p_id uuid,
-  p_frais_livraison_da numeric default null,
-  p_caution_presentoir_da numeric default null,
   p_caution_statut text default null,
   p_mode_paiement text default 'especes',
   p_site_id uuid default null
@@ -2721,3 +2716,5 @@ declare
   r jsonb;
 begin
   r := public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, coalesce(p_cloturer_final, true));
+  if public.patisgest_mon_role() = 'labo' then
+    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants' - 'manquant_valorise';

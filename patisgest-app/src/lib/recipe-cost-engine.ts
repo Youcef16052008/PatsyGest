@@ -12,8 +12,8 @@
  *      `articles.dernier_pu_achat`). JAMAIS `articles.pv_ht`.
  *   2. Sous-recettes récursives avec détection anti-cycle (profondeur max 10)
  *      incluant matières + main-d'œuvre directe + énergie/emballage.
- *   3. Perte cuisson (RC-02) : rendement net = rendement brut × (1 − cuisson % / 100).
- *   4. Main-d'œuvre chargée (RC-04) : (moMin / 60) × hourlyRate × (1 + chargesPct / 100).
+ *   3. Perte cuisson (cuisson) : rendement net = rendement brut × (1 − cuisson % / 100).
+ *   4. Main-d'œuvre chargée (MO chargée) : (moMin / 60) × hourlyRate × (1 + chargesPct / 100).
  *   5. Quote-part de frais généraux calculée côté serveur depuis la base
  *      (`charges_factures` + `sig_configurations` / `pricing_hub_configs`), jamais
  *      dépendante d'un pont `localStorage` en mode Supabase.
@@ -194,7 +194,7 @@ const MAX_SUB_RECIPE_DEPTH = 10;
 
 /**
  * Calcule récursivement le coût complet d'une recette (matières + sous-recettes
- * incluant leur MO et énergie + perte cuisson RC-02 + MO chargée RC-04 + frais généraux).
+ * incluant leur MO et énergie + perte cuisson cuisson + MO chargée MO chargée + frais généraux).
  * Anti-cycle garanti par pile d'ancêtres.
  */
 export function computeRecursiveRecipeCost(

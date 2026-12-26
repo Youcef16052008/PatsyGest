@@ -18,7 +18,7 @@ const da = (n: number) => `${Number(n).toLocaleString("fr-FR", { minimumFraction
  * L'essentiel tient en trois gestes : le produit, la quantité, un bouton.
  * Les pertes (jeté, casse, fabriqué) et un coût de référence restent dans
  * « Options avancées » : utiles une fois par mois, jamais tous les jours.
- * Aucun code interne (RC-01…) n'est montré au commerçant.
+ * Aucun code interne (parage…) n'est montré au commerçant.
  */
 export default function CostSheetForm({ produits }: { produits: Option[] }) {
   const [state, action, pending] = useActionState(ficheCoutReal, {});

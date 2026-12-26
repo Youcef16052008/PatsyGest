@@ -79,7 +79,7 @@ test('verrou d’aperçu : seule l’estimation publique survit au blocage', () 
 });
 
 test('exception de test : branche et projet exacts uniquement, promotion interdite', () => {
-  const test = { build: '1', enabled: '1', branch: 'arena/265d0f29-patsygest', supabaseUrl: 'https://gmmjrzyhvihxvaqvuoxy.supabase.co' };
+  const test = { build: '1', enabled: '1', branch: 'arena/265d0f29-patsygest', allowedBranch: 'arena/265d0f29-patsygest', supabaseUrl: 'https://gmmjrzyhvihxvaqvuoxy.supabase.co' };
   assert.equal(previewBloquee('preview', '1', test), false);
   for (const env of [undefined, 'production', 'development']) assert.equal(previewBloquee(env, '1', test), true);
   for (const branch of [undefined, '', 'main', 'arena/autre']) assert.equal(previewBloquee('preview', '1', { ...test, branch }), true);
@@ -89,6 +89,9 @@ test('exception de test : branche et projet exacts uniquement, promotion interdi
   assert.equal(previewBloquee('preview', '1', { ...test, build: '0' }), true);
   assert.equal(previewBloquee('preview', '1', { ...test, enabled: '0' }), true);
   assert.equal(previewBloquee('production', '1', { ...test, enabled: '0' }), true);
+  // La branche autorisée n'est plus codée en dur : sans PATISGEST_ISOLATED_TEST_BRANCH
+  // (allowedBranch), aucun aperçu test ne passe — comportement fermé par défaut.
+  assert.equal(previewBloquee('preview', '1', { build: '1', enabled: '1', branch: 'arena/265d0f29-patsygest', supabaseUrl: 'https://gmmjrzyhvihxvaqvuoxy.supabase.co' }), true);
 });
 
 test('une clé privilégiée de production ou opaque est refusée en aperçu test', async () => {

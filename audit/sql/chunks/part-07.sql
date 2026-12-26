@@ -1,10 +1,3 @@
-  for insert
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-    and (
-      site_id is null
-      or exists (
         select 1 from public.sites s
          where s.id = site_id
            and s.client_id = public.patisgest_mon_client()
@@ -289,17 +282,20 @@ create policy sorties_tiroir_delete_owner_only on public.sorties_tiroir
   );
 
 drop policy if exists sorties_tiroir_update_shop on public.sorties_tiroir;
-create policy sorties_tiroir_update_shop on public.sorties_tiroir
+drop policy if exists sorties_tiroir_update_owner_only on public.sorties_tiroir;
+-- B9 : aucune mise à jour (UPDATE) sur `sorties_tiroir` n'est autorisée au
+-- vendeur — seul le propriétaire peut modifier une sortie de tiroir.
+create policy sorties_tiroir_update_owner_only on public.sorties_tiroir
   for update
   using (
     client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
+    and public.patisgest_mon_role() = 'proprietaire'
     and coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false)
     and public.patisgest_site_text_autorise(site_id)
   )
   with check (
     client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
+    and public.patisgest_mon_role() = 'proprietaire'
     and coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false)
     and public.patisgest_site_text_autorise(site_id)
   );
@@ -2799,3 +2795,4 @@ begin
       from public.articles a where a.id = v_item.article_id;
     if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
     if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
+    if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;

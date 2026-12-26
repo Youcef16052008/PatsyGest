@@ -24,6 +24,14 @@
  */
 
 import { calculerTimbreFiscalDz } from "./fiscalite-dz.ts";
+// Conversions monétaires centraux : on réutilise money-dz (arithmétique exacte
+// en centime, BigInt) plutôt que de re-implémenter la logique ici — un
+// export comptable ne doit pas diverger du reste de l'app pour le même centime.
+import {
+  daToCents as versCentimes,
+  centsToDa as depuisCentimes,
+  roundHalfUp as arrondi2,
+} from "./money-dz.ts";
 
 export type LigneTvaComptable = {
   ht?: number;
@@ -83,10 +91,6 @@ export const entetesComptables = [
   "sens",
   "anomalie",
 ] as const;
-
-const versCentimes = (da: number) => Math.round((da + Math.sign(da) * Number.EPSILON) * 100);
-const depuisCentimes = (centimes: number) => centimes / 100;
-const arrondi2 = (n: number) => depuisCentimes(versCentimes(n));
 
 /** Compte auxiliaire stable : dérivé du site, normalisé. */
 export function compteAuxiliaire(site: string): string {
@@ -378,6 +382,10 @@ export type SyntheseG50Centimes = {
   /** false si une pièce n'a pas de ventilation TVA suffisamment fiable. */
   complete: boolean;
   lignes: LigneSyntheseG50Centimes[];
+  /** Ventilation TVA par taux en DA (G50 : 0 %, 9 %, 19 %), dérivée des centimes. */
+  tva_0_da: number;
+  tva_9_da: number;
+  tva_19_da: number;
   piecesNonVentilees: string[];
 };
 
@@ -423,6 +431,9 @@ export function construireSyntheseG50Centimes(input: {
   return {
     complete: nonVentilees.length === 0,
     lignes: [...acc.entries()].sort(([a], [b]) => a - b).map(([tauxTvaPct, row]) => ({ tauxTvaPct, baseHtCentimes: row.ht, tvaCentimes: row.tva, ttcCentimes: row.ttc, pieces: row.pieces.size })),
+    tva_0_da: depuisCentimes(acc.get(0)?.tva ?? 0),
+    tva_9_da: depuisCentimes(acc.get(9)?.tva ?? 0),
+    tva_19_da: depuisCentimes(acc.get(19)?.tva ?? 0),
     piecesNonVentilees: [...new Set(nonVentilees)].sort(),
   };
 }

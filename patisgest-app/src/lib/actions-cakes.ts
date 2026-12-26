@@ -190,7 +190,7 @@ export async function saveKitchenStageCloudAction(input: {
   stage: "a_faire" | "en_preparation" | "cuisson_deco" | "pret_boutique";
 }): Promise<{ ok: boolean; erreur?: string }> {
   const ctx = await getSessionContext();
-  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Session Supabase requise." };
+  if (!ctx || ctx.mode !== "supabase") return { ok: false, erreur: "Connexion serveur requise." };
   if (ctx.role !== "proprietaire" && ctx.role !== "labo") {
     return { ok: false, erreur: "Avancement laboratoire réservé au chef labo ou au propriétaire." };
   }

@@ -317,6 +317,45 @@ export function buildShowcaseRescueInputsFromWorkspace(p: {
   dailyProduction?: DailyProductionSummary | null;
   closings?: readonly MultiShopClosing[];
 }): ShowcaseRescueProductInput[] {
+  // Jours consécutifs d'invendus récents par article, dérivés des clôtures
+  // réelles (même logique que buildFlowOptimizationInputFromTomorrowPlan).
+  // Ne pas hardcoder 0 : F3 s'en sert pour le classement de sauvetage et
+  // l'auto-trim du lendemain (trim = 20 % si ≥ 4 jours, 15 % si ≥ 3).
+  const productIds = p.articles
+    .filter((a) => a.niveau === "produit")
+    .map((a) => a.id);
+  const closingByDate = new Map<string, Map<string, number>>();
+  for (const c of p.closings ?? []) {
+    if (c.date >= p.today) continue;
+    const by = closingByDate.get(c.date) ?? new Map<string, number>();
+    for (const l of c.lignes ?? [])
+      if (l.articleId)
+        by.set(
+          l.articleId,
+          (by.get(l.articleId) ?? 0) +
+            Math.max(0, l.jete ?? 0) +
+            Math.max(0, l.reporte ?? 0),
+        );
+    closingByDate.set(c.date, by);
+  }
+  const closingDates = [...closingByDate.keys()].sort((a, b) =>
+    b.localeCompare(a),
+  );
+  const unsoldDaysByArticleId: Record<string, number> = {};
+  const unsoldQtyByArticleId: Record<string, number> = {};
+  for (const id of productIds) {
+    let count = 0;
+    let qty = 0;
+    for (const day of closingDates) {
+      const dayQty = closingByDate.get(day)?.get(id) ?? 0;
+      if (dayQty > 0) {
+        count++;
+        qty += dayQty;
+      } else break;
+    }
+    unsoldDaysByArticleId[id] = count;
+    unsoldQtyByArticleId[id] = count > 0 ? Math.round(qty / count) : 0;
+  }
   return p.articles
     .filter((a) => a.niveau === "produit")
     .map((a) => {
@@ -347,8 +386,8 @@ export function buildShowcaseRescueInputsFromWorkspace(p: {
             .flatMap((s) => s.lignes)
             .filter((l) => l.articleId === a.id)
             .reduce((n, l) => n + l.qty, 0) / 7,
-        consecutiveUnsoldDays: 0,
-        avgRecentUnsoldQty: 0,
+        consecutiveUnsoldDays: unsoldDaysByArticleId[a.id] ?? 0,
+        avgRecentUnsoldQty: unsoldQtyByArticleId[a.id] ?? 0,
       };
     });
 }

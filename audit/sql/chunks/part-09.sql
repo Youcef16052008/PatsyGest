@@ -1,4 +1,3 @@
-            'code', case when jsonb_typeof(x.val->'code') = 'string' then x.val->>'code' end,
             'nom', case when jsonb_typeof(x.val->'nom') = 'string' then x.val->>'nom' end,
             'type', case when jsonb_typeof(x.val->'type') = 'string' then x.val->>'type' end,
             'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end,
@@ -2797,3 +2796,5 @@ begin
 end
 $fn$;
 revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;
+
+create or replace function public.terminer_of(

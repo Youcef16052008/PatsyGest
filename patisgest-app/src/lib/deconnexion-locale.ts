@@ -23,7 +23,7 @@
  */
 import { oublierCetAppareil } from "./catalogue-cache";
 import { categorieCleFileVente } from "./sale-queue";
-import { OFFLINE_OPS_STORAGE_KEY } from "./offline-ops-queue";
+import { OFFLINE_OPS_STORAGE_KEY } from "./offline-outbox";
 import { purgeSensitiveStorage } from "./client-storage-isolation";
 import { logIgnoredError } from "./safe-error";
 

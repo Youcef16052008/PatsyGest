@@ -512,7 +512,7 @@
   },
   {
    "file": "68-solidification-backend-et-bases.sql",
-   "sha256": "eecc3cfa5af3d84e01d07eb952c2562982cededcc184c995b1c9b2b9dba6dbaf",
+   "sha256": "dacc40bf288295ea82e7d83a230d38e3e4097e2f260775841c70557313eeedf4",
    "hors_fixture_pilote": true,
    "note": "Solidification backend : isolation terrain, caisse atomique, limites de débit et idempotence."
   },
@@ -612,7 +612,7 @@
   },
   {
    "file": "84-verrouillage-pilote-pin-flow-export.sql",
-   "sha256": "64b09ae661bf689c0a4a091384a442951254cb75ee96cb88dba3676588c65d1b",
+   "sha256": "bada95f7e58b338a258186c45ce18fd75ffbc505ab99d9e3375ada75c2f125be",
    "hors_fixture_pilote": true,
    "note": "Migration 84 : isolation PIN patron dans caisse_secrets, bcrypt, verrouillage 15 min après 5 échecs et RPC de statut."
   }

@@ -23,7 +23,7 @@ export default function PlanningForms({ tasks, ofNumeros }: { tasks: TaskRow[]; 
       <form action={createAction} className="mb-4 flex flex-wrap items-end gap-3 border-b pb-4">
         <label className={`${label} w-36`}>Date<input name="date" type="date" required defaultValue={aujourdhui()} className={field} /></label>
         <label className={`${label} min-w-52 flex-1`}>Tâche<input name="tache" required maxLength={100} placeholder="Préparer la crème" className={field} /></label>
-        <label className={`${label} w-36`}>OF (opt.)
+        <label className={`${label} w-36`}>Ordre de fabrication (opt.)
           <input name="ofNumero" list="of-list" maxLength={80} placeholder="OF-002" className={field} />
           <datalist id="of-list">{ofNumeros.map((o) => <option key={o} value={o} />)}</datalist>
         </label>

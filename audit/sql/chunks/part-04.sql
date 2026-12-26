@@ -1,5 +1,3 @@
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients(id) on delete cascade,
   nom text not null check (char_length(trim(nom)) between 1 and 160),
   categorie text not null default 'Pâtisserie' check (char_length(categorie) <= 80),
   parts integer not null default 1 check (parts >= 1 and parts <= 10000),
@@ -2897,3 +2895,5 @@ begin
     execute $trace$
       select public.patisgest_journaliser($1, $2, $3, $4, $5)
     $trace$ using v_client, 'donnees_personnelles.anonymisation_credit', 'demandes_donnees',
+                 v_demande, jsonb_build_object('operation', 'ANONYMIZATION');
+  end if;

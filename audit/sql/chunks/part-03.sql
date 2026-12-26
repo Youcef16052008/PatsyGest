@@ -1,6 +1,3 @@
-  ('assets', 'assets'),
-  ('status', 'page de statut'),
-  ('support', 'support'),
   ('aide', 'support'),
   ('blog', 'contenu'),
   ('demo', 'démonstration'),
@@ -2801,3 +2798,5 @@ $migration$;
 -- Additive only. Idempotente et isolée par client_id.
 
 create table if not exists public.recettes_libres (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients(id) on delete cascade,

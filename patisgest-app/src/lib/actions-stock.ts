@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { canManagePrices, canWrite, getSessionContext } from "./auth";
+import { requireAuthorizedContext } from "./server-guard";
 import { messageUtilisateur } from "./erreurs-db";
 import { evaluateEmployeePriceSubmission } from "./owner-price-guard";
 import { createClient } from "./supabase/server";
@@ -23,9 +24,10 @@ function message(error: { code?: string | null; message: string }): string {
 
 /** Création d'un article — session réelle exigée, rôle propriétaire ou labo, RLS côté serveur. */
 export async function createArticle(_prev: StockState, formData: FormData): Promise<StockState> {
-  const ctx = await getSessionContext();
-  if (!ctx || !canWrite(ctx.role)) return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  const guard = await requireAuthorizedContext();
+  if (!guard.ok) return { erreur: guard.erreur };
+  const ctx = guard.ctx;
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
 
   let input;
   try {
@@ -130,9 +132,10 @@ export async function createArticle(_prev: StockState, formData: FormData): Prom
 
 /** Réception de lot atomique (lot + mouvement) via la fonction RPC de la base. */
 export async function receiveLot(_prev: StockState, formData: FormData): Promise<StockState> {
-  const ctx = await getSessionContext();
-  if (!ctx || !canWrite(ctx.role)) return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  const guard = await requireAuthorizedContext();
+  if (!guard.ok) return { erreur: guard.erreur };
+  const ctx = guard.ctx;
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
 
   const supabase = await createClient();
   const rawSiteId = String(formData.get("siteId") ?? "").trim();
@@ -188,7 +191,7 @@ export type TransferState = { erreur?: string; succes?: string };
 export async function transferReal(_prev: TransferState, formData: FormData): Promise<TransferState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   if (!canWrite(ctx.role)) return { erreur: "Réservé aux rôles propriétaire et labo." };
 
   let input;
@@ -282,11 +285,10 @@ export async function updateArticleAlertAction(
   _prev: StockState,
   formData: FormData,
 ): Promise<StockState> {
-  const ctx = await getSessionContext();
-  if (!ctx || !canWrite(ctx.role)) {
-    return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
-  }
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  const guard = await requireAuthorizedContext();
+  if (!guard.ok) return { erreur: guard.erreur };
+  const ctx = guard.ctx;
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   const articleId = String(formData.get("articleId") ?? "").trim();
   const seuil = Number(formData.get("seuil"));
   if (!articleId || !Number.isFinite(seuil) || seuil < 0 || seuil > 1e8) {
@@ -344,7 +346,7 @@ export async function recordDailyProductionAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : la production du jour est réservée au propriétaire et au laboratoire." };
   }
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
 
   const articleId = String(formData.get("articleId") ?? "").trim();
   const rawSiteId = String(formData.get("siteId") ?? "").trim();
@@ -428,7 +430,7 @@ export async function discardBoutiqueStockAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : le retrait des gâteaux est réservé au propriétaire et au laboratoire." };
   }
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   const articleId = String(formData.get("articleId") ?? "").trim();
   const siteId = String(formData.get("siteId") ?? "").trim();
   if (!articleId) return { erreur: "Produit introuvable." };
@@ -503,7 +505,7 @@ export async function autoStockFromDocumentAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
   }
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
 
   const rawItems = String(formData.get("items") ?? "").trim();
   const rawSiteId = String(formData.get("siteId") ?? "").trim();
@@ -690,7 +692,7 @@ export async function receptionnerColisageAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
   }
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   const articleId = String(formData.get("articleId") ?? "").trim();
   const rawSiteId = String(formData.get("siteId") ?? "").trim();
   const qte = Number(formData.get("qte"));
@@ -779,7 +781,7 @@ export async function appliquerInventairePhysiqueAction(
   if (!ctx || !canWrite(ctx.role)) {
     return { erreur: "Accès refusé : rôle propriétaire ou laboratoire requis." };
   }
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
 
   const rawAdjustments = String(formData.get("adjustments") ?? "").trim();
   const rawSiteId = String(formData.get("siteId") ?? "").trim();

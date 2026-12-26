@@ -115,8 +115,13 @@ self.addEventListener("fetch", (event) => {
         const response = await fetch(request);
         // Le cache de la coquille est un confort : son échec ne doit pas
         // empêcher de servir la page quand le réseau est là.
+        // On ne met en cache que les réponses authentiques de la coquille :
+        // le serveur doit estamper l'en-tête X-Patisgest-Offline-Shell: 1
+        // (déclaré dans next.config.ts). Une réponse sans cet en-tête pourrait
+        // être une page personnalisée (données d'un compte) — on la sert mais
+        // on ne la stocke pas, pour ne pas empoisonner le cache sur appareil partagé.
         try {
-          if (response.ok && response.type === "basic") {
+          if (response.ok && response.type === "basic" && response.headers.get("X-Patisgest-Offline-Shell") === "1") {
             const cache = await caches.open(CACHE_COQUILLE);
             await cache.put(COQUILLE, response.clone());
           }
