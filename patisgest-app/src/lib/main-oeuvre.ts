@@ -1,7 +1,7 @@
 /**
  * Main-d'œuvre payée à la journée (et non à l'heure).
  *
- * Le salarié est payé pour une journée de travail. Pour le calcul RC-04
+ * Le salarié est payé pour une journée de travail. Pour le calcul MO chargée
  * (temps × taux × (1 + charges %)), la journée est convertie en taux horaire
  * équivalent : salaire journalier ÷ heures payées par jour.
  * Exemple : 3 200 DA/jour sur 8 h → 400 DA/h ; une recette de 90 min, charges 25 %, coûte 750 DA de MO.

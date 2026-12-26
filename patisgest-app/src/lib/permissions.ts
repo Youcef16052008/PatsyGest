@@ -60,7 +60,7 @@ export function canWrite(role: Role): boolean {
 }
 
 /**
- * Qui peut lire la STRUCTURE DE COÛTS (RC-01..RC-10) : matières FEFO,
+ * Qui peut lire la STRUCTURE DE COÛTS (parage..garde-fous) : matières FEFO,
  * MO chargée, énergie, frais généraux, taux horaire et charges.
  */
 export function canReadCosts(role: Role): boolean {

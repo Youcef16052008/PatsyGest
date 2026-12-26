@@ -4,7 +4,7 @@ import type { IconName } from "@/components/workspace-icons";
  * Navigation de l'atelier — vocabulaire de boutique.
  *
  * Règles de simplicité (audit UX DZ) :
- *  - 1 à 3 mots par entrée, aucun sigle comptable (`OF`, `SIG`, `RC-01`, `FEFO`).
+ *  - 1 à 3 mots par entrée, aucun sigle comptable (`OF`, `SIG`, `parage`, `FEFO`).
  *  - La fermeture de caisse (`/cloture`) est un geste quotidien : elle est
  *    TOUJOURS dans le menu principal, y compris pour le rôle Vendeur.
  *    C'était le bug bloquant : le vendeur devait compter sa caisse le soir,

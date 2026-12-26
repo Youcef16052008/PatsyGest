@@ -33,7 +33,7 @@ import { createClient } from "./supabase/server";
 export type CoutsState = {
   erreur?: string;
   succes?: string;
-  // Paramètres RC-04 (saisie à la journée ; tauxHoraire = salaire ÷ heures)
+  // Paramètres MO chargée (saisie à la journée ; tauxHoraire = salaire ÷ heures)
   tauxHoraire?: number;
   chargesPct?: number;
   salaireJournalier?: number;
@@ -75,13 +75,13 @@ export type ImpactActionState = {
   rapport?: IngredientImpactReport;
 };
 
-/** Enregistre les paramètres de coûts (RC-04 : taux horaire + charges) — propriétaire uniquement. */
+/** Enregistre les paramètres de coûts (MO chargée : taux horaire + charges) — propriétaire uniquement. */
 export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormData): Promise<CoutsState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   if (!estProprietaireSeul(ctx.role)) return { erreur: "Réservé au propriétaire." };
-  // Saisie à la journée : le taux horaire RC-04 est dérivé (salaire ÷ heures payées).
+  // Saisie à la journée : le taux horaire MO chargée est dérivé (salaire ÷ heures payées).
   const salaire = Number(formData.get("salaireJournalier"));
   const heures = Number(formData.get("heuresParJour") ?? HEURES_PAYEES_PAR_JOUR_DEFAUT);
   let taux: number;
@@ -116,15 +116,15 @@ export async function sauverParamsCoutsReal(_prev: CoutsState, formData: FormDat
 }
 
 /**
- * Fiche de coût RC-01..RC-10 d'un produit : version active FILTRÉE sur le produit
+ * Fiche de coût complète d'un produit : version active FILTRÉE sur le produit
  * demandé, prix de vente `pv_ht` réel, matières FEFO éligibles (hors lots bloqués
- * et hors lots périmés), paramètres RC-04, mise à l'échelle cohérente sur `qte`,
- * pertes RC-07/08 et garde-fous RC-10.
+ * et hors lots périmés), paramètres MO chargée, mise à l'échelle cohérente sur `qte`,
+ * pertes taux de perte/08 et garde-fous garde-fous.
  */
 export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Promise<CoutsState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   if (!canReadCosts(ctx.role)) return { erreur: "Coûts de revient réservés au propriétaire." };
   const produitId = String(formData.get("produitId") ?? "").trim();
   const qte = Number(formData.get("qte"));
@@ -321,7 +321,7 @@ export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Prom
       chargesPct,
       succes: coutPartiel
         ? "Fiche calculée avec coût partiel (stock FEFO incomplet signalé)."
-        : "Fiche de coût RC-01..RC-10 calculée (version et PV HT du produit vérifiés).",
+        : "Fiche de coût calculée (version et PV HT du produit vérifiés).",
     };
   } catch {
     return { erreur: "Impossible de joindre votre espace pour le moment. Réessayez dans un instant." };
@@ -340,7 +340,7 @@ export async function analyserHausseMatiereReal(
 ): Promise<ImpactActionState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   if (!canReadCosts(ctx.role)) return { erreur: "Analyse des coûts réservée au propriétaire." };
 
   const articleId = String(formData.get("articleId") ?? "").trim();
@@ -562,7 +562,7 @@ export async function updateArticleSellingPriceAction(
 ): Promise<PricingUpdateState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   if (!canManagePrices(ctx.role)) {
     return { erreur: "Accès refusé : seul le propriétaire peut fixer les prix de vente." };
   }
@@ -640,7 +640,7 @@ export async function updateRawMaterialPurchasePriceAction(
 ): Promise<PricingUpdateState> {
   const ctx = await getSessionContext();
   if (!ctx) return { erreur: "Session requise." };
-  if (ctx.mode !== "supabase") return { erreur: "Session Supabase requise." };
+  if (ctx.mode !== "supabase") return { erreur: "Connexion serveur requise." };
   if (!canManagePrices(ctx.role)) {
     return { erreur: "Accès refusé : seul le propriétaire peut modifier les coûts matières." };
   }

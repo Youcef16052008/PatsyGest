@@ -201,7 +201,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
     }
   }, [direction, forme, diametreCm, coteCm, longueurCm, largeurCm, hauteurCm, nbUnites, partsSouhaitees, volumePartCm3]);
 
-  // Chiffrage complet en DA (RC-01..RC-10).
+  // Chiffrage complet en DA (parage..garde-fous).
   const costCalc = useMemo(() => {
     try {
       const testPv = prixHtSaisi.trim() === "" ? null : Number(prixHtSaisi);
@@ -723,7 +723,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
               <div>
                 <h2 id="est-overhead-title">3. Travail, emballage, cuisson &amp; marge cible</h2>
                 <p className="pg-help">
-                  Formules identiques aux fiches de coût PâtisGest (RC-01 à RC-10) : coûts toujours hors TVA, rendement net après perte de cuisson/découpe.
+                  Formules identiques aux fiches de coût PâtisGest : coûts toujours hors TVA, rendement net après perte de cuisson/découpe.
                 </p>
               </div>
             </div>
@@ -870,7 +870,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
 
               <dl className="pg-est-breakdown">
                 <div>
-                  <dt>Matières proportionnelles (RC-01)</dt>
+                  <dt>Matières proportionnelles</dt>
                   <dd className="pg-num">{dinars(res.coutMatieresVariables)}</dd>
                 </div>
                 <div>
@@ -878,7 +878,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
                   <dd className="pg-num">{dinars(res.coutComposantsFixes)}</dd>
                 </div>
                 <div>
-                  <dt>Main-d’œuvre chargée ({moMin} min · RC-04)</dt>
+                  <dt>Main-d’œuvre chargée ({moMin} min)</dt>
                   <dd className="pg-num">{dinars(res.coutMo)}</dd>
                 </div>
                 <div>
@@ -887,16 +887,16 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
                 </div>
                 <div className="pg-est-total-row">
                   <dt>
-                    {res.coutIncomplet ? "Coût partiel connu (incomplet)" : "Coût de revient complet (RC-03)"}
+                    {res.coutIncomplet ? "Coût partiel connu (incomplet)" : "Coût de revient complet"}
                   </dt>
                   <dd className="pg-num">{dinars(res.coutComplet)}</dd>
                 </div>
                 <div>
-                  <dt>Parts / pièces vendables (RC-02, −{pertePct} %)</dt>
+                  <dt>Parts / pièces vendables (−{pertePct} %)</dt>
                   <dd className="pg-num">{quantite(res.rendementNet)}</dd>
                 </div>
                 <div>
-                  <dt>Coût par part vendable (RC-05)</dt>
+                  <dt>Coût par part vendable</dt>
                   <dd className="pg-num">
                     {dinars(res.coutParPartVendable)}
                     {res.coutIncomplet ? " (partiel)" : ""}
@@ -916,7 +916,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
                   </p>
                   {res.margeCommandeHt != null && res.tauxMargePct != null && (
                     <p className="pg-help pg-num" data-tone={res.margeCommandeHt < 0 ? "danger" : undefined}>
-                      Marge brute (RC-06) : <strong>{dinars(res.margeCommandeHt)}</strong> ({quantite(Math.round(res.tauxMargePct * 10) / 10)} %)
+                      Marge brute : <strong>{dinars(res.margeCommandeHt)}</strong> ({quantite(Math.round(res.tauxMargePct * 10) / 10)} %)
                     </p>
                   )}
                 </div>
@@ -982,7 +982,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
               )}
 
               <p className="pg-help" style={{ marginTop: 10 }}>
-                Estimation indicative d’aide au chiffrage : pour un coût réel basé sur vos lots FEFO, vos sous-recettes et vos réceptions fournisseurs, utilisez l’atelier PâtisGest. Les devis déjà acceptés ne sont jamais modifiés.
+                Estimation indicative d’aide au chiffrage : pour un coût réel basé sur vos lots (premier à expirer en premier), vos sous-recettes et vos réceptions fournisseurs, utilisez l’atelier PâtisGest. Les devis déjà acceptés ne sont jamais modifiés.
               </p>
             </>
           )}
