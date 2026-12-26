@@ -8,7 +8,7 @@ import StorageModeSettings from "@/components/storage-mode-settings";
 import { jourLocal } from "@/lib/workspace-data";
 import ModulesSettings, { type ModulesCompte } from "@/components/modules-settings";
 import SitesSettings, { type SiteCompte } from "@/components/sites-settings";
-import EquipeSettings, { type EquipeDonnees } from "@/components/equipe-settings";
+import { type EquipeDonnees } from "@/components/equipe-settings";
 import EtablissementForm from "@/components/etablissement-form";
 import TelephoneAlerteForm from "@/components/telephone-alerte-form";
 import SauvegardePanel from "@/components/sauvegarde-panel";
@@ -29,7 +29,7 @@ import type { LigneAudit } from "@/lib/journal-audit";
 import type { Etablissement } from "@/lib/etablissement";
 import { equipeExperimentaleActive } from "@/lib/equipe-experimental";
 import { DOMAINE_SERVICE_PAR_DEFAUT } from "@/lib/domaines";
-import EquipeComptesPanel from "@/components/equipe-comptes-panel";
+import TeamManagementPanel from "@/components/team-management-panel";
 import type { StaffAccountSummary } from "@/lib/actions-equipe-comptes";
 import { listDemoSites, listDemoStaff } from "@/lib/demo-staff-store";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -520,14 +520,15 @@ export default async function Parametres() {
             }
             defaultOwnerPhone={accesEquipeData?.ownerPhone || essaiStatut?.utilisateurTelephone || etablissement.telephone || ""}
           />
-          {ctx.mode === "supabase" && equipeExperimentale && (
-            <EquipeSettings data={equipe} sites={sites} error={equipeError} />
-          )}
-          <EquipeComptesPanel
-            accounts={staffAccounts}
+          <TeamManagementPanel
+            equipe={equipe}
+            equipeError={equipeError}
+            equipeExperimentale={equipeExperimentale}
             sites={sites}
-            mode={ctx.mode === "pilote-local" ? "demo" : "supabase"}
+            staffAccounts={staffAccounts}
             serviceRoleConfigured={serviceRoleConfigured}
+            modeConnecte={ctx.mode === "supabase"}
+            modeCompte={ctx.mode === "pilote-local" ? "demo" : "supabase"}
           />
           {ctx.mode === "supabase" ? (
             <ModulesSettings accounts={accounts} error={modulesError} />
