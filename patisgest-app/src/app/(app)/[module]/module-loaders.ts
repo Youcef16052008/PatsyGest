@@ -145,7 +145,7 @@ export async function loadSimulationModuleData(supabase: Awaited<ReturnType<type
         pvHt: Number(a.pv_ht ?? 0),
         tva: Number(a.tva ?? 0),
         directCostDa: directCost,
-        costSource: directCost > 0 ? famProds.has(a.id) ? "Recette FEFO" : "Lot actif" : undefined,
+        costSource: directCost > 0 ? famProds.has(a.id) ? "Recette" : "Lot actif" : undefined,
       };
     });
   const hubMaterials: PricingMaterialItem[] = allArts

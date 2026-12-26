@@ -148,7 +148,7 @@ export default function MentionsLegales() {
         <p>
           Les étiquettes générées par PâtisGest incluent la dénomination, les ingrédients, la
           quantité nette, la DLC/DDM, les conditions de conservation, l&apos;identification du
-          fabricant, le numéro de lot FEFO et la mise en évidence des <b>14 allergènes</b> à
+          fabricant, le numéro de lot (premier à expirer en premier) et la mise en évidence des <b>14 allergènes</b> à
           déclaration obligatoire. La vérification finale avant mise en rayon reste sous la
           responsabilité de l&apos;exploitant.
         </p>

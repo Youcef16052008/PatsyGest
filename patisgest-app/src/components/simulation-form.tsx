@@ -21,7 +21,7 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
         <h2 className="mb-1 font-bold">Simulation de prix (réelle)</h2>
         <p className="mb-3 text-xs text-slate-500">
           La simulation utilise la <b>version active</b> de la recette (sous-recettes et
-          conversions incluses) et le <b>coût FEFO</b> des lots réellement disponibles —
+          conversions incluses) et le <b>coût des lots</b> (premier à expirer en premier) réellement disponibles —
           pas des valeurs figées de la démo.
         </p>
         <form action={action} className="flex flex-wrap items-end gap-3">
@@ -91,8 +91,7 @@ export default function SimulationForm({ produits }: { produits: Option[] }) {
             </table>
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            Coût connu uniquement (matières FEFO) : main-d&apos;œuvre et hors-œuvre viennent
-            au Sprint3 avec les formules RC-01..06.
+            Coût connu uniquement (matières par date de péremption) : main-d&apos;œuvre et hors-œuvre arriveront avec les formules de coût complètes.
           </p>
         </section>
       )}

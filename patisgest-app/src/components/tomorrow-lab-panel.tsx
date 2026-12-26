@@ -614,7 +614,7 @@ export function TomorrowLabDemo({
                             </div>
                           ) : l.dejaEnFabrication > 0 ? (
                             <span className="pg-badge" data-tone="success">
-                              En OF ({l.ofsExistants.join(", ")})
+                              En ordre de fabrication ({l.ofsExistants.join(", ")})
                             </span>
                           ) : (
                             <span className="pg-badge" data-tone="success">Couvert</span>
