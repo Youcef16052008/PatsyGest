@@ -88,7 +88,7 @@ export function rc08ManqueAJagner(jete: number, casse: number, pvHt: number): nu
   return round2((jete + casse) * pvHt);
 }
 
-export type GardeFou = { code: "RC-10-x10" | "RC-10-div10" | "RC-10-prix2x" | "RC-02-cuisson"; message: string };
+export type GardeFou = { code: "alert-x10" | "alert-div10" | "alert-prix2x" | "alert-cuisson"; message: string };
 
 /**
  * RC-10 : alertes non bloquantes — valeur ×10/÷10 vs référence,
@@ -104,13 +104,13 @@ export function rc10GardeFous(
   if (reference !== null && reference > 0 && valeur > 0) {
     const ratio = valeur / reference;
     if (ratio >= 10) {
-      out.push({ code: "RC-10-x10", message: `Coût ${ratio.toFixed(1)}× la référence (${reference} DA) — vérifiez la saisie.` });
+      out.push({ code: "alert-x10", message: `Coût ${ratio.toFixed(1)}× la référence (${reference} DA) — vérifiez la saisie.` });
     } else if (ratio <= 0.1) {
-      out.push({ code: "RC-10-div10", message: `Coût ×0,1 ou moins de la référence (${reference} DA) — vérifiez la saisie.` });
+      out.push({ code: "alert-div10", message: `Coût ×0,1 ou moins de la référence (${reference} DA) — vérifiez la saisie.` });
     }
   }
   if (pvHt !== null && pvReference !== null && pvReference > 0 && pvHt > 2 * pvReference) {
-    out.push({ code: "RC-10-prix2x", message: `Prix HT ${pvHt} DA >2× la référence (${pvReference} DA).` });
+    out.push({ code: "alert-prix2x", message: `Prix HT ${pvHt} DA >2× la référence (${pvReference} DA).` });
   }
   return out;
 }

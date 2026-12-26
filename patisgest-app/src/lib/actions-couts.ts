@@ -279,16 +279,16 @@ export async function ficheCoutReal(_prev: CoutsState, formData: FormData): Prom
         };
 
     const gardeFous = rc10GardeFous(fiche.rc03Total, reference, pvHt, null);
-    for (const message of resultatFiche.avertissements) gardeFous.push({ code: "RC-02-cuisson", message });
+    for (const message of resultatFiche.avertissements) gardeFous.push({ code: "alert-cuisson", message });
     if (coutPartiel) {
       gardeFous.push({
-        code: "RC-10-x10",
+        code: "alert-x10",
         message: "Stock FEFO éligible insuffisant pour certains besoins — coût partiel (ne pas utiliser comme prix plancher).",
       });
     }
     if (lignes.some((l) => (l.perimeExclu ?? 0) > 0)) {
       gardeFous.push({
-        code: "RC-10-prix2x",
+        code: "alert-prix2x",
         message: "Des lots dépassés ont été écartés du calcul (les plus anciens d’abord).",
       });
     }
