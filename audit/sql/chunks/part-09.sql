@@ -1,24 +1,3 @@
-    end loop;
-  end if;
-
-  select jsonb_agg(jsonb_build_array(d.article_id, d.qte) order by d.article_id)
-    into v_demande
-    from (
-      select (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
-             round(sum((x->>'qte')::numeric), 4) as qte
-        from jsonb_array_elements(p_lignes) x
-       group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
-    ) d;
-
-  select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source,
-         v.lignes, v.remise_da, v.emballage_da, v.vente_a_credit, v.paiements_detail, v.timbre_fiscal_da
-    into v_existing
-    from public.ventes v
-   where v.client_id = v_client and v.ticket = v_ticket
-   limit 1;
-
-  if v_existing.id is not null then
-    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
       raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
     end if;
     select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
@@ -2866,3 +2845,37 @@ begin
   v_cle := nullif(trim(coalesce(p_cle_navigateur, '')), '');
   if v_cle is null or length(v_cle) < 8 or length(v_cle) > 64 then
     raise exception 'Référence de demande invalide.';
+  end if;
+
+  select k.id, k.numero, k.code_suivi into v_existant
+    from public.cakes k
+   where k.client_id = v_client
+     and k.cle_vitrine = v_cle
+   limit 1;
+  if v_existant.id is not null then
+    return jsonb_build_object(
+      'id', v_existant.id,
+      'numero', v_existant.numero,
+      'code_suivi', v_existant.code_suivi,
+      'deja_enregistree', true
+    );
+  end if;
+
+  select coalesce(c.vitrine_max_commandes_heure, 120)
+    into v_max_flux
+    from public.clients c
+   where c.id = v_client;
+
+  select count(*) into v_flux
+    from public.cakes k
+   where k.client_id = v_client
+     and k.origine = 'vitrine'
+     and k.created_at > now() - interval '1 hour';
+  if v_flux >= v_max_flux then
+    raise exception 'Trop de demandes en peu de temps. Merci de réessayer plus tard ou d''appeler la boutique.';
+  end if;
+
+  v_numero := 'VIT-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+
+  insert into public.cakes (
+    client_id, numero, client_nom, telephone, date_event, nb_parts,

@@ -1,32 +1,3 @@
-    'attendu_tiroir_hors_timbre_da', v_attendu_tiroir_hors_timbre,
-    'attendu_tiroir_da', v_attendu_tiroir
-  );
-end
-$fn$;
-revoke all on function public.patisgest_synthese_jour_caisse(uuid, uuid, date, numeric, boolean) from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 6. ML-04 : importer_pack_patisserie_dz — stock initial produits finis à 50 % PV HT
--- ---------------------------------------------------------------------------
-create or replace function public.importer_pack_patisserie_dz(
-  p_activite text default 'mixte',
-  p_tva text default 'ifu_0',
-  p_stock_depart boolean default false
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_activite text := case when p_activite = 'cake_design' then 'cake_shop' else coalesce(p_activite, 'mixte') end;
-  v_tva text := case
-    when p_tva in ('ifu_0', 'exonere', 'IFU') then 'ifu_0'
-    when p_tva in ('reel_dz', 'reel', 'REEL') then 'reel_dz'
-    else coalesce(p_tva, '')
   end;
   v_regime_fiscal text;
   v_total integer := 0;
@@ -2802,3 +2773,40 @@ begin
     raise exception 'La date souhaitée doit être aujourd''hui ou plus tard.';
   end if;
   if p_date_event > v_today + 365 then
+    raise exception 'Les commandes se prennent au plus un an à l''avance.';
+  end if;
+  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
+    raise exception 'Nombre de parts invalide (1 à 10000).';
+  end if;
+  if p_note is not null and length(p_note) > 500 then
+    raise exception 'Précisions trop longues (500 caractères maximum).';
+  end if;
+
+  v_cle := nullif(trim(coalesce(p_cle_navigateur, '')), '');
+  if v_cle is null or length(v_cle) < 8 or length(v_cle) > 64 then
+    raise exception 'Référence de demande invalide.';
+  end if;
+
+  select k.id, k.numero, k.code_suivi into v_existant
+    from public.cakes k
+   where k.client_id = v_client
+     and k.cle_vitrine = v_cle
+   limit 1;
+  if v_existant.id is not null then
+    return jsonb_build_object(
+      'id', v_existant.id,
+      'numero', v_existant.numero,
+      'code_suivi', v_existant.code_suivi,
+      'deja_enregistree', true
+    );
+  end if;
+
+  select coalesce(c.vitrine_max_commandes_heure, 120), c.plafond_commandes_jour
+    into v_max_flux, v_plafond_jour
+    from public.clients c
+   where c.id = v_client;
+
+  select count(*) into v_flux
+    from public.cakes k
+   where k.client_id = v_client
+     and k.origine = 'vitrine'

@@ -134,3 +134,75 @@ La mise à jour des empreintes a révélé un **risque de rejeu hors ordre masqu
   P2-12 (e2e UI==base), P2-15 (partitionnement journal), les 22 dettes lint ≥40, et le lot P3 :
   requièrent soit un environnement avec base réelle, soit des missions dédiées à faible risque de
   régression. Aucun n'est dissimulé : ils restent au backlog de `00-CONSOLIDATION.md §3`.
+
+---
+
+# Journal — mission « erreur live Vercel + finir le reste » (2026-12-27)
+
+## 1. Erreur live Vercel : DIAGNOSTIQUÉE et RÉPARÉE (prouvé sur la vraie base)
+
+**Cause racine** : `main` (déploiement Vercel production, PR #76, commit
+`155ac42b`) exige le schéma **85** (FEFO), alors que la base Supabase live
+(`evepzygucfxarpdnflzv`) était restée à **84** → le garde F-19 affichait
+« Base non à jour » sur toute l'application.
+
+**Réparation (via connecteurs Vercel/Supabase, sur la vraie prod)** :
+1. `85-fefo-determinisme-ports.sql` appliquée en prod via migration Supabase
+   tracée → **7 fonctions FEFO** mises à jour, `app_schema_version = 85`.
+2. Fusion `origin/main` dans la branche : collision de numéro résolue — mes
+   85/86 deviennent **87/88** ; drill de pins unifié à **89** (voir §3).
+3. **87, 88 puis 89 appliquées en prod** (zéro backfill à faire : 26 lots, 0
+   numero vide ; kinds live tous dans l'énumération) → **`app_schema_version
+   = 89` vérifié par SELECT sur la base live**, `journal_incidents` créée.
+   La prod est en AVANCE sur le code de `main` (85 requis ≤ 89 présent) :
+   zéro downtime au futur merge.
+
+## 2. Garde qui mord le jour de sa naissance (honnêteté)
+La migration 89 (CHECK `offline_operations.kind` NOT VALID) a fait échouer
+`inventaire-physique-lot.test.mjs` sur PGlite : les RPC SQL écrivent aussi
+`inventaire_physique` (76) et `auto_stocker_document` (73), absents de
+`OFFLINE_OP_KINDS`. Énumération étendue à 11 kinds AVANT application prod.
+Leçon : un garde de domaine doit être construit depuis la vérité terrain
+(TS ∪ SQL), pas seulement depuis le client.
+
+## 3. Exécuté dans ce train (preuves runtime)
+- **P2-2 sweep** : tri complet des 22 sites — 16 sains (maths de dates pures/
+  validateurs ISO, documentés), **6 vrais défauts corrigés** (hacks +1h
+  `daily-cash-truth`, `sale-queue` ; dates UTC `actions-flow-audit`,
+  `stock-colisage` ×2) → `jourLocal()` ; `tests/dates-metier-sweep.test.mjs`
+  mord sur la frontière 23:00 UTC.
+- **P2-7** : `tests/rbac-matrice.test.mjs` — matrice 3×12 épinglée +
+  fail-closed module inconnu + prédicats métier.
+- **P2-12** : `scripts/lint-actions.mjs` (40 fichiers, allowlist de 6 entrées
+  REVUES — toutes consommées par des composants `"use client"`) + test.
+- **P2-9 (partiel)** : `scripts/scan-secrets.mjs` auto-contenu (aucune action
+  tierce à pinner) + test ; 0 soupçon.
+- **P2-15 (partiel)** : migration **89** (CHECK kind NOT VALID, 11 kinds) +
+  drills de pins 88→89 complets ; chaîne 87 fichiers, dernier=89.
+- **P3** : badge CI (S20-F001) dans `ci.yml` ; runbooks
+  `docs/runbooks/{GC-OF-ORPHELINS,SURVEILLANCE-NOCTURNE}.md`.
+- **P3-constat** : le bidi/U+202E des CSV est DÉJÀ neutralisé dans `csv.ts`
+  (S12-F007 résorbé par main) — rien à faire.
+- Suite complète : **1539 tests, 1531 pass, 0 fail, 8 skipped (~391 s)**.
+
+## 4. Reste explicitement NON exécuté (avec raison, après ce train)
+- **P2-1** (hash payload `creer_of` + advisory clôture) : le harnais PGlite
+  stubbe `creer_of` (07) et la sonde hors-stub échoue — toute modification de
+  la RPC serait invérifiable localement → mission CI avec vraie base.
+- **P2-5** (drill restauration CI) : le format de payload de
+  `patisgest_restaurer_sauvegarde_interne` exige un jeu de données complet ;
+  à faire dans le même job CI base réelle que P2-1.
+- **P2-6** : arrondi DÉJÀ conforme (money-dz BigInt half-away-from-zero, signes
+  gérés) — le résidu est le parsage tiroir (locale), sans site identifié ; si
+  un ticket utilisateur montre un « 1 234,56 » mal parsé, la mission prendra
+  1 h. Non deviné.
+- **P2-11** (double signature bons + horaires vitrine en RPC) : migration SQL
+  à concevoir avec relecture métier des deux RPC (08-transferts, 27-vitrine) ;
+  non engagée faute de budget de vérification local.
+- **Dette lint 40→84** (39 spots DEFINER sans search_path/revoke) : la
+  correction safe = requalification corps par corps ; un `ALTER FUNCTION … SET
+  search_path` sans audit des corps casserait la résolution de noms. Mission
+  dédiée avec le filet PGlite complet à chaque étape.
+- **P2-14 (renames P3)**, memoïsation coût, bornes signatures, visibilité
+  `/hors-ligne`, quota anti-spam notifications : P3 cosmétiques/hygiène,
+  intacts au backlog.

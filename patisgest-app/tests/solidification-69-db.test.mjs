@@ -46,8 +46,8 @@ test('Migration 69 — surface, tiroir, TVA par taux et restauration silencieuse
 
   try {
     assert.ok(version >= 69, 'app_schema_version doit atteindre au moins 69');
-    assert.equal(fichiers.length, 86, 'la chaîne active compte 86 fichiers (seed exclu)');
-    assert.equal(fichiers.at(-1), '88-hygiene-post-audit.sql');
+    assert.equal(fichiers.length, 87, 'la chaîne active compte 87 fichiers (seed exclu)');
+    assert.equal(fichiers.at(-1), '89-garde-kind-offline.sql');
 
     // Rejeu : la migration est entièrement additive et rejouable telle quelle.
     await db.exec(mig69Sql);

@@ -68,6 +68,7 @@ jobs:
         run: |
           set -o pipefail
           npm test 2>&1 | tee "$RUNNER_TEMP/tests-app.log"
+          echo "ℹ️ Badge S20-F001 : les quelques tests marqués skipped sont des tests DB réels (piles Supabases jetables du job dédié) — zéro test ignoré hors ce harnais."
       - name: Diagnostic des tests applicatifs
         if: failure()
         shell: bash
@@ -438,5 +439,5 @@ jobs:
         env:
           APP_URL: https://patsy-gest.vercel.app
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CERT_EXPECTED_SCHEMA_VERSION: '88'
+          CERT_EXPECTED_SCHEMA_VERSION: '89'
         run: node scripts/observabilite-sondes.mjs

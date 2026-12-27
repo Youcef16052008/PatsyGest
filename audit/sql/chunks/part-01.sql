@@ -2912,3 +2912,8 @@ begin
       'of_consigneurs', coalesce(v_of_cons, '[]'::jsonb),
       'transferts', coalesce(v_transferts, '[]'::jsonb),
       'descendants', coalesce(v_desc, '[]'::jsonb),
+      'ventes_descendants', coalesce(v_desc_ventes, '[]'::jsonb));
+  end;
+end;
+$$;
+revoke execute on function public.rappel_lot(uuid) from public, anon;

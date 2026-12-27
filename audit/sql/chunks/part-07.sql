@@ -1,24 +1,3 @@
-  v_new_statut := case when v_new_paid >= v_row.montant_total_da then 'solde' else 'ouvert' end;
-  v_reglements := coalesce(v_row.reglements, '[]'::jsonb) || jsonb_build_array(
-    jsonb_build_object(
-      'montantDa', v_applied,
-      'mode', v_mode,
-      'note', left(btrim(coalesce(p_note, '')), 140),
-      'at', now()
-    )
-  );
-
-  update public.dettes_grossistes
-     set montant_regle_da = v_new_paid,
-         statut = v_new_statut,
-         reglements = v_reglements,
-         updated_at = now()
-   where client_id = v_client
-     and id = v_row.id;
-
-  return jsonb_build_object(
-    'id', v_row.id,
-    'montant_regle_da', v_new_paid,
     'reste_da', round(greatest(0, v_row.montant_total_da - v_new_paid), 2),
     'statut', v_new_statut
   );
@@ -2842,3 +2821,18 @@ begin
 
   insert into public.articles (
     client_id, code, nom, niveau, unite, seuil, pv_ht, tva, allergenes, traces, origine
+  ) values (
+    v_client, v_code, v_nom, v_niveau, v_unite, v_seuil, v_pv_ht, v_tva,
+    coalesce(p_allergenes, '{}'::text[]), coalesce(p_traces, '{}'::text[]), v_origine
+  )
+  returning id into v_id;
+
+  return jsonb_build_object('id', v_id, 'code', v_code);
+end
+$fn$;
+revoke all on function public.creer_article_catalogue(text, text, text, text, numeric, numeric, numeric, text[], text[], text) from public, anon, authenticated;
+grant execute on function public.creer_article_catalogue(text, text, text, text, numeric, numeric, numeric, text[], text[], text) to authenticated, service_role;
+
+-- Saisie de facture de charge sans SELECT (charges_factures est fermée au labo).
+create or replace function public.creer_charge_facture(
+  p_site_id uuid,

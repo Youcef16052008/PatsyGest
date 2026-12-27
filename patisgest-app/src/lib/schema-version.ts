@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 88;
-/** La chaîne 85→88 : FEFO déterministe (85), anonymisation 18-07 étendue (87), hygiène lots/offline (88). */
-export const VERSION_SCHEMA_MINIMALE = 88;
+export const VERSION_SCHEMA_REQUISE = 89;
+/** La chaîne 85→89 : FEFO (85), anonymisation 18-07 (87), hygiène (88), garde kind offline (89). */
+export const VERSION_SCHEMA_MINIMALE = 89;
 
 export type VerificationSchema =
   | { ok: true; version: number }

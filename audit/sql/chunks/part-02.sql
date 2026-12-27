@@ -1,8 +1,3 @@
-      'ventes_descendants', coalesce(v_desc_ventes, '[]'::jsonb));
-  end;
-end;
-$$;
-revoke execute on function public.rappel_lot(uuid) from public, anon;
 grant execute on function public.rappel_lot(uuid) to authenticated, service_role;
 
 -- ===== 14-cake-edition-cgv-ticket.sql =====
@@ -2539,3 +2534,7 @@ grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to 
 
 -- ===== 26-vitrine-publique.sql =====
 -- =====================================================================
+-- Migration 26 — Vitrine publique par boutique (schéma)
+--                                    (la RPC de commande est en 27)
+--
+-- Objectif produit : chaque site (boutique) peut publier sa vitrine. Elle

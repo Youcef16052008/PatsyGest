@@ -1,37 +1,3 @@
-  end if;
-
-  select k.id, k.numero, k.code_suivi into v_existant
-    from public.cakes k
-   where k.client_id = v_client
-     and k.cle_vitrine = v_cle
-   limit 1;
-  if v_existant.id is not null then
-    return jsonb_build_object(
-      'id', v_existant.id,
-      'numero', v_existant.numero,
-      'code_suivi', v_existant.code_suivi,
-      'deja_enregistree', true
-    );
-  end if;
-
-  select coalesce(c.vitrine_max_commandes_heure, 120)
-    into v_max_flux
-    from public.clients c
-   where c.id = v_client;
-
-  select count(*) into v_flux
-    from public.cakes k
-   where k.client_id = v_client
-     and k.origine = 'vitrine'
-     and k.created_at > now() - interval '1 hour';
-  if v_flux >= v_max_flux then
-    raise exception 'Trop de demandes en peu de temps. Merci de réessayer plus tard ou d''appeler la boutique.';
-  end if;
-
-  v_numero := 'VIT-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
-
-  insert into public.cakes (
-    client_id, numero, client_nom, telephone, date_event, nb_parts,
     options, prix_ht, acompte, statut, cgv, notes, retro, paiements,
     site_id, origine, cle_vitrine, statut_note
   ) values (
@@ -2764,3 +2730,32 @@ begin
     'avances_salariales_da', round(v_avances_sal, 2),
     'especes_attendues_hors_timbre_da', v_especes_hors_timbre,
     'especes_attendues', v_especes_attendues,
+    'attendu_tiroir_hors_timbre_da', v_attendu_tiroir_hors_timbre,
+    'attendu_tiroir_da', v_attendu_tiroir
+  );
+end
+$fn$;
+revoke all on function public.patisgest_synthese_jour_caisse(uuid, uuid, date, numeric, boolean) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 6. ML-04 : importer_pack_patisserie_dz — stock initial produits finis à 50 % PV HT
+-- ---------------------------------------------------------------------------
+create or replace function public.importer_pack_patisserie_dz(
+  p_activite text default 'mixte',
+  p_tva text default 'ifu_0',
+  p_stock_depart boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_activite text := case when p_activite = 'cake_design' then 'cake_shop' else coalesce(p_activite, 'mixte') end;
+  v_tva text := case
+    when p_tva in ('ifu_0', 'exonere', 'IFU') then 'ifu_0'
+    when p_tva in ('reel_dz', 'reel', 'REEL') then 'reel_dz'
+    else coalesce(p_tva, '')

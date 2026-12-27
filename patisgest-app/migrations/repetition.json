@@ -633,6 +633,12 @@
       "sha256": "1f36c40b5e89494fb94450e68fcb287cccc25dffc92d8134e41df563d0f45e70",
       "hors_fixture_pilote": true,
       "note": "Migration 88 : hygiène post-audit — lots.numero NOT NULL (backfill) + index offline_operations + purge 30 jours."
+    },
+    {
+      "file": "89-garde-kind-offline.sql",
+      "sha256": "b9a630238763951072315c46fdc8f43bfab65af108b07bcb38e30b205e986d60",
+      "hors_fixture_pilote": true,
+      "note": "Migration 89 : garde de domaine — offline_operations.kind énuméré (CHECK NOT VALID, source OFFLINE_OP_KINDS)."
     }
   ],
   "exclus": [

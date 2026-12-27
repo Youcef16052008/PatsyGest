@@ -30,17 +30,17 @@ test('VAGUE 6 : la chaîne SQL et ses 12 fragments sont déterministes et sûrs'
     encoding: 'utf8',
   });
   assert.match(sortie, /CHECK OK/u);
-  assert.equal(meta.fichiers, 86);
-  assert.equal(meta.marqueurs, 86);
+  assert.equal(meta.fichiers, 87);
+  assert.equal(meta.marqueurs, 87);
   assert.equal(meta.parts, 12);
   assert.equal(meta.bytes, chaine.length);
   assert.equal(meta.sha256, sha256(chaine));
   // Couverture explicite (S18-F001) : le méta désigne la dernière migration.
-  assert.equal(meta.dernier_fichier, '88-hygiene-post-audit.sql');
+  assert.equal(meta.dernier_fichier, '89-garde-kind-offline.sql');
   const texteChaine = chaine.toString('utf8');
-  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 86);
+  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 87);
   assert.match(texteChaine, /values \(1, 70\)/u);
-  assert.match(texteChaine, /values ?\(1, ?88, ?now\(\)\)/u);
+  assert.match(texteChaine, /values ?\(1, ?89, ?now\(\)\)/u);
   assert.match(texteChaine, /values\s*\(1,\s*78\)/u);
   assert.equal(meta.replay_patches, 5, 'correctifs de rejouabilité absents du manifeste');
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1/u);

@@ -1,7 +1,3 @@
--- Migration 26 — Vitrine publique par boutique (schéma)
---                                    (la RPC de commande est en 27)
---
--- Objectif produit : chaque site (boutique) peut publier sa vitrine. Elle
 -- montre les recettes du catalogue de l'établissement, avec photos, et
 -- permet au visiteur de déposer une demande de commande. Les demandes
 -- arrivent dans `cakes` et le vendeur peut seulement les accepter ou les
@@ -2804,3 +2800,12 @@ create policy credits_clients_select on public.credits_clients
   using (client_id = public.patisgest_mon_client());
 
 drop policy if exists credits_clients_insert on public.credits_clients;
+create policy credits_clients_insert on public.credits_clients
+  for insert to authenticated
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'vendeur', 'labo')
+  );
+
+drop policy if exists credits_clients_update on public.credits_clients;
+create policy credits_clients_update on public.credits_clients

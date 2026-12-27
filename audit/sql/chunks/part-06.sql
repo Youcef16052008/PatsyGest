@@ -1,10 +1,3 @@
-   else
-     sid:=(l->>'subRecipeId')::uuid;
-     if sid=any(p_path) then raise exception 'Cycle de sous-recettes interdit'; end if;
-     if nullif(l->>'stockArticleId','') is not null then raise exception 'Choisir un lien stock OU une sous-recette'; end if;
-     select * into sub from public.recettes_libres where id=sid and client_id=p_client;
-     if not found then raise exception 'Sous-recette absente ou hors etablissement'; end if;
-     ratio:=p_facteur*public.suite_num(l->'qty')*public.suite_conversion_unite(l->>'unite',sub.unite_portion)/coalesce(sub.rendement_qte,sub.parts);
      result:=result||public.suite_aplatir_ingredients(p_client,sub.ingredients,array_append(p_path,sid),ratio);
      fixed:=sub.frais_fixes_da*ratio;
      if fixed>0 then result:=result||jsonb_build_array(jsonb_build_object('nom','Frais de base','qty',1,'unite','pcs','prix',fixed,'basePrix','total')); end if;
@@ -2754,3 +2747,24 @@ begin
 
   v_applied := round(least(greatest(0, v_row.montant_total_da - v_row.montant_regle_da), v_montant), 2);
   v_new_paid := round(least(v_row.montant_total_da, v_row.montant_regle_da + v_applied), 2);
+  v_new_statut := case when v_new_paid >= v_row.montant_total_da then 'solde' else 'ouvert' end;
+  v_reglements := coalesce(v_row.reglements, '[]'::jsonb) || jsonb_build_array(
+    jsonb_build_object(
+      'montantDa', v_applied,
+      'mode', v_mode,
+      'note', left(btrim(coalesce(p_note, '')), 140),
+      'at', now()
+    )
+  );
+
+  update public.dettes_grossistes
+     set montant_regle_da = v_new_paid,
+         statut = v_new_statut,
+         reglements = v_reglements,
+         updated_at = now()
+   where client_id = v_client
+     and id = v_row.id;
+
+  return jsonb_build_object(
+    'id', v_row.id,
+    'montant_regle_da', v_new_paid,

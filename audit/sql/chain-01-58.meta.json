@@ -1,84 +1,84 @@
 {
-  "fichiers": 86,
-  "dernier_fichier": "88-hygiene-post-audit.sql",
-  "marqueurs": 86,
-  "bytes": 1425934,
+  "fichiers": 87,
+  "dernier_fichier": "89-garde-kind-offline.sql",
+  "marqueurs": 87,
+  "bytes": 1427255,
   "parts": 12,
   "replay_patches": 5,
-  "sha256": "8ed2c9166956f244b058f38dbd634a119dfa2e5a9b9258b8826f7f08362a5172",
-  "md5": "aefa2cddb900af86a495f80237a84207",
+  "sha256": "41b4af4efae5ac0e97cd178f127bf5d397c20a695f624257f15e163ff0049d32",
+  "md5": "b469793f8f025ec26d394c62a2a131fe",
   "chunks": [
     {
       "part": 1,
       "file": "chunks/part-01.sql",
-      "bytes": 118834,
-      "sha256": "5023e19c1a864cca7387040aafd6ba6f705640a7e595886c79cce000e5b6c7f0"
+      "bytes": 118987,
+      "sha256": "a297227ff707736778789c95351dcb1e78ca16fa3c217a8b7f81611b164e9b6b"
     },
     {
       "part": 2,
       "file": "chunks/part-02.sql",
-      "bytes": 118858,
-      "sha256": "1055f0487b06f70734b26f1388d1c456770fe9fabb653072aba066e064a34440"
+      "bytes": 118912,
+      "sha256": "152e53cde644fd5cb539ebcd6eb2e58c834e3d8b2ce6b206a3f20916a9a55ad6"
     },
     {
       "part": 3,
       "file": "chunks/part-03.sql",
-      "bytes": 118792,
-      "sha256": "9b723fdc19a21b94564e84c0eacb6de08607cd90287c929e3e29ea68c398d338"
+      "bytes": 118955,
+      "sha256": "6f38aef1ea8444cb80643f7f6ab90d761c7b211603aee75751c77d3b2fdce5cd"
     },
     {
       "part": 4,
       "file": "chunks/part-04.sql",
-      "bytes": 118850,
-      "sha256": "37246dc238405793855e33f34785b5119c8d091a1b7979fb5ecacae9c1cc6370"
+      "bytes": 118956,
+      "sha256": "43dec6e324fc016f669eb391402c46f9a8bcfaafb813c8042a2e144ded12a7c5"
     },
     {
       "part": 5,
       "file": "chunks/part-05.sql",
-      "bytes": 118822,
-      "sha256": "2ccbff78b446d4fed89e495a06e481d230c3d4d89b2ca853c61c4c649d783a24"
+      "bytes": 118935,
+      "sha256": "85c80612dc94535a6fa1131d939078f28b0c2e184cdeefb4bb79ac409d0dc42b"
     },
     {
       "part": 6,
       "file": "chunks/part-06.sql",
-      "bytes": 118852,
-      "sha256": "3023fc0eb3917dccc401d30bd5d29248c6f88a9917dd1ddfd31324e86e014f34"
+      "bytes": 118910,
+      "sha256": "36494bb6d6f7127d580cf8e22a73359ed80929fdc008556d1e911c0c469df2e5"
     },
     {
       "part": 7,
       "file": "chunks/part-07.sql",
-      "bytes": 118811,
-      "sha256": "dca68b5ed3f56447d69d3bafab2023bf053ff3ffaf58d755b583305c1615332d"
+      "bytes": 118915,
+      "sha256": "b346b25dc4ef8098de8fa5215df0244c677d17771168a5863fe3b2e8a4650e75"
     },
     {
       "part": 8,
       "file": "chunks/part-08.sql",
-      "bytes": 118873,
-      "sha256": "0460725316359d3ab3f29ae1cd05bdd61e930e60330fc84498799ad3b2bb9447"
+      "bytes": 118966,
+      "sha256": "9c7870362dd9d9d251b311adf4207fd07db0b4fb6db9208b41db1f5c334a3d64"
     },
     {
       "part": 9,
       "file": "chunks/part-09.sql",
-      "bytes": 118777,
-      "sha256": "807312c3cfa648dfc664e007515d7b485b245126e64b031c32e02b32354782cb"
+      "bytes": 118942,
+      "sha256": "ddc4dead59652236ed94f4012cf167c503ea328873a3f74332c1d02709895690"
     },
     {
       "part": 10,
       "file": "chunks/part-10.sql",
-      "bytes": 118818,
-      "sha256": "33c55adffb8c01eb239cd58ea586034ed4705706a00b9d8f0479c6f0735f5d5b"
+      "bytes": 118912,
+      "sha256": "28bd5f9af4ec235867a8a64574eb38ddbe71a0dbf16a8ab038e896aff72f0439"
     },
     {
       "part": 11,
       "file": "chunks/part-11.sql",
-      "bytes": 118820,
-      "sha256": "e234b8146d3afc261f85c955e2d96c5a659d4ef4c6bf2b0e5a3db9ceddd99edb"
+      "bytes": 118940,
+      "sha256": "90ac36a538c791a82ba296894f7dfa76b7c8fdb8057a24638ce27fd847134037"
     },
     {
       "part": 12,
       "file": "chunks/part-12.sql",
-      "bytes": 118827,
-      "sha256": "848edd157e1b43227de56a4f4139c2c35a71abadb81a6a302558c04d92bbecb4"
+      "bytes": 118925,
+      "sha256": "eeaccf9548800fb33229004803c83475827e5f255575b154cc443ca01b09a4e1"
     }
   ]
 }

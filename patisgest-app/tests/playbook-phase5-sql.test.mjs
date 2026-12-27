@@ -91,10 +91,10 @@ describe('Phase 5 — SQL Migration 83 (PGlite chaîne active complète)', () =>
     if (db) await db.close();
   });
 
-  test('chaîne active = 86 fichiers, version schéma = 88', () => {
-    assert.equal(version, 88);
-    assert.equal(fichiers.length, 86);
-    assert.equal(fichiers.at(-1), '88-hygiene-post-audit.sql');
+  test('chaîne active = 87 fichiers, version schéma = 89', () => {
+    assert.equal(version, 89);
+    assert.equal(fichiers.length, 87);
+    assert.equal(fichiers.at(-1), '89-garde-kind-offline.sql');
   });
 
   test('RBAC : vendeur et labo sont refusés (42501) sur les RPCs Flow', async () => {

@@ -1,12 +1,3 @@
-create policy credits_clients_insert on public.credits_clients
-  for insert to authenticated
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur', 'labo')
-  );
-
-drop policy if exists credits_clients_update on public.credits_clients;
-create policy credits_clients_update on public.credits_clients
   for update to authenticated
   using (
     client_id = public.patisgest_mon_client()
@@ -2987,3 +2978,10 @@ on conflict (id) do update
 --
 -- Regroupe les correctifs SQL prioritaires des rapports S01..S20 :
 --   1. Confidentialité par rôle : le vendeur ne lit plus les coûts, salaires,
+--      recettes, clôtures ni ventes (S03-F001) ; le labo ne lit plus les
+--      avoirs (S03-F003).
+--   2. Trigger `patisgest_articles_labo_sans_prix` : un UPDATE par le labo
+--      préserve les prix existants au lieu de les remettre à 0 (S03-F002).
+--   3. Multi-sites : `vendre_panier` et `enregistrer_avoir_article` exigent
+--      `patisgest_site_autorise()` (S03-F004, S07-F002) ; un avoir ne remet
+--      plus en stock dans un lot bloqué ou périmé (S03-F006).

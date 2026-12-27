@@ -1,10 +1,3 @@
---      recettes, clôtures ni ventes (S03-F001) ; le labo ne lit plus les
---      avoirs (S03-F003).
---   2. Trigger `patisgest_articles_labo_sans_prix` : un UPDATE par le labo
---      préserve les prix existants au lieu de les remettre à 0 (S03-F002).
---   3. Multi-sites : `vendre_panier` et `enregistrer_avoir_article` exigent
---      `patisgest_site_autorise()` (S03-F004, S07-F002) ; un avoir ne remet
---      plus en stock dans un lot bloqué ou périmé (S03-F006).
 --   4. Alertes patron : insertion strictement non approuvée et non usurpée
 --      (S19-F002).
 --   5. Vitrine : les RPC de commande ne sont plus appelables par `anon`
@@ -2177,3 +2170,10 @@ begin
  for l in select value from jsonb_array_elements(p_lignes) loop
    if nullif(l->>'subRecipeId','') is null then
      result:=result||jsonb_build_array(l||jsonb_build_object('qty',public.suite_num(l->'qty')*p_facteur,'prix',public.suite_num(l->'prix')*case when l->>'basePrix'='total' then p_facteur else 1 end));
+   else
+     sid:=(l->>'subRecipeId')::uuid;
+     if sid=any(p_path) then raise exception 'Cycle de sous-recettes interdit'; end if;
+     if nullif(l->>'stockArticleId','') is not null then raise exception 'Choisir un lien stock OU une sous-recette'; end if;
+     select * into sub from public.recettes_libres where id=sid and client_id=p_client;
+     if not found then raise exception 'Sous-recette absente ou hors etablissement'; end if;
+     ratio:=p_facteur*public.suite_num(l->'qty')*public.suite_conversion_unite(l->>'unite',sub.unite_portion)/coalesce(sub.rendement_qte,sub.parts);

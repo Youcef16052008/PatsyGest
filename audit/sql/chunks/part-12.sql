@@ -1,40 +1,3 @@
-    raise exception 'Les commandes se prennent au plus un an à l''avance.';
-  end if;
-  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
-    raise exception 'Nombre de parts invalide (1 à 10000).';
-  end if;
-  if p_note is not null and length(p_note) > 500 then
-    raise exception 'Précisions trop longues (500 caractères maximum).';
-  end if;
-
-  v_cle := nullif(trim(coalesce(p_cle_navigateur, '')), '');
-  if v_cle is null or length(v_cle) < 8 or length(v_cle) > 64 then
-    raise exception 'Référence de demande invalide.';
-  end if;
-
-  select k.id, k.numero, k.code_suivi into v_existant
-    from public.cakes k
-   where k.client_id = v_client
-     and k.cle_vitrine = v_cle
-   limit 1;
-  if v_existant.id is not null then
-    return jsonb_build_object(
-      'id', v_existant.id,
-      'numero', v_existant.numero,
-      'code_suivi', v_existant.code_suivi,
-      'deja_enregistree', true
-    );
-  end if;
-
-  select coalesce(c.vitrine_max_commandes_heure, 120), c.plafond_commandes_jour
-    into v_max_flux, v_plafond_jour
-    from public.clients c
-   where c.id = v_client;
-
-  select count(*) into v_flux
-    from public.cakes k
-   where k.client_id = v_client
-     and k.origine = 'vitrine'
      and k.created_at > now() - interval '1 hour';
   if v_flux >= v_max_flux then
     raise exception 'Trop de demandes en peu de temps. Merci de réessayer plus tard ou d''appeler la boutique.';
@@ -2865,4 +2828,27 @@ revoke all on function public.patisgest_purger_tables_techniques() from public, 
 grant execute on function public.patisgest_purger_tables_techniques() to service_role;
 
 insert into public.app_schema_version(id,version,applique_le) values(1,88,now())
+on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
+
+-- ===== 89-garde-kind-offline.sql =====
+-- Migration 89 — garde de domaine : `offline_operations.kind` énuméré (P2-15, S08-F005).
+--
+-- La file hors-ligne serveur acceptait n'importe quel `kind` (texte libre) :
+-- un faute de frappe côté client créait une opération jamais synchoronisable,
+-- invisible des compteurs par type. La source de vérité est
+-- `OFFLINE_OP_KINDS` (offline-outbox.ts) : cloture, transfert, reception,
+-- alerte_vitrine, sig_config, sig_snapshot, pointage, dette, crm.
+--
+-- CHECK ... NOT VALID : les lignes historiques ne sont pas revalidées (aucun
+-- verrou long), mais TOUTE nouvelle écriture est contrainte. Les `kind`
+-- présents en production (sig_config, reception, cloture, transfert,
+-- inventaire_physique 76, auto_stocker_document 73) sont
+-- tous dans l'énumération — vérifié avant application.
+
+alter table public.offline_operations
+  add constraint offline_operations_kind_enum
+  check (kind in ('cloture','transfert','reception','alerte_vitrine','sig_config','sig_snapshot','pointage','dette','crm','inventaire_physique','auto_stocker_document'))
+  not valid;
+
+insert into public.app_schema_version(id,version,applique_le) values(1,89,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
