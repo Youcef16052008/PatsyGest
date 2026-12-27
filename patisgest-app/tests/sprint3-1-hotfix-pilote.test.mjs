@@ -54,9 +54,9 @@ after(async () => {
   if (etat?.db) await etat.db.close();
 });
 
-test('Hotfix 3.1 SQL : migration 76 préservée, version courante 89 et zéro surcharge ambiguë sur importer_pack_patisserie_dz', async () => {
+test('Hotfix 3.1 SQL : migration 76 préservée, version courante 90 et zéro surcharge ambiguë sur importer_pack_patisserie_dz', async () => {
   const { db, version } = etat;
-  assert.equal(version, 89);
+  assert.equal(version, 91);
 
   const procs = await db.query(`
     select pg_get_function_identity_arguments(p.oid) as args

@@ -447,8 +447,8 @@ end;
 $$;
 
 -- Frontiere d'autorisation : execution uniquement roles applicatifs.
-revoke execute on function public.creer_of(uuid, uuid, numeric, date) from public, anon;
-grant execute on function public.creer_of(uuid, uuid, numeric, date) to authenticated, service_role;
+revoke execute on function public.creer_of(uuid, uuid, numeric, date, text) from public, anon;
+grant execute on function public.creer_of(uuid, uuid, numeric, date, text) to authenticated, service_role;
 revoke execute on function public.demarrer_of(uuid) from public, anon;
 grant execute on function public.demarrer_of(uuid) to authenticated, service_role;
 revoke execute on function public.terminer_of(uuid, numeric, text, date) from public, anon;

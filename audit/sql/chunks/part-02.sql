@@ -1,81 +1,3 @@
-grant execute on function public.rappel_lot(uuid) to authenticated, service_role;
-
--- ===== 14-cake-edition-cgv-ticket.sql =====
--- =====================================================================
--- Migration 14 — Cake Design complet : édition, preuve CGV, TVA, ticket.
--- Projet : evepzygucfxarpdnflzv (appliquée à distance le 2026-11-17).
---   * cakes.tva_pct / cgv_accepted_at / cgv_version : TVA configurable et
---     preuve d'acceptation des CGV horodatée + version
---   * editer_cake  : édition d'un devis (statut 'devis' uniquement —
---                    verrouillé ensuite), régénère le rétroplanning
---   * accepter_cgv : enregistre l'acceptation (tous les rôles, comme
---                    creer_cake)
---   * Paiements/transitions : déjà couverts par evoluer_cake (09).
---   * Ticket imprimable : UI (cake-ticket.tsx, format80 mm).
--- Rejouable.
--- =====================================================================
-
-alter table public.cakes add column if not exists tva_pct numeric not null default 0;
-alter table public.cakes add column if not exists cgv_accepted_at timestamptz;
-alter table public.cakes add column if not exists cgv_version text;
-
-create or replace function public.editer_cake(
-  p_id uuid,
-  p_client_nom text,
-  p_telephone text,
-  p_date_event date,
-  p_nb_parts int,
-  p_prix_ht numeric,
-  p_tva_pct numeric,
-  p_notes text,
-  p_options jsonb
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  c record;
-  v_opts jsonb := '[]'::jsonb;
-  o jsonb;
-  v_nom text;
-  v_cout numeric;
-  v_min int;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role not in ('proprietaire','labo','vendeur') then raise exception 'Role non autorise.'; end if;
-  if p_client_nom is null or length(trim(p_client_nom)) < 1 or length(trim(p_client_nom)) > 100 then
-    raise exception 'Nom du client requis (1 a 100 caracteres).';
-  end if;
-  if p_telephone is not null and length(p_telephone) > 40 then
-    raise exception 'Telephone trop long (40 max).';
-  end if;
-  if p_date_event is null or p_date_event < DATE '2000-01-04' then
-    raise exception 'Date d''evenement invalide.';
-  end if;
-  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
-    raise exception 'Nombre de parts invalide (1 a 10000).';
-  end if;
-  if p_prix_ht is null or p_prix_ht <= 0 or p_prix_ht > 100000000000 then
-    raise exception 'Prix HT invalide.';
-  end if;
-  if p_tva_pct is null or p_tva_pct < 0 or p_tva_pct > 100 then
-    raise exception 'TVA invalide (0 a 100).';
-  end if;
-  if coalesce(p_notes, '') <> '' and length(p_notes) > 500 then
-    raise exception 'Notes trop longues (500 max).';
-  end if;
-  if p_options is not null and jsonb_typeof(p_options) = 'array' then
-    if jsonb_array_length(p_options) > 50 then
-      raise exception 'Trop d''options (50 max).';
-    end if;
     for o in select value from jsonb_array_elements(p_options) loop
       v_nom := trim(coalesce(o->>'name', ''));
       v_cout := (o->>'cout')::numeric;
@@ -334,6 +256,9 @@ begin
 end;
 $$;
 
+revoke execute on function public.creer_of(uuid, uuid, numeric, date, text) from public, anon;
+grant execute on function public.creer_of(uuid, uuid, numeric, date, text) to authenticated, service_role;
+
 -- ===== 17-confidentialite-couts-rls.sql =====
 -- =====================================================================
 -- Migration 17 — Confidentialité des coûts (revue indépendante 2026-11-17).
@@ -437,8 +362,23 @@ grant execute on function public.simuler_recette(uuid, numeric) to authenticated
 -- ---------------------------------------- Surcharge creer_of obsolète (4 args)
 -- La migration 16 a livré creer_of(...,p_client_ref). L'ancienne signature
 -- restait joignable (y compris par `anon`) et créait un OF sans idempotence.
--- rejeu: surcharge 4 args absente
--- rejeu: surcharge 4 args absente
+-- La surcharge 4-args n'existe que dans les bases historiques : on ne retire
+-- les ACL que si elle est présente (une chaîne fraîche ne l'a jamais créée —
+-- le creer_of actuel est 5-args avec client_ref).
+do $acl$
+begin
+  if exists (
+    select 1 from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'creer_of'
+      and pg_get_function_identity_arguments(p.oid)
+          = 'p_version_id uuid, p_site_id uuid, p_qte_prevue numeric, p_date_prevue date'
+  ) then
+    revoke all on function public.creer_of(uuid, uuid, numeric, date) from public, anon, authenticated;
+  end if;
+end
+$acl$;
+drop function if exists public.creer_of(uuid, uuid, numeric, date);
 
 -- creer_of 5 args : n'était accordée qu'à authenticated, mais l'ACL portait
 -- aussi le droit par défaut `=X` (PUBLIC), que `anon` héritait -> révoqué.
@@ -2538,3 +2478,129 @@ grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to 
 --                                    (la RPC de commande est en 27)
 --
 -- Objectif produit : chaque site (boutique) peut publier sa vitrine. Elle
+-- montre les recettes du catalogue de l'établissement, avec photos, et
+-- permet au visiteur de déposer une demande de commande. Les demandes
+-- arrivent dans `cakes` et le vendeur peut seulement les accepter ou les
+-- refuser.
+--
+-- ⚠️ Ce fichier a été corrigé après lecture du schéma RÉEL de la base
+--    pilote (2026-11-19). Trois erreurs du premier jet sont corrigées ici :
+--
+--  1. `cakes.statut` a une contrainte `cakes_statut_valid` limitée à
+--     devis/acompte/confirme/produit/livre/annule. Écrire « demande »
+--     aurait fait échouer toute commande de visiteur. La contrainte est
+--     donc élargie explicitement, en dernier recours dans cette migration.
+--
+--  2. Le dédoublonnage se fait sur le NOM DE LA RECETTE (`recette_familles.nom`),
+--     pas sur le produit lié. Relevé sur la base : la famille « Cake » pointe
+--     sur l'article « Pâte feuilletée » et la famille « Croissant Pur Beurre »
+--     sur « Croissant au beurre » — les noms divergent. Dédoublonner sur
+--     l'article aurait fusionné ou scindé les mauvaises recettes.
+--
+--  3. « Cake » pointe sur un article à `pv_ht = 0.00`. Afficher « 0 DA » sur
+--     une vitrine est un mensonge commercial : la vue publie `null` et la
+--     page écrit « prix sur demande ». Aucune recette à 0 n'est publiée à 0.
+--
+-- Une vitrine ne doit JAMAIS exposer les coûts : les tables de coût
+-- (recette_versions, parametres_couts) restent illisibles par `anon`, et la
+-- vue ne sélectionne que des colonnes de vente, une par une.
+--
+-- Idempotent : rejouable.
+-- =====================================================================
+
+-- --------------------------------------------- 1. clé de nom normalisée
+-- Supprime accents, casse, espaces et ponctuation : « Éclair au chocolat »
+-- et « eclair  au  chocolat » donnent « eclair au chocolat ».
+--
+-- On n'utilise PAS `unaccent()` : cette fonction est STABLE et non
+-- IMMUTABLE ; l'appeler depuis une fonction déclarée IMMUTABLE donnerait un
+-- index silencieusement faux. `translate()` est déterministe, 1 caractère
+-- vers 1 caractère, et ne demande aucune extension. Les ligatures (œ, æ)
+-- sont traitées à part car elles se dédoublent en deux lettres.
+create or replace function public.patisgest_cle_nom(p_nom text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select nullif(
+    trim(regexp_replace(
+      replace(replace(
+        translate(
+          lower(coalesce(p_nom, '')),
+          'àáâãäåāăąçćĉċčèéêëēĕėęěìíîïĩīĭįıñńņňòóôõöøōŏőùúûüũūŭůűųýÿŷžźżšśșşțţ',
+          'aaaaaaaaaccccceeeeeeeeeiiiiiiiiinnnnooooooooouuuuuuuuuuyyyzzzsssstt'
+        ),
+        'œ', 'oe'
+      ), 'æ', 'ae'),
+      '[^a-z0-9]+', ' ', 'g'
+    )),
+    ''
+  );
+$$;
+
+comment on function public.patisgest_cle_nom(text) is
+  'Clé de dédoublonnage des noms de recettes : accents, casse et ponctuation ignorés.';
+
+-- ------------------------------------------------ 2. champs vitrine
+-- `nom` reste le nom technique utilisé par la production ; `nom_vitrine`
+-- est ce que le client final lit. Les deux peuvent différer.
+alter table public.recette_familles
+  add column if not exists cle_nom text,
+  add column if not exists nom_vitrine text,
+  add column if not exists description_vitrine text,
+  add column if not exists photo_vitrine text,
+  -- Par défaut NON publiée : aucune recette existante ne part en ligne
+  -- par accident le jour de l'exécution de cette migration.
+  add column if not exists visible_vitrine boolean not null default false,
+  add column if not exists ordre_vitrine integer not null default 100;
+
+-- `cle_nom` est maintenue par trigger : l'application n'a pas à y penser,
+-- et une correction de nom ne peut pas laisser une clé périmée derrière elle.
+create or replace function public.patisgest_maj_cle_nom()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.cle_nom := public.patisgest_cle_nom(new.nom);
+  return new;
+end;
+$$;
+
+drop trigger if exists recette_familles_cle_nom_trg on public.recette_familles;
+create trigger recette_familles_cle_nom_trg
+  before insert or update of nom on public.recette_familles
+  for each row execute function public.patisgest_maj_cle_nom();
+
+-- Remplissage initial des familles existantes.
+update public.recette_familles
+   set cle_nom = public.patisgest_cle_nom(nom)
+ where cle_nom is null;
+
+-- Recherche du dédoublonnage (`distinct on (client_id, cle_nom)`).
+-- Non unique à dessein : deux recettes homonymes peuvent exister côté
+-- production ; c'est la VUE qui n'en publie qu'une.
+create index if not exists recette_familles_cle_nom_idx
+  on public.recette_familles (client_id, cle_nom);
+
+-- ------------------------------------------------ 3. photos vitrine
+-- Table dédiée plutôt qu'une colonne par recette : un gâteau a plusieurs
+-- photos et la vitrine n'a besoin de rien d'autre.
+create table if not exists public.vitrine_photos (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients (id) on delete cascade,
+  famille_id uuid not null references public.recette_familles (id) on delete cascade,
+  chemin text not null,
+  legende text,
+  position integer not null default 100,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists vitrine_photos_famille_idx
+  on public.vitrine_photos (client_id, famille_id, position);
+
+alter table public.vitrine_photos enable row level security;
+
+-- Écriture des photos : propriétaire ET laboratoire (règle métier).
+drop policy if exists vitrine_photos_ecriture on public.vitrine_photos;

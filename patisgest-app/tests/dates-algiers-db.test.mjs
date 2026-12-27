@@ -11,7 +11,6 @@ const historique = migrationsRepetition().filter(f => /^(0\d|1\d|2[0-3])-/.test(
 
 async function charger(db, files) {
   for (const file of files) {
-    if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
     if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');
     const sql = (await readFile(new URL(`../supabase/${file}`, import.meta.url), 'utf8')).replace('create extension if not exists pgcrypto;', '');
     try { await db.exec(sql); } catch (e) { throw new Error(`${file}: ${e.message}`, { cause: e }); }

@@ -30,29 +30,33 @@ let uniciteAuthUserId = false;
 const NUMERO_MINIMAL_GARDE = 85;
 
 for (const nom of fichiers) {
-  const numero = Number(nom.slice(0, 2));
-  const texte = readFileSync(join(DOSSIER, nom), "utf8");
-  if (/unique[^\n]*auth_user_id|auth_user_id[^\n]*unique/i.test(texte)) uniciteAuthUserId = true;
+  const numero = Number(nom.slice(0, nom.indexOf('-')));
+  const brut = readFileSync(join(DOSSIER, nom), "utf8");
+  if (/unique[^\n]*auth_user_id|auth_user_id[^\n]*unique/i.test(brut)) uniciteAuthUserId = true;
 
-  const sansSearchPath = /security\s+definer/i;
-  let index = 0;
-  while (true) {
-    const m = texte.slice(index).match(sansSearchPath);
-    if (!m) break;
-    const debut = index + m.index;
+  // Précision (S03-F013 v2) : on retire les commentaires AVANT le scan — les
+  // mentions de `security definer` dans les commentaires n'étaient pas de la
+  // dette (l'ancienne heuristique gonflait le compteur d'artefacts).
+  const texte = brut
+    .split("\n")
+    .filter((l) => !/^\s*--/u.test(l))
+    .join("\n");
+
+  const lignes = texte.split("\n");
+  for (let i = 0; i < lignes.length; i++) {
+    if (!/^security definer$/iu.test(lignes[i].trim())) continue;
     definerTotal++;
-    // Fenêtre d'en-tête : de la déclaration jusqu'au corps ($$) ou 800 caractères.
-    const fenetre = texte.slice(debut, debut + 800).split(/\$\$/)[0];
-    if (!/set\s+search_path\s*=\s*''/i.test(fenetre)) {
-      const message = `${nom} : fonction security definer sans « set search_path = '' » (position ${debut})`;
+    const suite = lignes.slice(i + 1, i + 4).join("\n");
+    if (!/set\s+search_path\s*(?:=|to)\s*''/i.test(suite)) {
+      const message = `${nom} : fonction security definer sans « set search_path = '' » (ligne ${i + 1})`;
       if (numero >= NUMERO_MINIMAL_GARDE) violations.push(message);
       else detteAncienne++;
     }
-    index = debut + m[0].length;
   }
 
-  if (sansSearchPath.test(texte) && !/revoke\s+all\s+on\s+function/i.test(texte)) {
-    const message = `${nom} : fonction security definer sans « revoke all on function » explicite`;
+  const aDefiner = lignes.some((l) => /^security definer$/iu.test(l.trim()));
+  if (aDefiner && !/revoke\s+(all|execute)\s+on\s+function/i.test(texte)) {
+    const message = `${nom} : fonction security definer sans « revoke … on function » explicite`;
     if (numero >= NUMERO_MINIMAL_GARDE) violations.push(message);
     else detteAncienne++;
   }

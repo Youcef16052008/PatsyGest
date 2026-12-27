@@ -24,7 +24,7 @@
     },
     {
       "file": "07-of-production.sql",
-      "sha256": "8cdad7f9b817d891e7c1dfd7ccfb132aeeee028e58e4a1129af010db3c084244"
+      "sha256": "9dc43ef811893671ca3d3fe47d3707adc794262c5a7b9eab9dd9be81c071e7ed"
     },
     {
       "file": "08-transferts.sql",
@@ -60,11 +60,11 @@
     },
     {
       "file": "16-creer-of-idempotent.sql",
-      "sha256": "4e03d99dba3ab402139c15512465665cc0f4c53a037299bc7196972271bf02af"
+      "sha256": "8a6452d098d860aca372180951b2c27d8e17404836cebd11c9aad6416ad70570"
     },
     {
       "file": "17-confidentialite-couts-rls.sql",
-      "sha256": "0513d316835f610be35b6057cc30d9d91ab2b2fad59570e9f5e6570c81d05e4b"
+      "sha256": "8f1664486f859676b6206de0b8f2910372a03874dbbe80449b64e75505593c74"
     },
     {
       "file": "18-restauration-sauvegarde.sql",
@@ -535,7 +535,7 @@
     },
     {
       "file": "72-verite-caisse-et-antivol.sql",
-      "sha256": "0945c67e6e9758adc73e1625c889466b96a14b286ce5aac744fbdf978b6c1e1c",
+      "sha256": "b3385acb05b145325c60774ebc04669dbbf56f1a025de35d525ba864de83dd1d",
       "hors_fixture_pilote": true,
       "source_sha256": "103d201e6228dc7238567372db558b5cd212248f224c2f7896dd66d51a68275d",
       "note": "Sprint 1 Vérité Comptable Unique & Anti-Vol Caissier (ML-09..16, RT-01..04) : patisgest_synthese_jour_caisse + RPC synthese_jour_caisse, site_id obligatoire sur règlements crédits, zéro double déduction sorties_tiroir, avoirs propriétaire-seul avec prorata remise et mode echange neutre, vue vendeur_ventes plafonnée à 3 tickets, plafonds sorties_tiroir et remise vendeur avec PIN patron vérifié côté serveur, version 72. Renumérotation : 71-qodra-flow-roi-audit.sql est conservée."
@@ -639,6 +639,18 @@
       "sha256": "b9a630238763951072315c46fdc8f43bfab65af108b07bcb38e30b205e986d60",
       "hors_fixture_pilote": true,
       "note": "Migration 89 : garde de domaine — offline_operations.kind énuméré (CHECK NOT VALID, source OFFLINE_OP_KINDS)."
+    },
+    {
+      "file": "90-idempotence-of-cloture.sql",
+      "sha256": "b901ac6ca4a51d9ec553e779072782455decd335c7318ed0db960fd2ede7b351",
+      "hors_fixture_pilote": true,
+      "note": "Migration 90 : P2-1 — creer_of idempotent avec hash payload (OF409 sur divergence) et verrous advisory clôture/OF."
+    },
+    {
+      "file": "91-p11-bons-horaires-vitrine.sql",
+      "sha256": "d6773ea3d848494fe1da3a57cfeb7b26aee532a0768b4c4cfecc76df2b4be6d9",
+      "hors_fixture_pilote": true,
+      "note": "Migration 91 : P2-11 — verrous double signature des bons de transfert + horaires vitrine vérifiés en RPC (configurables par le propriétaire)."
     }
   ],
   "exclus": [

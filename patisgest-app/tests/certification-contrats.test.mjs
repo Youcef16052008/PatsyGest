@@ -30,23 +30,26 @@ test('VAGUE 6 : la chaîne SQL et ses 12 fragments sont déterministes et sûrs'
     encoding: 'utf8',
   });
   assert.match(sortie, /CHECK OK/u);
-  assert.equal(meta.fichiers, 87);
-  assert.equal(meta.marqueurs, 87);
+  assert.equal(meta.fichiers, 89);
+  assert.equal(meta.marqueurs, 89);
   assert.equal(meta.parts, 12);
   assert.equal(meta.bytes, chaine.length);
   assert.equal(meta.sha256, sha256(chaine));
   // Couverture explicite (S18-F001) : le méta désigne la dernière migration.
-  assert.equal(meta.dernier_fichier, '89-garde-kind-offline.sql');
+  assert.equal(meta.dernier_fichier, '91-p11-bons-horaires-vitrine.sql');
   const texteChaine = chaine.toString('utf8');
-  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 87);
+  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 89);
   assert.match(texteChaine, /values \(1, 70\)/u);
-  assert.match(texteChaine, /values ?\(1, ?89, ?now\(\)\)/u);
+  assert.match(texteChaine, /values ?\(1, ?90, ?now\(\)\)/u);
   assert.match(texteChaine, /values\s*\(1,\s*78\)/u);
-  assert.equal(meta.replay_patches, 5, 'correctifs de rejouabilité absents du manifeste');
+  assert.equal(meta.replay_patches, 1, 'correctifs de rejouabilité absents du manifeste'); // 4 correctifs creer_of retirés : les sources 07/17 sont corrigées à la racine (ACL 5-args, revoke conditionnel)
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1/u);
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS agent_id uuid/u);
+  // S07-F001 (source-fix) : le revoke 4-args doit être sous garde d'existence
+  // (DO $acl$) et le drop rester IF EXISTS — plus aucun patch au vol dans le builder.
   assert.ok(!texteChaine.includes('revoke execute on function public.creer_of(uuid, uuid, numeric, date)'), 'ACL 4 args non corrigée');
-  assert.ok(!texteChaine.includes('drop function if exists public.creer_of(uuid, uuid, numeric, date);'), 'drop 4 args non corrigé');
+  assert.ok(texteChaine.includes('$acl$'), 'garde d existence du revoke 4-args absente');
+  assert.ok(texteChaine.includes('drop function if exists public.creer_of(uuid, uuid, numeric, date);'), 'nettoyage de la surcharge historique attendu (IF EXISTS, sûr)');
   assert.ok(!/(^|\n)\s*(?:begin|commit)\s*;/iu.test(texteChaine), 'transaction non retirée');
   for (const motif of [
     /create\s+event\s+trigger/iu,

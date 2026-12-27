@@ -608,7 +608,6 @@ create or replace function public.patisgest_part_mode_vente(
 returns numeric
 language sql
 immutable
-set search_path = ''
 as $$
   select case
     when p_cible = 'credit' then

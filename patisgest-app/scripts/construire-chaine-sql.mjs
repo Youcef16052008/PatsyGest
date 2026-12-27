@@ -51,22 +51,6 @@ let chaine = `${morceaux.join("\n")}\n`;
  */
 const CORRECTIONS_REJOUABILITE = [
   [
-    "revoke execute on function public.creer_of(uuid, uuid, numeric, date) from public, anon;",
-    "-- rejeu: surcharge 4 args absente",
-  ],
-  [
-    "grant execute on function public.creer_of(uuid, uuid, numeric, date) to authenticated, service_role;",
-    "-- rejeu: droits portes par la signature 5 args",
-  ],
-  [
-    "revoke all on function public.creer_of(uuid, uuid, numeric, date) from public, anon, authenticated;",
-    "-- rejeu: surcharge 4 args absente",
-  ],
-  [
-    "drop function if exists public.creer_of(uuid, uuid, numeric, date);",
-    "-- rejeu: surcharge 4 args absente",
-  ],
-  [
     "ALTER TABLE public.clotures ALTER COLUMN revision SET DEFAULT 1;",
     "ALTER TABLE public.clotures ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1; ALTER TABLE public.clotures ADD COLUMN IF NOT EXISTS agent_id uuid; ALTER TABLE public.clotures ALTER COLUMN revision SET DEFAULT 1;",
   ],

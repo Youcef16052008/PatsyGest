@@ -22,8 +22,7 @@ export async function baseMain() {
     const manifest = JSON.parse(await readFile(new URL('../../migrations/repetition.json', import.meta.url), 'utf8'));
     for (const { file } of [...manifest.historique, ...manifest.main_hors_serie]) {
       // Le dépôt ne représente pas un historique vierge rejouable tel quel.
-      if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
-      if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');
+        if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');
       const sql = (await readFile(new URL(`../../supabase/${file}`, import.meta.url), 'utf8'))
         .replace('create extension if not exists pgcrypto;', '');
       try { await db.exec(sql); }

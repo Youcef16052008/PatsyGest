@@ -444,3 +444,16 @@ export function validateSplitPaymentsWithStamp(params: {
         }),
   };
 }
+
+/**
+ * P2-6 : parsage d'un montant DA saisi dans un formulaire (tiroir, plafonds).
+ * Sémantique VOLONTAirement identique au parse historique de
+ * `configurerSecuriteCaisseAction` (virgule décimale DZ acceptée) ; la
+ * validation de plage (min/max) reste à la charge de l'appelant.
+ * Modes de sortie sûrs : `"1250,50"` → 1250.5 ; `"1.500,50"` (séparateur de
+ * milliers) → NaN → l'appelant rejette avec un message explicite ; jamais de
+ * valeur fausse silencieuse.
+ */
+export function parseMontantFormulaire(raw: string): number {
+  return Number(String(raw ?? "").trim().replace(",", "."));
+}

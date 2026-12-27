@@ -23,7 +23,6 @@ test('migrations locales sur schéma métier complet et policies authentifiées'
    sql=sql.replace('create extension if not exists pgcrypto;', ''); // gen_random_uuid est natif dans PGlite
    // La 07 actuelle a été rééditée après la 16 : sa fin référence l'ancienne
    // signature historique, supprimée par la 17 sur la base existante.
-   if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
    if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1;');
    try {await db.exec(sql);} catch (e) {throw new Error(`${file}: ${e.message}`,{cause:e});}
   }
