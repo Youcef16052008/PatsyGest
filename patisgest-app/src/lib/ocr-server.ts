@@ -139,28 +139,28 @@ function nettoyerTexteFidele(raw: string): string {
 /** Trouve la racine applicative même si le process démarre depuis le dépôt. */
 function racineAppli(): string {
   const candidats = [
-    process.cwd(),
-    path.resolve(process.cwd(), "patisgest-app"),
+    /* turbopackIgnore: true */ process.cwd(),
+    path.resolve(/* turbopackIgnore: true */ process.cwd(), "patisgest-app"),
     path.resolve(/* turbopackIgnore: true */ process.cwd(), "..", "patisgest-app"),
   ];
   for (const racine of candidats) {
-    if (existsSync(path.join(racine, "public", "tessdata", "fra.traineddata"))) return racine;
+    if (existsSync(/* turbopackIgnore: true */ path.join(racine, "public", "tessdata", "fra.traineddata"))) return racine;
   }
-  return process.cwd();
+  return /* turbopackIgnore: true */ process.cwd();
 }
 
 function resoudreDossierPaquet(nom: string, base: string, racine: string): string {
   const candidats = [
-    path.join(racine, "node_modules", nom),
-    path.resolve(racine, "..", "node_modules", nom),
+    path.join(/* turbopackIgnore: true */ racine, "node_modules", nom),
+    path.resolve(/* turbopackIgnore: true */ racine, "..", "node_modules", nom),
   ];
   for (const c of candidats) {
     // Ressources explicitement incluses par outputFileTracingIncludes dans next.config.ts.
     if (existsSync(/* turbopackIgnore: true */ c)) return realpathSync(/* turbopackIgnore: true */ c);
   }
   try {
-    const req = createRequire(base);
-    return realpathSync(path.dirname(req.resolve(`${nom}/package.json`)));
+    const req = createRequire(/* turbopackIgnore: true */ base);
+    return realpathSync(/* turbopackIgnore: true */ path.dirname(req.resolve(`${nom}/package.json`)));
   } catch {
     return candidats[0];
   }
@@ -202,11 +202,11 @@ export async function recognizeInvoiceImage(
   );
 
   if (
-    !existsSync(path.join(langPath, "fra.traineddata")) ||
-    !existsSync(path.join(langPath, "ara.traineddata")) ||
-    !existsSync(path.join(langPath, "eng.traineddata")) ||
+    !existsSync(/* turbopackIgnore: true */ path.join(langPath, "fra.traineddata")) ||
+    !existsSync(/* turbopackIgnore: true */ path.join(langPath, "ara.traineddata")) ||
+    !existsSync(/* turbopackIgnore: true */ path.join(langPath, "eng.traineddata")) ||
     !existsSync(/* turbopackIgnore: true */ corePath) ||
-    !existsSync(workerPath)
+    !existsSync(/* turbopackIgnore: true */ workerPath)
   ) {
     throw new Error("Ressources OCR absentes du runtime serveur.");
   }
