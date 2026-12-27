@@ -2995,3 +2995,4 @@ begin
     if jsonb_array_length(p_options) > 50 then
       raise exception 'Trop d''options (50 max).';
     end if;
+    for o in select value from jsonb_array_elements(p_options) loop

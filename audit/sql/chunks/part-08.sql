@@ -1,10 +1,3 @@
-
--- `lier_recette_catalogue` : neutralisé pendant la restauration pour ne pas
--- dupliquer `recette_versions` quand `recettes_libres` est réinsérée.
-do $patch$
-declare
-  v_src text;
-  v_guard text := 'if public.patisgest_en_restauration(coalesce(new.client_id, old.client_id)) then return coalesce(new, old); end if;';
 begin
   select pg_get_functiondef('public.lier_recette_catalogue()'::regprocedure) into v_src;
   if position(v_guard in v_src) = 0 then
@@ -2480,3 +2473,8 @@ create or replace view public.labo_ordres_fabrication with (security_barrier = t
          date_prevue, date_lancement, statut, client_ref,
          jsonb_build_object('recette', snapshot->>'recette', 'version', snapshot->>'version', 'devis', snapshot->>'devis') as snapshot,
          created_at, kitchen_stage
+    from public.ordres_fabrication
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() in ('labo', 'proprietaire')
+     and public.patisgest_site_autorise(site_id)
+     and (public.patisgest_module_autorise('production') or public.patisgest_module_autorise('planning'));

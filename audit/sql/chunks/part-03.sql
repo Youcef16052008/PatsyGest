@@ -1,4 +1,3 @@
-create policy vitrine_photos_ecriture on public.vitrine_photos
   for all to authenticated
   using (
     client_id = public.patisgest_mon_client()
@@ -2915,3 +2914,7 @@ declare
   v_role text;
   v_row public.notifications_patron%rowtype;
   v_prix_final numeric(12,2);
+  v_uuid uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.'; end if;
+  select u.client_id, u.role::text into v_client, v_role

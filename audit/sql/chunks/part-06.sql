@@ -1,7 +1,3 @@
-  end if;
-
-  if p_site_id is not null then
-    if not exists (select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client) then
       raise exception 'Site introuvable ou hors perimetre.' using errcode = 'P0001';
     end if;
     if not public.patisgest_site_autorise(p_site_id) then
@@ -2954,3 +2950,7 @@ begin if public.patisgest_mon_role() = 'labo' then raise exception 'Reserve au c
   if v_site_client is null then raise exception 'Site introuvable.'; end if;
   if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
   if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
+  end if;
+
+  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);

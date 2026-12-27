@@ -642,7 +642,7 @@
     },
     {
       "file": "90-idempotence-of-cloture.sql",
-      "sha256": "b901ac6ca4a51d9ec553e779072782455decd335c7318ed0db960fd2ede7b351",
+      "sha256": "a9b761453932b3caa67b59eaab96690bd5fef6e28bd123c22e973b8e8f780638",
       "hors_fixture_pilote": true,
       "note": "Migration 90 : P2-1 — creer_of idempotent avec hash payload (OF409 sur divergence) et verrous advisory clôture/OF."
     },

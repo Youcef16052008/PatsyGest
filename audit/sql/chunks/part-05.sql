@@ -1,4 +1,3 @@
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
     end if;
     select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
                      order by (x->>'articleId')::uuid)
@@ -2181,3 +2180,7 @@ begin
    where a.id = p_article_id and a.client_id = v_client;
   if v_article_nom is null then
     raise exception 'Article introuvable ou hors perimetre.' using errcode = 'P0001';
+  end if;
+
+  if p_site_id is not null then
+    if not exists (select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client) then

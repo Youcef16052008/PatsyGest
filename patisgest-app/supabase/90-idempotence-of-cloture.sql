@@ -319,8 +319,15 @@ begin
     );
   end if;
 
-  insert into public.clotures (client_id, site_id, date_cloture, revision, lignes, caisse_bilan)
-  values (v_client, p_site_id, p_date, v_revision, v_enriched, v_caisse)
+  -- shift_label : conservé depuis le patch exact de la 66 (la réémission
+  -- complète ici intègre le créneau, sinon la 90 le ferait disparaître).
+  insert into public.clotures (client_id, site_id, date_cloture, revision, lignes, caisse_bilan, shift_label)
+  values (v_client, p_site_id, p_date, v_revision, v_enriched, v_caisse,
+          case
+            when extract(hour from (now() at time zone 'Africa/Algiers')) < 12 then 'matin'
+            when extract(hour from (now() at time zone 'Africa/Algiers')) < 20 then 'soir'
+            else 'ramadan_nuit'
+          end)
   returning id into v_id;
 
   return jsonb_build_object('id', v_id, 'revision', v_revision, 'caisse_bilan', v_caisse is not null);

@@ -1,5 +1,3 @@
-      values(v_client,v_code,v_name,'sous_recette',coalesce(nullif(v_item->>'yieldUnit',''),'kg'),1,0,0,'{}','{}',coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),true,'base_recette',array(select jsonb_array_elements_text(coalesce(v_item->'packs','[]'::jsonb)))) returning id into v_art;
-      v_bases:=v_bases+1;
     else v_skipped:=v_skipped+1; end if;
     v_articles:=v_articles||jsonb_build_object(v_code,v_art::text);
     select f.id into v_fam from public.recette_familles f where f.client_id=v_client and (upper(btrim(f.code))=v_code or f.produit_id=v_art) limit 1;
@@ -3027,4 +3025,13 @@ begin
     v_new_statut := 'annule';
     update public.credits_clients
        set statut = 'annule',
+           note = v_new_note,
+           updated_at = now()
+     where id = v_credit.id and client_id = v_client;
+    v_new_total := 0;
+  else
+    v_new_statut := case when v_credit.montant_regle_da >= v_new_total then 'solde' else 'ouvert' end;
+    update public.credits_clients
+       set montant_total_da = v_new_total,
+           statut = v_new_statut,
            note = v_new_note,

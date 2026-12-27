@@ -1,8 +1,3 @@
-    from public.ordres_fabrication
-   where client_id = public.patisgest_mon_client()
-     and public.patisgest_mon_role() in ('labo', 'proprietaire')
-     and public.patisgest_site_autorise(site_id)
-     and (public.patisgest_module_autorise('production') or public.patisgest_module_autorise('planning'));
 
 revoke all on public.labo_ordres_fabrication from public, anon;
 grant select on public.labo_ordres_fabrication to authenticated, service_role;
@@ -3022,3 +3017,12 @@ declare
   v_client uuid;
   v_role text;
   v_activite text := case when p_activite = 'cake_design' then 'cake_shop' else coalesce(p_activite, 'mixte') end;
+  v_tva text := case
+    when p_tva in ('ifu_0', 'exonere', 'IFU') then 'ifu_0'
+    when p_tva in ('reel_dz', 'reel', 'REEL') then 'reel_dz'
+    else coalesce(p_tva, '')
+  end;
+  v_regime_fiscal text;
+  v_total integer := 0;
+  v_imported integer := 0;
+  v_produits integer := 0;

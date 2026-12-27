@@ -1,7 +1,3 @@
-  v_uuid uuid;
-begin
-  if v_auth is null then raise exception 'Non authentifie.'; end if;
-  select u.client_id, u.role::text into v_client, v_role
     from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
   if v_client is null then raise exception 'Compte introuvable.'; end if;
   if v_role <> 'proprietaire' then raise exception 'Reserve au proprietaire.'; end if;
@@ -3026,3 +3022,4 @@ begin if public.patisgest_mon_role() = 'labo' then raise exception 'Reserve au c
     -- 53 : un ticket n'est réutilisable que sur le même site, pour une vente
     -- de caisse, avec le même règlement et exactement le même panier.
     if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';

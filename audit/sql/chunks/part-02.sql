@@ -1,4 +1,3 @@
-    for o in select value from jsonb_array_elements(p_options) loop
       v_nom := trim(coalesce(o->>'name', ''));
       v_cout := (o->>'cout')::numeric;
       v_min := (o->>'minutes')::integer;
@@ -2604,3 +2603,4 @@ alter table public.vitrine_photos enable row level security;
 
 -- Écriture des photos : propriétaire ET laboratoire (règle métier).
 drop policy if exists vitrine_photos_ecriture on public.vitrine_photos;
+create policy vitrine_photos_ecriture on public.vitrine_photos

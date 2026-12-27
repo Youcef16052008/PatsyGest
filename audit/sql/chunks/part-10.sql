@@ -1,12 +1,3 @@
-  v_tva text := case
-    when p_tva in ('ifu_0', 'exonere', 'IFU') then 'ifu_0'
-    when p_tva in ('reel_dz', 'reel', 'REEL') then 'reel_dz'
-    else coalesce(p_tva, '')
-  end;
-  v_regime_fiscal text;
-  v_total integer := 0;
-  v_imported integer := 0;
-  v_produits integer := 0;
   v_matieres integer := 0;
   v_site_id uuid;
   v_lots_init integer := 0;
@@ -2730,3 +2721,5 @@ begin
     select a.id into v_art from public.articles a where a.client_id=v_client and (upper(btrim(a.code))=v_code or lower(regexp_replace(btrim(a.nom),'[[:space:]]+',' ','g'))=lower(regexp_replace(v_name,'[[:space:]]+',' ','g'))) order by (upper(btrim(a.code))=v_code) desc limit 1;
     if v_art is null then
       insert into public.articles(client_id,code,nom,niveau,unite,seuil,pv_ht,tva,allergenes,traces,dernier_pu_achat,prix_indicatif_dz,famille_catalogue,packs_catalogue)
+      values(v_client,v_code,v_name,'sous_recette',coalesce(nullif(v_item->>'yieldUnit',''),'kg'),1,0,0,'{}','{}',coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),true,'base_recette',array(select jsonb_array_elements_text(coalesce(v_item->'packs','[]'::jsonb)))) returning id into v_art;
+      v_bases:=v_bases+1;

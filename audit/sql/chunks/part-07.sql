@@ -1,7 +1,3 @@
-    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
-  end if;
-
-  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
 
   begin
     insert into public.ventes
@@ -2922,3 +2918,10 @@ begin
 end
 $fn$;
 revoke all on function public.suite_cascade_recettes() from public, anon, authenticated;
+
+-- `lier_recette_catalogue` : neutralisé pendant la restauration pour ne pas
+-- dupliquer `recette_versions` quand `recettes_libres` est réinsérée.
+do $patch$
+declare
+  v_src text;
+  v_guard text := 'if public.patisgest_en_restauration(coalesce(new.client_id, old.client_id)) then return coalesce(new, old); end if;';

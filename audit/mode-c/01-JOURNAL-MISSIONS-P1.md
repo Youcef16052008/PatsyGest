@@ -206,3 +206,97 @@ Leçon : un garde de domaine doit être construit depuis la vérité terrain
 - **P2-14 (renames P3)**, memoïsation coût, bornes signatures, visibilité
   `/hors-ligne`, quota anti-spam notifications : P3 cosmétiques/hygiène,
   intacts au backlog.
+
+---
+
+## 5. Train 5 — « termine le rest » : P2-1/P2-5, dette lint, P2-11, P2-6 (tout exécuté)
+
+Date : 2026-12-27 · Commit `5721fe0` (+ correctif shift_label) · Branch `arena/ba201e8f-patsygest`
+
+### Déblocage du harnais : un VRAI bug trouvé (honnêteté)
+La suppression des stubs `creer_of` du harnais (18 fichiers) a révélé que les
+ACL de 07 visaient la signature 4-args `creer_of(uuid,uuid,numeric,date)`
+alors que la fonction est 5-args (`p_client_ref`) : sur PGlite sans stub →
+« function public.creer_of(uuid, uuid, numeric, date) does not exist ».
+Corrigé à la SOURCE : ACL 07 → 5-args ; revoke 4-args de 17 rendu conditionnel
+(DO block `pg_get_function_identity_arguments`) ; les 4 correctifs au vol du
+builder supprimés (2 conservés : leurs textes existent encore dans 17) ;
+`certification-contrats` mis à jour (replay_patches=1, garde `$acl$`, drop
+IF EXISTS légitime).
+
+### P2-1 — Idempotence OF + verrou de clôture (S07-F001/F003) — EXÉCUTÉ
+- **Migration 90** : `ordres_fabrication.payload_hash` (md5
+  version|site|qte|date) ; replay même `client_ref` + payload différent →
+  **exception `OF409`** (l'ancien code renvoyait `duplicate:true` en SILENCE) ;
+  verrou advisory `client:creer_of:<ref>` AVANT le dup-check (sérialise deux
+  replays concurrents) ; verrou advisory `client:cloture:site:date` dans
+  `saisir_cloture` (la seconde clôture concurrente attend puis suit le chemin
+  propre : refus sans `p_revise`, révision n+1 avec).
+- **Test qui mord** `tests/creer-of-idempotence.test.mjs` (4/4) : sur le VRAI
+  `creer_of` (plus aucun stub) — idempotence, **OF409 sur divergence**
+  (quantité ET date), nouvelle référence = nouvel OF, refus propre + révision 2.
+- Clause « recettes coût seul » de la 61 réintégrée dans le corps (la 61
+  patchait le corps installé par substitution ; la réémission de la 90 l'aurait
+  perdue — attrapé par `recipe-linkage-db`), `shift_label` de la 66 conservé
+  (attrapé par revue chaîne), zéro `current_date` (invariant H08-03, attrapé
+  par `vague2-preuves`).
+- **Appliquée en prod** : `migration_90_idempotence_of_cloture` →
+  `version_schema`=90, `payload_hash` ✓, OF409 ✓, verrou clôture ✓ (SELECT).
+
+### P2-5 — Drill de restauration automatisé (S18-F006) — EXÉCUTÉ
+`tests/drill-restauration.test.mjs` (2/2) : base A (vente réelle) → export au
+format du conteneur (v1) → base B « après sinistre » (chaîne 01→91 + fiche
+client + propriétaire seuls) → `patisgest_restaurer_sauvegarde_admin` (la RPC
+service_role réellement appelée par la prod ; l'ancienne publique est révoquée
+depuis 76) → vente restaurée **identique au bit près** (diff row_to_json),
+stock lot identique ; garde inter-tenant qui mord (« autre etablissement »).
+
+### Dette lint SQL 39→0 — REQUALIFIÉE corps par corps
+Le compteur « 39 » du journal était un **artefact de l'heuristique v1** :
+mentions de `security definer` dans les COMMENTAIRES comptées comme dette, et
+`SET search_path TO ''` (forme pg_dump) non reconnue. `lint-sql.mjs` précisé
+(scan hors commentaires, en-têtes exacts, formes `=` et `TO`) : **dette réelle
+= 0 sur 232 fonctions SECURITY DEFINER** ; 16 (`creer_of`) a reçu ses ACL
+manquantes (revoke/grant 5-args). `violations=0` sur toute la chaîne.
+
+### P2-11 — Double signature transferts + horaires vitrine en RPC (S06-F006) — EXÉCUTÉ
+- **Migration 91** : verrou advisory `client:bon:<id>` sur l'ÉMISSION et la
+  RÉCEPTION d'un bon (`suite_pro_appliquer_operation`, corps 62 réémis + 2
+  insertions ciblées) — deux appareils hors-ligne qui signent le même bon sont
+  sérialisés, la seconde se heurte à l'unicité (jamais de double mouvement de
+  stock). Relecture métier : PK + `received_at` + verrou de ligne + dédup
+  outbox couvraient déjà le reste du constat.
+- Horaires vitrine : `sites.horaire_vitrine_debut/fin` (CHECK HH:MM, NULL =
+  24 h/24 rétrocompatible), **garde EN RPC** dans `patisgest_demander_commande`
+  (heure d'Algérie, fenêtre franchissant minuit autorisée) et RPC propriétaire
+  `patisgest_configurer_horaires_vitrine` (39 limite le UPDATE de `sites` à
+  nom/type/adresse — sans RPC dédiée, l'horaire serait inconfigurable) ; ACL
+  de la RPC vitrine alignée sur 81 (service_role seul, l'anon fermé).
+- **Test qui mord** `tests/p11-bons-horaires.test.mjs` (4/4) : émission +
+  replay idempotent + même bon sous autre opération refusé (1 bon, stock
+  déplacé 1 fois) ; double réception refusée ; config refusée (une borne,
+  format) ; commande refusée hors fenêtre / acceptée dedans / 24h-24.
+
+### P2-6 — Parsage tiroir : SITES IDENTIFIÉS (réfutation documentée)
+- `actions-caisse.ts` `parseNonNeg` (plafonds tiroir) : virgule décimale DZ
+  acceptée (`1250,50` → 1250.5), séparateur de milliers REJETÉ explicitement
+  (`1.500,50` → NaN → message clair) — jamais de valeur fausse.
+- `actions-dz-terrain.ts` l.223 : `Number(entry.amountDa) || 0` → NaN → 0 →
+  rejet « Montant ou catégorie invalide » — jamais de montant faux.
+- Mutualisé et verrouillé par test : `parseMontantFormulaire` (money-dz.ts)
+  câblé dans l'action + test `playbook-money` (5 assertions de modes de sortie
+  sûrs). Arrondi : déjà conforme (half-away-from-zero, `money-dz.ts`, train 2).
+
+### Pins 89→91 (drill complet)
+`schema-version.ts` 91/91 · 20 fichiers de tests · 3 workflows
+(`CERT_EXPECTED_SCHEMA_VERSION: '91'`) · `certification-production.mjs` ·
+`observabilite-sondes.mjs` · `migrations/repetition.json` (+90, +91, sha 07/16/
+17/72) · chaîne : files=89, dernier=91, sha256=cdb824732e021bc6…f36407bd147b.
+
+### Preuve globale
+`npm test` : **1550 tests / 1542 pass / 0 fail / 8 skipped** (~447 s).
+Prod `evepzygucfxarpdnflzv` au **schéma 91** : 90 (payload_hash, OF409, verrou
+clôture, shift_label conservé) → 91 (colonnes horaire ×2, RPC horaires,
+verrous `:bon:`, garde horaire) — vérifiées par SELECT.
+Reste au backlog (inchangé) : P2-15 résidus (quota anti-spam, partition
+journal) et lot P3.
