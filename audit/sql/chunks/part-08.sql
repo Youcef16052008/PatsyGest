@@ -1,212 +1,3 @@
-    if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
-      raise exception 'Prix ou TVA article invalide.';
-    end if;
-
-    v_remaining := v_item.qte;
-    v_line_missing := 0;
-    v_consumed := '[]'::jsonb;
-
-    for r in
-      select l.id, l.qte_rest, l.numero
-        from public.lots l
-       where l.client_id = v_client
-         and l.article_id = v_art.id
-         and l.site_id = p_site_id
-         and not l.bloque
-         and l.qte_rest > 0
-         and (l.dlc is null or l.dlc >= v_today)
-       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
-         for update
-    loop
-      exit when v_remaining <= 0;
-      v_take := least(r.qte_rest, v_remaining);
-      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
-      v_remaining := round(v_remaining - v_take, 4);
-      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
-      v_all_lots := v_all_lots || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take, 'articleId', v_art.id);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_art.id, r.id, p_site_id, 'vente', -v_take, v_art.pv_ht, v_ticket, 'Vente');
-    end loop;
-
-    if v_remaining > 0 then
-      v_line_missing := v_remaining;
-      v_missing_total := round(v_missing_total + v_remaining, 4);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_art.id, null, p_site_id, 'vente', -v_remaining, v_art.pv_ht, v_ticket, 'Vente sans stock');
-      v_manquants := v_manquants || jsonb_build_object('articleId', v_art.id, 'qty', v_remaining);
-    end if;
-
-    v_line_ht := round(v_item.qte * v_art.pv_ht, 2);
-    v_line_ttc := round(v_item.qte * v_art.pv_ht * (1 + v_art.tva / 100), 2);
-    v_total_ht := round(v_total_ht + v_line_ht, 2);
-    v_total_ttc := round(v_total_ttc + v_line_ttc, 2);
-    v_prod_ttc := round(v_prod_ttc + v_line_ttc, 2);
-
-    v_lignes_out := v_lignes_out || jsonb_build_object(
-      'articleId', v_art.id,
-      'code', v_art.code,
-      'nom', v_art.nom,
-      'qty', v_item.qte,
-      'pu', v_art.pv_ht,
-      'tva', v_art.tva,
-      'totalHT', v_line_ht,
-      'totalTTC', v_line_ttc,
-      'ht', v_line_ht,
-      'ttc', v_line_ttc,
-      'lots', v_consumed,
-      'missing', v_line_missing
-    );
-  end loop;
-
-  if v_emballage_da > 0 then
-    v_total_ht := round(v_total_ht + v_emballage_da, 2);
-    v_total_ttc := round(v_total_ttc + v_emballage_da, 2);
-    v_lignes_out := v_lignes_out || jsonb_build_object(
-      'type', 'emballage',
-      'nom', coalesce(v_emb_label, 'Emballage / Boite'),
-      'tva', 0,
-      'totalHT', v_emballage_da,
-      'totalTTC', v_emballage_da,
-      'ht', v_emballage_da,
-      'ttc', v_emballage_da
-    );
-  end if;
-
-  if v_remise_da > v_total_ttc then
-    raise exception 'Remise superieure au montant du panier.';
-  end if;
-
-  -- Prorata EXACT par taux de TVA réel : produits d'abord (par taux décroissant,
-  -- la dernière tranche absorbe l'arrondi), puis emballage 0 % si surplus.
-  v_net_ht := v_total_ht;
-  v_net_ttc := v_total_ttc;
-  if v_remise_da > 0 then
-    v_rem_on_prod := least(v_remise_da, v_prod_ttc);
-    v_rem_on_emb := round(v_remise_da - v_rem_on_prod, 2);
-    v_rem_left := v_rem_on_prod;
-
-    select count(distinct (x->>'tva')::numeric)
-      into v_b_count
-      from jsonb_array_elements(v_lignes_out) x
-     where x ? 'articleId' and coalesce((x->>'totalTTC')::numeric, 0) > 0;
-
-    v_b_idx := 0;
-    for v_bucket in
-      select (x->>'tva')::numeric as tva_rate,
-             sum((x->>'totalTTC')::numeric) as bucket_ttc
-        from jsonb_array_elements(v_lignes_out) x
-       where x ? 'articleId' and coalesce((x->>'totalTTC')::numeric, 0) > 0
-       group by (x->>'tva')::numeric
-       order by (x->>'tva')::numeric desc
-    loop
-      v_b_idx := v_b_idx + 1;
-      if v_b_idx = v_b_count then
-        v_b_ttc := round(v_rem_left, 2);
-      else
-        v_b_ttc := round(v_rem_on_prod * (v_bucket.bucket_ttc / nullif(v_prod_ttc, 0)), 2);
-        v_b_ttc := least(v_b_ttc, v_rem_left);
-      end if;
-      v_rem_left := round(v_rem_left - v_b_ttc, 2);
-      if v_b_ttc > 0 then
-        v_b_ht := round(v_b_ttc / (1 + v_bucket.tva_rate / 100), 2);
-        v_net_ht := round(v_net_ht - v_b_ht, 2);
-        v_net_ttc := round(v_net_ttc - v_b_ttc, 2);
-        v_lignes_out := v_lignes_out || jsonb_build_object(
-          'type', 'remise',
-          'nom', case when v_b_count > 1
-                      then 'Remise caisse (TVA ' || v_bucket.tva_rate::text || '%)'
-                      else 'Remise caisse' end,
-          'tva', v_bucket.tva_rate,
-          'totalHT', -v_b_ht,
-          'totalTTC', -v_b_ttc,
-          'ht', -v_b_ht,
-          'ttc', -v_b_ttc
-        );
-      end if;
-    end loop;
-
-    if v_rem_on_emb > 0 then
-      v_net_ht := round(v_net_ht - v_rem_on_emb, 2);
-      v_net_ttc := round(v_net_ttc - v_rem_on_emb, 2);
-      v_lignes_out := v_lignes_out || jsonb_build_object(
-        'type', 'remise',
-        'nom', 'Remise emballage',
-        'tva', 0,
-        'totalHT', -v_rem_on_emb,
-        'totalTTC', -v_rem_on_emb,
-        'ht', -v_rem_on_emb,
-        'ttc', -v_rem_on_emb
-      );
-    end if;
-  end if;
-
-  if not v_is_credit and jsonb_array_length(v_splits) > 0 then
-    if abs(v_split_sum - v_net_ttc) > 0.05 then
-      raise exception 'La somme des paiements mixtes (%) ne correspond pas au net TTC (%).', v_split_sum, v_net_ttc;
-    end if;
-  end if;
-
-  update public.ventes v
-     set lignes = v_lignes_out,
-         manquants = v_manquants,
-         total_ht = round(v_net_ht, 2),
-         total_ttc = round(v_net_ttc, 2),
-         remise_da = v_remise_da,
-         emballage_da = v_emballage_da,
-         emballage_libelle = v_emb_label,
-         paiements_detail = v_splits,
-         vente_a_credit = v_is_credit
-   where v.id = v_sale_id;
-
-  if v_phone is not null then
-    insert into public.crm_clients (client_id, telephone)
-    values (v_client, v_phone)
-    on conflict (client_id, telephone) do nothing;
-
-    select id into v_customer
-      from public.crm_clients
-     where client_id = v_client and telephone = v_phone
-       for update;
-
-    insert into public.crm_ventes (vente_id, client_id, crm_id, montant_da)
-    values (v_sale_id, v_client, v_customer, round(v_net_ttc, 2))
-    on conflict (vente_id) do nothing
-    returning vente_id into v_awarded;
-
-    if v_awarded is not null then
-      update public.crm_clients
-         set visites = visites + 1,
-             total_depense_da = total_depense_da + round(v_net_ttc, 2),
-             points = floor((total_depense_da + round(v_net_ttc, 2)) / 200),
-             dernier_achat = v_today,
-             updated_at = now()
-       where id = v_customer and client_id = v_client;
-    end if;
-  end if;
-
-  if v_is_credit then
-    insert into public.credits_clients (
-      client_id, vente_id, nom_debiteur, telephone, type_compte, montant_total_da, note, cree_par
-    ) values (
-      v_client, v_sale_id, v_debtor, v_debt_phone, v_debt_account,
-      round(v_net_ttc, 2), 'Caisse ' || v_numero, v_auth
-    )
-    returning * into v_debt;
-  end if;
-
-  return jsonb_build_object(
-    'sale_id', v_sale_id,
-    'numero', v_numero,
-    'duplicate', false,
-    'missing', v_missing_total,
-    'totalHT', round(v_net_ht, 2),
-    'totalTTC', round(v_net_ttc, 2),
-    'remiseDa', v_remise_da,
-    'emballageDa', v_emballage_da,
-    'modePaiement', v_mode,
-    'lines', jsonb_array_length(v_lignes_out),
-    'lots', v_all_lots,
-    'creditId', v_debt.id
   );
 end
 $function$;
@@ -2462,3 +2253,230 @@ create or replace view public.vendeur_ventes with (security_barrier = true) as
           jsonb_strip_nulls(jsonb_build_object(
             'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,
             'code', case when jsonb_typeof(x.val->'code') = 'string' then x.val->>'code' end,
+            'nom', case when jsonb_typeof(x.val->'nom') = 'string' then x.val->>'nom' end,
+            'type', case when jsonb_typeof(x.val->'type') = 'string' then x.val->>'type' end,
+            'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end,
+            'totalTTC', case when jsonb_typeof(x.val->'totalTTC') = 'number' then x.val->'totalTTC' end
+          ))
+          order by x.pos
+        )
+        from jsonb_array_elements(
+          case when jsonb_typeof(v.lignes) = 'array' then v.lignes else '[]'::jsonb end
+        ) with ordinality x(val, pos)
+      ), '[]'::jsonb) as lignes,
+      row_number() over (partition by v.site_id order by v.created_at desc, v.id desc) as rn
+    from public.ventes v
+    where v.client_id = public.patisgest_mon_client()
+      and public.patisgest_mon_role() in ('vendeur', 'proprietaire')
+      and public.patisgest_site_autorise(v.site_id)
+      and public.patisgest_module_autorise('caisse')
+  )
+  select
+    id, client_id, site_id, numero, ticket, source,
+    mode_paiement, vente_a_credit, date_vente, created_at,
+    total_ttc, remise_da, emballage_da, emballage_libelle, paiements_detail,
+    lignes
+  from ranked
+  where public.patisgest_mon_role() = 'proprietaire'
+     or rn <= 3;
+
+revoke all on public.vendeur_ventes from public, anon;
+grant select on public.vendeur_ventes to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 7. RT-02 : Garde sorties_tiroir — plafonds configurables vendeur, motif obligatoire,
+--    et journalisation alerte patron dans notifications_patron
+-- ---------------------------------------------------------------------------
+create or replace function public.patisgest_guard_sorties_tiroir()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid := coalesce(new.client_id, old.client_id);
+  v_role text;
+  v_auteur_nom text;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+  v_site_txt text;
+  v_site_uuid uuid;
+  v_date date;
+  v_plafond_sortie numeric := 2000;
+  v_plafond_jour numeric := 5000;
+  v_deja_jour numeric := 0;
+  v_motif text;
+begin
+  if v_client is not null and public.patisgest_en_restauration(v_client) then
+    return coalesce(new, old);
+  end if;
+  if v_auth is null then
+    return coalesce(new, old);
+  end if;
+
+  select u.role::text, coalesce(nullif(btrim(u.nom), ''), 'Vendeur')
+    into v_role, v_auteur_nom
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+
+  if v_role = 'proprietaire' then
+    if tg_op in ('INSERT', 'UPDATE') and nullif(btrim(coalesce(new.site_id, '')), '') is not null then
+      if new.site_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+         or not exists (select 1 from public.sites s where s.id = new.site_id::uuid and s.client_id = new.client_id) then
+        raise exception 'Site non autorise.' using errcode = '42501';
+      end if;
+    end if;
+    return coalesce(new, old);
+  end if;
+
+  if v_role <> 'vendeur' then
+    raise exception 'Acces refuse sur sorties_tiroir.' using errcode = '42501';
+  end if;
+  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
+    raise exception 'Acces equipe suspendu.' using errcode = '42501';
+  end if;
+
+  v_site_txt := case when tg_op = 'DELETE' then old.site_id else new.site_id end;
+  v_date := case when tg_op = 'DELETE' then old.date_sortie else new.date_sortie end;
+
+  if v_site_txt is null or v_site_txt !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    raise exception 'Site non autorise.' using errcode = '42501';
+  end if;
+  v_site_uuid := v_site_txt::uuid;
+  if not public.patisgest_site_autorise(v_site_uuid) then
+    raise exception 'Site non autorise.' using errcode = '42501';
+  end if;
+
+  if exists (
+    select 1 from public.clotures c
+     where c.client_id = v_client
+       and c.site_id = v_site_uuid
+       and c.date_cloture = v_date
+  ) then
+    raise exception 'Journee deja cloturee : modification des sorties tiroir verrouillee.' using errcode = '42501';
+  end if;
+
+  if tg_op in ('INSERT', 'UPDATE') then
+    if new.categorie = 'retrait_patron' then
+      raise exception 'Categorie retrait_patron reservee au proprietaire.' using errcode = '42501';
+    end if;
+    if new.date_sortie is distinct from v_today then
+      raise exception 'Le vendeur ne peut saisir une sortie que pour la date du jour.' using errcode = '42501';
+    end if;
+
+    v_motif := btrim(coalesce(new.libelle, ''));
+    if length(v_motif) < 3 then
+      raise exception 'Motif obligatoire (3 caracteres minimum) pour toute sortie tiroir.' using errcode = '22023';
+    end if;
+
+    select coalesce(c.plafond_sortie_vendeur_da, 2000),
+           coalesce(c.plafond_sorties_jour_vendeur_da, 5000)
+      into v_plafond_sortie, v_plafond_jour
+      from public.clients c
+     where c.id = new.client_id;
+
+    if coalesce(new.montant_da, 0) > v_plafond_sortie then
+      raise exception 'Sortie tiroir vendeur plafonnee a % DA par operation (demande : % DA). Validation patron requise.',
+        v_plafond_sortie, new.montant_da
+        using errcode = '42501';
+    end if;
+
+    select coalesce(sum(s.montant_da), 0)
+      into v_deja_jour
+      from public.sorties_tiroir s
+     where s.client_id = new.client_id
+       and s.site_id = new.site_id
+       and s.date_sortie = v_today
+       and s.id is distinct from new.id;
+
+    if round(v_deja_jour + coalesce(new.montant_da, 0), 2) > v_plafond_jour then
+      raise exception 'Plafond journalier de sorties tiroir vendeur depasse (% DA / % DA max). Validation patron requise.',
+        round(v_deja_jour + coalesce(new.montant_da, 0), 2), v_plafond_jour
+        using errcode = '42501';
+    end if;
+
+    if to_regclass('public.notifications_patron') is not null then
+      insert into public.notifications_patron (
+        client_id, type, severite, cible_type, cible_id, nom_produit, categorie,
+        prix_saisi_da, auteur_id, auteur_nom, message
+      ) values (
+        new.client_id,
+        'sortie_tiroir_vendeur',
+        case when coalesce(new.montant_da, 0) >= greatest(1000::numeric, v_plafond_sortie * 0.75) then 'warning' else 'info' end,
+        'sortie_tiroir',
+        coalesce(new.id, ''),
+        left('Sortie tiroir : ' || v_motif, 160),
+        coalesce(new.categorie, 'achat_marche'),
+        round(coalesce(new.montant_da, 0), 2),
+        v_auth,
+        v_auteur_nom,
+        'Sortie tiroir vendeur (' || coalesce(new.categorie, '') || ') de ' || round(coalesce(new.montant_da, 0), 2)::text || ' DA — Motif : ' || v_motif
+      );
+    end if;
+  end if;
+  return coalesce(new, old);
+end
+$fn$;
+revoke all on function public.patisgest_guard_sorties_tiroir() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 8. RT-03 & ML-15 : vendre_panier_complet — plafond remise vendeur vérifié
+--    en SQL avec déblocage par PIN patron + retour timbreFiscalDa
+--    Surcharge 11 args (sans default) + wrapper 10 args (compatible 67/68, zéro ambiguïté)
+-- ---------------------------------------------------------------------------
+drop function if exists public.vendre_panier_complet(uuid, jsonb, text, text, numeric, numeric, text, jsonb, jsonb, text, text);
+
+create or replace function public.vendre_panier_complet(
+  p_site_id uuid,
+  p_lignes jsonb,
+  p_ticket text,
+  p_mode_paiement text,
+  p_remise_da numeric,
+  p_emballage_da numeric,
+  p_emballage_libelle text,
+  p_paiements_detail jsonb,
+  p_credit jsonb,
+  p_telephone text,
+  p_pin_patron text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_auteur_nom text;
+  v_plafond_remise_pct numeric := 0;
+  v_remise_pct_effective numeric := 0;
+  v_site_client uuid;
+  v_ticket text := trim(coalesce(p_ticket, ''));
+  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
+  v_remise_da numeric := round(coalesce(p_remise_da, 0), 2);
+  v_emballage_da numeric := round(coalesce(p_emballage_da, 0), 2);
+  v_emb_label text := nullif(left(btrim(coalesce(p_emballage_libelle, '')), 80), '');
+  v_splits jsonb := '[]'::jsonb;
+  v_split_sum numeric := 0;
+  v_p jsonb;
+  v_p_mode text;
+  v_p_amt numeric;
+  v_existing record;
+  v_sale_id uuid;
+  v_numero text;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+  v_item record;
+  v_art record;
+  v_remaining numeric;
+  v_line_missing numeric;
+  v_missing_total numeric := 0;
+  v_take numeric;
+  v_line_ht numeric;
+  v_line_ttc numeric;
+  v_total_ht numeric := 0;
+  v_total_ttc numeric := 0;
+  v_prod_ttc numeric := 0;
+  v_net_ht numeric := 0;
+  v_net_ttc numeric := 0;

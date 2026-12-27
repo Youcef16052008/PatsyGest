@@ -1,69 +1,3 @@
- select * into sale from public.ventes where id=(result->>'sale_id')::uuid and client_id=c and site_id=p_site_id and ticket=p_ticket;
- if not found then raise exception 'Vente non confirmee'; end if;
- -- Lier un ticket à un autre numéro au rejeu est interdit.
- if exists(select 1 from public.crm_ventes v join public.crm_clients cl on cl.id=v.crm_id where v.vente_id=sale.id and cl.telephone<>phone) then raise exception 'Ticket deja attribue a un autre client'; end if;
- insert into public.crm_clients(client_id,telephone) values(c,phone) on conflict(client_id,telephone) do nothing;
- select id into customer from public.crm_clients where client_id=c and telephone=phone for update;
- insert into public.crm_ventes(vente_id,client_id,crm_id,montant_da) values(sale.id,c,customer,sale.total_ttc) on conflict(vente_id) do nothing returning vente_id into awarded;
- if awarded is not null then
-   update public.crm_clients set visites=visites+1,total_depense_da=total_depense_da+sale.total_ttc,
-     points=floor((total_depense_da+sale.total_ttc)/200),dernier_achat=sale.date_vente,updated_at=now() where id=customer and client_id=c;
- end if;
- return result;
-end $$;
-revoke all on function public.vendre_panier_fidelite(uuid,jsonb,text,text,text) from public,anon;
-grant execute on function public.vendre_panier_fidelite(uuid,jsonb,text,text,text) to authenticated;
-
--- Vente au carnet atomique : la dette, la sortie FEFO et les points sont une
--- seule transaction. Le même ticket reprend la même dette après une coupure.
-create index if not exists credits_clients_vente on public.credits_clients(client_id,vente_id) where vente_id is not null;
-create or replace function public.vendre_panier_carnet(p_site_id uuid,p_lignes jsonb,p_ticket text,p_credit jsonb,p_telephone text default null) returns jsonb
-language plpgsql security definer set search_path='' as $$
-declare c uuid; result jsonb; sale public.ventes%rowtype; debt public.credits_clients%rowtype; debtor text; phone text; account text;
-begin
- c:=public.suite_exiger(array['proprietaire','vendeur'],array['caisse']);
- if p_credit is null or jsonb_typeof(p_credit)<>'object' then raise exception 'Fiche carnet requise'; end if;
- debtor:=btrim(p_credit->>'nomDebiteur'); phone:=btrim(coalesce(p_credit->>'telephone','')); account:=p_credit->>'typeCompte';
- if debtor is null or length(debtor) not between 1 and 140 or length(phone)>40 or account is null or account not in ('particulier','cafe_entreprise') then raise exception 'Fiche carnet invalide'; end if;
- if nullif(p_telephone,'') is not null then
-   result:=public.vendre_panier_fidelite(p_site_id,p_lignes,p_ticket,'cheque_virement',p_telephone);
- else result:=public.vendre_panier(p_site_id,p_lignes,p_ticket,'cheque_virement'); end if;
- select * into sale from public.ventes where id=(result->>'sale_id')::uuid and client_id=c and site_id=p_site_id for update;
- if not found or ((result->>'duplicate')::boolean and not sale.vente_a_credit) then raise exception 'Ticket deja utilise hors carnet'; end if;
- select * into debt from public.credits_clients where client_id=c and vente_id=sale.id order by created_at limit 1 for update;
- if found then
-   if debt.nom_debiteur<>debtor or debt.telephone<>phone or debt.type_compte<>account then raise exception 'Ticket deja attribue a un autre debiteur'; end if;
- else
-   insert into public.credits_clients(client_id,vente_id,nom_debiteur,telephone,type_compte,montant_total_da,note,cree_par)
-     values(c,sale.id,debtor,phone,account,sale.total_ttc,'Caisse '||sale.numero,auth.uid()) returning * into debt;
- end if;
- update public.ventes set vente_a_credit=true where id=sale.id and client_id=c;
- return result||jsonb_build_object('creditId',debt.id);
-end $$;
-revoke all on function public.vendre_panier_carnet(uuid,jsonb,text,jsonb,text) from public,anon;
-grant execute on function public.vendre_panier_carnet(uuid,jsonb,text,jsonb,text) to authenticated;
-
--- Suivi public : jeton non devinable, projection blanche sans nom, téléphone, notes ou montant.
-alter table public.cakes add column if not exists code_suivi text not null default replace(gen_random_uuid()::text,'-','');
-create unique index if not exists cakes_code_suivi_unique on public.cakes(code_suivi);
-create or replace function public.suivi_gateaux_public(p_code text) returns jsonb
-language plpgsql stable security definer set search_path='' as $$
-begin
- if p_code is null or p_code !~ '^[a-f0-9]{32}$' then return null; end if;
- return (select jsonb_build_object('statut',k.statut,'dateEvent',k.date_event,'nbParts',k.nb_parts) from public.cakes k where k.code_suivi=p_code);
-end $$;
--- Conserver le durcissement 59 : aucun RPC directement ouvert à anon.
--- Seule la page publique Next appelle cette projection minimale avec la clé
--- serveur ; aucun client navigateur ni session d'équipe ne lit la table cakes.
-revoke all on function public.suivi_gateaux_public(text) from public,anon,authenticated;
-grant execute on function public.suivi_gateaux_public(text) to service_role;
-
--- Sous-recettes : rendement fractionnaire + coûts séparés, round-trip sans perte.
-alter table public.recettes_libres add column if not exists rendement_qte numeric(14,4);
-alter table public.recettes_libres add column if not exists unite_portion text not null default 'parts';
-alter table public.recettes_libres add column if not exists emballage_da numeric(14,2);
-alter table public.recettes_libres add column if not exists cuisson_mo_da numeric(14,2);
-alter table public.recettes_libres add column if not exists notes text not null default '';
 create or replace function public.suite_conversion_unite(p_de text,p_vers text) returns numeric
 language plpgsql immutable set search_path='' as $$
 declare a text:=lower(p_de); b text:=lower(p_vers); ga text; gb text; fa numeric; fb numeric;
@@ -2608,3 +2542,169 @@ create policy charges_factures_insert_staff on public.charges_factures
     and (
       site_id is null
       or exists (
+        select 1 from public.sites s
+         where s.id = site_id
+           and s.client_id = public.patisgest_mon_client()
+      )
+    )
+  );
+
+drop policy if exists charges_factures_update_owner on public.charges_factures;
+create policy charges_factures_update_owner on public.charges_factures
+  for update
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+    and (
+      site_id is null
+      or exists (
+        select 1 from public.sites s
+         where s.id = site_id
+           and s.client_id = public.patisgest_mon_client()
+      )
+    )
+  );
+
+drop policy if exists charges_factures_delete_owner on public.charges_factures;
+create policy charges_factures_delete_owner on public.charges_factures
+  for delete
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() = 'proprietaire'
+  );
+
+revoke all on public.charges_factures from public, anon;
+grant select, insert, update, delete on public.charges_factures to authenticated, service_role;
+
+-- ===== 68-solidification-backend-et-bases.sql =====
+-- =====================================================================
+-- Migration 68 — Solidification Backend & Bases PostgreSQL
+--
+-- Additive et 100 % rejouable (ne modifie aucune migration 01..66 ni
+-- Loi 18-07). Corrige de façon atomique les défauts critiques relevés :
+--   1. Trigger `patisgest_audit_terrain_dz` compatible clés `text` & `uuid`
+--      (débloque les écritures sur `sorties_tiroir`, `pointages_express`,
+--      `dettes_grossistes`, `cake_dz_metadata`, `pricing_hub_configs`).
+--   2. Clés primaires composites `(client_id, id)` sur `sorties_tiroir`,
+--      `pointages_express` et `dettes_grossistes` (zéro collision
+--      inter-tenant) + rétro-remplissage `sorties_tiroir.site_id`.
+--   3. Fermeture des failles RLS Migration 65/66 (`cake_dz_metadata`
+--      anciennes policies supprimées, `sorties_tiroir` rejouable + UPDATE,
+--      `pointages_express` soumis à `patisgest_verifier_acces_equipe`).
+--   4. Vue comptoir sans coûts `public.vendeur_ventes` (historique caisse
+--      vendeur sans exposer les marges ni les autres sites).
+--   5. Rapprochement caisse unifié : suppression de la surcharge cassée
+--      4 arguments de `valider_tiroir_jour`, réécriture propre de la
+--      signature canonique 6 arguments avec `pg_advisory_xact_lock`,
+--      `sorties_tiroir.montant_da`, `pointages_avances.avance_da`,
+--      `avoirs` et part espèces de `paiements_detail` (hors ventes crédit),
+--      et alignement du trigger `suite_cloture_avances`.
+--   6. Encaissement POS atomique : `vendre_panier` préserve sa signature
+--      canonique (compatibilité 44/53/59) et filtre les lignes d'ajustement
+--      au rejeu ; nouveau RPC `vendre_panier_complet` gérant les 4 modes
+--      DZ (`especes`, `carte`, `mobile`, `cheque_virement`), remises,
+--      emballages, paiements mixtes, fidélité CRM et carnet crédit en une
+--      seule transaction équilibrée comptablement.
+--   7. Durcissement `enregistrer_ajustement_inventaire` (vérification
+--      `articles.client_id`, `patisgest_verifier_acces_equipe`, `pu = 0`
+--      pour `labo`, numéro de lot anti-collision, `p_dlc` optionnelle).
+--   8. RPC atomique `equipe_definir_sites_admin` (service_role) et tables
+--      durables `patisgest_rate_limits` & `assistant_idempotency`.
+-- =====================================================================
+
+do $$ begin
+  if to_regclass('public.app_schema_version') is null then
+    raise exception 'Migration 68 : table app_schema_version absente (migrations 35..66 requises).';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 1. Trigger d'audit Terrain DZ : support sûr des clés `text`, `uuid` et
+--    tables sans colonne `id` (`cake_dz_metadata`, `pricing_hub_configs`).
+-- ---------------------------------------------------------------------------
+create or replace function public.patisgest_audit_terrain_dz()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_email text := 'systeme';
+  v_rec jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  v_client uuid;
+  v_row_id_text text;
+  v_row_id uuid;
+begin
+  if to_regclass('public.journal_audit') is null then
+    return coalesce(new, old);
+  end if;
+
+  if v_auth is not null then
+    select coalesce(u.email, 'inconnu') into v_email
+      from public.utilisateurs u
+     where u.auth_user_id = v_auth
+     limit 1;
+  end if;
+
+  v_client := nullif(v_rec->>'client_id', '')::uuid;
+  v_row_id_text := coalesce(
+    nullif(v_rec->>'id', ''),
+    nullif(v_rec->>'cake_id', ''),
+    v_client::text
+  );
+
+  if v_row_id_text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    v_row_id := v_row_id_text::uuid;
+  else
+    v_row_id := null;
+  end if;
+
+  begin
+    insert into public.journal_audit (
+      client_id, acteur_id, acteur_email, action, table_cible, ligne_id, details
+    ) values (
+      v_client,
+      v_auth,
+      coalesce(v_email, 'inconnu'),
+      lower(tg_op) || '_' || tg_table_name,
+      tg_table_name,
+      v_row_id,
+      jsonb_build_object(
+        'op', tg_op,
+        'row_id_text', v_row_id_text,
+        'avant', case when tg_op in ('UPDATE', 'DELETE') then to_jsonb(old) else null end,
+        'apres', case when tg_op in ('INSERT', 'UPDATE') then to_jsonb(new) else null end
+      )
+    );
+  exception when others then
+    raise warning 'patisgest_audit_terrain_dz skipped (%): %', tg_table_name, sqlerrm;
+  end;
+
+  return coalesce(new, old);
+end
+$fn$;
+
+revoke all on function public.patisgest_audit_terrain_dz() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 2. Isolation PK composite `(client_id, id)` sur les tables Terrain DZ
+--    + rétro-remplissage des anciens `sorties_tiroir.site_id = 'default'`.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_tbl text;
+  v_pk record;
+begin
+  foreach v_tbl in array array['sorties_tiroir', 'pointages_express', 'dettes_grossistes'] loop
+    select c.conname, array_length(c.conkey, 1) as col_count
+      into v_pk
+      from pg_catalog.pg_constraint c
+      join pg_catalog.pg_class t on t.oid = c.conrelid
+      join pg_catalog.pg_namespace n on n.oid = t.relnamespace
+     where n.nspname = 'public'
+       and t.relname = v_tbl

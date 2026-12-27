@@ -1,230 +1,3 @@
-            'nom', case when jsonb_typeof(x.val->'nom') = 'string' then x.val->>'nom' end,
-            'type', case when jsonb_typeof(x.val->'type') = 'string' then x.val->>'type' end,
-            'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end,
-            'totalTTC', case when jsonb_typeof(x.val->'totalTTC') = 'number' then x.val->'totalTTC' end
-          ))
-          order by x.pos
-        )
-        from jsonb_array_elements(
-          case when jsonb_typeof(v.lignes) = 'array' then v.lignes else '[]'::jsonb end
-        ) with ordinality x(val, pos)
-      ), '[]'::jsonb) as lignes,
-      row_number() over (partition by v.site_id order by v.created_at desc, v.id desc) as rn
-    from public.ventes v
-    where v.client_id = public.patisgest_mon_client()
-      and public.patisgest_mon_role() in ('vendeur', 'proprietaire')
-      and public.patisgest_site_autorise(v.site_id)
-      and public.patisgest_module_autorise('caisse')
-  )
-  select
-    id, client_id, site_id, numero, ticket, source,
-    mode_paiement, vente_a_credit, date_vente, created_at,
-    total_ttc, remise_da, emballage_da, emballage_libelle, paiements_detail,
-    lignes
-  from ranked
-  where public.patisgest_mon_role() = 'proprietaire'
-     or rn <= 3;
-
-revoke all on public.vendeur_ventes from public, anon;
-grant select on public.vendeur_ventes to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 7. RT-02 : Garde sorties_tiroir — plafonds configurables vendeur, motif obligatoire,
---    et journalisation alerte patron dans notifications_patron
--- ---------------------------------------------------------------------------
-create or replace function public.patisgest_guard_sorties_tiroir()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid := coalesce(new.client_id, old.client_id);
-  v_role text;
-  v_auteur_nom text;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-  v_site_txt text;
-  v_site_uuid uuid;
-  v_date date;
-  v_plafond_sortie numeric := 2000;
-  v_plafond_jour numeric := 5000;
-  v_deja_jour numeric := 0;
-  v_motif text;
-begin
-  if v_client is not null and public.patisgest_en_restauration(v_client) then
-    return coalesce(new, old);
-  end if;
-  if v_auth is null then
-    return coalesce(new, old);
-  end if;
-
-  select u.role::text, coalesce(nullif(btrim(u.nom), ''), 'Vendeur')
-    into v_role, v_auteur_nom
-    from public.utilisateurs u
-   where u.auth_user_id = v_auth
-   limit 1;
-
-  if v_role = 'proprietaire' then
-    if tg_op in ('INSERT', 'UPDATE') and nullif(btrim(coalesce(new.site_id, '')), '') is not null then
-      if new.site_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-         or not exists (select 1 from public.sites s where s.id = new.site_id::uuid and s.client_id = new.client_id) then
-        raise exception 'Site non autorise.' using errcode = '42501';
-      end if;
-    end if;
-    return coalesce(new, old);
-  end if;
-
-  if v_role <> 'vendeur' then
-    raise exception 'Acces refuse sur sorties_tiroir.' using errcode = '42501';
-  end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-
-  v_site_txt := case when tg_op = 'DELETE' then old.site_id else new.site_id end;
-  v_date := case when tg_op = 'DELETE' then old.date_sortie else new.date_sortie end;
-
-  if v_site_txt is null or v_site_txt !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-    raise exception 'Site non autorise.' using errcode = '42501';
-  end if;
-  v_site_uuid := v_site_txt::uuid;
-  if not public.patisgest_site_autorise(v_site_uuid) then
-    raise exception 'Site non autorise.' using errcode = '42501';
-  end if;
-
-  if exists (
-    select 1 from public.clotures c
-     where c.client_id = v_client
-       and c.site_id = v_site_uuid
-       and c.date_cloture = v_date
-  ) then
-    raise exception 'Journee deja cloturee : modification des sorties tiroir verrouillee.' using errcode = '42501';
-  end if;
-
-  if tg_op in ('INSERT', 'UPDATE') then
-    if new.categorie = 'retrait_patron' then
-      raise exception 'Categorie retrait_patron reservee au proprietaire.' using errcode = '42501';
-    end if;
-    if new.date_sortie is distinct from v_today then
-      raise exception 'Le vendeur ne peut saisir une sortie que pour la date du jour.' using errcode = '42501';
-    end if;
-
-    v_motif := btrim(coalesce(new.libelle, ''));
-    if length(v_motif) < 3 then
-      raise exception 'Motif obligatoire (3 caracteres minimum) pour toute sortie tiroir.' using errcode = '22023';
-    end if;
-
-    select coalesce(c.plafond_sortie_vendeur_da, 2000),
-           coalesce(c.plafond_sorties_jour_vendeur_da, 5000)
-      into v_plafond_sortie, v_plafond_jour
-      from public.clients c
-     where c.id = new.client_id;
-
-    if coalesce(new.montant_da, 0) > v_plafond_sortie then
-      raise exception 'Sortie tiroir vendeur plafonnee a % DA par operation (demande : % DA). Validation patron requise.',
-        v_plafond_sortie, new.montant_da
-        using errcode = '42501';
-    end if;
-
-    select coalesce(sum(s.montant_da), 0)
-      into v_deja_jour
-      from public.sorties_tiroir s
-     where s.client_id = new.client_id
-       and s.site_id = new.site_id
-       and s.date_sortie = v_today
-       and s.id is distinct from new.id;
-
-    if round(v_deja_jour + coalesce(new.montant_da, 0), 2) > v_plafond_jour then
-      raise exception 'Plafond journalier de sorties tiroir vendeur depasse (% DA / % DA max). Validation patron requise.',
-        round(v_deja_jour + coalesce(new.montant_da, 0), 2), v_plafond_jour
-        using errcode = '42501';
-    end if;
-
-    if to_regclass('public.notifications_patron') is not null then
-      insert into public.notifications_patron (
-        client_id, type, severite, cible_type, cible_id, nom_produit, categorie,
-        prix_saisi_da, auteur_id, auteur_nom, message
-      ) values (
-        new.client_id,
-        'sortie_tiroir_vendeur',
-        case when coalesce(new.montant_da, 0) >= greatest(1000::numeric, v_plafond_sortie * 0.75) then 'warning' else 'info' end,
-        'sortie_tiroir',
-        coalesce(new.id, ''),
-        left('Sortie tiroir : ' || v_motif, 160),
-        coalesce(new.categorie, 'achat_marche'),
-        round(coalesce(new.montant_da, 0), 2),
-        v_auth,
-        v_auteur_nom,
-        'Sortie tiroir vendeur (' || coalesce(new.categorie, '') || ') de ' || round(coalesce(new.montant_da, 0), 2)::text || ' DA — Motif : ' || v_motif
-      );
-    end if;
-  end if;
-  return coalesce(new, old);
-end
-$fn$;
-revoke all on function public.patisgest_guard_sorties_tiroir() from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 8. RT-03 & ML-15 : vendre_panier_complet — plafond remise vendeur vérifié
---    en SQL avec déblocage par PIN patron + retour timbreFiscalDa
---    Surcharge 11 args (sans default) + wrapper 10 args (compatible 67/68, zéro ambiguïté)
--- ---------------------------------------------------------------------------
-drop function if exists public.vendre_panier_complet(uuid, jsonb, text, text, numeric, numeric, text, jsonb, jsonb, text, text);
-
-create or replace function public.vendre_panier_complet(
-  p_site_id uuid,
-  p_lignes jsonb,
-  p_ticket text,
-  p_mode_paiement text,
-  p_remise_da numeric,
-  p_emballage_da numeric,
-  p_emballage_libelle text,
-  p_paiements_detail jsonb,
-  p_credit jsonb,
-  p_telephone text,
-  p_pin_patron text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $function$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_auteur_nom text;
-  v_plafond_remise_pct numeric := 0;
-  v_remise_pct_effective numeric := 0;
-  v_site_client uuid;
-  v_ticket text := trim(coalesce(p_ticket, ''));
-  v_mode text := coalesce(nullif(trim(coalesce(p_mode_paiement, '')), ''), 'especes');
-  v_remise_da numeric := round(coalesce(p_remise_da, 0), 2);
-  v_emballage_da numeric := round(coalesce(p_emballage_da, 0), 2);
-  v_emb_label text := nullif(left(btrim(coalesce(p_emballage_libelle, '')), 80), '');
-  v_splits jsonb := '[]'::jsonb;
-  v_split_sum numeric := 0;
-  v_p jsonb;
-  v_p_mode text;
-  v_p_amt numeric;
-  v_existing record;
-  v_sale_id uuid;
-  v_numero text;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-  v_item record;
-  v_art record;
-  v_remaining numeric;
-  v_line_missing numeric;
-  v_missing_total numeric := 0;
-  v_take numeric;
-  v_line_ht numeric;
-  v_line_ttc numeric;
-  v_total_ht numeric := 0;
-  v_total_ttc numeric := 0;
-  v_prod_ttc numeric := 0;
-  v_net_ht numeric := 0;
-  v_net_ttc numeric := 0;
   v_timbre_da numeric := 0;
   v_rem_on_prod numeric := 0;
   v_rem_on_emb numeric := 0;
@@ -2798,3 +2571,256 @@ $fn$;
 revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;
 
 create or replace function public.terminer_of(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  r jsonb;
+begin
+  r := public.patisgest_terminer_of_interne(p_of_id, p_qte, p_numero_lot, p_dlc);
+  if public.patisgest_mon_role() = 'labo' then
+    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants';
+  end if;
+  return r;
+end
+$fn$;
+revoke all on function public.terminer_of(uuid, numeric, text, date) from public, anon;
+grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
+
+-- RPC dédiée pour clôture finale avec perte (qte_realisee < qte_prevue) sans ambiguïté d'overload
+create or replace function public.terminer_of_final(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date,
+  p_cloturer_final boolean default true
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  r jsonb;
+begin
+  r := public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, coalesce(p_cloturer_final, true));
+  if public.patisgest_mon_role() = 'labo' then
+    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants';
+  end if;
+  return r;
+end
+$fn$;
+revoke all on function public.terminer_of_final(uuid, numeric, text, date, boolean) from public, anon, authenticated;
+grant execute on function public.terminer_of_final(uuid, numeric, text, date, boolean) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 13. LOT B — ML-08 : harmoniser la clé JSON via_of / deduit_matieres sur produire_lot_du_jour
+-- ---------------------------------------------------------------------------
+create or replace function public.produire_lot_du_jour(
+  p_article_id uuid,
+  p_site_id uuid,
+  p_qte numeric,
+  p_date_production date default null,
+  p_dlc date default null,
+  p_deduire_matieres boolean default false,
+  p_wave_slot text default '',
+  p_client_ref text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid := public.patisgest_mon_client();
+  v_role text := public.patisgest_mon_role();
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+  v_prod_date date := coalesce(p_date_production, (now() at time zone 'Africa/Algiers')::date);
+  v_qte numeric := round(coalesce(p_qte, 0), 4);
+  v_wave text := left(btrim(coalesce(p_wave_slot, '')), 40);
+  v_ref text := nullif(left(btrim(coalesce(p_client_ref, '')), 64), '');
+  v_art record;
+  v_dlc date;
+  v_lot_num text;
+  v_ver_id uuid;
+  v_of_res jsonb;
+  v_of_id uuid;
+  v_term_res jsonb;
+  v_lot_id uuid;
+begin
+  if v_auth is null or v_client is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
+  if v_role not in ('proprietaire', 'labo') then raise exception 'Role non autorise.' using errcode = '42501'; end if;
+  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
+    raise exception 'Acces equipe suspendu.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['stocks']);
+  if p_site_id is null or not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise.' using errcode = '42501';
+  end if;
+  if p_article_id is null or v_qte <= 0 or v_qte > 10000000 then
+    raise exception 'Article ou quantite de production invalide.' using errcode = 'P0001';
+  end if;
+
+  select a.id, a.code, a.nom, a.alerte_jours into v_art
+    from public.articles a
+   where a.id = p_article_id and a.client_id = v_client;
+  if v_art.id is null then raise exception 'Article hors perimetre.' using errcode = '42501'; end if;
+
+  v_dlc := coalesce(p_dlc, v_prod_date + greatest(1, least(365, coalesce(v_art.alerte_jours, 3))));
+  v_lot_num := left(
+    'PROD-' || to_char(v_prod_date, 'YYMMDD') || '-' ||
+    upper(substr(regexp_replace(coalesce(v_art.code, 'ART'), '[^A-Za-z0-9]', '', 'g'), 1, 10)) || '-' ||
+    upper(substr(md5(clock_timestamp()::text || random()::text), 1, 4)),
+    80
+  );
+
+  if coalesce(p_deduire_matieres, false) then
+    select rv.id into v_ver_id
+      from public.recette_familles rf
+      join public.recette_versions rv on rv.famille_id = rf.id and rv.client_id = rf.client_id
+     where rf.client_id = v_client
+       and rf.produit_id = p_article_id
+       and rv.active = true
+     order by rv.version desc
+     limit 1;
+
+    if v_ver_id is null then
+      raise exception 'Aucune recette active trouvee pour deduire les matieres premieres.' using errcode = 'P0001';
+    end if;
+
+    v_of_res := public.creer_of(v_ver_id, p_site_id, v_qte, v_prod_date, v_ref);
+    v_of_id := nullif(coalesce(v_of_res->>'id', v_of_res->>'of_id', ''), '')::uuid;
+    if v_of_id is null then
+      raise exception 'Creation de l''ordre de fabrication impossible.' using errcode = 'P0001';
+    end if;
+
+    perform public.demarrer_of(v_of_id);
+    v_term_res := public.terminer_of(v_of_id, v_qte, v_lot_num, v_dlc);
+    v_lot_id := nullif(coalesce(v_term_res->>'lot_id', v_term_res->>'id', ''), '')::uuid;
+    if v_lot_id is null then
+      select l.id into v_lot_id
+        from public.lots l
+       where l.client_id = v_client and l.article_id = p_article_id and l.numero = v_lot_num
+       order by l.created_at desc limit 1;
+    end if;
+
+    return jsonb_build_object(
+      'of_id', v_of_id,
+      'lot_id', v_lot_id,
+      'numero', v_lot_num,
+      'deduit_matieres', true,
+      'via_of', true,
+      'wave_slot', v_wave
+    );
+  end if;
+
+  v_lot_id := public.receptionner_lot(
+    p_article_id,
+    p_site_id,
+    v_lot_num,
+    v_qte,
+    0,
+    v_dlc,
+    null,
+    left(btrim('Production jour' || case when length(v_wave) > 0 then ' · ' || v_wave else '' end), 80)
+  );
+
+  return jsonb_build_object(
+    'of_id', null,
+    'lot_id', v_lot_id,
+    'numero', v_lot_num,
+    'deduit_matieres', false,
+    'via_of', false,
+    'wave_slot', v_wave
+  );
+end
+$fn$;
+revoke all on function public.produire_lot_du_jour(uuid, uuid, numeric, date, date, boolean, text, text) from public, anon, authenticated;
+grant execute on function public.produire_lot_du_jour(uuid, uuid, numeric, date, date, boolean, text, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 14. Marqueur de version de schéma -> 73
+-- ---------------------------------------------------------------------------
+insert into public.app_schema_version (id, version, applique_le)
+values (1, 73, now())
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version),
+      applique_le = now();
+
+-- ===== 74-terrain-dz-offline-securite.sql =====
+-- Migration 74 — Sprint 3 : Mode Hors-Ligne Fiable, Terrain DZ & Sécurité Pilote Mono-Site
+--
+-- Regroupe en une migration idempotente les ajustements PostgreSQL/RPC du Sprint 3 :
+--   * ML-20 (Lot A) : vendre_panier_complet supporte date_vente_originale (bornée <= 7 jours)
+--     et prix unitaires figés hors-ligne (pu_fige / prix_ttc_fige) sans dérive du ticket encaissé,
+--     avec trace dans ventes.lignes + journal_audit si le prix catalogue a changé entre-temps.
+--   * Track 5.1 (Lot C) : importer_pack_patisserie_dz persiste clients.regime_fiscal (IFU vs REEL),
+--     accepte 'viennoiserie' et alias 'cake_design', couvre les 35 articles DZ (19 produits + 16 matières)
+--     et gère clients.stock_initialise + option p_stock_depart pour éviter la panique stock zéro Jour 1.
+--   * Lot D.4 : quota vitrine Rush Aïd configurable par client (clients.vitrine_max_commandes_heure,
+--     défaut 120/h, configurable de 10 à 2 000/h) utilisé par patisgest_demander_commande.
+--
+-- Règles strictes :
+--   - Zéro current_date (toujours (now() at time zone 'Africa/Algiers')::date)
+--   - Zéro privilège PUBLIC / anon sur les fonctions SECURITY DEFINER
+--   - 100 % idempotent (rejouable sur PostgreSQL/Supabase et PGlite)
+
+-- ---------------------------------------------------------------------------
+-- 1. Colonnes de pilotage terrain DZ sur public.clients
+-- ---------------------------------------------------------------------------
+alter table public.clients
+  add column if not exists vitrine_max_commandes_heure integer not null default 120,
+  add column if not exists stock_initialise boolean not null default false;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'clients_vitrine_max_commandes_heure_chk'
+  ) then
+    alter table public.clients
+      add constraint clients_vitrine_max_commandes_heure_chk
+      check (vitrine_max_commandes_heure between 10 and 2000);
+  end if;
+end $$;
+
+-- Les établissements ayant déjà au moins un lot sont considérés comme ayant initialisé leur stock
+update public.clients c
+   set stock_initialise = true
+ where not c.stock_initialise
+   and exists (select 1 from public.lots l where l.client_id = c.id);
+
+-- Trigger automatique : dès qu'un premier lot est réceptionné ou créé, stock_initialise passe à true
+create or replace function public.patisgest_marquer_stock_initialise()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+begin
+  if new.client_id is not null then
+    update public.clients c
+       set stock_initialise = true
+     where c.id = new.client_id
+       and c.stock_initialise = false;
+  end if;
+  return new;
+end
+$fn$;
+revoke all on function public.patisgest_marquer_stock_initialise() from public, anon, authenticated;
+
+drop trigger if exists trg_lots_mark_stock_initialise on public.lots;
+create trigger trg_lots_mark_stock_initialise
+  after insert on public.lots
+  for each row
+  execute function public.patisgest_marquer_stock_initialise();
+
+-- ---------------------------------------------------------------------------
+-- 2. Lot D.4 : Quota vitrine Rush Aïd configurable (défaut 120/h)

@@ -1,32 +1,3 @@
-            loop
-              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
-            end loop;
-          end if;
-        end if;
-      end loop;
-    end loop;
-    v_frontier := v_next;
-    v_depth := v_depth + 1;
-  end loop;
-
-  -- Ventes des lots descendants (via leurs mouvements de vente)
-  declare
-    v_desc_ventes jsonb := '[]'::jsonb;
-    v_d uuid;
-  begin
-    for v_d in select unnest(v_visited) loop
-      if v_d = p_lot_id then continue; end if;
-      v_desc_ventes := v_desc_ventes || (select coalesce(jsonb_agg(jsonb_build_object(
-          'ticket', vt.ticket, 'date_vente', vt.date_vente, 'total_ht', vt.total_ht,
-          'code', a.code, 'nom', a.nom)), '[]'::jsonb)
-        from public.mouvements m
-        join public.ventes vt on vt.client_id = m.client_id and vt.ticket = m.ref
-        join public.articles a on a.id = m.article_id
-       where m.client_id = v_client and m.lot_id = v_d and m.type = 'vente');
-    end loop;
-    return jsonb_build_object(
-      'lot', jsonb_build_object(
-        'id', v_lot.id, 'numero', v_lot.numero, 'code', v_lot.code, 'nom', v_lot.nom,
         'dlc', v_lot.dlc, 'site_id', v_lot.site_id,
         'bloque', v_lot.bloque, 'bloque_motif', v_lot.bloque_motif),
       'of_producteur', v_of_prod,
@@ -2488,3 +2459,72 @@ insert into public.sous_domaines_reserves (nom, raison) values
   ('assets', 'assets'),
   ('status', 'page de statut'),
   ('support', 'support'),
+  ('aide', 'support'),
+  ('blog', 'contenu'),
+  ('demo', 'démonstration'),
+  ('test', 'test'),
+  ('staging', 'recette'),
+  ('dev', 'développement'),
+  ('patisgest', 'marque')
+on conflict (nom) do nothing;
+
+-- Lecture publique nécessaire ? Non : cette table ne contient aucune
+-- donnée personnelle, mais elle est lue par la fonction de réservation
+-- (SECURITY DEFINER) et non par le client. RLS activée sans policy =
+-- invisible pour `anon` et `authenticated`, ce qui est le but.
+alter table public.sous_domaines_reserves enable row level security;
+
+-- ------------------------------------------------------ cohérence
+-- Le site doit appartenir au même client que le sous-domaine réservé :
+-- impossible de réserver pour un autre établissement.
+create or replace function public.patisgest_reserver_sous_domaine(
+  p_site_id uuid,
+  p_sous_domaine text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_client uuid;
+  v_nom text := lower(trim(coalesce(p_sous_domaine, '')));
+begin
+  if auth.uid() is null then
+    raise exception 'Non authentifié.';
+  end if;
+  if public.patisgest_mon_role() not in ('proprietaire') then
+    raise exception 'Réservé au propriétaire.';
+  end if;
+
+  select s.client_id into v_client
+    from public.sites s
+   where s.id = p_site_id
+     and s.client_id = public.patisgest_mon_client();
+  if v_client is null then
+    raise exception 'Site introuvable dans cet établissement.';
+  end if;
+
+  if v_nom !~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' then
+    raise exception 'Sous-domaine invalide : minuscules, chiffres et tirets uniquement.';
+  end if;
+  if length(v_nom) < 3 then
+    raise exception 'Sous-domaine trop court (3 caractères minimum).';
+  end if;
+  if exists (select 1 from public.sous_domaines_reserves r where r.nom = v_nom) then
+    raise exception 'Ce sous-domaine est réservé.';
+  end if;
+  if exists (
+    select 1 from public.sites s
+     where lower(s.subdomain) = v_nom and s.id <> p_site_id
+  ) then
+    raise exception 'Ce sous-domaine est déjà pris.';
+  end if;
+
+  update public.sites
+     set subdomain = v_nom
+   where id = p_site_id;
+end;
+$$;
+
+revoke all on function public.patisgest_reserver_sous_domaine(uuid, text) from public;

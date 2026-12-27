@@ -1,142 +1,3 @@
-
-  return jsonb_build_object(
-    'demande_id', v_demande,
-    'reference', v_ref,
-    'lignes_affectees', v_n
-  );
-end;
-$fn$;
-
-revoke all on function public.anonymiser_credit_client(uuid, text, text) from public, anon;
-grant execute on function public.anonymiser_credit_client(uuid, text, text) to authenticated;
-
--- ---------------------------------------------------------------------------
--- 5. RPCs atomiques d'administration (`service_role` uniquement)
--- ---------------------------------------------------------------------------
-create or replace function public.provisionner_espace_patisserie_admin(
-  p_auth_user_id uuid,
-  p_nom_etab text,
-  p_nom_prop text,
-  p_email text,
-  p_telephone text default null,
-  p_duree_essai integer default 90,
-  p_mode_gratuit boolean default false
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_now timestamptz := now();
-  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
-  v_fin timestamptz := v_now + make_interval(days => v_duree);
-  v_client_id uuid;
-  v_site_labo uuid;
-  v_site_boutique uuid;
-  v_util_id uuid;
-begin
-  if p_auth_user_id is null then raise exception 'Utilisateur Auth obligatoire.'; end if;
-  if length(btrim(coalesce(p_nom_etab, ''))) < 2 then raise exception 'Nom etablissement invalide.'; end if;
-  if length(btrim(coalesce(p_nom_prop, ''))) < 2 then raise exception 'Nom proprietaire invalide.'; end if;
-  if position('@' in coalesce(p_email, '')) < 2 then raise exception 'Email invalide.'; end if;
-
-  insert into public.clients (
-    nom, telephone, offre, statut_abonnement,
-    essai_duree_jours, essai_debut_at, essai_fin_at,
-    paye_at, paye_par_master
-  )
-  values (
-    btrim(p_nom_etab),
-    nullif(btrim(coalesce(p_telephone, '')), ''),
-    'solo',
-    case when coalesce(p_mode_gratuit, false) then 'paye' else 'essai' end,
-    v_duree,
-    v_now,
-    v_fin,
-    case when coalesce(p_mode_gratuit, false) then v_now else null end,
-    case when coalesce(p_mode_gratuit, false) then 'mode-gratuit' else null end
-  )
-  returning id into v_client_id;
-
-  insert into public.sites (client_id, nom, type)
-  values (v_client_id, 'Laboratoire', 'laboratoire')
-  returning id into v_site_labo;
-
-  insert into public.sites (client_id, nom, type)
-  values (v_client_id, 'Boutique', 'boutique')
-  returning id into v_site_boutique;
-
-  insert into public.utilisateurs (
-    auth_user_id, client_id, email, nom, role, telephone, last_seen_at
-  )
-  values (
-    p_auth_user_id,
-    v_client_id,
-    lower(btrim(p_email)),
-    btrim(p_nom_prop),
-    'proprietaire',
-    nullif(btrim(coalesce(p_telephone, '')), ''),
-    v_now
-  )
-  returning id into v_util_id;
-
-  insert into public.equipe_sites (utilisateur_id, site_id)
-  values (v_util_id, v_site_labo), (v_util_id, v_site_boutique);
-
-  return jsonb_build_object(
-    'client_id', v_client_id,
-    'utilisateur_id', v_util_id,
-    'site_labo_id', v_site_labo,
-    'site_boutique_id', v_site_boutique,
-    'essai_fin_at', v_fin
-  );
-end;
-$$;
-
-revoke all on function public.provisionner_espace_patisserie_admin(uuid, text, text, text, text, integer, boolean)
-  from public, anon, authenticated;
-grant execute on function public.provisionner_espace_patisserie_admin(uuid, text, text, text, text, integer, boolean)
-  to service_role;
-
-create or replace function public.master_maj_licence_admin(
-  p_client_id uuid,
-  p_action text,
-  p_duree_essai integer default null,
-  p_statut text default null,
-  p_master_email text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_row record;
-  v_duree integer;
-  v_fin timestamptz;
-  v_next_ver integer;
-begin
-  if p_client_id is null then raise exception 'Client obligatoire.'; end if;
-
-  select c.id, c.essai_debut_at, coalesce(c.license_version, 1) as license_version
-    into v_row
-    from public.clients c
-   where c.id = p_client_id
-   for update;
-  if v_row.id is null then raise exception 'Client introuvable.'; end if;
-
-  v_next_ver := v_row.license_version + 1;
-
-  if p_action = 'duree_essai' then
-    v_duree := least(90, greatest(60, coalesce(p_duree_essai, 90)));
-    v_fin := coalesce(v_row.essai_debut_at, now()) + make_interval(days => v_duree);
-    update public.clients
-       set essai_duree_jours = v_duree,
-           essai_fin_at = v_fin,
-           license_version = v_next_ver
-     where id = p_client_id;
-  elsif p_action = 'marquer_paye' then
     update public.clients
        set statut_abonnement = 'paye',
            paye_at = now(),
@@ -2269,3 +2130,69 @@ begin
  if phone ~ '^00213' then phone:=substr(phone,3); end if;
  if phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide'; end if;
  result:=public.vendre_panier(p_site_id,p_lignes,p_ticket,p_mode_paiement);
+ select * into sale from public.ventes where id=(result->>'sale_id')::uuid and client_id=c and site_id=p_site_id and ticket=p_ticket;
+ if not found then raise exception 'Vente non confirmee'; end if;
+ -- Lier un ticket à un autre numéro au rejeu est interdit.
+ if exists(select 1 from public.crm_ventes v join public.crm_clients cl on cl.id=v.crm_id where v.vente_id=sale.id and cl.telephone<>phone) then raise exception 'Ticket deja attribue a un autre client'; end if;
+ insert into public.crm_clients(client_id,telephone) values(c,phone) on conflict(client_id,telephone) do nothing;
+ select id into customer from public.crm_clients where client_id=c and telephone=phone for update;
+ insert into public.crm_ventes(vente_id,client_id,crm_id,montant_da) values(sale.id,c,customer,sale.total_ttc) on conflict(vente_id) do nothing returning vente_id into awarded;
+ if awarded is not null then
+   update public.crm_clients set visites=visites+1,total_depense_da=total_depense_da+sale.total_ttc,
+     points=floor((total_depense_da+sale.total_ttc)/200),dernier_achat=sale.date_vente,updated_at=now() where id=customer and client_id=c;
+ end if;
+ return result;
+end $$;
+revoke all on function public.vendre_panier_fidelite(uuid,jsonb,text,text,text) from public,anon;
+grant execute on function public.vendre_panier_fidelite(uuid,jsonb,text,text,text) to authenticated;
+
+-- Vente au carnet atomique : la dette, la sortie FEFO et les points sont une
+-- seule transaction. Le même ticket reprend la même dette après une coupure.
+create index if not exists credits_clients_vente on public.credits_clients(client_id,vente_id) where vente_id is not null;
+create or replace function public.vendre_panier_carnet(p_site_id uuid,p_lignes jsonb,p_ticket text,p_credit jsonb,p_telephone text default null) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare c uuid; result jsonb; sale public.ventes%rowtype; debt public.credits_clients%rowtype; debtor text; phone text; account text;
+begin
+ c:=public.suite_exiger(array['proprietaire','vendeur'],array['caisse']);
+ if p_credit is null or jsonb_typeof(p_credit)<>'object' then raise exception 'Fiche carnet requise'; end if;
+ debtor:=btrim(p_credit->>'nomDebiteur'); phone:=btrim(coalesce(p_credit->>'telephone','')); account:=p_credit->>'typeCompte';
+ if debtor is null or length(debtor) not between 1 and 140 or length(phone)>40 or account is null or account not in ('particulier','cafe_entreprise') then raise exception 'Fiche carnet invalide'; end if;
+ if nullif(p_telephone,'') is not null then
+   result:=public.vendre_panier_fidelite(p_site_id,p_lignes,p_ticket,'cheque_virement',p_telephone);
+ else result:=public.vendre_panier(p_site_id,p_lignes,p_ticket,'cheque_virement'); end if;
+ select * into sale from public.ventes where id=(result->>'sale_id')::uuid and client_id=c and site_id=p_site_id for update;
+ if not found or ((result->>'duplicate')::boolean and not sale.vente_a_credit) then raise exception 'Ticket deja utilise hors carnet'; end if;
+ select * into debt from public.credits_clients where client_id=c and vente_id=sale.id order by created_at limit 1 for update;
+ if found then
+   if debt.nom_debiteur<>debtor or debt.telephone<>phone or debt.type_compte<>account then raise exception 'Ticket deja attribue a un autre debiteur'; end if;
+ else
+   insert into public.credits_clients(client_id,vente_id,nom_debiteur,telephone,type_compte,montant_total_da,note,cree_par)
+     values(c,sale.id,debtor,phone,account,sale.total_ttc,'Caisse '||sale.numero,auth.uid()) returning * into debt;
+ end if;
+ update public.ventes set vente_a_credit=true where id=sale.id and client_id=c;
+ return result||jsonb_build_object('creditId',debt.id);
+end $$;
+revoke all on function public.vendre_panier_carnet(uuid,jsonb,text,jsonb,text) from public,anon;
+grant execute on function public.vendre_panier_carnet(uuid,jsonb,text,jsonb,text) to authenticated;
+
+-- Suivi public : jeton non devinable, projection blanche sans nom, téléphone, notes ou montant.
+alter table public.cakes add column if not exists code_suivi text not null default replace(gen_random_uuid()::text,'-','');
+create unique index if not exists cakes_code_suivi_unique on public.cakes(code_suivi);
+create or replace function public.suivi_gateaux_public(p_code text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if p_code is null or p_code !~ '^[a-f0-9]{32}$' then return null; end if;
+ return (select jsonb_build_object('statut',k.statut,'dateEvent',k.date_event,'nbParts',k.nb_parts) from public.cakes k where k.code_suivi=p_code);
+end $$;
+-- Conserver le durcissement 59 : aucun RPC directement ouvert à anon.
+-- Seule la page publique Next appelle cette projection minimale avec la clé
+-- serveur ; aucun client navigateur ni session d'équipe ne lit la table cakes.
+revoke all on function public.suivi_gateaux_public(text) from public,anon,authenticated;
+grant execute on function public.suivi_gateaux_public(text) to service_role;
+
+-- Sous-recettes : rendement fractionnaire + coûts séparés, round-trip sans perte.
+alter table public.recettes_libres add column if not exists rendement_qte numeric(14,4);
+alter table public.recettes_libres add column if not exists unite_portion text not null default 'parts';
+alter table public.recettes_libres add column if not exists emballage_da numeric(14,2);
+alter table public.recettes_libres add column if not exists cuisson_mo_da numeric(14,2);
+alter table public.recettes_libres add column if not exists notes text not null default '';

@@ -199,15 +199,11 @@ before(async () => {
   todayIso = d.rows[0].today;
   futureDateIso = d.rows[0].fut;
 
-  // Vérifier l'idempotence absolue de la migration 75 (rejeu sans erreur)
-  const sql75 = await readFile(
-    new URL('../supabase/76-patch-pre-pilote.sql', import.meta.url),
-    'utf8',
-  );
-  await db.exec(sql75);
-  // Rejouer 84 après l'ancien patch de caisse : la chaîne déployée se termine bien par 84.
-  const sql84 = await readFile(new URL('../supabase/84-verrouillage-pilote-pin-flow-export.sql', import.meta.url), 'utf8');
-  await db.exec(sql84);
+  // L'idempotence de 76 se vérifie dans SA position (après 75) — voir le test
+  // dédié plus bas. Un rejeu de 76 APRÈS la chaîne complète rétrograderait des
+  // fonctions redéfinies par 84 (configurer_securite_caisse écrit le PIN dans
+  // caisse_secrets depuis la 84, et 84 porte un garde d'ordre « schema 83/84
+  // requis ») : les migrations se rejouent dans l'ordre, jamais hors ordre.
 
   await db.exec(`
     insert into auth.users (id, email) values
@@ -277,7 +273,7 @@ after(async () => {
 // =============================================================================
 test('LOT 1 — RT-01 / ML-01 : prixTtcFige vendeur bloqué en TS et en SQL sans PIN patron, autorisé avec PIN + alerte notifications_patron', async () => {
   const { db, version } = etat;
-  assert.equal(version, 84, 'app_schema_version doit atteindre 84');
+  assert.equal(version, 85, 'app_schema_version doit atteindre 85');
 
   // 1) Garde TS : vendeur en ligne avec prixTtcFige sans PIN patron => refusé
   const blockedTs = guardVendorFrozenPrices(
@@ -1127,4 +1123,21 @@ test('LOT 3 — Impression thermique arabe (détection RTL, lignes UTF-8 intacte
   assert.equal(replayRun.synced, 2);
   assert.equal(replayRun.failed, 0);
   assert.equal(replayRun.remaining, 0);
+});
+
+test('LOT 0 — la migration 76 se rejoue dans sa position (idempotence, sans hors-ordre)', { timeout: 180000 }, async () => {
+  // Rejeu de 76 après 75 UNIQUEMENT : après la chaîne complète, 76 rétrograderait
+  // des fonctions redéfinies par 84 (drop + create de configurer_securite_caisse,
+  // version « clients.pin_patron_hash » d'avant caisse_secrets). La vérification
+  // historique « rejeu sans erreur » reste assurée, dans l'ordre légal.
+  const base = await creerChaineActive({ through: '75-hotfix-pilote-securite-caisse.sql' });
+  try {
+    assert.equal(base.version, 75, 'la base d’essai s’arrête à la 75');
+    const brut = await readFile(new URL('../supabase/76-patch-pre-pilote.sql', import.meta.url), 'utf8');
+    const sql76 = brut.replace(/create extension[^;]*pgcrypto[^;]*;/gi, '');
+    await base.db.exec(sql76); // 1er rejeu (la 76 vient d'être appliquée par la chaîne)
+    await base.db.exec(sql76); // 2e rejeu : idempotence absolue
+  } finally {
+    await base.db.close();
+  }
 });

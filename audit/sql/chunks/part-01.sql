@@ -2876,3 +2876,32 @@ begin
               select distinct m2.lot_id from public.mouvements m2
                where m2.client_id = v_client and m2.ref = v_m.ref
                  and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
+            loop
+              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
+            end loop;
+          end if;
+        end if;
+      end loop;
+    end loop;
+    v_frontier := v_next;
+    v_depth := v_depth + 1;
+  end loop;
+
+  -- Ventes des lots descendants (via leurs mouvements de vente)
+  declare
+    v_desc_ventes jsonb := '[]'::jsonb;
+    v_d uuid;
+  begin
+    for v_d in select unnest(v_visited) loop
+      if v_d = p_lot_id then continue; end if;
+      v_desc_ventes := v_desc_ventes || (select coalesce(jsonb_agg(jsonb_build_object(
+          'ticket', vt.ticket, 'date_vente', vt.date_vente, 'total_ht', vt.total_ht,
+          'code', a.code, 'nom', a.nom)), '[]'::jsonb)
+        from public.mouvements m
+        join public.ventes vt on vt.client_id = m.client_id and vt.ticket = m.ref
+        join public.articles a on a.id = m.article_id
+       where m.client_id = v_client and m.lot_id = v_d and m.type = 'vente');
+    end loop;
+    return jsonb_build_object(
+      'lot', jsonb_build_object(
+        'id', v_lot.id, 'numero', v_lot.numero, 'code', v_lot.code, 'nom', v_lot.nom,

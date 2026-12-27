@@ -1,69 +1,3 @@
-  nom text not null check (char_length(trim(nom)) between 1 and 160),
-  categorie text not null default 'Pâtisserie' check (char_length(categorie) <= 80),
-  parts integer not null default 1 check (parts >= 1 and parts <= 10000),
-  frais_fixes_da numeric(12,2) not null default 0 check (frais_fixes_da >= 0 and frais_fixes_da <= 100000000),
-  prix_vente_da numeric(12,2) null check (prix_vente_da is null or (prix_vente_da >= 0 and prix_vente_da <= 100000000)),
-  ingredients jsonb not null default '[]'::jsonb check (jsonb_typeof(ingredients) = 'array'),
-  statut_prix text not null default 'valide' check (statut_prix in ('valide', 'a_verifier_patron', 'bloque')),
-  cree_par uuid null references auth.users(id) on delete set null,
-  modifie_par uuid null references auth.users(id) on delete set null,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create index if not exists recettes_libres_client_idx
-  on public.recettes_libres (client_id, updated_at desc);
-
-alter table public.recettes_libres enable row level security;
-
-revoke all on public.recettes_libres from public, anon;
-grant select, insert, update, delete on public.recettes_libres to authenticated, service_role;
-
-drop policy if exists recettes_libres_select on public.recettes_libres;
-create policy recettes_libres_select on public.recettes_libres
-  for select to authenticated
-  using (client_id = public.patisgest_mon_client());
-
-drop policy if exists recettes_libres_insert on public.recettes_libres;
-create policy recettes_libres_insert on public.recettes_libres
-  for insert to authenticated
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  );
-
-drop policy if exists recettes_libres_update on public.recettes_libres;
-create policy recettes_libres_update on public.recettes_libres
-  for update to authenticated
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  )
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  );
-
-drop policy if exists recettes_libres_delete on public.recettes_libres;
-create policy recettes_libres_delete on public.recettes_libres
-  for delete to authenticated
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  );
-
--- ===== 46-credits-clients.sql =====
--- Migration 45 — Carnet de crédits clients, cafés & entreprises
--- Additive only. Idempotente et isolée par client_id.
-
-create table if not exists public.credits_clients (
-  id uuid primary key default gen_random_uuid(),
-  client_id uuid not null references public.clients(id) on delete cascade,
-  nom_debiteur text not null check (char_length(trim(nom_debiteur)) between 1 and 140),
-  telephone text not null default '' check (char_length(telephone) <= 40),
-  type_compte text not null default 'particulier' check (type_compte in ('particulier', 'cafe_entreprise')),
-  montant_total_da numeric(12,2) not null check (montant_total_da > 0 and montant_total_da <= 100000000),
-  montant_regle_da numeric(12,2) not null default 0 check (montant_regle_da >= 0 and montant_regle_da <= 100000000),
   date_echeance date null,
   note text not null default '' check (char_length(note) <= 400),
   vente_id uuid null references public.ventes(id) on delete set null,
@@ -2897,3 +2831,142 @@ begin
     $trace$ using v_client, 'donnees_personnelles.anonymisation_credit', 'demandes_donnees',
                  v_demande, jsonb_build_object('operation', 'ANONYMIZATION');
   end if;
+
+  return jsonb_build_object(
+    'demande_id', v_demande,
+    'reference', v_ref,
+    'lignes_affectees', v_n
+  );
+end;
+$fn$;
+
+revoke all on function public.anonymiser_credit_client(uuid, text, text) from public, anon;
+grant execute on function public.anonymiser_credit_client(uuid, text, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 5. RPCs atomiques d'administration (`service_role` uniquement)
+-- ---------------------------------------------------------------------------
+create or replace function public.provisionner_espace_patisserie_admin(
+  p_auth_user_id uuid,
+  p_nom_etab text,
+  p_nom_prop text,
+  p_email text,
+  p_telephone text default null,
+  p_duree_essai integer default 90,
+  p_mode_gratuit boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_now timestamptz := now();
+  v_duree integer := least(90, greatest(60, coalesce(p_duree_essai, 90)));
+  v_fin timestamptz := v_now + make_interval(days => v_duree);
+  v_client_id uuid;
+  v_site_labo uuid;
+  v_site_boutique uuid;
+  v_util_id uuid;
+begin
+  if p_auth_user_id is null then raise exception 'Utilisateur Auth obligatoire.'; end if;
+  if length(btrim(coalesce(p_nom_etab, ''))) < 2 then raise exception 'Nom etablissement invalide.'; end if;
+  if length(btrim(coalesce(p_nom_prop, ''))) < 2 then raise exception 'Nom proprietaire invalide.'; end if;
+  if position('@' in coalesce(p_email, '')) < 2 then raise exception 'Email invalide.'; end if;
+
+  insert into public.clients (
+    nom, telephone, offre, statut_abonnement,
+    essai_duree_jours, essai_debut_at, essai_fin_at,
+    paye_at, paye_par_master
+  )
+  values (
+    btrim(p_nom_etab),
+    nullif(btrim(coalesce(p_telephone, '')), ''),
+    'solo',
+    case when coalesce(p_mode_gratuit, false) then 'paye' else 'essai' end,
+    v_duree,
+    v_now,
+    v_fin,
+    case when coalesce(p_mode_gratuit, false) then v_now else null end,
+    case when coalesce(p_mode_gratuit, false) then 'mode-gratuit' else null end
+  )
+  returning id into v_client_id;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client_id, 'Laboratoire', 'laboratoire')
+  returning id into v_site_labo;
+
+  insert into public.sites (client_id, nom, type)
+  values (v_client_id, 'Boutique', 'boutique')
+  returning id into v_site_boutique;
+
+  insert into public.utilisateurs (
+    auth_user_id, client_id, email, nom, role, telephone, last_seen_at
+  )
+  values (
+    p_auth_user_id,
+    v_client_id,
+    lower(btrim(p_email)),
+    btrim(p_nom_prop),
+    'proprietaire',
+    nullif(btrim(coalesce(p_telephone, '')), ''),
+    v_now
+  )
+  returning id into v_util_id;
+
+  insert into public.equipe_sites (utilisateur_id, site_id)
+  values (v_util_id, v_site_labo), (v_util_id, v_site_boutique);
+
+  return jsonb_build_object(
+    'client_id', v_client_id,
+    'utilisateur_id', v_util_id,
+    'site_labo_id', v_site_labo,
+    'site_boutique_id', v_site_boutique,
+    'essai_fin_at', v_fin
+  );
+end;
+$$;
+
+revoke all on function public.provisionner_espace_patisserie_admin(uuid, text, text, text, text, integer, boolean)
+  from public, anon, authenticated;
+grant execute on function public.provisionner_espace_patisserie_admin(uuid, text, text, text, text, integer, boolean)
+  to service_role;
+
+create or replace function public.master_maj_licence_admin(
+  p_client_id uuid,
+  p_action text,
+  p_duree_essai integer default null,
+  p_statut text default null,
+  p_master_email text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_row record;
+  v_duree integer;
+  v_fin timestamptz;
+  v_next_ver integer;
+begin
+  if p_client_id is null then raise exception 'Client obligatoire.'; end if;
+
+  select c.id, c.essai_debut_at, coalesce(c.license_version, 1) as license_version
+    into v_row
+    from public.clients c
+   where c.id = p_client_id
+   for update;
+  if v_row.id is null then raise exception 'Client introuvable.'; end if;
+
+  v_next_ver := v_row.license_version + 1;
+
+  if p_action = 'duree_essai' then
+    v_duree := least(90, greatest(60, coalesce(p_duree_essai, 90)));
+    v_fin := coalesce(v_row.essai_debut_at, now()) + make_interval(days => v_duree);
+    update public.clients
+       set essai_duree_jours = v_duree,
+           essai_fin_at = v_fin,
+           license_version = v_next_ver
+     where id = p_client_id;
+  elsif p_action = 'marquer_paye' then

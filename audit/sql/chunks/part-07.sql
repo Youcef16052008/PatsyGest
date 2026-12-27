@@ -1,169 +1,3 @@
-        select 1 from public.sites s
-         where s.id = site_id
-           and s.client_id = public.patisgest_mon_client()
-      )
-    )
-  );
-
-drop policy if exists charges_factures_update_owner on public.charges_factures;
-create policy charges_factures_update_owner on public.charges_factures
-  for update
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() = 'proprietaire'
-  )
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() = 'proprietaire'
-    and (
-      site_id is null
-      or exists (
-        select 1 from public.sites s
-         where s.id = site_id
-           and s.client_id = public.patisgest_mon_client()
-      )
-    )
-  );
-
-drop policy if exists charges_factures_delete_owner on public.charges_factures;
-create policy charges_factures_delete_owner on public.charges_factures
-  for delete
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() = 'proprietaire'
-  );
-
-revoke all on public.charges_factures from public, anon;
-grant select, insert, update, delete on public.charges_factures to authenticated, service_role;
-
--- ===== 68-solidification-backend-et-bases.sql =====
--- =====================================================================
--- Migration 68 — Solidification Backend & Bases PostgreSQL
---
--- Additive et 100 % rejouable (ne modifie aucune migration 01..66 ni
--- Loi 18-07). Corrige de façon atomique les défauts critiques relevés :
---   1. Trigger `patisgest_audit_terrain_dz` compatible clés `text` & `uuid`
---      (débloque les écritures sur `sorties_tiroir`, `pointages_express`,
---      `dettes_grossistes`, `cake_dz_metadata`, `pricing_hub_configs`).
---   2. Clés primaires composites `(client_id, id)` sur `sorties_tiroir`,
---      `pointages_express` et `dettes_grossistes` (zéro collision
---      inter-tenant) + rétro-remplissage `sorties_tiroir.site_id`.
---   3. Fermeture des failles RLS Migration 65/66 (`cake_dz_metadata`
---      anciennes policies supprimées, `sorties_tiroir` rejouable + UPDATE,
---      `pointages_express` soumis à `patisgest_verifier_acces_equipe`).
---   4. Vue comptoir sans coûts `public.vendeur_ventes` (historique caisse
---      vendeur sans exposer les marges ni les autres sites).
---   5. Rapprochement caisse unifié : suppression de la surcharge cassée
---      4 arguments de `valider_tiroir_jour`, réécriture propre de la
---      signature canonique 6 arguments avec `pg_advisory_xact_lock`,
---      `sorties_tiroir.montant_da`, `pointages_avances.avance_da`,
---      `avoirs` et part espèces de `paiements_detail` (hors ventes crédit),
---      et alignement du trigger `suite_cloture_avances`.
---   6. Encaissement POS atomique : `vendre_panier` préserve sa signature
---      canonique (compatibilité 44/53/59) et filtre les lignes d'ajustement
---      au rejeu ; nouveau RPC `vendre_panier_complet` gérant les 4 modes
---      DZ (`especes`, `carte`, `mobile`, `cheque_virement`), remises,
---      emballages, paiements mixtes, fidélité CRM et carnet crédit en une
---      seule transaction équilibrée comptablement.
---   7. Durcissement `enregistrer_ajustement_inventaire` (vérification
---      `articles.client_id`, `patisgest_verifier_acces_equipe`, `pu = 0`
---      pour `labo`, numéro de lot anti-collision, `p_dlc` optionnelle).
---   8. RPC atomique `equipe_definir_sites_admin` (service_role) et tables
---      durables `patisgest_rate_limits` & `assistant_idempotency`.
--- =====================================================================
-
-do $$ begin
-  if to_regclass('public.app_schema_version') is null then
-    raise exception 'Migration 68 : table app_schema_version absente (migrations 35..66 requises).';
-  end if;
-end $$;
-
--- ---------------------------------------------------------------------------
--- 1. Trigger d'audit Terrain DZ : support sûr des clés `text`, `uuid` et
---    tables sans colonne `id` (`cake_dz_metadata`, `pricing_hub_configs`).
--- ---------------------------------------------------------------------------
-create or replace function public.patisgest_audit_terrain_dz()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_email text := 'systeme';
-  v_rec jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
-  v_client uuid;
-  v_row_id_text text;
-  v_row_id uuid;
-begin
-  if to_regclass('public.journal_audit') is null then
-    return coalesce(new, old);
-  end if;
-
-  if v_auth is not null then
-    select coalesce(u.email, 'inconnu') into v_email
-      from public.utilisateurs u
-     where u.auth_user_id = v_auth
-     limit 1;
-  end if;
-
-  v_client := nullif(v_rec->>'client_id', '')::uuid;
-  v_row_id_text := coalesce(
-    nullif(v_rec->>'id', ''),
-    nullif(v_rec->>'cake_id', ''),
-    v_client::text
-  );
-
-  if v_row_id_text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-    v_row_id := v_row_id_text::uuid;
-  else
-    v_row_id := null;
-  end if;
-
-  begin
-    insert into public.journal_audit (
-      client_id, acteur_id, acteur_email, action, table_cible, ligne_id, details
-    ) values (
-      v_client,
-      v_auth,
-      coalesce(v_email, 'inconnu'),
-      lower(tg_op) || '_' || tg_table_name,
-      tg_table_name,
-      v_row_id,
-      jsonb_build_object(
-        'op', tg_op,
-        'row_id_text', v_row_id_text,
-        'avant', case when tg_op in ('UPDATE', 'DELETE') then to_jsonb(old) else null end,
-        'apres', case when tg_op in ('INSERT', 'UPDATE') then to_jsonb(new) else null end
-      )
-    );
-  exception when others then
-    raise warning 'patisgest_audit_terrain_dz skipped (%): %', tg_table_name, sqlerrm;
-  end;
-
-  return coalesce(new, old);
-end
-$fn$;
-
-revoke all on function public.patisgest_audit_terrain_dz() from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 2. Isolation PK composite `(client_id, id)` sur les tables Terrain DZ
---    + rétro-remplissage des anciens `sorties_tiroir.site_id = 'default'`.
--- ---------------------------------------------------------------------------
-do $$
-declare
-  v_tbl text;
-  v_pk record;
-begin
-  foreach v_tbl in array array['sorties_tiroir', 'pointages_express', 'dettes_grossistes'] loop
-    select c.conname, array_length(c.conkey, 1) as col_count
-      into v_pk
-      from pg_catalog.pg_constraint c
-      join pg_catalog.pg_class t on t.oid = c.conrelid
-      join pg_catalog.pg_namespace n on n.oid = t.relnamespace
-     where n.nspname = 'public'
-       and t.relname = v_tbl
        and c.contype = 'p'
      limit 1;
 
@@ -2796,3 +2630,212 @@ begin
     if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
     if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
     if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;
+    if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
+      raise exception 'Prix ou TVA article invalide.';
+    end if;
+
+    v_remaining := v_item.qte;
+    v_line_missing := 0;
+    v_consumed := '[]'::jsonb;
+
+    for r in
+      select l.id, l.qte_rest, l.numero
+        from public.lots l
+       where l.client_id = v_client
+         and l.article_id = v_art.id
+         and l.site_id = p_site_id
+         and not l.bloque
+         and l.qte_rest > 0
+         and (l.dlc is null or l.dlc >= v_today)
+       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
+         for update
+    loop
+      exit when v_remaining <= 0;
+      v_take := least(r.qte_rest, v_remaining);
+      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
+      v_remaining := round(v_remaining - v_take, 4);
+      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
+      v_all_lots := v_all_lots || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take, 'articleId', v_art.id);
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, v_art.id, r.id, p_site_id, 'vente', -v_take, v_art.pv_ht, v_ticket, 'Vente');
+    end loop;
+
+    if v_remaining > 0 then
+      v_line_missing := v_remaining;
+      v_missing_total := round(v_missing_total + v_remaining, 4);
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, v_art.id, null, p_site_id, 'vente', -v_remaining, v_art.pv_ht, v_ticket, 'Vente sans stock');
+      v_manquants := v_manquants || jsonb_build_object('articleId', v_art.id, 'qty', v_remaining);
+    end if;
+
+    v_line_ht := round(v_item.qte * v_art.pv_ht, 2);
+    v_line_ttc := round(v_item.qte * v_art.pv_ht * (1 + v_art.tva / 100), 2);
+    v_total_ht := round(v_total_ht + v_line_ht, 2);
+    v_total_ttc := round(v_total_ttc + v_line_ttc, 2);
+    v_prod_ttc := round(v_prod_ttc + v_line_ttc, 2);
+
+    v_lignes_out := v_lignes_out || jsonb_build_object(
+      'articleId', v_art.id,
+      'code', v_art.code,
+      'nom', v_art.nom,
+      'qty', v_item.qte,
+      'pu', v_art.pv_ht,
+      'tva', v_art.tva,
+      'totalHT', v_line_ht,
+      'totalTTC', v_line_ttc,
+      'ht', v_line_ht,
+      'ttc', v_line_ttc,
+      'lots', v_consumed,
+      'missing', v_line_missing
+    );
+  end loop;
+
+  if v_emballage_da > 0 then
+    v_total_ht := round(v_total_ht + v_emballage_da, 2);
+    v_total_ttc := round(v_total_ttc + v_emballage_da, 2);
+    v_lignes_out := v_lignes_out || jsonb_build_object(
+      'type', 'emballage',
+      'nom', coalesce(v_emb_label, 'Emballage / Boite'),
+      'tva', 0,
+      'totalHT', v_emballage_da,
+      'totalTTC', v_emballage_da,
+      'ht', v_emballage_da,
+      'ttc', v_emballage_da
+    );
+  end if;
+
+  if v_remise_da > v_total_ttc then
+    raise exception 'Remise superieure au montant du panier.';
+  end if;
+
+  -- Prorata EXACT par taux de TVA réel : produits d'abord (par taux décroissant,
+  -- la dernière tranche absorbe l'arrondi), puis emballage 0 % si surplus.
+  v_net_ht := v_total_ht;
+  v_net_ttc := v_total_ttc;
+  if v_remise_da > 0 then
+    v_rem_on_prod := least(v_remise_da, v_prod_ttc);
+    v_rem_on_emb := round(v_remise_da - v_rem_on_prod, 2);
+    v_rem_left := v_rem_on_prod;
+
+    select count(distinct (x->>'tva')::numeric)
+      into v_b_count
+      from jsonb_array_elements(v_lignes_out) x
+     where x ? 'articleId' and coalesce((x->>'totalTTC')::numeric, 0) > 0;
+
+    v_b_idx := 0;
+    for v_bucket in
+      select (x->>'tva')::numeric as tva_rate,
+             sum((x->>'totalTTC')::numeric) as bucket_ttc
+        from jsonb_array_elements(v_lignes_out) x
+       where x ? 'articleId' and coalesce((x->>'totalTTC')::numeric, 0) > 0
+       group by (x->>'tva')::numeric
+       order by (x->>'tva')::numeric desc
+    loop
+      v_b_idx := v_b_idx + 1;
+      if v_b_idx = v_b_count then
+        v_b_ttc := round(v_rem_left, 2);
+      else
+        v_b_ttc := round(v_rem_on_prod * (v_bucket.bucket_ttc / nullif(v_prod_ttc, 0)), 2);
+        v_b_ttc := least(v_b_ttc, v_rem_left);
+      end if;
+      v_rem_left := round(v_rem_left - v_b_ttc, 2);
+      if v_b_ttc > 0 then
+        v_b_ht := round(v_b_ttc / (1 + v_bucket.tva_rate / 100), 2);
+        v_net_ht := round(v_net_ht - v_b_ht, 2);
+        v_net_ttc := round(v_net_ttc - v_b_ttc, 2);
+        v_lignes_out := v_lignes_out || jsonb_build_object(
+          'type', 'remise',
+          'nom', case when v_b_count > 1
+                      then 'Remise caisse (TVA ' || v_bucket.tva_rate::text || '%)'
+                      else 'Remise caisse' end,
+          'tva', v_bucket.tva_rate,
+          'totalHT', -v_b_ht,
+          'totalTTC', -v_b_ttc,
+          'ht', -v_b_ht,
+          'ttc', -v_b_ttc
+        );
+      end if;
+    end loop;
+
+    if v_rem_on_emb > 0 then
+      v_net_ht := round(v_net_ht - v_rem_on_emb, 2);
+      v_net_ttc := round(v_net_ttc - v_rem_on_emb, 2);
+      v_lignes_out := v_lignes_out || jsonb_build_object(
+        'type', 'remise',
+        'nom', 'Remise emballage',
+        'tva', 0,
+        'totalHT', -v_rem_on_emb,
+        'totalTTC', -v_rem_on_emb,
+        'ht', -v_rem_on_emb,
+        'ttc', -v_rem_on_emb
+      );
+    end if;
+  end if;
+
+  if not v_is_credit and jsonb_array_length(v_splits) > 0 then
+    if abs(v_split_sum - v_net_ttc) > 0.05 then
+      raise exception 'La somme des paiements mixtes (%) ne correspond pas au net TTC (%).', v_split_sum, v_net_ttc;
+    end if;
+  end if;
+
+  update public.ventes v
+     set lignes = v_lignes_out,
+         manquants = v_manquants,
+         total_ht = round(v_net_ht, 2),
+         total_ttc = round(v_net_ttc, 2),
+         remise_da = v_remise_da,
+         emballage_da = v_emballage_da,
+         emballage_libelle = v_emb_label,
+         paiements_detail = v_splits,
+         vente_a_credit = v_is_credit
+   where v.id = v_sale_id;
+
+  if v_phone is not null then
+    insert into public.crm_clients (client_id, telephone)
+    values (v_client, v_phone)
+    on conflict (client_id, telephone) do nothing;
+
+    select id into v_customer
+      from public.crm_clients
+     where client_id = v_client and telephone = v_phone
+       for update;
+
+    insert into public.crm_ventes (vente_id, client_id, crm_id, montant_da)
+    values (v_sale_id, v_client, v_customer, round(v_net_ttc, 2))
+    on conflict (vente_id) do nothing
+    returning vente_id into v_awarded;
+
+    if v_awarded is not null then
+      update public.crm_clients
+         set visites = visites + 1,
+             total_depense_da = total_depense_da + round(v_net_ttc, 2),
+             points = floor((total_depense_da + round(v_net_ttc, 2)) / 200),
+             dernier_achat = v_today,
+             updated_at = now()
+       where id = v_customer and client_id = v_client;
+    end if;
+  end if;
+
+  if v_is_credit then
+    insert into public.credits_clients (
+      client_id, vente_id, nom_debiteur, telephone, type_compte, montant_total_da, note, cree_par
+    ) values (
+      v_client, v_sale_id, v_debtor, v_debt_phone, v_debt_account,
+      round(v_net_ttc, 2), 'Caisse ' || v_numero, v_auth
+    )
+    returning * into v_debt;
+  end if;
+
+  return jsonb_build_object(
+    'sale_id', v_sale_id,
+    'numero', v_numero,
+    'duplicate', false,
+    'missing', v_missing_total,
+    'totalHT', round(v_net_ht, 2),
+    'totalTTC', round(v_net_ttc, 2),
+    'remiseDa', v_remise_da,
+    'emballageDa', v_emballage_da,
+    'modePaiement', v_mode,
+    'lines', jsonb_array_length(v_lignes_out),
+    'lots', v_all_lots,
+    'creditId', v_debt.id

@@ -1,256 +1,3 @@
-  p_of_id uuid,
-  p_qte numeric,
-  p_numero_lot text,
-  p_dlc date
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  r jsonb;
-begin
-  r := public.patisgest_terminer_of_interne(p_of_id, p_qte, p_numero_lot, p_dlc);
-  if public.patisgest_mon_role() = 'labo' then
-    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants';
-  end if;
-  return r;
-end
-$fn$;
-revoke all on function public.terminer_of(uuid, numeric, text, date) from public, anon;
-grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
-
--- RPC dédiée pour clôture finale avec perte (qte_realisee < qte_prevue) sans ambiguïté d'overload
-create or replace function public.terminer_of_final(
-  p_of_id uuid,
-  p_qte numeric,
-  p_numero_lot text,
-  p_dlc date,
-  p_cloturer_final boolean default true
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  r jsonb;
-begin
-  r := public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, coalesce(p_cloturer_final, true));
-  if public.patisgest_mon_role() = 'labo' then
-    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants';
-  end if;
-  return r;
-end
-$fn$;
-revoke all on function public.terminer_of_final(uuid, numeric, text, date, boolean) from public, anon, authenticated;
-grant execute on function public.terminer_of_final(uuid, numeric, text, date, boolean) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 13. LOT B — ML-08 : harmoniser la clé JSON via_of / deduit_matieres sur produire_lot_du_jour
--- ---------------------------------------------------------------------------
-create or replace function public.produire_lot_du_jour(
-  p_article_id uuid,
-  p_site_id uuid,
-  p_qte numeric,
-  p_date_production date default null,
-  p_dlc date default null,
-  p_deduire_matieres boolean default false,
-  p_wave_slot text default '',
-  p_client_ref text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid := public.patisgest_mon_client();
-  v_role text := public.patisgest_mon_role();
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-  v_prod_date date := coalesce(p_date_production, (now() at time zone 'Africa/Algiers')::date);
-  v_qte numeric := round(coalesce(p_qte, 0), 4);
-  v_wave text := left(btrim(coalesce(p_wave_slot, '')), 40);
-  v_ref text := nullif(left(btrim(coalesce(p_client_ref, '')), 64), '');
-  v_art record;
-  v_dlc date;
-  v_lot_num text;
-  v_ver_id uuid;
-  v_of_res jsonb;
-  v_of_id uuid;
-  v_term_res jsonb;
-  v_lot_id uuid;
-begin
-  if v_auth is null or v_client is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
-  if v_role not in ('proprietaire', 'labo') then raise exception 'Role non autorise.' using errcode = '42501'; end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  perform public.patisgest_exiger_modules(array['stocks']);
-  if p_site_id is null or not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise.' using errcode = '42501';
-  end if;
-  if p_article_id is null or v_qte <= 0 or v_qte > 10000000 then
-    raise exception 'Article ou quantite de production invalide.' using errcode = 'P0001';
-  end if;
-
-  select a.id, a.code, a.nom, a.alerte_jours into v_art
-    from public.articles a
-   where a.id = p_article_id and a.client_id = v_client;
-  if v_art.id is null then raise exception 'Article hors perimetre.' using errcode = '42501'; end if;
-
-  v_dlc := coalesce(p_dlc, v_prod_date + greatest(1, least(365, coalesce(v_art.alerte_jours, 3))));
-  v_lot_num := left(
-    'PROD-' || to_char(v_prod_date, 'YYMMDD') || '-' ||
-    upper(substr(regexp_replace(coalesce(v_art.code, 'ART'), '[^A-Za-z0-9]', '', 'g'), 1, 10)) || '-' ||
-    upper(substr(md5(clock_timestamp()::text || random()::text), 1, 4)),
-    80
-  );
-
-  if coalesce(p_deduire_matieres, false) then
-    select rv.id into v_ver_id
-      from public.recette_familles rf
-      join public.recette_versions rv on rv.famille_id = rf.id and rv.client_id = rf.client_id
-     where rf.client_id = v_client
-       and rf.produit_id = p_article_id
-       and rv.active = true
-     order by rv.version desc
-     limit 1;
-
-    if v_ver_id is null then
-      raise exception 'Aucune recette active trouvee pour deduire les matieres premieres.' using errcode = 'P0001';
-    end if;
-
-    v_of_res := public.creer_of(v_ver_id, p_site_id, v_qte, v_prod_date, v_ref);
-    v_of_id := nullif(coalesce(v_of_res->>'id', v_of_res->>'of_id', ''), '')::uuid;
-    if v_of_id is null then
-      raise exception 'Creation de l''ordre de fabrication impossible.' using errcode = 'P0001';
-    end if;
-
-    perform public.demarrer_of(v_of_id);
-    v_term_res := public.terminer_of(v_of_id, v_qte, v_lot_num, v_dlc);
-    v_lot_id := nullif(coalesce(v_term_res->>'lot_id', v_term_res->>'id', ''), '')::uuid;
-    if v_lot_id is null then
-      select l.id into v_lot_id
-        from public.lots l
-       where l.client_id = v_client and l.article_id = p_article_id and l.numero = v_lot_num
-       order by l.created_at desc limit 1;
-    end if;
-
-    return jsonb_build_object(
-      'of_id', v_of_id,
-      'lot_id', v_lot_id,
-      'numero', v_lot_num,
-      'deduit_matieres', true,
-      'via_of', true,
-      'wave_slot', v_wave
-    );
-  end if;
-
-  v_lot_id := public.receptionner_lot(
-    p_article_id,
-    p_site_id,
-    v_lot_num,
-    v_qte,
-    0,
-    v_dlc,
-    null,
-    left(btrim('Production jour' || case when length(v_wave) > 0 then ' · ' || v_wave else '' end), 80)
-  );
-
-  return jsonb_build_object(
-    'of_id', null,
-    'lot_id', v_lot_id,
-    'numero', v_lot_num,
-    'deduit_matieres', false,
-    'via_of', false,
-    'wave_slot', v_wave
-  );
-end
-$fn$;
-revoke all on function public.produire_lot_du_jour(uuid, uuid, numeric, date, date, boolean, text, text) from public, anon, authenticated;
-grant execute on function public.produire_lot_du_jour(uuid, uuid, numeric, date, date, boolean, text, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 14. Marqueur de version de schéma -> 73
--- ---------------------------------------------------------------------------
-insert into public.app_schema_version (id, version, applique_le)
-values (1, 73, now())
-on conflict (id) do update
-  set version = greatest(public.app_schema_version.version, excluded.version),
-      applique_le = now();
-
--- ===== 74-terrain-dz-offline-securite.sql =====
--- Migration 74 — Sprint 3 : Mode Hors-Ligne Fiable, Terrain DZ & Sécurité Pilote Mono-Site
---
--- Regroupe en une migration idempotente les ajustements PostgreSQL/RPC du Sprint 3 :
---   * ML-20 (Lot A) : vendre_panier_complet supporte date_vente_originale (bornée <= 7 jours)
---     et prix unitaires figés hors-ligne (pu_fige / prix_ttc_fige) sans dérive du ticket encaissé,
---     avec trace dans ventes.lignes + journal_audit si le prix catalogue a changé entre-temps.
---   * Track 5.1 (Lot C) : importer_pack_patisserie_dz persiste clients.regime_fiscal (IFU vs REEL),
---     accepte 'viennoiserie' et alias 'cake_design', couvre les 35 articles DZ (19 produits + 16 matières)
---     et gère clients.stock_initialise + option p_stock_depart pour éviter la panique stock zéro Jour 1.
---   * Lot D.4 : quota vitrine Rush Aïd configurable par client (clients.vitrine_max_commandes_heure,
---     défaut 120/h, configurable de 10 à 2 000/h) utilisé par patisgest_demander_commande.
---
--- Règles strictes :
---   - Zéro current_date (toujours (now() at time zone 'Africa/Algiers')::date)
---   - Zéro privilège PUBLIC / anon sur les fonctions SECURITY DEFINER
---   - 100 % idempotent (rejouable sur PostgreSQL/Supabase et PGlite)
-
--- ---------------------------------------------------------------------------
--- 1. Colonnes de pilotage terrain DZ sur public.clients
--- ---------------------------------------------------------------------------
-alter table public.clients
-  add column if not exists vitrine_max_commandes_heure integer not null default 120,
-  add column if not exists stock_initialise boolean not null default false;
-
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint where conname = 'clients_vitrine_max_commandes_heure_chk'
-  ) then
-    alter table public.clients
-      add constraint clients_vitrine_max_commandes_heure_chk
-      check (vitrine_max_commandes_heure between 10 and 2000);
-  end if;
-end $$;
-
--- Les établissements ayant déjà au moins un lot sont considérés comme ayant initialisé leur stock
-update public.clients c
-   set stock_initialise = true
- where not c.stock_initialise
-   and exists (select 1 from public.lots l where l.client_id = c.id);
-
--- Trigger automatique : dès qu'un premier lot est réceptionné ou créé, stock_initialise passe à true
-create or replace function public.patisgest_marquer_stock_initialise()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-begin
-  if new.client_id is not null then
-    update public.clients c
-       set stock_initialise = true
-     where c.id = new.client_id
-       and c.stock_initialise = false;
-  end if;
-  return new;
-end
-$fn$;
-revoke all on function public.patisgest_marquer_stock_initialise() from public, anon, authenticated;
-
-drop trigger if exists trg_lots_mark_stock_initialise on public.lots;
-create trigger trg_lots_mark_stock_initialise
-  after insert on public.lots
-  for each row
-  execute function public.patisgest_marquer_stock_initialise();
-
--- ---------------------------------------------------------------------------
--- 2. Lot D.4 : Quota vitrine Rush Aïd configurable (défaut 120/h)
 -- ---------------------------------------------------------------------------
 create or replace function public.configurer_quota_vitrine(
   p_max_commandes_heure integer
@@ -2778,3 +2525,269 @@ create or replace function public.maj_cake_frais_caution(
   p_id uuid,
   p_frais_livraison_da numeric default null,
   p_caution_presentoir_da numeric default null,
+  p_caution_statut text default null,
+  p_mode_paiement text default 'especes',
+  p_site_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  c record;
+  v_frais numeric;
+  v_caution numeric;
+  v_raw_statut text;
+  v_caution_statut text;
+  v_mode text := lower(btrim(coalesce(p_mode_paiement, 'especes')));
+  v_site_id uuid;
+  v_today_dz text := to_char((now() at time zone 'Africa/Algiers')::date, 'YYYY-MM-DD');
+  v_mouvements jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null or v_role not in ('proprietaire', 'vendeur') then
+    raise exception 'Modification frais/caution reservee au comptoir ou au proprietaire.' using errcode = '42501';
+  end if;
+  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
+    raise exception 'Acces equipe suspendu.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['cake-design']);
+
+  select k.* into c from public.cakes k where k.id = p_id for update;
+  if not found or c.client_id <> v_client then raise exception 'Commande introuvable.'; end if;
+  if c.statut in ('livre', 'annule') and p_frais_livraison_da is not null and p_frais_livraison_da <> c.frais_livraison_da then
+    raise exception 'Impossible de modifier les frais de livraison apres livraison ou annulation.';
+  end if;
+
+  v_frais := coalesce(round(p_frais_livraison_da, 2), c.frais_livraison_da);
+  v_caution := coalesce(round(p_caution_presentoir_da, 2), c.caution_presentoir_da);
+  v_raw_statut := nullif(lower(btrim(coalesce(p_caution_statut, ''))), '');
+  v_caution_statut := case
+    when v_raw_statut is null then c.caution_statut
+    when v_raw_statut in ('en_cours', 'recue') then 'recue'
+    when v_raw_statut in ('rendu_rembourse', 'rendue') then 'rendue'
+    when v_raw_statut in ('non_rendu_retenu', 'retenue') then 'retenue'
+    when v_raw_statut = 'none' then 'none'
+    else v_raw_statut
+  end;
+
+  if v_frais < 0 or v_frais > 10000000 then raise exception 'Frais de livraison invalides.'; end if;
+  if v_caution < 0 or v_caution > 10000000 then raise exception 'Caution presentoir invalide.'; end if;
+  if v_caution_statut not in ('none', 'recue', 'rendue', 'retenue') then
+    raise exception 'Statut de caution invalide.';
+  end if;
+  if v_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') then
+    v_mode := 'especes';
+  end if;
+
+  v_site_id := coalesce(p_site_id, c.site_id);
+  v_mouvements := case when jsonb_typeof(c.caution_mouvements) = 'array' then c.caution_mouvements else '[]'::jsonb end;
+
+  if v_caution > 0 and v_caution_statut = 'recue' and c.caution_statut is distinct from 'recue' then
+    v_mouvements := v_mouvements || jsonb_build_object(
+      'montant', v_caution,
+      'type', 'encaissement',
+      'mode', v_mode,
+      'site_id', v_site_id,
+      'date_dz', v_today_dz,
+      'at', now()
+    );
+  elsif v_caution > 0 and v_caution_statut = 'rendue' and c.caution_statut = 'recue' then
+    v_mouvements := v_mouvements || jsonb_build_object(
+      'montant', v_caution,
+      'type', 'restitution',
+      'mode', v_mode,
+      'site_id', v_site_id,
+      'date_dz', v_today_dz,
+      'at', now()
+    );
+  end if;
+
+  update public.cakes
+     set frais_livraison_da = v_frais,
+         caution_presentoir_da = v_caution,
+         caution_statut = v_caution_statut,
+         caution_mouvements = v_mouvements
+   where id = p_id;
+
+  return jsonb_build_object(
+    'cake_id', p_id,
+    'frais_livraison_da', v_frais,
+    'caution_presentoir_da', v_caution,
+    'caution_statut', v_caution_statut,
+    'caution_mouvements', v_mouvements
+  );
+end
+$fn$;
+revoke all on function public.maj_cake_frais_caution(uuid, numeric, numeric, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.maj_cake_frais_caution(uuid, numeric, numeric, text, text, uuid) to authenticated, service_role;
+
+create or replace function public.patisgest_synthese_jour_caisse(
+  p_client uuid,
+  p_site_id uuid,
+  p_date date,
+  p_fond_initial numeric default 0,
+  p_inclure_timbre boolean default null
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_fond numeric := round(greatest(0::numeric, coalesce(p_fond_initial, 0::numeric)), 2);
+  v_inclure_timbre boolean;
+  v_ventes_brut numeric := 0;
+  v_ventes_especes numeric := 0;
+  v_ventes_carte numeric := 0;
+  v_ventes_mobile numeric := 0;
+  v_ventes_cheque numeric := 0;
+  v_ventes_credit numeric := 0;
+  v_timbre_fiscal numeric := 0;
+  v_tickets int := 0;
+  v_avoirs_ttc numeric := 0;
+  v_avoirs_especes numeric := 0;
+  v_credits_especes numeric := 0;
+  v_cakes_acomptes_especes numeric := 0;
+  v_cakes_soldes_especes numeric := 0;
+  v_cakes_especes numeric := 0;
+  v_cakes_carte numeric := 0;
+  v_cakes_mobile numeric := 0;
+  v_cakes_cheque numeric := 0;
+  v_cakes_remb_especes numeric := 0;
+  v_cakes_encaissements_ttc numeric := 0;
+  v_cautions_enc_especes numeric := 0;
+  v_cautions_rest_especes numeric := 0;
+  v_sorties_marche numeric := 0;
+  v_sorties_avances numeric := 0;
+  v_sorties_patron numeric := 0;
+  v_sorties_total numeric := 0;
+  v_avances_sal numeric := 0;
+  v_ca_net numeric := 0;
+  v_especes_hors_timbre numeric := 0;
+  v_especes_attendues numeric := 0;
+  v_attendu_tiroir_hors_timbre numeric := 0;
+  v_attendu_tiroir numeric := 0;
+begin
+  if p_inclure_timbre is not null then
+    v_inclure_timbre := p_inclure_timbre;
+  else
+    select coalesce(c.encaisser_timbre_fiscal, true)
+      into v_inclure_timbre
+      from public.clients c
+     where c.id = p_client;
+    v_inclure_timbre := coalesce(v_inclure_timbre, true);
+  end if;
+
+  select
+    count(*)::int,
+    coalesce(sum(coalesce(v.total_ttc, 0)), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'especes')), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'carte')), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'mobile')), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'cheque_virement')), 0),
+    coalesce(sum(public.patisgest_part_mode_vente(v.total_ttc, v.mode_paiement, v.vente_a_credit, v.paiements_detail, 'credit')), 0),
+    coalesce(sum(coalesce(v.timbre_fiscal_da, 0)), 0)
+  into
+    v_tickets, v_ventes_brut, v_ventes_especes, v_ventes_carte,
+    v_ventes_mobile, v_ventes_cheque, v_ventes_credit, v_timbre_fiscal
+  from public.ventes v
+  where v.client_id = p_client
+    and (p_site_id is null or v.site_id = p_site_id)
+    and v.date_vente = p_date;
+
+  select coalesce(sum(coalesce(a.total_ttc, 0)), 0)
+    into v_avoirs_ttc
+    from public.avoirs a
+   where a.client_id = p_client
+     and (p_site_id is null or a.site_id = p_site_id)
+     and a.mode <> 'echange'
+     and (a.cree_le at time zone 'Africa/Algiers')::date = p_date;
+
+  v_avoirs_especes := public.patisgest_avoirs_especes_jour(p_client, p_site_id, p_date);
+
+  select coalesce(sum(coalesce((r->>'montant_da')::numeric, 0)), 0)
+    into v_credits_especes
+    from public.credits_clients cc
+    cross join lateral jsonb_array_elements(
+      case when jsonb_typeof(cc.reglements) = 'array' then cc.reglements else '[]'::jsonb end
+    ) r
+   where cc.client_id = p_client
+     and coalesce(r->>'mode', '') = 'especes'
+     and (p_site_id is null or r->>'site_id' = p_site_id::text)
+     and nullif(r->>'at', '') is not null
+     and ((r->>'at')::timestamptz at time zone 'Africa/Algiers')::date = p_date;
+
+  with cake_pays as (
+    select
+      coalesce((p->>'montant')::numeric, 0) as montant,
+      lower(coalesce(p->>'type', 'acompte')) as ptype,
+      case
+        when lower(coalesce(p->>'mode', 'especes')) in ('especes', 'espèces', 'espece', 'cash', 'liquide', '') then 'especes'
+        when lower(coalesce(p->>'mode', '')) in ('mobile', 'baridimob', 'baridi_mob', 'ccp') then 'mobile'
+        when lower(coalesce(p->>'mode', '')) in ('carte', 'cb', 'cib', 'edahabia', 'tpe') then 'carte'
+        when lower(coalesce(p->>'mode', '')) in ('cheque', 'virement', 'cheque_virement') then 'cheque_virement'
+        else 'especes'
+      end as pmode,
+      coalesce(
+        case when coalesce(p->>'site_id', '') ~* '^[0-9a-f-]{36}$' then (p->>'site_id')::uuid else null end,
+        k.site_id
+      ) as pay_site_id,
+      case
+        when coalesce(p->>'date_dz', '') ~ '^\d{4}-\d{2}-\d{2}$' then (p->>'date_dz')::date
+        when nullif(p->>'at', '') is not null then ((p->>'at')::timestamptz at time zone 'Africa/Algiers')::date
+        else null
+      end as pay_date
+    from public.cakes k
+    cross join lateral jsonb_array_elements(
+      case when jsonb_typeof(k.paiements) = 'array' then k.paiements else '[]'::jsonb end
+    ) p
+    where k.client_id = p_client
+  )
+  select
+    coalesce(sum(case when montant > 0 and ptype = 'acompte' and pmode = 'especes' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and ptype <> 'acompte' and pmode = 'especes' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and pmode = 'especes' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and pmode = 'carte' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and pmode = 'mobile' then montant else 0 end), 0),
+    coalesce(sum(case when montant > 0 and pmode = 'cheque_virement' then montant else 0 end), 0),
+    coalesce(sum(case when montant < 0 and pmode = 'especes' then abs(montant) else 0 end), 0),
+    coalesce(sum(montant), 0)
+  into
+    v_cakes_acomptes_especes,
+    v_cakes_soldes_especes,
+    v_cakes_especes,
+    v_cakes_carte,
+    v_cakes_mobile,
+    v_cakes_cheque,
+    v_cakes_remb_especes,
+    v_cakes_encaissements_ttc
+  from cake_pays
+  where pay_date = p_date
+    and (p_site_id is null or pay_site_id = p_site_id or pay_site_id is null);
+
+  -- ML-10 : Mouvements de caution présentoir espèces (mouvement de tiroir NON-CA)
+  with caution_mvts as (
+    select
+      coalesce((m->>'montant')::numeric, 0) as montant,
+      lower(coalesce(m->>'type', '')) as mtype,
+      lower(coalesce(m->>'mode', 'especes')) as mmode,
+      coalesce(
+        case when coalesce(m->>'site_id', '') ~* '^[0-9a-f-]{36}$' then (m->>'site_id')::uuid else null end,
+        k.site_id
+      ) as m_site_id,
+      case
+        when coalesce(m->>'date_dz', '') ~ '^\d{4}-\d{2}-\d{2}$' then (m->>'date_dz')::date
+        when nullif(m->>'at', '') is not null then ((m->>'at')::timestamptz at time zone 'Africa/Algiers')::date
+        else null
+      end as m_date
+    from public.cakes k
+    cross join lateral jsonb_array_elements(
+      case when jsonb_typeof(k.caution_mouvements) = 'array' then k.caution_mouvements else '[]'::jsonb end
