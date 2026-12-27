@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 86;
-/** La migration 86 verrouille l'hygiène : lots.numero NOT NULL et purge bornée de offline_operations. */
-export const VERSION_SCHEMA_MINIMALE = 86;
+export const VERSION_SCHEMA_REQUISE = 88;
+/** La chaîne 85→88 : FEFO déterministe (85), anonymisation 18-07 étendue (87), hygiène lots/offline (88). */
+export const VERSION_SCHEMA_MINIMALE = 88;
 
 export type VerificationSchema =
   | { ok: true; version: number }

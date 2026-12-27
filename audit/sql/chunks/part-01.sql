@@ -2909,3 +2909,6 @@ begin
         'bloque', v_lot.bloque, 'bloque_motif', v_lot.bloque_motif),
       'of_producteur', v_of_prod,
       'ventes', coalesce(v_ventes, '[]'::jsonb),
+      'of_consigneurs', coalesce(v_of_cons, '[]'::jsonb),
+      'transferts', coalesce(v_transferts, '[]'::jsonb),
+      'descendants', coalesce(v_desc, '[]'::jsonb),

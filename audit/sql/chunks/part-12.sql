@@ -1,75 +1,3 @@
-  );
-end
-$fn$;
-revoke all on function public.configurer_capacite_vitrine(integer) from public, anon, authenticated;
-grant execute on function public.configurer_capacite_vitrine(integer) to authenticated, service_role;
-
-create or replace function public.patisgest_demander_commande(
-  p_sous_domaine text,
-  p_cle_recette text,
-  p_client_nom text,
-  p_telephone text,
-  p_date_event date,
-  p_nb_parts integer,
-  p_note text,
-  p_cle_navigateur text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_site record;
-  v_client uuid;
-  v_famille text;
-  v_cle text;
-  v_numero text;
-  v_id uuid;
-  v_code_suivi text;
-  v_existant record;
-  v_flux int;
-  v_max_flux int := 120;
-  v_plafond_jour int;
-  v_jour_count int;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-begin
-  select s.id, s.client_id, s.nom, s.subdomain
-    into v_site
-    from public.sites s
-   where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
-     and s.publication = 'publiee'
-   limit 1;
-  if v_site.id is null then
-    raise exception 'Vitrine introuvable ou non publiée.';
-  end if;
-  v_client := v_site.client_id;
-
-  v_cle := public.patisgest_cle_nom(p_cle_recette);
-  if v_cle is null then
-    raise exception 'Recette invalide.';
-  end if;
-  select v.nom into v_famille
-    from public.vitrine_catalogue v
-   where lower(v.subdomain) = lower(v_site.subdomain)
-     and v.cle_nom = v_cle
-   limit 1;
-  if v_famille is null then
-    raise exception 'Cette recette n''est pas proposée par cette vitrine.';
-  end if;
-
-  if p_client_nom is null or length(trim(p_client_nom)) < 2
-     or length(trim(p_client_nom)) > 100 then
-    raise exception 'Votre nom est requis (2 à 100 caractères).';
-  end if;
-  if p_telephone is null or length(regexp_replace(p_telephone, '[^0-9]', '', 'g')) < 6
-     or length(p_telephone) > 40 then
-    raise exception 'Un numéro de téléphone joignable est requis.';
-  end if;
-  if p_date_event is null or p_date_event < v_today then
-    raise exception 'La date souhaitée doit être aujourd''hui ou plus tard.';
-  end if;
-  if p_date_event > v_today + 365 then
     raise exception 'Les commandes se prennent au plus un an à l''avance.';
   end if;
   if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
@@ -2385,7 +2313,7 @@ do $schema_guard$
 declare v integer;
 begin
   select version into v from public.app_schema_version where id = 1;
-  if v is null or v not in (83, 84) then
+  if v is null or v not in (83, 84, 85) then
     raise exception 'Migration 84 refusee : schema 83 requis, schema courant %', coalesce(v, -1);
   end if;
 end
@@ -2534,7 +2462,63 @@ grant execute on function public.configurer_securite_caisse(text,numeric,numeric
 insert into public.app_schema_version(id,version,applique_le) values(1,84,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
 
--- ===== 85-anonymisation-18-07-continuite.sql =====
+-- ===== 85-fefo-determinisme-ports.sql =====
+-- Migration 85 — Determinisme FEFO : tiebreak `l.created_at` (porté de l'audit 83)
+--
+-- Ajoute le tiebreak `l.created_at asc` au `order by` FEFO de toutes les fonctions
+-- actives de `public` (`demarrer_of`, `importer_z`, `transferer_article`,
+-- `vendre_panier_complet`, `expedier_transfert_signe`, `receptionner_transfert_signe`,
+-- etc.), pour que deux lots partageant même `date_reception` soient consommés dans
+-- un ordre stable et rejouable. Additive, idempotente, rejouable.
+--
+-- NB : le durcissement anti-vol F-002 (`sorties_tiroir_update_owner_only`), l'isolation
+-- des sites de transfert F-015 et `security_barrier` sur les vues F-019 sont DÉJÀ en
+-- place dans le dépôt (migrations 68 / 69 / 72 / 76) — cette migration porte
+-- uniquement le gap réel F-012.
+
+do $blk$
+declare
+  v_rec record;
+  v_def text;
+  v_new text;
+  v_patched integer := 0;
+  v_already integer := 0;
+begin
+  for v_rec in
+    select p.oid, n.nspname, p.proname
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.prokind = 'f'
+     order by p.proname, p.oid
+  loop
+    v_def := pg_get_functiondef(v_rec.oid);
+    if v_def ~* 'order\s+by\s+l\.congele\s+asc,\s*l\.dlc\s+asc\s+nulls\s+last,\s*l\.date_reception\s+asc,\s*l\.id\s+asc' then
+      v_new := regexp_replace(
+        v_def,
+        'order\s+by\s+l\.congele\s+asc,\s*l\.dlc\s+asc\s+nulls\s+last,\s*l\.date_reception\s+asc,\s*l\.id\s+asc',
+        'order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.created_at asc, l.id asc',
+        'gi'
+      );
+      execute v_new;
+      v_patched := v_patched + 1;
+    elsif v_def ~* 'order\s+by\s+l\.congele\s+asc,\s*l\.dlc\s+asc\s+nulls\s+last,\s*l\.date_reception\s+asc,\s*l\.created_at\s+asc,\s*l\.id\s+asc' then
+      v_already := v_already + 1;
+    end if;
+  end loop;
+
+  -- Garde-fou tolérant : on n'impose pas un minimum, car le nombre de fonctions FEFO
+  -- actives dépend de la version du dépôt. On journalise seulement.
+  raise notice 'Migration 85 (FEFO determinisme) : % fonctions mises a jour, % deja a jour.',
+    v_patched, v_already;
+end
+$blk$;
+
+insert into public.app_schema_version (id, version, applique_le)
+values (1, 85, now())
+on conflict (id) do update set version = excluded.version, applique_le = excluded.applique_le;
+
+-- ===== 87-anonymisation-18-07-continuite.sql =====
 -- Migration 85 — Loi 18-07 : continuité de l'anonymisation (tables post-42) et
 -- compteur d'incidents du journal d'audit.
 --
@@ -2820,10 +2804,10 @@ $fn$;
 revoke all on function public.patisgest_compter_pii_personne(text, text) from public, anon, authenticated;
 grant execute on function public.patisgest_compter_pii_personne(text, text) to authenticated;
 
-insert into public.app_schema_version(id,version,applique_le) values(1,85,now())
+insert into public.app_schema_version(id,version,applique_le) values(1,87,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
 
--- ===== 86-hygiene-post-audit.sql =====
+-- ===== 88-hygiene-post-audit.sql =====
 -- Migration 86 — hygiène post-audit (P2-3, P2-4 du backlog de consolidation).
 --
 -- P2-3 (S08-F011) : `lots.numero` doit toujours être présent — tous les
@@ -2880,5 +2864,5 @@ $fn$;
 revoke all on function public.patisgest_purger_tables_techniques() from public, anon, authenticated;
 grant execute on function public.patisgest_purger_tables_techniques() to service_role;
 
-insert into public.app_schema_version(id,version,applique_le) values(1,86,now())
+insert into public.app_schema_version(id,version,applique_le) values(1,88,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();

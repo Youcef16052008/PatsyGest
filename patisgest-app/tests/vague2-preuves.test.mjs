@@ -247,7 +247,7 @@ test('H08-03/H06-*/H07-* : définitions SQL installées après 55', async () => 
     assert.match(vendre, /v_art\.pv_ht <= 0/);
     assert.doesNotMatch(vendre, /v_art\.pv_ht < 0 or/);
     // H07-09 : ordre FEFO déterministe + verrous de ligne.
-    assert.match(vendre, /order by l\.congele asc, l\.dlc asc nulls last, l\.date_reception asc, l\.id asc/i);
+    assert.match(vendre, /order by l\.congele asc, l\.dlc asc nulls last, l\.date_reception asc, l\.created_at asc, l\.id asc/i);
     assert.match(vendre, /for update/i);
     assert.match(vendre, /not l\.bloque/i);
 

@@ -1,14 +1,3 @@
-end $$;
-revoke all on function public.suite_conversion_unite(text,text) from public,anon,authenticated;
-create or replace function public.suite_aplatir_ingredients(p_client uuid,p_lignes jsonb,p_path uuid[] default '{}',p_facteur numeric default 1) returns jsonb
-language plpgsql volatile security definer set search_path='' as $$
-declare l jsonb; sub public.recettes_libres%rowtype; ratio numeric; result jsonb:='[]'; sid uuid; fixed numeric;
-begin
- if cardinality(p_path)>20 then raise exception 'Sous-recettes trop profondes (20 niveaux)'; end if;
- if jsonb_typeof(p_lignes) is distinct from 'array' or jsonb_array_length(p_lignes)>200 then raise exception 'Ingredients invalides'; end if;
- for l in select value from jsonb_array_elements(p_lignes) loop
-   if nullif(l->>'subRecipeId','') is null then
-     result:=result||jsonb_build_array(l||jsonb_build_object('qty',public.suite_num(l->'qty')*p_facteur,'prix',public.suite_num(l->'prix')*case when l->>'basePrix'='total' then p_facteur else 1 end));
    else
      sid:=(l->>'subRecipeId')::uuid;
      if sid=any(p_path) then raise exception 'Cycle de sous-recettes interdit'; end if;
@@ -2735,3 +2724,33 @@ as $fn$
 declare
   v_client uuid := public.patisgest_mon_client();
   v_role text := public.patisgest_mon_role();
+  v_row public.dettes_grossistes%rowtype;
+  v_montant numeric := round(coalesce(p_montant_da, 0), 2);
+  v_mode text := case when p_mode in ('especes', 'cheque', 'virement', 'baridimob', 'cheque_virement', 'mobile') then p_mode else 'especes' end;
+  v_applied numeric;
+  v_new_paid numeric;
+  v_new_statut text;
+  v_reglements jsonb;
+begin
+  if auth.uid() is null or v_client is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  if v_role is distinct from 'proprietaire' then
+    raise exception 'Reserve au proprietaire.' using errcode = '42501';
+  end if;
+  if v_montant <= 0 or v_montant > 100000000 then
+    raise exception 'Montant de versement invalide.' using errcode = 'P0001';
+  end if;
+
+  select * into v_row
+    from public.dettes_grossistes
+   where client_id = v_client
+     and id = p_dette_id
+     for update;
+
+  if not found or v_row.statut <> 'ouvert' then
+    raise exception 'Dette grossiste introuvable ou deja soldee.' using errcode = 'P0001';
+  end if;
+
+  v_applied := round(least(greatest(0, v_row.montant_total_da - v_row.montant_regle_da), v_montant), 2);
+  v_new_paid := round(least(v_row.montant_total_da, v_row.montant_regle_da + v_applied), 2);

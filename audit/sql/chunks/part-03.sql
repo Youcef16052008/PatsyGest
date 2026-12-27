@@ -1,12 +1,3 @@
---
---   select conname from pg_constraint
---    where conrelid = 'public.sites'::regclass and conname like 'sites_%';
---
--- Les 2 sites existants restent à publication = 'aucune' : aucune vitrine
--- n'est ouverte par cette migration.
-
--- ===== 26-vitrine-publique.sql =====
--- =====================================================================
 -- Migration 26 — Vitrine publique par boutique (schéma)
 --                                    (la RPC de commande est en 27)
 --
@@ -2800,3 +2791,16 @@ create table if not exists public.credits_clients (
 );
 
 create index if not exists credits_clients_client_statut_idx
+  on public.credits_clients (client_id, statut, created_at desc);
+
+alter table public.credits_clients enable row level security;
+
+revoke all on public.credits_clients from public, anon;
+grant select, insert, update, delete on public.credits_clients to authenticated, service_role;
+
+drop policy if exists credits_clients_select on public.credits_clients;
+create policy credits_clients_select on public.credits_clients
+  for select to authenticated
+  using (client_id = public.patisgest_mon_client());
+
+drop policy if exists credits_clients_insert on public.credits_clients;

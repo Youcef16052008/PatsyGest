@@ -1,40 +1,3 @@
-  v_attendu_tiroir := round(v_fond + v_especes_attendues, 2);
-
-  return jsonb_build_object(
-    'date', p_date,
-    'site_id', p_site_id,
-    'fond_ouverture', v_fond,
-    'tickets_count', v_tickets,
-    'ventes_brut_ttc_da', round(v_ventes_brut, 2),
-    'avoirs_ttc_da', round(v_avoirs_ttc, 2),
-    'cakes_acomptes_especes_da', round(v_cakes_acomptes_especes, 2),
-    'cakes_soldes_especes_da', round(v_cakes_soldes_especes, 2),
-    'cakes_encaissements_especes_da', round(v_cakes_especes, 2),
-    'cakes_encaissements_carte_da', round(v_cakes_carte, 2),
-    'cakes_encaissements_mobile_da', round(v_cakes_mobile, 2),
-    'cakes_encaissements_cheque_da', round(v_cakes_cheque, 2),
-    'cakes_remboursements_especes_da', round(v_cakes_remb_especes, 2),
-    'cakes_encaissements_ttc_da', round(v_cakes_encaissements_ttc, 2),
-    'cautions_encaissees_especes_da', round(v_cautions_enc_especes, 2),
-    'cautions_restituees_especes_da', round(v_cautions_rest_especes, 2),
-    'cautions_net_especes_da', round(v_cautions_enc_especes - v_cautions_rest_especes, 2),
-    'ca_net_ttc_da', v_ca_net,
-    'ventes_especes_da', round(v_ventes_especes, 2),
-    'ventes_carte_da', round(v_ventes_carte, 2),
-    'ventes_mobile_da', round(v_ventes_mobile, 2),
-    'ventes_cheque_virement_da', round(v_ventes_cheque, 2),
-    'ventes_credit_da', round(v_ventes_credit, 2),
-    'timbre_fiscal_da', round(v_timbre_fiscal, 2),
-    'inclure_timbre', v_inclure_timbre,
-    'reglements_credits_especes_da', round(v_credits_especes, 2),
-    'avoirs_especes_da', round(v_avoirs_especes, 2),
-    'sorties_marche_da', round(v_sorties_marche, 2),
-    'sorties_avances_da', round(v_sorties_avances, 2),
-    'sorties_patron_da', round(v_sorties_patron, 2),
-    'sorties_tiroir_da', round(v_sorties_total, 2),
-    'avances_salariales_da', round(v_avances_sal, 2),
-    'especes_attendues_hors_timbre_da', v_especes_hors_timbre,
-    'especes_attendues', v_especes_attendues,
     'attendu_tiroir_hors_timbre_da', v_attendu_tiroir_hors_timbre,
     'attendu_tiroir_da', v_attendu_tiroir
   );
@@ -2767,3 +2730,75 @@ begin
 
   return jsonb_build_object(
     'plafond_commandes_jour', p_plafond_commandes_jour
+  );
+end
+$fn$;
+revoke all on function public.configurer_capacite_vitrine(integer) from public, anon, authenticated;
+grant execute on function public.configurer_capacite_vitrine(integer) to authenticated, service_role;
+
+create or replace function public.patisgest_demander_commande(
+  p_sous_domaine text,
+  p_cle_recette text,
+  p_client_nom text,
+  p_telephone text,
+  p_date_event date,
+  p_nb_parts integer,
+  p_note text,
+  p_cle_navigateur text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_site record;
+  v_client uuid;
+  v_famille text;
+  v_cle text;
+  v_numero text;
+  v_id uuid;
+  v_code_suivi text;
+  v_existant record;
+  v_flux int;
+  v_max_flux int := 120;
+  v_plafond_jour int;
+  v_jour_count int;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+begin
+  select s.id, s.client_id, s.nom, s.subdomain
+    into v_site
+    from public.sites s
+   where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
+     and s.publication = 'publiee'
+   limit 1;
+  if v_site.id is null then
+    raise exception 'Vitrine introuvable ou non publiée.';
+  end if;
+  v_client := v_site.client_id;
+
+  v_cle := public.patisgest_cle_nom(p_cle_recette);
+  if v_cle is null then
+    raise exception 'Recette invalide.';
+  end if;
+  select v.nom into v_famille
+    from public.vitrine_catalogue v
+   where lower(v.subdomain) = lower(v_site.subdomain)
+     and v.cle_nom = v_cle
+   limit 1;
+  if v_famille is null then
+    raise exception 'Cette recette n''est pas proposée par cette vitrine.';
+  end if;
+
+  if p_client_nom is null or length(trim(p_client_nom)) < 2
+     or length(trim(p_client_nom)) > 100 then
+    raise exception 'Votre nom est requis (2 à 100 caractères).';
+  end if;
+  if p_telephone is null or length(regexp_replace(p_telephone, '[^0-9]', '', 'g')) < 6
+     or length(p_telephone) > 40 then
+    raise exception 'Un numéro de téléphone joignable est requis.';
+  end if;
+  if p_date_event is null or p_date_event < v_today then
+    raise exception 'La date souhaitée doit être aujourd''hui ou plus tard.';
+  end if;
+  if p_date_event > v_today + 365 then

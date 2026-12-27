@@ -1,33 +1,3 @@
-  v_row public.dettes_grossistes%rowtype;
-  v_montant numeric := round(coalesce(p_montant_da, 0), 2);
-  v_mode text := case when p_mode in ('especes', 'cheque', 'virement', 'baridimob', 'cheque_virement', 'mobile') then p_mode else 'especes' end;
-  v_applied numeric;
-  v_new_paid numeric;
-  v_new_statut text;
-  v_reglements jsonb;
-begin
-  if auth.uid() is null or v_client is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
-  end if;
-  if v_role is distinct from 'proprietaire' then
-    raise exception 'Reserve au proprietaire.' using errcode = '42501';
-  end if;
-  if v_montant <= 0 or v_montant > 100000000 then
-    raise exception 'Montant de versement invalide.' using errcode = 'P0001';
-  end if;
-
-  select * into v_row
-    from public.dettes_grossistes
-   where client_id = v_client
-     and id = p_dette_id
-     for update;
-
-  if not found or v_row.statut <> 'ouvert' then
-    raise exception 'Dette grossiste introuvable ou deja soldee.' using errcode = 'P0001';
-  end if;
-
-  v_applied := round(least(greatest(0, v_row.montant_total_da - v_row.montant_regle_da), v_montant), 2);
-  v_new_paid := round(least(v_row.montant_total_da, v_row.montant_regle_da + v_applied), 2);
   v_new_statut := case when v_new_paid >= v_row.montant_total_da then 'solde' else 'ouvert' end;
   v_reglements := coalesce(v_row.reglements, '[]'::jsonb) || jsonb_build_array(
     jsonb_build_object(
@@ -2844,3 +2814,31 @@ declare
   v_id uuid;
 begin
   if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.' using errcode = '42501'; end if;
+  if v_role not in ('proprietaire', 'labo') then
+    raise exception 'Role non autorise pour creer un article.' using errcode = '42501';
+  end if;
+  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
+    raise exception 'Acces equipe suspendu.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['stocks']);
+
+  if length(v_code) < 1 or length(v_nom) < 1 then
+    raise exception 'Code et nom d''article obligatoires.' using errcode = 'P0001';
+  end if;
+  if v_niveau not in ('matiere', 'semi', 'produit') then
+    raise exception 'Niveau d''article invalide.' using errcode = 'P0001';
+  end if;
+  if v_role = 'proprietaire' then
+    v_pv_ht := greatest(0, round(coalesce(p_pv_ht, 0), 2));
+    v_tva := greatest(0, least(100, round(coalesce(p_tva, 0), 2)));
+  else
+    v_pv_ht := 0;
+    v_tva := 0;
+  end if;
+  v_origine := case when p_origine in ('recette', 'revente') then p_origine else null end;
+
+  insert into public.articles (
+    client_id, code, nom, niveau, unite, seuil, pv_ht, tva, allergenes, traces, origine

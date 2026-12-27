@@ -1,20 +1,3 @@
-  to service_role;
-
--- ---------------------------------------------------------------------------
--- 6. Version de schéma -> 58
--- ---------------------------------------------------------------------------
-insert into public.app_schema_version (id, version)
-values (1, 58)
-on conflict (id) do update
-  set version = greatest(public.app_schema_version.version, excluded.version),
-      applique_le = now();
-
--- ===== 59-correctifs-audit-forensique.sql =====
--- =====================================================================
--- Migration 59 — Correctifs de l'audit forensique (vague P0-A).
---
--- Regroupe les correctifs SQL prioritaires des rapports S01..S20 :
---   1. Confidentialité par rôle : le vendeur ne lit plus les coûts, salaires,
 --      recettes, clôtures ni ventes (S03-F001) ; le labo ne lit plus les
 --      avoirs (S03-F003).
 --   2. Trigger `patisgest_articles_labo_sans_prix` : un UPDATE par le labo
@@ -2183,3 +2166,14 @@ begin
  fa:=case a when 'kg' then 1000 when 'l' then 1000 when 'cl' then 10 else 1 end;
  fb:=case b when 'kg' then 1000 when 'l' then 1000 when 'cl' then 10 else 1 end;
  return fa/fb;
+end $$;
+revoke all on function public.suite_conversion_unite(text,text) from public,anon,authenticated;
+create or replace function public.suite_aplatir_ingredients(p_client uuid,p_lignes jsonb,p_path uuid[] default '{}',p_facteur numeric default 1) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare l jsonb; sub public.recettes_libres%rowtype; ratio numeric; result jsonb:='[]'; sid uuid; fixed numeric;
+begin
+ if cardinality(p_path)>20 then raise exception 'Sous-recettes trop profondes (20 niveaux)'; end if;
+ if jsonb_typeof(p_lignes) is distinct from 'array' or jsonb_array_length(p_lignes)>200 then raise exception 'Ingredients invalides'; end if;
+ for l in select value from jsonb_array_elements(p_lignes) loop
+   if nullif(l->>'subRecipeId','') is null then
+     result:=result||jsonb_build_array(l||jsonb_build_object('qty',public.suite_num(l->'qty')*p_facteur,'prix',public.suite_num(l->'prix')*case when l->>'basePrix'='total' then p_facteur else 1 end));

@@ -1,6 +1,3 @@
-      'of_consigneurs', coalesce(v_of_cons, '[]'::jsonb),
-      'transferts', coalesce(v_transferts, '[]'::jsonb),
-      'descendants', coalesce(v_desc, '[]'::jsonb),
       'ventes_descendants', coalesce(v_desc_ventes, '[]'::jsonb));
   end;
 end;
@@ -2533,3 +2530,12 @@ grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to 
 --   select column_name from information_schema.columns
 --    where table_name = 'sites'
 --      and column_name in ('subdomain','custom_domain','publication','vitrine_publiee_le');
+--
+--   select conname from pg_constraint
+--    where conrelid = 'public.sites'::regclass and conname like 'sites_%';
+--
+-- Les 2 sites existants restent à publication = 'aucune' : aucune vitrine
+-- n'est ouverte par cette migration.
+
+-- ===== 26-vitrine-publique.sql =====
+-- =====================================================================

@@ -1,16 +1,3 @@
-  on public.credits_clients (client_id, statut, created_at desc);
-
-alter table public.credits_clients enable row level security;
-
-revoke all on public.credits_clients from public, anon;
-grant select, insert, update, delete on public.credits_clients to authenticated, service_role;
-
-drop policy if exists credits_clients_select on public.credits_clients;
-create policy credits_clients_select on public.credits_clients
-  for select to authenticated
-  using (client_id = public.patisgest_mon_client());
-
-drop policy if exists credits_clients_insert on public.credits_clients;
 create policy credits_clients_insert on public.credits_clients
   for insert to authenticated
   with check (
@@ -2983,3 +2970,20 @@ $$;
 revoke all on function public.master_maj_licence_admin(uuid, text, integer, text, text)
   from public, anon, authenticated;
 grant execute on function public.master_maj_licence_admin(uuid, text, integer, text, text)
+  to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 6. Version de schéma -> 58
+-- ---------------------------------------------------------------------------
+insert into public.app_schema_version (id, version)
+values (1, 58)
+on conflict (id) do update
+  set version = greatest(public.app_schema_version.version, excluded.version),
+      applique_le = now();
+
+-- ===== 59-correctifs-audit-forensique.sql =====
+-- =====================================================================
+-- Migration 59 — Correctifs de l'audit forensique (vague P0-A).
+--
+-- Regroupe les correctifs SQL prioritaires des rapports S01..S20 :
+--   1. Confidentialité par rôle : le vendeur ne lit plus les coûts, salaires,

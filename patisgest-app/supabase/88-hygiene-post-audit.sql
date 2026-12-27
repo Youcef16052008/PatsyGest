@@ -56,7 +56,7 @@ $fn$;
 revoke all on function public.patisgest_purger_tables_techniques() from public, anon, authenticated;
 grant execute on function public.patisgest_purger_tables_techniques() to service_role;
 
-insert into public.app_schema_version(id,version,applique_le) values(1,86,now())
+insert into public.app_schema_version(id,version,applique_le) values(1,88,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
 
 commit;

@@ -1,31 +1,3 @@
-    v_debtor := btrim(coalesce(p_credit->>'nomDebiteur', ''));
-    v_debt_phone := btrim(coalesce(p_credit->>'telephone', ''));
-    v_debt_account := p_credit->>'typeCompte';
-    if length(v_debtor) not between 1 and 140 or length(v_debt_phone) > 40
-       or v_debt_account is null or v_debt_account not in ('particulier', 'cafe_entreprise') then
-      raise exception 'Fiche carnet invalide.';
-    end if;
-  end if;
-
-  if nullif(btrim(coalesce(p_telephone, '')), '') is not null then
-    v_phone := regexp_replace(coalesce(p_telephone, ''), '[^0-9]', '', 'g');
-    if v_phone ~ '^0[567][0-9]{8}$' then v_phone := '213' || substr(v_phone, 2); end if;
-    if v_phone ~ '^00213' then v_phone := substr(v_phone, 3); end if;
-    if v_phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide.'; end if;
-  end if;
-
-  if not v_is_credit and p_paiements_detail is not null
-     and jsonb_typeof(p_paiements_detail) = 'array'
-     and jsonb_array_length(p_paiements_detail) > 0 then
-    if jsonb_array_length(p_paiements_detail) > 6 then raise exception 'Trop de lignes de paiement mixte.'; end if;
-    for v_p in select value from jsonb_array_elements(p_paiements_detail) loop
-      v_p_mode := v_p->>'mode';
-      v_p_amt := round(coalesce((v_p->>'amountDa')::numeric, 0), 2);
-      if v_p_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') or v_p_amt <= 0 then
-        raise exception 'Detail de paiement mixte invalide.';
-      end if;
-      v_split_sum := round(v_split_sum + v_p_amt, 2);
-      v_splits := v_splits || jsonb_build_array(jsonb_build_object('mode', v_p_mode, 'amountDa', v_p_amt));
     end loop;
   end if;
 
@@ -2849,3 +2821,48 @@ begin
   select s.id, s.client_id, s.nom, s.subdomain
     into v_site
     from public.sites s
+   where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
+     and s.publication = 'publiee'
+   limit 1;
+  if v_site.id is null then
+    raise exception 'Vitrine introuvable ou non publiée.';
+  end if;
+  v_client := v_site.client_id;
+
+  v_cle := public.patisgest_cle_nom(p_cle_recette);
+  if v_cle is null then
+    raise exception 'Recette invalide.';
+  end if;
+  select v.nom into v_famille
+    from public.vitrine_catalogue v
+   where lower(v.subdomain) = lower(v_site.subdomain)
+     and v.cle_nom = v_cle
+   limit 1;
+  if v_famille is null then
+    raise exception 'Cette recette n''est pas proposée par cette vitrine.';
+  end if;
+
+  if p_client_nom is null or length(trim(p_client_nom)) < 2
+     or length(trim(p_client_nom)) > 100 then
+    raise exception 'Votre nom est requis (2 à 100 caractères).';
+  end if;
+  if p_telephone is null or length(regexp_replace(p_telephone, '[^0-9]', '', 'g')) < 6
+     or length(p_telephone) > 40 then
+    raise exception 'Un numéro de téléphone joignable est requis.';
+  end if;
+  if p_date_event is null or p_date_event < v_today then
+    raise exception 'La date souhaitée doit être aujourd''hui ou plus tard.';
+  end if;
+  if p_date_event > v_today + 365 then
+    raise exception 'Les commandes se prennent au plus un an à l''avance.';
+  end if;
+  if p_nb_parts is null or p_nb_parts < 1 or p_nb_parts > 10000 then
+    raise exception 'Nombre de parts invalide (1 à 10000).';
+  end if;
+  if p_note is not null and length(p_note) > 500 then
+    raise exception 'Précisions trop longues (500 caractères maximum).';
+  end if;
+
+  v_cle := nullif(trim(coalesce(p_cle_navigateur, '')), '');
+  if v_cle is null or length(v_cle) < 8 or length(v_cle) > 64 then
+    raise exception 'Référence de demande invalide.';

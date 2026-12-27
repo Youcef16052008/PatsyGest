@@ -612,21 +612,27 @@
     },
     {
       "file": "84-verrouillage-pilote-pin-flow-export.sql",
-      "sha256": "bada95f7e58b338a258186c45ce18fd75ffbc505ab99d9e3375ada75c2f125be",
+      "sha256": "e490fc5e32c0c882c629ba9ea9c1835470397a96a87f3219c83addc170bd7583",
       "hors_fixture_pilote": true,
       "note": "Migration 84 : isolation PIN patron dans caisse_secrets, bcrypt, verrouillage 15 min après 5 échecs et RPC de statut."
     },
     {
-      "file": "85-anonymisation-18-07-continuite.sql",
-      "sha256": "72f0d157910059d8fd9085c34c7d4d5f51009d8be0175e68db5b04832b9b66e6",
+      "file": "85-fefo-determinisme-ports.sql",
+      "sha256": "2bf071e2770f7e112c552046a65b603e5b9c0c6c3409b00f1fe695971ad9cddd",
       "hors_fixture_pilote": true,
-      "note": "Migration 85 : continuité loi 18-07 (anonymiser_personne : crm_clients, pointages, dettes grossistes) et compteur d'incidents journal_incidents."
+      "note": "Migration 85 : determinisme FEFO — tiebreak l.created_at sur toutes les fonctions public (port de l'audit 83, F-012)."
     },
     {
-      "file": "86-hygiene-post-audit.sql",
-      "sha256": "04f163317e1ebacb8b2f1157e746bc50752cdddeab3492acb5bbdd875586556c",
+      "file": "87-anonymisation-18-07-continuite.sql",
+      "sha256": "5db5655385a2c00b0c517ad2658c09371e0d8c028d3dece6dcf1df1faf0bbf73",
       "hors_fixture_pilote": true,
-      "note": "Migration 86 : hygiène post-audit — lots.numero NOT NULL (backfill) + index offline_operations + purge 30 jours dans patisgest_purger_tables_techniques."
+      "note": "Migration 87 : continuité loi 18-07 (anonymiser_personne : crm_clients, pointages, dettes grossistes) et compteur d'incidents journal_incidents."
+    },
+    {
+      "file": "88-hygiene-post-audit.sql",
+      "sha256": "1f36c40b5e89494fb94450e68fcb287cccc25dffc92d8134e41df563d0f45e70",
+      "hors_fixture_pilote": true,
+      "note": "Migration 88 : hygiène post-audit — lots.numero NOT NULL (backfill) + index offline_operations + purge 30 jours."
     }
   ],
   "exclus": [

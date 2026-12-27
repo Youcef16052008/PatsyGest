@@ -1,31 +1,3 @@
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.' using errcode = '42501'; end if;
-  if v_role not in ('proprietaire', 'labo') then
-    raise exception 'Role non autorise pour creer un article.' using errcode = '42501';
-  end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  perform public.patisgest_exiger_modules(array['stocks']);
-
-  if length(v_code) < 1 or length(v_nom) < 1 then
-    raise exception 'Code et nom d''article obligatoires.' using errcode = 'P0001';
-  end if;
-  if v_niveau not in ('matiere', 'semi', 'produit') then
-    raise exception 'Niveau d''article invalide.' using errcode = 'P0001';
-  end if;
-  if v_role = 'proprietaire' then
-    v_pv_ht := greatest(0, round(coalesce(p_pv_ht, 0), 2));
-    v_tva := greatest(0, least(100, round(coalesce(p_tva, 0), 2)));
-  else
-    v_pv_ht := 0;
-    v_tva := 0;
-  end if;
-  v_origine := case when p_origine in ('recette', 'revente') then p_origine else null end;
-
-  insert into public.articles (
-    client_id, code, nom, niveau, unite, seuil, pv_ht, tva, allergenes, traces, origine
   ) values (
     v_client, v_code, v_nom, v_niveau, v_unite, v_seuil, v_pv_ht, v_tva,
     coalesce(p_allergenes, '{}'::text[]), coalesce(p_traces, '{}'::text[]), v_origine
@@ -2483,3 +2455,31 @@ begin
   end if;
 
   if v_is_credit then
+    v_debtor := btrim(coalesce(p_credit->>'nomDebiteur', ''));
+    v_debt_phone := btrim(coalesce(p_credit->>'telephone', ''));
+    v_debt_account := p_credit->>'typeCompte';
+    if length(v_debtor) not between 1 and 140 or length(v_debt_phone) > 40
+       or v_debt_account is null or v_debt_account not in ('particulier', 'cafe_entreprise') then
+      raise exception 'Fiche carnet invalide.';
+    end if;
+  end if;
+
+  if nullif(btrim(coalesce(p_telephone, '')), '') is not null then
+    v_phone := regexp_replace(coalesce(p_telephone, ''), '[^0-9]', '', 'g');
+    if v_phone ~ '^0[567][0-9]{8}$' then v_phone := '213' || substr(v_phone, 2); end if;
+    if v_phone ~ '^00213' then v_phone := substr(v_phone, 3); end if;
+    if v_phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide.'; end if;
+  end if;
+
+  if not v_is_credit and p_paiements_detail is not null
+     and jsonb_typeof(p_paiements_detail) = 'array'
+     and jsonb_array_length(p_paiements_detail) > 0 then
+    if jsonb_array_length(p_paiements_detail) > 6 then raise exception 'Trop de lignes de paiement mixte.'; end if;
+    for v_p in select value from jsonb_array_elements(p_paiements_detail) loop
+      v_p_mode := v_p->>'mode';
+      v_p_amt := round(coalesce((v_p->>'amountDa')::numeric, 0), 2);
+      if v_p_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') or v_p_amt <= 0 then
+        raise exception 'Detail de paiement mixte invalide.';
+      end if;
+      v_split_sum := round(v_split_sum + v_p_amt, 2);
+      v_splits := v_splits || jsonb_build_array(jsonb_build_object('mode', v_p_mode, 'amountDa', v_p_amt));

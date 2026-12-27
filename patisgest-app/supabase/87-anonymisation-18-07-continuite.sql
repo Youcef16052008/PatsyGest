@@ -285,7 +285,7 @@ $fn$;
 revoke all on function public.patisgest_compter_pii_personne(text, text) from public, anon, authenticated;
 grant execute on function public.patisgest_compter_pii_personne(text, text) to authenticated;
 
-insert into public.app_schema_version(id,version,applique_le) values(1,85,now())
+insert into public.app_schema_version(id,version,applique_le) values(1,87,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
 
 commit;
