@@ -1,55 +1,3 @@
-  p_of_id uuid,
-  p_qte numeric,
-  p_numero_lot text,
-  p_dlc date
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  r jsonb;
-begin
-  r := public.patisgest_terminer_of_interne(p_of_id, p_qte, p_numero_lot, p_dlc);
-  if public.patisgest_mon_role() = 'labo' then
-    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants';
-  end if;
-  return r;
-end
-$fn$;
-revoke all on function public.terminer_of(uuid, numeric, text, date) from public, anon;
-grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
-
--- RPC dédiée pour clôture finale avec perte (qte_realisee < qte_prevue) sans ambiguïté d'overload
-create or replace function public.terminer_of_final(
-  p_of_id uuid,
-  p_qte numeric,
-  p_numero_lot text,
-  p_dlc date,
-  p_cloturer_final boolean default true
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  r jsonb;
-begin
-  r := public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, coalesce(p_cloturer_final, true));
-  if public.patisgest_mon_role() = 'labo' then
-    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants';
-  end if;
-  return r;
-end
-$fn$;
-revoke all on function public.terminer_of_final(uuid, numeric, text, date, boolean) from public, anon, authenticated;
-grant execute on function public.terminer_of_final(uuid, numeric, text, date, boolean) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 13. LOT B — ML-08 : harmoniser la clé JSON via_of / deduit_matieres sur produire_lot_du_jour
--- ---------------------------------------------------------------------------
 create or replace function public.produire_lot_du_jour(
   p_article_id uuid,
   p_site_id uuid,
@@ -2778,3 +2726,48 @@ create or replace function public.maj_cake_frais_caution(
   p_id uuid,
   p_frais_livraison_da numeric default null,
   p_caution_presentoir_da numeric default null,
+  p_caution_statut text default null,
+  p_mode_paiement text default 'especes',
+  p_site_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  c record;
+  v_frais numeric;
+  v_caution numeric;
+  v_raw_statut text;
+  v_caution_statut text;
+  v_mode text := lower(btrim(coalesce(p_mode_paiement, 'especes')));
+  v_site_id uuid;
+  v_today_dz text := to_char((now() at time zone 'Africa/Algiers')::date, 'YYYY-MM-DD');
+  v_mouvements jsonb;
+begin
+  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null or v_role not in ('proprietaire', 'vendeur') then
+    raise exception 'Modification frais/caution reservee au comptoir ou au proprietaire.' using errcode = '42501';
+  end if;
+  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
+    raise exception 'Acces equipe suspendu.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['cake-design']);
+
+  select k.* into c from public.cakes k where k.id = p_id for update;
+  if not found or c.client_id <> v_client then raise exception 'Commande introuvable.'; end if;
+  if c.statut in ('livre', 'annule') and p_frais_livraison_da is not null and p_frais_livraison_da <> c.frais_livraison_da then
+    raise exception 'Impossible de modifier les frais de livraison apres livraison ou annulation.';
+  end if;
+
+  v_frais := coalesce(round(p_frais_livraison_da, 2), c.frais_livraison_da);
+  v_caution := coalesce(round(p_caution_presentoir_da, 2), c.caution_presentoir_da);
+  v_raw_statut := nullif(lower(btrim(coalesce(p_caution_statut, ''))), '');
+  v_caution_statut := case
+    when v_raw_statut is null then c.caution_statut

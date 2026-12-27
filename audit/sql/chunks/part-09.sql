@@ -1,35 +1,3 @@
-            'nom', case when jsonb_typeof(x.val->'nom') = 'string' then x.val->>'nom' end,
-            'type', case when jsonb_typeof(x.val->'type') = 'string' then x.val->>'type' end,
-            'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end,
-            'totalTTC', case when jsonb_typeof(x.val->'totalTTC') = 'number' then x.val->'totalTTC' end
-          ))
-          order by x.pos
-        )
-        from jsonb_array_elements(
-          case when jsonb_typeof(v.lignes) = 'array' then v.lignes else '[]'::jsonb end
-        ) with ordinality x(val, pos)
-      ), '[]'::jsonb) as lignes,
-      row_number() over (partition by v.site_id order by v.created_at desc, v.id desc) as rn
-    from public.ventes v
-    where v.client_id = public.patisgest_mon_client()
-      and public.patisgest_mon_role() in ('vendeur', 'proprietaire')
-      and public.patisgest_site_autorise(v.site_id)
-      and public.patisgest_module_autorise('caisse')
-  )
-  select
-    id, client_id, site_id, numero, ticket, source,
-    mode_paiement, vente_a_credit, date_vente, created_at,
-    total_ttc, remise_da, emballage_da, emballage_libelle, paiements_detail,
-    lignes
-  from ranked
-  where public.patisgest_mon_role() = 'proprietaire'
-     or rn <= 3;
-
-revoke all on public.vendeur_ventes from public, anon;
-grant select on public.vendeur_ventes to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 7. RT-02 : Garde sorties_tiroir — plafonds configurables vendeur, motif obligatoire,
 --    et journalisation alerte patron dans notifications_patron
 -- ---------------------------------------------------------------------------
 create or replace function public.patisgest_guard_sorties_tiroir()
@@ -2798,3 +2766,55 @@ $fn$;
 revoke all on function public.patisgest_terminer_of_interne(uuid, numeric, text, date) from public, anon, authenticated;
 
 create or replace function public.terminer_of(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  r jsonb;
+begin
+  r := public.patisgest_terminer_of_interne(p_of_id, p_qte, p_numero_lot, p_dlc);
+  if public.patisgest_mon_role() = 'labo' then
+    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants';
+  end if;
+  return r;
+end
+$fn$;
+revoke all on function public.terminer_of(uuid, numeric, text, date) from public, anon;
+grant execute on function public.terminer_of(uuid, numeric, text, date) to authenticated, service_role;
+
+-- RPC dédiée pour clôture finale avec perte (qte_realisee < qte_prevue) sans ambiguïté d'overload
+create or replace function public.terminer_of_final(
+  p_of_id uuid,
+  p_qte numeric,
+  p_numero_lot text,
+  p_dlc date,
+  p_cloturer_final boolean default true
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  r jsonb;
+begin
+  r := public.patisgest_terminer_of_core(p_of_id, p_qte, p_numero_lot, p_dlc, coalesce(p_cloturer_final, true));
+  if public.patisgest_mon_role() = 'labo' then
+    r := r - 'cout_unitaire' - 'cout_estime' - 'cout_total_batch' - 'cout_mo' - 'cout_manquants';
+  end if;
+  return r;
+end
+$fn$;
+revoke all on function public.terminer_of_final(uuid, numeric, text, date, boolean) from public, anon, authenticated;
+grant execute on function public.terminer_of_final(uuid, numeric, text, date, boolean) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 13. LOT B — ML-08 : harmoniser la clé JSON via_of / deduit_matieres sur produire_lot_du_jour
+-- ---------------------------------------------------------------------------

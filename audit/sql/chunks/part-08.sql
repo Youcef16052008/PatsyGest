@@ -1,31 +1,3 @@
-    if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
-      raise exception 'Prix ou TVA article invalide.';
-    end if;
-
-    v_remaining := v_item.qte;
-    v_line_missing := 0;
-    v_consumed := '[]'::jsonb;
-
-    for r in
-      select l.id, l.qte_rest, l.numero
-        from public.lots l
-       where l.client_id = v_client
-         and l.article_id = v_art.id
-         and l.site_id = p_site_id
-         and not l.bloque
-         and l.qte_rest > 0
-         and (l.dlc is null or l.dlc >= v_today)
-       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
-         for update
-    loop
-      exit when v_remaining <= 0;
-      v_take := least(r.qte_rest, v_remaining);
-      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
-      v_remaining := round(v_remaining - v_take, 4);
-      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
-      v_all_lots := v_all_lots || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take, 'articleId', v_art.id);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_art.id, r.id, p_site_id, 'vente', -v_take, v_art.pv_ht, v_ticket, 'Vente');
     end loop;
 
     if v_remaining > 0 then
@@ -2462,3 +2434,35 @@ create or replace view public.vendeur_ventes with (security_barrier = true) as
           jsonb_strip_nulls(jsonb_build_object(
             'articleId', case when jsonb_typeof(x.val->'articleId') = 'string' then x.val->>'articleId' end,
             'code', case when jsonb_typeof(x.val->'code') = 'string' then x.val->>'code' end,
+            'nom', case when jsonb_typeof(x.val->'nom') = 'string' then x.val->>'nom' end,
+            'type', case when jsonb_typeof(x.val->'type') = 'string' then x.val->>'type' end,
+            'qty', case when jsonb_typeof(x.val->'qty') = 'number' then x.val->'qty' end,
+            'totalTTC', case when jsonb_typeof(x.val->'totalTTC') = 'number' then x.val->'totalTTC' end
+          ))
+          order by x.pos
+        )
+        from jsonb_array_elements(
+          case when jsonb_typeof(v.lignes) = 'array' then v.lignes else '[]'::jsonb end
+        ) with ordinality x(val, pos)
+      ), '[]'::jsonb) as lignes,
+      row_number() over (partition by v.site_id order by v.created_at desc, v.id desc) as rn
+    from public.ventes v
+    where v.client_id = public.patisgest_mon_client()
+      and public.patisgest_mon_role() in ('vendeur', 'proprietaire')
+      and public.patisgest_site_autorise(v.site_id)
+      and public.patisgest_module_autorise('caisse')
+  )
+  select
+    id, client_id, site_id, numero, ticket, source,
+    mode_paiement, vente_a_credit, date_vente, created_at,
+    total_ttc, remise_da, emballage_da, emballage_libelle, paiements_detail,
+    lignes
+  from ranked
+  where public.patisgest_mon_role() = 'proprietaire'
+     or rn <= 3;
+
+revoke all on public.vendeur_ventes from public, anon;
+grant select on public.vendeur_ventes to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 7. RT-02 : Garde sorties_tiroir — plafonds configurables vendeur, motif obligatoire,

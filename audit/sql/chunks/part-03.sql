@@ -1,15 +1,3 @@
-  ('aide', 'support'),
-  ('blog', 'contenu'),
-  ('demo', 'démonstration'),
-  ('test', 'test'),
-  ('staging', 'recette'),
-  ('dev', 'développement'),
-  ('patisgest', 'marque')
-on conflict (nom) do nothing;
-
--- Lecture publique nécessaire ? Non : cette table ne contient aucune
--- donnée personnelle, mais elle est lue par la fonction de réservation
--- (SECURITY DEFINER) et non par le client. RLS activée sans policy =
 -- invisible pour `anon` et `authenticated`, ce qui est le but.
 alter table public.sous_domaines_reserves enable row level security;
 
@@ -2800,3 +2788,9 @@ $migration$;
 create table if not exists public.recettes_libres (
   id uuid primary key default gen_random_uuid(),
   client_id uuid not null references public.clients(id) on delete cascade,
+  nom text not null check (char_length(trim(nom)) between 1 and 160),
+  categorie text not null default 'Pâtisserie' check (char_length(categorie) <= 80),
+  parts integer not null default 1 check (parts >= 1 and parts <= 10000),
+  frais_fixes_da numeric(12,2) not null default 0 check (frais_fixes_da >= 0 and frais_fixes_da <= 100000000),
+  prix_vente_da numeric(12,2) null check (prix_vente_da is null or (prix_vente_da >= 0 and prix_vente_da <= 100000000)),
+  ingredients jsonb not null default '[]'::jsonb check (jsonb_typeof(ingredients) = 'array'),

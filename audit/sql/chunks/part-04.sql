@@ -1,9 +1,3 @@
-  nom text not null check (char_length(trim(nom)) between 1 and 160),
-  categorie text not null default 'Pâtisserie' check (char_length(categorie) <= 80),
-  parts integer not null default 1 check (parts >= 1 and parts <= 10000),
-  frais_fixes_da numeric(12,2) not null default 0 check (frais_fixes_da >= 0 and frais_fixes_da <= 100000000),
-  prix_vente_da numeric(12,2) null check (prix_vente_da is null or (prix_vente_da >= 0 and prix_vente_da <= 100000000)),
-  ingredients jsonb not null default '[]'::jsonb check (jsonb_typeof(ingredients) = 'array'),
   statut_prix text not null default 'valide' check (statut_prix in ('valide', 'a_verifier_patron', 'bloque')),
   cree_par uuid null references auth.users(id) on delete set null,
   modifie_par uuid null references auth.users(id) on delete set null,
@@ -2897,3 +2891,26 @@ begin
     $trace$ using v_client, 'donnees_personnelles.anonymisation_credit', 'demandes_donnees',
                  v_demande, jsonb_build_object('operation', 'ANONYMIZATION');
   end if;
+
+  return jsonb_build_object(
+    'demande_id', v_demande,
+    'reference', v_ref,
+    'lignes_affectees', v_n
+  );
+end;
+$fn$;
+
+revoke all on function public.anonymiser_credit_client(uuid, text, text) from public, anon;
+grant execute on function public.anonymiser_credit_client(uuid, text, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 5. RPCs atomiques d'administration (`service_role` uniquement)
+-- ---------------------------------------------------------------------------
+create or replace function public.provisionner_espace_patisserie_admin(
+  p_auth_user_id uuid,
+  p_nom_etab text,
+  p_nom_prop text,
+  p_email text,
+  p_telephone text default null,
+  p_duree_essai integer default 90,
+  p_mode_gratuit boolean default false
