@@ -1,56 +1,3 @@
-    ) m
-    where k.client_id = p_client
-  )
-  select
-    coalesce(sum(case when mtype = 'encaissement' and mmode in ('especes', 'espèces', 'espece', 'cash', '') then montant else 0 end), 0),
-    coalesce(sum(case when mtype = 'restitution' and mmode in ('especes', 'espèces', 'espece', 'cash', '') then montant else 0 end), 0)
-  into v_cautions_enc_especes, v_cautions_rest_especes
-  from caution_mvts
-  where m_date = p_date
-    and (p_site_id is null or m_site_id = p_site_id or m_site_id is null);
-
-  if to_regclass('public.sorties_tiroir') is not null then
-    select
-      coalesce(sum(case when s.categorie = 'achat_marche' then s.montant_da else 0 end), 0),
-      coalesce(sum(case when s.categorie = 'avance_ouvrier' then s.montant_da else 0 end), 0),
-      coalesce(sum(case when s.categorie = 'retrait_patron' then s.montant_da else 0 end), 0),
-      coalesce(sum(s.montant_da), 0)
-    into v_sorties_marche, v_sorties_avances, v_sorties_patron, v_sorties_total
-    from public.sorties_tiroir s
-    where s.client_id = p_client
-      and (p_site_id is null or s.site_id = p_site_id::text)
-      and s.date_sortie = p_date;
-  end if;
-
-  if to_regclass('public.pointages_avances') is not null then
-    select coalesce(sum(pa.avance_da), 0)
-      into v_avances_sal
-      from public.pointages_avances pa
-     where pa.client_id = p_client
-       and (p_site_id is null or pa.site_id = p_site_id)
-       and pa.date_pointage = p_date
-       and pa.pris_au_tiroir;
-  end if;
-
-  -- CA Net TTC exclut strictement les cautions présentoir (non-CA) et le timbre fiscal
-  v_ca_net := round(v_ventes_brut - v_avoirs_ttc + v_cakes_encaissements_ttc, 2);
-  v_especes_hors_timbre := round(
-    v_ventes_especes
-    - v_avoirs_especes
-    + v_credits_especes
-    + v_cakes_especes
-    - v_cakes_remb_especes
-    + v_cautions_enc_especes
-    - v_cautions_rest_especes
-    - v_sorties_total
-    - v_avances_sal,
-    2
-  );
-  v_especes_attendues := round(
-    v_especes_hors_timbre + (case when v_inclure_timbre then v_timbre_fiscal else 0::numeric end),
-    2
-  );
-  v_attendu_tiroir_hors_timbre := round(v_fond + v_especes_hors_timbre, 2);
   v_attendu_tiroir := round(v_fond + v_especes_attendues, 2);
 
   return jsonb_build_object(
@@ -2750,3 +2697,73 @@ begin
         'statut', c.statut,
         'of_synced', v_of_synced,
         'avant', jsonb_build_object(
+          'client_nom', c.client_nom,
+          'date_event', c.date_event,
+          'nb_parts', c.nb_parts,
+          'prix_ht', c.prix_ht,
+          'tva_pct', c.tva_pct,
+          'notes', c.notes
+        ),
+        'apres', jsonb_build_object(
+          'client_nom', v_clean_client_nom,
+          'date_event', p_date_event,
+          'nb_parts', p_nb_parts,
+          'prix_ht', p_prix_ht,
+          'tva_pct', p_tva_pct,
+          'notes', v_clean_notes
+        )
+      )
+    );
+  end if;
+
+  return jsonb_build_object(
+    'cake_id', p_id,
+    'numero', c.numero,
+    'statut', c.statut,
+    'prix_ht', p_prix_ht,
+    'tva_pct', p_tva_pct,
+    'frais_livraison_da', coalesce(c.frais_livraison_da, 0),
+    'ttc', v_new_ttc,
+    'of_synced', v_of_synced
+  );
+end
+$fn$;
+revoke all on function public.editer_cake(uuid, text, text, date, int, numeric, numeric, text, jsonb) from public, anon;
+grant execute on function public.editer_cake(uuid, text, text, date, int, numeric, numeric, text, jsonb) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 2. M9 — Capacité journalière vitrine (anti-surcharge laboratoire / Aïd)
+-- ---------------------------------------------------------------------------
+alter table public.clients
+  add column if not exists plafond_commandes_jour integer
+  check (plafond_commandes_jour is null or (plafond_commandes_jour between 1 and 1000));
+
+create or replace function public.configurer_capacite_vitrine(
+  p_plafond_commandes_jour integer default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_client uuid := public.patisgest_mon_client();
+  v_role text := public.patisgest_mon_role();
+begin
+  if auth.uid() is null or v_client is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  if v_role is distinct from 'proprietaire' then
+    raise exception 'Reglage reserve au proprietaire.' using errcode = '42501';
+  end if;
+  if p_plafond_commandes_jour is not null
+     and (p_plafond_commandes_jour < 1 or p_plafond_commandes_jour > 1000) then
+    raise exception 'Plafond journalier invalide (1 a 1000, ou vide pour illimite).';
+  end if;
+
+  update public.clients
+     set plafond_commandes_jour = p_plafond_commandes_jour
+   where id = v_client;
+
+  return jsonb_build_object(
+    'plafond_commandes_jour', p_plafond_commandes_jour

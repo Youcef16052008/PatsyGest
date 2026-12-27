@@ -1,12 +1,3 @@
-grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to authenticated;
-
--- ------------------------------------------------ vérification
--- Doit renvoyer 4 colonnes et 5 contraintes (les 3 existantes + 3 ajoutées,
--- moins celles déjà présentes) :
---
---   select column_name from information_schema.columns
---    where table_name = 'sites'
---      and column_name in ('subdomain','custom_domain','publication','vitrine_publiee_le');
 --
 --   select conname from pg_constraint
 --    where conrelid = 'public.sites'::regclass and conname like 'sites_%';
@@ -2797,3 +2788,15 @@ create table if not exists public.credits_clients (
   type_compte text not null default 'particulier' check (type_compte in ('particulier', 'cafe_entreprise')),
   montant_total_da numeric(12,2) not null check (montant_total_da > 0 and montant_total_da <= 100000000),
   montant_regle_da numeric(12,2) not null default 0 check (montant_regle_da >= 0 and montant_regle_da <= 100000000),
+  date_echeance date null,
+  note text not null default '' check (char_length(note) <= 400),
+  vente_id uuid null references public.ventes(id) on delete set null,
+  statut text not null default 'ouvert' check (statut in ('ouvert', 'solde', 'annule')),
+  reglements jsonb not null default '[]'::jsonb check (jsonb_typeof(reglements) = 'array'),
+  cree_par uuid null references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint credits_regle_lte_total check (montant_regle_da <= montant_total_da)
+);
+
+create index if not exists credits_clients_client_statut_idx

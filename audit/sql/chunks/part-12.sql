@@ -1,73 +1,3 @@
-          'client_nom', c.client_nom,
-          'date_event', c.date_event,
-          'nb_parts', c.nb_parts,
-          'prix_ht', c.prix_ht,
-          'tva_pct', c.tva_pct,
-          'notes', c.notes
-        ),
-        'apres', jsonb_build_object(
-          'client_nom', v_clean_client_nom,
-          'date_event', p_date_event,
-          'nb_parts', p_nb_parts,
-          'prix_ht', p_prix_ht,
-          'tva_pct', p_tva_pct,
-          'notes', v_clean_notes
-        )
-      )
-    );
-  end if;
-
-  return jsonb_build_object(
-    'cake_id', p_id,
-    'numero', c.numero,
-    'statut', c.statut,
-    'prix_ht', p_prix_ht,
-    'tva_pct', p_tva_pct,
-    'frais_livraison_da', coalesce(c.frais_livraison_da, 0),
-    'ttc', v_new_ttc,
-    'of_synced', v_of_synced
-  );
-end
-$fn$;
-revoke all on function public.editer_cake(uuid, text, text, date, int, numeric, numeric, text, jsonb) from public, anon;
-grant execute on function public.editer_cake(uuid, text, text, date, int, numeric, numeric, text, jsonb) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 2. M9 — Capacité journalière vitrine (anti-surcharge laboratoire / Aïd)
--- ---------------------------------------------------------------------------
-alter table public.clients
-  add column if not exists plafond_commandes_jour integer
-  check (plafond_commandes_jour is null or (plafond_commandes_jour between 1 and 1000));
-
-create or replace function public.configurer_capacite_vitrine(
-  p_plafond_commandes_jour integer default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_client uuid := public.patisgest_mon_client();
-  v_role text := public.patisgest_mon_role();
-begin
-  if auth.uid() is null or v_client is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
-  end if;
-  if v_role is distinct from 'proprietaire' then
-    raise exception 'Reglage reserve au proprietaire.' using errcode = '42501';
-  end if;
-  if p_plafond_commandes_jour is not null
-     and (p_plafond_commandes_jour < 1 or p_plafond_commandes_jour > 1000) then
-    raise exception 'Plafond journalier invalide (1 a 1000, ou vide pour illimite).';
-  end if;
-
-  update public.clients
-     set plafond_commandes_jour = p_plafond_commandes_jour
-   where id = v_client;
-
-  return jsonb_build_object(
-    'plafond_commandes_jour', p_plafond_commandes_jour
   );
 end
 $fn$;
@@ -2759,7 +2689,7 @@ begin
   -- par la contrainte `~ '^213[567][0-9]{8}$'` et l'unicité par tenant).
   update public.crm_clients c
      set nom = 'Client anonymise ' || substr(md5(c.id::text || v_ref), 1, 8),
-         telephone = '2135' || lpad(((('x' || substr(md5(c.id::text || v_ref, 1, 8)))::bit(32)::bigint) % 100000000)::text, 8, '0'),
+         telephone = '2135' || lpad(((('x' || substr(md5(c.id::text || v_ref), 1, 8))::bit(32)::bigint) % 100000000)::text, 8, '0'),
          updated_at = now()
    where c.client_id = v_client
      and ((v_tel <> '' and c.telephone = v_tel)
@@ -2891,4 +2821,64 @@ revoke all on function public.patisgest_compter_pii_personne(text, text) from pu
 grant execute on function public.patisgest_compter_pii_personne(text, text) to authenticated;
 
 insert into public.app_schema_version(id,version,applique_le) values(1,85,now())
+on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
+
+-- ===== 86-hygiene-post-audit.sql =====
+-- Migration 86 — hygiène post-audit (P2-3, P2-4 du backlog de consolidation).
+--
+-- P2-3 (S08-F011) : `lots.numero` doit toujours être présent — tous les
+-- writers SQL (05, 07, 08, 10, 18) fournissent déjà le numéro ; on comble les
+-- lignes historiques vides puis on verrouille en NOT NULL, avec un index de
+-- recherche par tenant. La numérotation d'origine est conservée quand elle
+-- existe : un backfill ne touche que `numero IS NULL` ou vide, dérivé de
+-- md5(id) (déterministe, rejouable, aucune collision pratique).
+--
+-- P2-4 (S15-F005) : `offline_operations` croît sans borne — index
+-- (client_id, created_at) pour les lectures de la file + extension de
+-- `patisgest_purger_tables_techniques` (déjà appelée par la maintenance)
+-- pour purger les opérations de plus de 30 jours.
+
+-- ------------------------------------------------------------- P2-3 : lots.numero
+update public.lots
+   set numero = 'RECYCLE-' || lpad(md5(id::text), 12, '0')
+ where numero is null or btrim(numero) = '';
+
+alter table public.lots alter column numero set not null;
+
+create index if not exists lots_recherche_numero on public.lots(client_id, numero);
+
+-- --------------------------------------------------- P2-4 : offline_operations
+create index if not exists idx_offline_operations_client_created
+  on public.offline_operations(client_id, created_at);
+
+create or replace function public.patisgest_purger_tables_techniques()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_rl int := 0;
+  v_ai int := 0;
+  v_oo int := 0;
+begin
+  delete from public.patisgest_rate_limits where window_reset_at < now() - interval '1 hour';
+  get diagnostics v_rl = row_count;
+  delete from public.assistant_idempotency where expires_at < now();
+  get diagnostics v_ai = row_count;
+  -- S15-F005 : la file hors-ligne ne grossit plus à l'infini (30 jours).
+  delete from public.offline_operations where created_at < now() - interval '30 days';
+  get diagnostics v_oo = row_count;
+  return jsonb_build_object(
+    'rate_limits_deleted', v_rl,
+    'assistant_idempotency_deleted', v_ai,
+    'offline_operations_deleted', v_oo
+  );
+end
+$fn$;
+
+revoke all on function public.patisgest_purger_tables_techniques() from public, anon, authenticated;
+grant execute on function public.patisgest_purger_tables_techniques() to service_role;
+
+insert into public.app_schema_version(id,version,applique_le) values(1,86,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();

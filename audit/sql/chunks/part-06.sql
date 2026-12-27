@@ -1,15 +1,3 @@
-create or replace function public.suite_conversion_unite(p_de text,p_vers text) returns numeric
-language plpgsql immutable set search_path='' as $$
-declare a text:=lower(p_de); b text:=lower(p_vers); ga text; gb text; fa numeric; fb numeric;
-begin
- if a in ('parts','part','pcs','pièce','pièces','piece','pieces','pce','unite','unites','unité','unités') then a:='pcs'; end if;
- if b in ('parts','part','pcs','pièce','pièces','piece','pieces','pce','unite','unites','unité','unités') then b:='pcs'; end if;
- ga:=case when a in ('g','kg') then 'm' when a in ('l','ml','cl') then 'v' when a='pcs' then 'c' end;
- gb:=case when b in ('g','kg') then 'm' when b in ('l','ml','cl') then 'v' when b='pcs' then 'c' end;
- if ga is null or gb is null or ga<>gb then raise exception 'Unites de sous-recette incompatibles'; end if;
- fa:=case a when 'kg' then 1000 when 'l' then 1000 when 'cl' then 10 else 1 end;
- fb:=case b when 'kg' then 1000 when 'l' then 1000 when 'cl' then 10 else 1 end;
- return fa/fb;
 end $$;
 revoke all on function public.suite_conversion_unite(text,text) from public,anon,authenticated;
 create or replace function public.suite_aplatir_ingredients(p_client uuid,p_lignes jsonb,p_path uuid[] default '{}',p_facteur numeric default 1) returns jsonb
@@ -2708,3 +2696,42 @@ begin
       join pg_catalog.pg_namespace n on n.oid = t.relnamespace
      where n.nspname = 'public'
        and t.relname = v_tbl
+       and c.contype = 'p'
+     limit 1;
+
+    if v_pk.conname is not null and coalesce(v_pk.col_count, 0) = 1 then
+      execute format('alter table public.%I drop constraint %I', v_tbl, v_pk.conname);
+      execute format('alter table public.%I add primary key (client_id, id)', v_tbl);
+    end if;
+  end loop;
+end $$;
+
+-- Rétro-remplissage des anciennes sorties enregistrées avec `site_id = 'default'`
+-- vers la première boutique réelle du tenant (zéro double comptage multi-sites).
+update public.sorties_tiroir st
+   set site_id = coalesce((
+     select s.id::text
+       from public.sites s
+      where s.client_id = st.client_id
+      order by case when s.type = 'boutique' then 0 else 1 end, s.nom asc, s.id asc
+      limit 1
+   ), st.site_id)
+ where st.site_id = 'default'
+    or btrim(coalesce(st.site_id, '')) = '';
+
+-- Mise à jour de `enregistrer_paiement_dette_grossiste` pour filtrer explicitement
+-- par `(client_id, id)` sur la PK composite.
+create or replace function public.enregistrer_paiement_dette_grossiste(
+  p_dette_id text,
+  p_montant_da numeric,
+  p_mode text default 'especes',
+  p_note text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_client uuid := public.patisgest_mon_client();
+  v_role text := public.patisgest_mon_role();

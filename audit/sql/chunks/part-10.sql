@@ -1,75 +1,3 @@
--- ---------------------------------------------------------------------------
-create or replace function public.configurer_quota_vitrine(
-  p_max_commandes_heure integer
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.';
-  end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u
-   where u.auth_user_id = v_auth
-   limit 1;
-  if v_client is null or v_role <> 'proprietaire' then
-    raise exception 'Configuration quota vitrine reservee au proprietaire.' using errcode = '42501';
-  end if;
-  if p_max_commandes_heure is null or p_max_commandes_heure < 10 or p_max_commandes_heure > 2000 then
-    raise exception 'Quota vitrine invalide (entre 10 et 2000 commandes/heure).';
-  end if;
-
-  update public.clients
-     set vitrine_max_commandes_heure = p_max_commandes_heure
-   where id = v_client;
-
-  return jsonb_build_object(
-    'ok', true,
-    'vitrine_max_commandes_heure', p_max_commandes_heure
-  );
-end
-$fn$;
-revoke all on function public.configurer_quota_vitrine(integer) from public, anon, authenticated;
-grant execute on function public.configurer_quota_vitrine(integer) to authenticated, service_role;
-
-create or replace function public.patisgest_demander_commande(
-  p_sous_domaine text,
-  p_cle_recette text,
-  p_client_nom text,
-  p_telephone text,
-  p_date_event date,
-  p_nb_parts integer,
-  p_note text,
-  p_cle_navigateur text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_site record;
-  v_client uuid;
-  v_famille text;
-  v_cle text;
-  v_numero text;
-  v_id uuid;
-  v_code_suivi text;
-  v_existant record;
-  v_flux int;
-  v_max_flux int := 120;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-begin
-  select s.id, s.client_id, s.nom, s.subdomain
-    into v_site
-    from public.sites s
    where lower(s.subdomain) = lower(trim(coalesce(p_sous_domaine, '')))
      and s.publication = 'publiee'
    limit 1;
@@ -2791,3 +2719,56 @@ begin
     from public.cakes k
     cross join lateral jsonb_array_elements(
       case when jsonb_typeof(k.caution_mouvements) = 'array' then k.caution_mouvements else '[]'::jsonb end
+    ) m
+    where k.client_id = p_client
+  )
+  select
+    coalesce(sum(case when mtype = 'encaissement' and mmode in ('especes', 'espèces', 'espece', 'cash', '') then montant else 0 end), 0),
+    coalesce(sum(case when mtype = 'restitution' and mmode in ('especes', 'espèces', 'espece', 'cash', '') then montant else 0 end), 0)
+  into v_cautions_enc_especes, v_cautions_rest_especes
+  from caution_mvts
+  where m_date = p_date
+    and (p_site_id is null or m_site_id = p_site_id or m_site_id is null);
+
+  if to_regclass('public.sorties_tiroir') is not null then
+    select
+      coalesce(sum(case when s.categorie = 'achat_marche' then s.montant_da else 0 end), 0),
+      coalesce(sum(case when s.categorie = 'avance_ouvrier' then s.montant_da else 0 end), 0),
+      coalesce(sum(case when s.categorie = 'retrait_patron' then s.montant_da else 0 end), 0),
+      coalesce(sum(s.montant_da), 0)
+    into v_sorties_marche, v_sorties_avances, v_sorties_patron, v_sorties_total
+    from public.sorties_tiroir s
+    where s.client_id = p_client
+      and (p_site_id is null or s.site_id = p_site_id::text)
+      and s.date_sortie = p_date;
+  end if;
+
+  if to_regclass('public.pointages_avances') is not null then
+    select coalesce(sum(pa.avance_da), 0)
+      into v_avances_sal
+      from public.pointages_avances pa
+     where pa.client_id = p_client
+       and (p_site_id is null or pa.site_id = p_site_id)
+       and pa.date_pointage = p_date
+       and pa.pris_au_tiroir;
+  end if;
+
+  -- CA Net TTC exclut strictement les cautions présentoir (non-CA) et le timbre fiscal
+  v_ca_net := round(v_ventes_brut - v_avoirs_ttc + v_cakes_encaissements_ttc, 2);
+  v_especes_hors_timbre := round(
+    v_ventes_especes
+    - v_avoirs_especes
+    + v_credits_especes
+    + v_cakes_especes
+    - v_cakes_remb_especes
+    + v_cautions_enc_especes
+    - v_cautions_rest_especes
+    - v_sorties_total
+    - v_avances_sal,
+    2
+  );
+  v_especes_attendues := round(
+    v_especes_hors_timbre + (case when v_inclure_timbre then v_timbre_fiscal else 0::numeric end),
+    2
+  );
+  v_attendu_tiroir_hors_timbre := round(v_fond + v_especes_hors_timbre, 2);

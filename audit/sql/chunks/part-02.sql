@@ -1,7 +1,3 @@
-        'dlc', v_lot.dlc, 'site_id', v_lot.site_id,
-        'bloque', v_lot.bloque, 'bloque_motif', v_lot.bloque_motif),
-      'of_producteur', v_of_prod,
-      'ventes', coalesce(v_ventes, '[]'::jsonb),
       'of_consigneurs', coalesce(v_of_cons, '[]'::jsonb),
       'transferts', coalesce(v_transferts, '[]'::jsonb),
       'descendants', coalesce(v_desc, '[]'::jsonb),
@@ -2528,3 +2524,12 @@ end;
 $$;
 
 revoke all on function public.patisgest_reserver_sous_domaine(uuid, text) from public;
+grant execute on function public.patisgest_reserver_sous_domaine(uuid, text) to authenticated;
+
+-- ------------------------------------------------ vérification
+-- Doit renvoyer 4 colonnes et 5 contraintes (les 3 existantes + 3 ajoutées,
+-- moins celles déjà présentes) :
+--
+--   select column_name from information_schema.columns
+--    where table_name = 'sites'
+--      and column_name in ('subdomain','custom_domain','publication','vitrine_publiee_le');

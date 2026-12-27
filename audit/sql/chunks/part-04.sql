@@ -1,15 +1,3 @@
-  date_echeance date null,
-  note text not null default '' check (char_length(note) <= 400),
-  vente_id uuid null references public.ventes(id) on delete set null,
-  statut text not null default 'ouvert' check (statut in ('ouvert', 'solde', 'annule')),
-  reglements jsonb not null default '[]'::jsonb check (jsonb_typeof(reglements) = 'array'),
-  cree_par uuid null references auth.users(id) on delete set null,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  constraint credits_regle_lte_total check (montant_regle_da <= montant_total_da)
-);
-
-create index if not exists credits_clients_client_statut_idx
   on public.credits_clients (client_id, statut, created_at desc);
 
 alter table public.credits_clients enable row level security;
@@ -2970,3 +2958,28 @@ begin
            license_version = v_next_ver
      where id = p_client_id;
   elsif p_action = 'marquer_paye' then
+    update public.clients
+       set statut_abonnement = 'paye',
+           paye_at = now(),
+           paye_par_master = nullif(btrim(coalesce(p_master_email, '')), ''),
+           license_version = v_next_ver
+     where id = p_client_id;
+  elsif p_action = 'changer_statut' then
+    if p_statut not in ('essai', 'paye', 'suspendu') then
+      raise exception 'Statut invalide.';
+    end if;
+    update public.clients
+       set statut_abonnement = p_statut,
+           license_version = v_next_ver
+     where id = p_client_id;
+  else
+    raise exception 'Action licence invalide.';
+  end if;
+
+  return jsonb_build_object('client_id', p_client_id, 'license_version', v_next_ver);
+end;
+$$;
+
+revoke all on function public.master_maj_licence_admin(uuid, text, integer, text, text)
+  from public, anon, authenticated;
+grant execute on function public.master_maj_licence_admin(uuid, text, integer, text, text)

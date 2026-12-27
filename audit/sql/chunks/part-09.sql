@@ -1,50 +1,3 @@
-  v_timbre_da numeric := 0;
-  v_rem_on_prod numeric := 0;
-  v_rem_on_emb numeric := 0;
-  v_rem_left numeric := 0;
-  v_bucket record;
-  v_b_count int := 0;
-  v_b_idx int := 0;
-  v_b_ttc numeric := 0;
-  v_b_ht numeric := 0;
-  v_consumed jsonb;
-  v_all_lots jsonb := '[]'::jsonb;
-  v_lignes_out jsonb := '[]'::jsonb;
-  v_manquants jsonb := '[]'::jsonb;
-  v_demande jsonb;
-  v_stocke jsonb;
-  v_is_credit boolean := (p_credit is not null and jsonb_typeof(p_credit) = 'object');
-  v_debtor text;
-  v_debt_phone text;
-  v_debt_account text;
-  v_debt public.credits_clients%rowtype;
-  v_phone text;
-  v_customer uuid;
-  v_awarded uuid;
-  r record;
-begin
-  v_client := public.suite_exiger(array['proprietaire', 'vendeur'], array['caisse']);
-  select u.role::text, coalesce(nullif(btrim(u.nom), ''), 'Vendeur')
-    into v_role, v_auteur_nom
-    from public.utilisateurs u
-   where u.auth_user_id = v_auth
-   limit 1;
-
-  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
-  if length(v_ticket) < 1 or length(v_ticket) > 80 then raise exception 'Ticket invalide.'; end if;
-  if v_is_credit then
-    v_mode := 'cheque_virement';
-  elsif v_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') then
-    raise exception 'Mode de reglement invalide.';
-  end if;
-  if v_remise_da < 0 or v_remise_da > 100000000 then raise exception 'Remise invalide.'; end if;
-  if v_emballage_da < 0 or v_emballage_da > 100000000 then raise exception 'Montant emballage invalide.'; end if;
-  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
-     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
-    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
-  end if;
-
-  if v_is_credit then
     v_debtor := btrim(coalesce(p_credit->>'nomDebiteur', ''));
     v_debt_phone := btrim(coalesce(p_credit->>'telephone', ''));
     v_debt_account := p_credit->>'typeCompte';
@@ -2824,3 +2777,75 @@ create trigger trg_lots_mark_stock_initialise
 
 -- ---------------------------------------------------------------------------
 -- 2. Lot D.4 : Quota vitrine Rush Aïd configurable (défaut 120/h)
+-- ---------------------------------------------------------------------------
+create or replace function public.configurer_quota_vitrine(
+  p_max_commandes_heure integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+  if v_client is null or v_role <> 'proprietaire' then
+    raise exception 'Configuration quota vitrine reservee au proprietaire.' using errcode = '42501';
+  end if;
+  if p_max_commandes_heure is null or p_max_commandes_heure < 10 or p_max_commandes_heure > 2000 then
+    raise exception 'Quota vitrine invalide (entre 10 et 2000 commandes/heure).';
+  end if;
+
+  update public.clients
+     set vitrine_max_commandes_heure = p_max_commandes_heure
+   where id = v_client;
+
+  return jsonb_build_object(
+    'ok', true,
+    'vitrine_max_commandes_heure', p_max_commandes_heure
+  );
+end
+$fn$;
+revoke all on function public.configurer_quota_vitrine(integer) from public, anon, authenticated;
+grant execute on function public.configurer_quota_vitrine(integer) to authenticated, service_role;
+
+create or replace function public.patisgest_demander_commande(
+  p_sous_domaine text,
+  p_cle_recette text,
+  p_client_nom text,
+  p_telephone text,
+  p_date_event date,
+  p_nb_parts integer,
+  p_note text,
+  p_cle_navigateur text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_site record;
+  v_client uuid;
+  v_famille text;
+  v_cle text;
+  v_numero text;
+  v_id uuid;
+  v_code_suivi text;
+  v_existant record;
+  v_flux int;
+  v_max_flux int := 120;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+begin
+  select s.id, s.client_id, s.nom, s.subdomain
+    into v_site
+    from public.sites s

@@ -1,47 +1,3 @@
-  );
-end
-$function$;
-revoke all on function public.vendre_panier_complet(uuid, jsonb, text, text, numeric, numeric, text, jsonb, jsonb, text) from public, anon, authenticated;
-grant execute on function public.vendre_panier_complet(uuid, jsonb, text, text, numeric, numeric, text, jsonb, jsonb, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 6. RPC atomiques labo-safe et administratives
--- ---------------------------------------------------------------------------
-
--- Création d'article sans SELECT (labo_sans_finance interdit la lecture
--- financière au laboratoire) : `RETURNING id` seul, prix forcés à 0 pour labo.
-create or replace function public.creer_article_catalogue(
-  p_code text,
-  p_nom text,
-  p_niveau text,
-  p_unite text,
-  p_seuil numeric default 0,
-  p_pv_ht numeric default 0,
-  p_tva numeric default 0,
-  p_allergenes text[] default '{}',
-  p_traces text[] default '{}',
-  p_origine text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_code text := upper(left(btrim(coalesce(p_code, '')), 40));
-  v_nom text := left(btrim(coalesce(p_nom, '')), 120);
-  v_niveau text := btrim(coalesce(p_niveau, ''));
-  v_unite text := left(btrim(coalesce(p_unite, 'pcs')), 20);
-  v_seuil numeric := greatest(0, round(coalesce(p_seuil, 0), 3));
-  v_pv_ht numeric;
-  v_tva numeric;
-  v_origine text;
-  v_id uuid;
-begin
-  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
   select u.client_id, u.role::text into v_client, v_role
     from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
   if v_client is null then raise exception 'Compte introuvable.' using errcode = '42501'; end if;
@@ -2480,3 +2436,50 @@ declare
   v_prod_ttc numeric := 0;
   v_net_ht numeric := 0;
   v_net_ttc numeric := 0;
+  v_timbre_da numeric := 0;
+  v_rem_on_prod numeric := 0;
+  v_rem_on_emb numeric := 0;
+  v_rem_left numeric := 0;
+  v_bucket record;
+  v_b_count int := 0;
+  v_b_idx int := 0;
+  v_b_ttc numeric := 0;
+  v_b_ht numeric := 0;
+  v_consumed jsonb;
+  v_all_lots jsonb := '[]'::jsonb;
+  v_lignes_out jsonb := '[]'::jsonb;
+  v_manquants jsonb := '[]'::jsonb;
+  v_demande jsonb;
+  v_stocke jsonb;
+  v_is_credit boolean := (p_credit is not null and jsonb_typeof(p_credit) = 'object');
+  v_debtor text;
+  v_debt_phone text;
+  v_debt_account text;
+  v_debt public.credits_clients%rowtype;
+  v_phone text;
+  v_customer uuid;
+  v_awarded uuid;
+  r record;
+begin
+  v_client := public.suite_exiger(array['proprietaire', 'vendeur'], array['caisse']);
+  select u.role::text, coalesce(nullif(btrim(u.nom), ''), 'Vendeur')
+    into v_role, v_auteur_nom
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+
+  if p_site_id is null then raise exception 'Site obligatoire.'; end if;
+  if length(v_ticket) < 1 or length(v_ticket) > 80 then raise exception 'Ticket invalide.'; end if;
+  if v_is_credit then
+    v_mode := 'cheque_virement';
+  elsif v_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') then
+    raise exception 'Mode de reglement invalide.';
+  end if;
+  if v_remise_da < 0 or v_remise_da > 100000000 then raise exception 'Remise invalide.'; end if;
+  if v_emballage_da < 0 or v_emballage_da > 100000000 then raise exception 'Montant emballage invalide.'; end if;
+  if p_lignes is null or jsonb_typeof(p_lignes) <> 'array'
+     or jsonb_array_length(p_lignes) < 1 or jsonb_array_length(p_lignes) > 50 then
+    raise exception 'Le panier doit contenir entre 1 et 50 produits.';
+  end if;
+
+  if v_is_credit then

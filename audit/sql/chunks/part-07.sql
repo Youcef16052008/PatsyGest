@@ -1,42 +1,3 @@
-       and c.contype = 'p'
-     limit 1;
-
-    if v_pk.conname is not null and coalesce(v_pk.col_count, 0) = 1 then
-      execute format('alter table public.%I drop constraint %I', v_tbl, v_pk.conname);
-      execute format('alter table public.%I add primary key (client_id, id)', v_tbl);
-    end if;
-  end loop;
-end $$;
-
--- Rétro-remplissage des anciennes sorties enregistrées avec `site_id = 'default'`
--- vers la première boutique réelle du tenant (zéro double comptage multi-sites).
-update public.sorties_tiroir st
-   set site_id = coalesce((
-     select s.id::text
-       from public.sites s
-      where s.client_id = st.client_id
-      order by case when s.type = 'boutique' then 0 else 1 end, s.nom asc, s.id asc
-      limit 1
-   ), st.site_id)
- where st.site_id = 'default'
-    or btrim(coalesce(st.site_id, '')) = '';
-
--- Mise à jour de `enregistrer_paiement_dette_grossiste` pour filtrer explicitement
--- par `(client_id, id)` sur la PK composite.
-create or replace function public.enregistrer_paiement_dette_grossiste(
-  p_dette_id text,
-  p_montant_da numeric,
-  p_mode text default 'especes',
-  p_note text default ''
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_client uuid := public.patisgest_mon_client();
-  v_role text := public.patisgest_mon_role();
   v_row public.dettes_grossistes%rowtype;
   v_montant numeric := round(coalesce(p_montant_da, 0), 2);
   v_mode text := case when p_mode in ('especes', 'cheque', 'virement', 'baridimob', 'cheque_virement', 'mobile') then p_mode else 'especes' end;
@@ -2839,3 +2800,47 @@ begin
     'lines', jsonb_array_length(v_lignes_out),
     'lots', v_all_lots,
     'creditId', v_debt.id
+  );
+end
+$function$;
+revoke all on function public.vendre_panier_complet(uuid, jsonb, text, text, numeric, numeric, text, jsonb, jsonb, text) from public, anon, authenticated;
+grant execute on function public.vendre_panier_complet(uuid, jsonb, text, text, numeric, numeric, text, jsonb, jsonb, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 6. RPC atomiques labo-safe et administratives
+-- ---------------------------------------------------------------------------
+
+-- Création d'article sans SELECT (labo_sans_finance interdit la lecture
+-- financière au laboratoire) : `RETURNING id` seul, prix forcés à 0 pour labo.
+create or replace function public.creer_article_catalogue(
+  p_code text,
+  p_nom text,
+  p_niveau text,
+  p_unite text,
+  p_seuil numeric default 0,
+  p_pv_ht numeric default 0,
+  p_tva numeric default 0,
+  p_allergenes text[] default '{}',
+  p_traces text[] default '{}',
+  p_origine text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_code text := upper(left(btrim(coalesce(p_code, '')), 40));
+  v_nom text := left(btrim(coalesce(p_nom, '')), 120);
+  v_niveau text := btrim(coalesce(p_niveau, ''));
+  v_unite text := left(btrim(coalesce(p_unite, 'pcs')), 20);
+  v_seuil numeric := greatest(0, round(coalesce(p_seuil, 0), 3));
+  v_pv_ht numeric;
+  v_tva numeric;
+  v_origine text;
+  v_id uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;

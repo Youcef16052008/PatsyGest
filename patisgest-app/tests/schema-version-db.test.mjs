@@ -45,18 +45,18 @@ test('F-19 migration 35 : lecture réservée aux authentifiés, pas d’écritur
 });
 
 test('F-19 vérification application : absent, ancien, à jour', () => {
-  assert.equal(VERSION_SCHEMA_REQUISE, 85);
-  assert.equal(VERSION_SCHEMA_MINIMALE, 85);
+  assert.equal(VERSION_SCHEMA_REQUISE, 86);
+  assert.equal(VERSION_SCHEMA_MINIMALE, 86);
   assert.equal(verifierVersionSchema(null, { code: '42P01' }).ok, false);
   assert.equal(verifierVersionSchema(null, null).ok, false);
   const ancien = verifierVersionSchema({ version: 66 }, null);
   assert.equal(ancien.ok, false);
   assert.equal(ancien.raison, 'ancien');
-  assert.match(ancien.message, /66.*85/);
+  assert.match(ancien.message, /66.*86/);
   assert.equal(verifierVersionSchema({ version: 77 }, null).ok, false);
   const v83 = verifierVersionSchema({ version: 83 }, null);
   assert.equal(v83.ok, false);
   assert.equal(v83.raison, 'ancien');
-  assert.match(v83.message, /83.*85/);
-  assert.equal(verifierVersionSchema({ version: 85 }, null, VERSION_SCHEMA_MINIMALE).ok, true);
+  assert.match(v83.message, /83.*86/);
+  assert.equal(verifierVersionSchema({ version: 86 }, null, VERSION_SCHEMA_MINIMALE).ok, true);
 });

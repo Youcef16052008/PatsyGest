@@ -191,10 +191,13 @@ const readRealSessionContextCached = cache(async (): Promise<LectureSession> => 
   const cookieStore = await cookies();
   const pilotCookie = cookieStore.get(PILOT_COOKIE_NAME)?.value;
 
-  if (demoEnabled() && pilotCookie) {
+  const secretDemo = process.env.PATISGEST_DEMO_SECRET ?? "";
+  // S17-F001 : un secret trop court ne doit JAMAIS signer/vérifier un cookie :
+  // la voie pilote est simplement désactivée (fail-closed).
+  if (demoEnabled() && pilotCookie && secretDemo.length >= 32) {
     const [payload, signature] = pilotCookie.split(".");
     if (payload && signature) {
-      const expected = createHmac("sha256", process.env.PATISGEST_DEMO_SECRET!).update(payload).digest("hex");
+      const expected = createHmac("sha256", secretDemo).update(payload).digest("hex");
       const a = Buffer.from(signature); const b = Buffer.from(expected);
       if (a.length === b.length && timingSafeEqual(a, b)) {
         try {

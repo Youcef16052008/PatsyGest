@@ -1,28 +1,3 @@
-    update public.clients
-       set statut_abonnement = 'paye',
-           paye_at = now(),
-           paye_par_master = nullif(btrim(coalesce(p_master_email, '')), ''),
-           license_version = v_next_ver
-     where id = p_client_id;
-  elsif p_action = 'changer_statut' then
-    if p_statut not in ('essai', 'paye', 'suspendu') then
-      raise exception 'Statut invalide.';
-    end if;
-    update public.clients
-       set statut_abonnement = p_statut,
-           license_version = v_next_ver
-     where id = p_client_id;
-  else
-    raise exception 'Action licence invalide.';
-  end if;
-
-  return jsonb_build_object('client_id', p_client_id, 'license_version', v_next_ver);
-end;
-$$;
-
-revoke all on function public.master_maj_licence_admin(uuid, text, integer, text, text)
-  from public, anon, authenticated;
-grant execute on function public.master_maj_licence_admin(uuid, text, integer, text, text)
   to service_role;
 
 -- ---------------------------------------------------------------------------
@@ -2196,3 +2171,15 @@ alter table public.recettes_libres add column if not exists unite_portion text n
 alter table public.recettes_libres add column if not exists emballage_da numeric(14,2);
 alter table public.recettes_libres add column if not exists cuisson_mo_da numeric(14,2);
 alter table public.recettes_libres add column if not exists notes text not null default '';
+create or replace function public.suite_conversion_unite(p_de text,p_vers text) returns numeric
+language plpgsql immutable set search_path='' as $$
+declare a text:=lower(p_de); b text:=lower(p_vers); ga text; gb text; fa numeric; fb numeric;
+begin
+ if a in ('parts','part','pcs','pièce','pièces','piece','pieces','pce','unite','unites','unité','unités') then a:='pcs'; end if;
+ if b in ('parts','part','pcs','pièce','pièces','piece','pieces','pce','unite','unites','unité','unités') then b:='pcs'; end if;
+ ga:=case when a in ('g','kg') then 'm' when a in ('l','ml','cl') then 'v' when a='pcs' then 'c' end;
+ gb:=case when b in ('g','kg') then 'm' when b in ('l','ml','cl') then 'v' when b='pcs' then 'c' end;
+ if ga is null or gb is null or ga<>gb then raise exception 'Unites de sous-recette incompatibles'; end if;
+ fa:=case a when 'kg' then 1000 when 'l' then 1000 when 'cl' then 10 else 1 end;
+ fb:=case b when 'kg' then 1000 when 'l' then 1000 when 'cl' then 10 else 1 end;
+ return fa/fb;

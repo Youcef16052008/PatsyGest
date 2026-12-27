@@ -27,7 +27,11 @@ const loginLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 15 * 60_000 
 /** Pose le cookie de session démo signé (comptes pilote ET comptes employés créés). */
 async function setSignedPilotCookie(email: string): Promise<void> {
   const payload = Buffer.from(JSON.stringify({ email, expires: Date.now() + 8 * 3600_000 })).toString("base64url");
-  const signature = createHmac("sha256", process.env.PATISGEST_DEMO_SECRET!).update(payload).digest("hex");
+  const secretDemo = process.env.PATISGEST_DEMO_SECRET ?? "";
+  if (secretDemo.length < 32) {
+    throw new Error("PATISGEST_DEMO_SECRET absente ou trop faible : 32 caractères minimum requis (scripts/generate-secrets.mjs).");
+  }
+  const signature = createHmac("sha256", secretDemo).update(payload).digest("hex");
   (await cookies()).set(PILOT_COOKIE_NAME, `${payload}.${signature}`, {
     httpOnly: true,
     sameSite: "lax",
@@ -43,6 +47,13 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
   if (!email || !password) return { erreur: "E-mail et mot de passe obligatoires." };
 
   const ip = await getRequestClientIp();
+  // S01-F012 : plafond GLOBAL par e-mail (indépendant de l'IP). La rotation
+  // d'adresses IP ne contourne plus le plafonnement d'un compte ciblé.
+  const emailDecision = await consumePersistentRateLimit(`login-email:${email.slice(0, 80)}`, 30, 15 * 60, loginLimiter);
+  if (!emailDecision.allowed) {
+    const minutes = Math.max(1, Math.ceil(emailDecision.retryAfterMs / 60_000));
+    return { erreur: `Trop de tentatives de connexion. Réessayez dans ${minutes} min.` };
+  }
   const loginBucket = `login:${ip}:${email.slice(0, 80)}`;
   const rateDecision = await consumePersistentRateLimit(loginBucket, 10, 15 * 60, loginLimiter);
   if (!rateDecision.allowed) {

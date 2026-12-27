@@ -213,6 +213,6 @@ test('Migration D : pack DZ, filtres TVA et RPC SQL 57 sont cohérents', async (
     entree.sha256,
     createHash('sha256').update(await readFile(new URL('../supabase/57-onboarding-pack-dz-rpc.sql', import.meta.url))).digest('hex'),
   );
-  assert.equal(chaineDeploiement().length, 84);
-  assert.equal(chaineDeploiement().at(-1), '85-anonymisation-18-07-continuite.sql');
+  assert.equal(chaineDeploiement().length, 85);
+  assert.equal(chaineDeploiement().at(-1), '86-hygiene-post-audit.sql');
 });

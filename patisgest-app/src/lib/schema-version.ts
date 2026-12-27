@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 85;
-/** La migration 85 étend l'anonymisation loi 18-07 aux tables pro/terrain et journalise les incidents d'audit. */
-export const VERSION_SCHEMA_MINIMALE = 85;
+export const VERSION_SCHEMA_REQUISE = 86;
+/** La migration 86 verrouille l'hygiène : lots.numero NOT NULL et purge bornée de offline_operations. */
+export const VERSION_SCHEMA_MINIMALE = 86;
 
 export type VerificationSchema =
   | { ok: true; version: number }

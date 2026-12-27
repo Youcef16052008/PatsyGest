@@ -86,3 +86,51 @@ La mise à jour des empreintes a révélé un **risque de rejeu hors ordre masqu
 3. E2E : Supabase arrêtée 20 s → `requireSession` rend `/service-indisponible` (pas `/connexion`).
 4. Extension du harnais `auth-postgrest.mjs` avec la migration 85 (le glob `^\d\d-` du test prend
    déjà les nouveaux fichiers — vérifier le tri à 3 chiffres).
+
+---
+
+# Journal — mission « terminer le reste » (2026-12-26, même journée, commit suivant)
+
+## Exécuté (toutes preuves runtime)
+
+- **Migration 86** (`86-hygiene-post-audit.sql`) : P2-3 (`lots.numero` backfill déterministe + NOT
+  NULL + index `(client_id, numero)` — tous les writers SQL fournissaient déjà le numéro, aucun
+  insert TS) et P2-4 (index `(client_id, created_at)` sur `offline_operations` + purge 30 jours
+  intégrée à `patisgest_purger_tables_techniques`). Chaîne : **85 fichiers, dernier=86**, CHECK OK.
+- **Drill 85→86 rejoué** : `VERSION_SCHEMA_REQUISE=86`, workflows `CERT_EXPECTED_SCHEMA_VERSION`
+  (3), scripts certification/sondes, `repetition.json` (+86, sha85 corrigé), 14 fichiers de tests à
+  compteurs. `npm test` final : **1529 tests, 1521 pass, 0 fail, 8 skipped (~421 s)**.
+- **Test PGlite de la 85** (`tests/migration-85-anonymisation.test.mjs`) : anonymisation 4 tables →
+  compteur de résidus à ZÉRO, pseudo-téléphone conforme au CHECK, montants conservés, refus anon/
+  motif court/personne inconnue, et `journal_incidents.perdus=1` prouvé via contrainte sonde.
+  **Il a attrapé un vrai bug de la 85** (`md5(…, 1, 8)` — signature invalide → corrigé en
+  `substr(md5(…), 1, 8)`).
+- **P2-8** : `scripts/lint-sql.mjs` + `tests/lint-gardes-sql.test.mjs` — 295 fonctions DEFINER
+  scannées, unicité `auth_user_id` vérifiée, `violations=0` (garde bloquant à partir de la 85).
+  **Dette mesurée** : 39 spots sans `search_path`/revoke dans les migrations ≤ 84 (dont 22 entre
+  40 et 84) — correction = requalification des corps, hors budget de cette session, comptée au
+  backlog.
+- **P2-13** (S01-F012) : plafond GLOBAL `login-email:<email>` (30/15 min) indépendant de l'IP dans
+  `actions-auth.login` — la rotation d'IP ne contourne plus le plafonnement d'un compte.
+- **P3-secrétariat** (S17-F001) : garde `PATISGEST_DEMO_SECRET` ≥ 32 caractères aux DEUX points
+  d'usage — signature refusée (throw), vérification cookie désactivée (fail-closed).
+
+## Constats corrigés de l'audit (honnêteté)
+
+- **P2-14 fausse** : `owner-switch.ts` n'est PAS du code mort — import réel (`OWNER_SWITCH_COOKIE`)
+  dans `auth/callback/route.ts` ; `PATISGEST_STORAGE_BUCKET` est fonctionnel (sonde health avec
+  défaut). Rien supprimé ; le constat S01-F011/S12-F006 est invalidé.
+- **Docs opérationnels** : aucune mention trompeuse restante (les seules affirmations « 01→58 »
+  vivent dans les rapports d'audit historiques mode-a/b, supplantés par ce journal — trace
+  volontairement non réécrite).
+
+## Reste explicitement NON exécuté (avec raison)
+
+- P2-1 (hash payload `creer_of` + advisory clôture) : `creer_of` est STUBBÉ dans le harnais PGlite
+  (07) — toute modification serait invérifiable localement → à faire en CI avec vraie base.
+- P2-2 (sweep 23 dates UTC) : chantier de 23 sites writers, mission dédiée.
+- P2-5 (drill restauration CI), P2-6 (arrondi half-away-from-zero — risque de centiles sur toute la
+  suite), P2-7 (matrice RBAC), P2-9 (secrets dédiés/gitleaks), P2-11 (double signature bons),
+  P2-12 (e2e UI==base), P2-15 (partitionnement journal), les 22 dettes lint ≥40, et le lot P3 :
+  requièrent soit un environnement avec base réelle, soit des missions dédiées à faible risque de
+  régression. Aucun n'est dissimulé : ils restent au backlog de `00-CONSOLIDATION.md §3`.

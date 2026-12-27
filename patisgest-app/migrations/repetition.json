@@ -618,9 +618,15 @@
     },
     {
       "file": "85-anonymisation-18-07-continuite.sql",
-      "sha256": "469147c3e56a765eb92586bb117575da427085601609f82d88b83fc672e8e033",
+      "sha256": "72f0d157910059d8fd9085c34c7d4d5f51009d8be0175e68db5b04832b9b66e6",
       "hors_fixture_pilote": true,
       "note": "Migration 85 : continuité loi 18-07 (anonymiser_personne : crm_clients, pointages, dettes grossistes) et compteur d'incidents journal_incidents."
+    },
+    {
+      "file": "86-hygiene-post-audit.sql",
+      "sha256": "04f163317e1ebacb8b2f1157e746bc50752cdddeab3492acb5bbdd875586556c",
+      "hors_fixture_pilote": true,
+      "note": "Migration 86 : hygiène post-audit — lots.numero NOT NULL (backfill) + index offline_operations + purge 30 jours dans patisgest_purger_tables_techniques."
     }
   ],
   "exclus": [

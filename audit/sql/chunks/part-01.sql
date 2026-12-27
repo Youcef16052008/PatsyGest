@@ -2905,3 +2905,7 @@ begin
     return jsonb_build_object(
       'lot', jsonb_build_object(
         'id', v_lot.id, 'numero', v_lot.numero, 'code', v_lot.code, 'nom', v_lot.nom,
+        'dlc', v_lot.dlc, 'site_id', v_lot.site_id,
+        'bloque', v_lot.bloque, 'bloque_motif', v_lot.bloque_motif),
+      'of_producteur', v_of_prod,
+      'ventes', coalesce(v_ventes, '[]'::jsonb),

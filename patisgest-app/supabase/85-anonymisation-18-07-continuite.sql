@@ -154,7 +154,7 @@ begin
   -- par la contrainte `~ '^213[567][0-9]{8}$'` et l'unicité par tenant).
   update public.crm_clients c
      set nom = 'Client anonymise ' || substr(md5(c.id::text || v_ref), 1, 8),
-         telephone = '2135' || lpad(((('x' || substr(md5(c.id::text || v_ref, 1, 8)))::bit(32)::bigint) % 100000000)::text, 8, '0'),
+         telephone = '2135' || lpad(((('x' || substr(md5(c.id::text || v_ref), 1, 8))::bit(32)::bigint) % 100000000)::text, 8, '0'),
          updated_at = now()
    where c.client_id = v_client
      and ((v_tel <> '' and c.telephone = v_tel)
