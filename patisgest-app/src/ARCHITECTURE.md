@@ -58,7 +58,7 @@ décrivant la séparation des responsabilités.
   - **i18n en chargement différé** : `i18n-dict.ts` (dictionnaire cœur léger) +
     `i18n-client.ts` (charge dynamiquement les 237 Ko de `ui-text-ar-complet.ts`
     uniquement lorsque la locale `ar` est sélectionnée).
-  - **Version de schéma** : `schema-version.ts` (`VERSION_SCHEMA_REQUISE = 84`),
+  - **Version de schéma** : `schema-version.ts` (`VERSION_SCHEMA_REQUISE = 85`),
     validée au démarrage et via `/api/health/stack` (incluant la sonde des 9
     vues `security_barrier` par rôle).
   - **Assistant déterministe** : `engine.ts` est un fin orchestrateur ; la

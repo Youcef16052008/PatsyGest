@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { chaineDeploiement, cheminMigration } from './migrations-historique.mjs';
 import { creerChaineActive } from './support/chaine-active.mjs';
 
-test('upgrade incrémental : schéma 78 atteint 84 en rejouant uniquement 79→84', { timeout: 120000 }, async () => {
+test('upgrade incrémental : schéma 78 atteint 85 en rejouant uniquement 79→85', { timeout: 120000 }, async () => {
   const { db, version: versionInitiale } = await creerChaineActive({ through: '78-onboarding-oauth-et-profil-shop.sql' });
   try {
     assert.equal(versionInitiale, 78);
@@ -12,7 +12,7 @@ test('upgrade incrémental : schéma 78 atteint 84 en rejouant uniquement 79→8
     const index78 = files.indexOf('78-onboarding-oauth-et-profil-shop.sql');
     assert.notEqual(index78, -1);
     const suivantes = files.slice(index78 + 1);
-    assert.deepEqual(suivantes.map((f) => f.slice(0, 2)), ['79', '80', '81', '82', '83', '84']);
+    assert.deepEqual(suivantes.map((f) => f.slice(0, 2)), ['79', '80', '81', '82', '83', '84', '85']);
 
     for (const file of suivantes) {
       const migration = (await readFile(new URL(`../supabase/${cheminMigration(file)}`, import.meta.url), 'utf8'))
@@ -25,7 +25,7 @@ test('upgrade incrémental : schéma 78 atteint 84 en rejouant uniquement 79→8
     }
 
     const { rows } = await db.query('select version from public.app_schema_version where id=1');
-    assert.equal(Number(rows[0]?.version), 84);
+    assert.equal(Number(rows[0]?.version), 85);
     assert.ok((await db.query("select to_regclass('public.caisse_secrets') as table_name")).rows[0].table_name);
   } finally {
     await db.close();

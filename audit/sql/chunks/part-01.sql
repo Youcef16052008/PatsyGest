@@ -2876,3 +2876,9 @@ begin
               select distinct m2.lot_id from public.mouvements m2
                where m2.client_id = v_client and m2.ref = v_m.ref
                  and m2.type = 'transfert' and m2.lot_id is not null and m2.lot_id <> v_outer
+            loop
+              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
+            end loop;
+          end if;
+        end if;
+      end loop;

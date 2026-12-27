@@ -1,54 +1,3 @@
-  end if;
-  return r;
-end
-$fn$;
-revoke all on function public.terminer_of_final(uuid, numeric, text, date, boolean) from public, anon, authenticated;
-grant execute on function public.terminer_of_final(uuid, numeric, text, date, boolean) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 4. M7 — produire_lot_du_jour : routage automatique via OF atomique dès qu'une
---    recette active est liée à l'article (même sans cocher p_deduire_matieres).
---    Conserve le refus atomique si p_deduire_matieres = true sans recette active.
--- ---------------------------------------------------------------------------
-create or replace function public.produire_lot_du_jour(
-  p_article_id uuid,
-  p_site_id uuid,
-  p_qte numeric,
-  p_date_production date default null,
-  p_dlc date default null,
-  p_deduire_matieres boolean default false,
-  p_wave_slot text default '',
-  p_client_ref text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid := public.patisgest_mon_client();
-  v_role text := public.patisgest_mon_role();
-  v_prod_date date := coalesce(p_date_production, (now() at time zone 'Africa/Algiers')::date);
-  v_qte numeric := round(coalesce(p_qte, 0), 4);
-  v_wave text := left(btrim(coalesce(p_wave_slot, '')), 40);
-  v_ref text := nullif(left(btrim(coalesce(p_client_ref, '')), 64), '');
-  v_art record;
-  v_dlc date;
-  v_lot_num text;
-  v_ver_id uuid;
-  v_of_res jsonb;
-  v_of_id uuid;
-  v_term_res jsonb;
-  v_lot_id uuid;
-begin
-  if v_auth is null or v_client is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
-  if v_role not in ('proprietaire', 'labo') then raise exception 'Role non autorise.' using errcode = '42501'; end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  perform public.patisgest_exiger_modules(array['stocks']);
-  if p_site_id is null or not public.patisgest_site_autorise(p_site_id) then
     raise exception 'Site non autorise.' using errcode = '42501';
   end if;
   if p_article_id is null or v_qte <= 0 or v_qte > 10000000 then
@@ -2753,7 +2702,7 @@ do $schema_guard$
 declare v integer;
 begin
   select version into v from public.app_schema_version where id = 1;
-  if v is null or v not in (83, 84) then
+  if v is null or v not in (83, 84, 85) then
     raise exception 'Migration 84 refusee : schema 83 requis, schema courant %', coalesce(v, -1);
   end if;
 end
@@ -2901,3 +2850,59 @@ grant execute on function public.configurer_securite_caisse(text,numeric,numeric
 
 insert into public.app_schema_version(id,version,applique_le) values(1,84,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
+
+-- ===== 85-fefo-determinisme-ports.sql =====
+-- Migration 85 — Determinisme FEFO : tiebreak `l.created_at` (porté de l'audit 83)
+--
+-- Ajoute le tiebreak `l.created_at asc` au `order by` FEFO de toutes les fonctions
+-- actives de `public` (`demarrer_of`, `importer_z`, `transferer_article`,
+-- `vendre_panier_complet`, `expedier_transfert_signe`, `receptionner_transfert_signe`,
+-- etc.), pour que deux lots partageant même `date_reception` soient consommés dans
+-- un ordre stable et rejouable. Additive, idempotente, rejouable.
+--
+-- NB : le durcissement anti-vol F-002 (`sorties_tiroir_update_owner_only`), l'isolation
+-- des sites de transfert F-015 et `security_barrier` sur les vues F-019 sont DÉJÀ en
+-- place dans le dépôt (migrations 68 / 69 / 72 / 76) — cette migration porte
+-- uniquement le gap réel F-012.
+
+do $blk$
+declare
+  v_rec record;
+  v_def text;
+  v_new text;
+  v_patched integer := 0;
+  v_already integer := 0;
+begin
+  for v_rec in
+    select p.oid, n.nspname, p.proname
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.prokind = 'f'
+     order by p.proname, p.oid
+  loop
+    v_def := pg_get_functiondef(v_rec.oid);
+    if v_def ~* 'order\s+by\s+l\.congele\s+asc,\s*l\.dlc\s+asc\s+nulls\s+last,\s*l\.date_reception\s+asc,\s*l\.id\s+asc' then
+      v_new := regexp_replace(
+        v_def,
+        'order\s+by\s+l\.congele\s+asc,\s*l\.dlc\s+asc\s+nulls\s+last,\s*l\.date_reception\s+asc,\s*l\.id\s+asc',
+        'order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.created_at asc, l.id asc',
+        'gi'
+      );
+      execute v_new;
+      v_patched := v_patched + 1;
+    elsif v_def ~* 'order\s+by\s+l\.congele\s+asc,\s*l\.dlc\s+asc\s+nulls\s+last,\s*l\.date_reception\s+asc,\s*l\.created_at\s+asc,\s*l\.id\s+asc' then
+      v_already := v_already + 1;
+    end if;
+  end loop;
+
+  -- Garde-fou tolérant : on n'impose pas un minimum, car le nombre de fonctions FEFO
+  -- actives dépend de la version du dépôt. On journalise seulement.
+  raise notice 'Migration 85 (FEFO determinisme) : % fonctions mises a jour, % deja a jour.',
+    v_patched, v_already;
+end
+$blk$;
+
+insert into public.app_schema_version (id, version, applique_le)
+values (1, 85, now())
+on conflict (id) do update set version = excluded.version, applique_le = excluded.applique_le;

@@ -1,26 +1,3 @@
-
-  return jsonb_build_object(
-    'demande_id', v_demande,
-    'reference', v_ref,
-    'lignes_affectees', v_n
-  );
-end;
-$fn$;
-
-revoke all on function public.anonymiser_credit_client(uuid, text, text) from public, anon;
-grant execute on function public.anonymiser_credit_client(uuid, text, text) to authenticated;
-
--- ---------------------------------------------------------------------------
--- 5. RPCs atomiques d'administration (`service_role` uniquement)
--- ---------------------------------------------------------------------------
-create or replace function public.provisionner_espace_patisserie_admin(
-  p_auth_user_id uuid,
-  p_nom_etab text,
-  p_nom_prop text,
-  p_email text,
-  p_telephone text default null,
-  p_duree_essai integer default 90,
-  p_mode_gratuit boolean default false
 )
 returns jsonb
 language plpgsql
@@ -2269,3 +2246,12 @@ begin
  if phone ~ '^00213' then phone:=substr(phone,3); end if;
  if phone !~ '^213[567][0-9]{8}$' then raise exception 'Telephone mobile algerien invalide'; end if;
  result:=public.vendre_panier(p_site_id,p_lignes,p_ticket,p_mode_paiement);
+ select * into sale from public.ventes where id=(result->>'sale_id')::uuid and client_id=c and site_id=p_site_id and ticket=p_ticket;
+ if not found then raise exception 'Vente non confirmee'; end if;
+ -- Lier un ticket à un autre numéro au rejeu est interdit.
+ if exists(select 1 from public.crm_ventes v join public.crm_clients cl on cl.id=v.crm_id where v.vente_id=sale.id and cl.telephone<>phone) then raise exception 'Ticket deja attribue a un autre client'; end if;
+ insert into public.crm_clients(client_id,telephone) values(c,phone) on conflict(client_id,telephone) do nothing;
+ select id into customer from public.crm_clients where client_id=c and telephone=phone for update;
+ insert into public.crm_ventes(vente_id,client_id,crm_id,montant_da) values(sale.id,c,customer,sale.total_ttc) on conflict(vente_id) do nothing returning vente_id into awarded;
+ if awarded is not null then
+   update public.crm_clients set visites=visites+1,total_depense_da=total_depense_da+sale.total_ttc,

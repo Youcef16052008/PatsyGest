@@ -1,42 +1,3 @@
-        select 1 from public.sites s
-         where s.id = site_id
-           and s.client_id = public.patisgest_mon_client()
-      )
-    )
-  );
-
-drop policy if exists charges_factures_update_owner on public.charges_factures;
-create policy charges_factures_update_owner on public.charges_factures
-  for update
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() = 'proprietaire'
-  )
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() = 'proprietaire'
-    and (
-      site_id is null
-      or exists (
-        select 1 from public.sites s
-         where s.id = site_id
-           and s.client_id = public.patisgest_mon_client()
-      )
-    )
-  );
-
-drop policy if exists charges_factures_delete_owner on public.charges_factures;
-create policy charges_factures_delete_owner on public.charges_factures
-  for delete
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() = 'proprietaire'
-  );
-
-revoke all on public.charges_factures from public, anon;
-grant select, insert, update, delete on public.charges_factures to authenticated, service_role;
-
--- ===== 68-solidification-backend-et-bases.sql =====
 -- =====================================================================
 -- Migration 68 — Solidification Backend & Bases PostgreSQL
 --
@@ -2796,3 +2757,31 @@ begin
     if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
     if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
     if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;
+    if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
+      raise exception 'Prix ou TVA article invalide.';
+    end if;
+
+    v_remaining := v_item.qte;
+    v_line_missing := 0;
+    v_consumed := '[]'::jsonb;
+
+    for r in
+      select l.id, l.qte_rest, l.numero
+        from public.lots l
+       where l.client_id = v_client
+         and l.article_id = v_art.id
+         and l.site_id = p_site_id
+         and not l.bloque
+         and l.qte_rest > 0
+         and (l.dlc is null or l.dlc >= v_today)
+       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
+         for update
+    loop
+      exit when v_remaining <= 0;
+      v_take := least(r.qte_rest, v_remaining);
+      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
+      v_remaining := round(v_remaining - v_take, 4);
+      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
+      v_all_lots := v_all_lots || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take, 'articleId', v_art.id);
+      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
+      values (v_client, v_art.id, r.id, p_site_id, 'vente', -v_take, v_art.pv_ht, v_ticket, 'Vente');

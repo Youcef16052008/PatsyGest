@@ -612,9 +612,15 @@
   },
   {
    "file": "84-verrouillage-pilote-pin-flow-export.sql",
-   "sha256": "bada95f7e58b338a258186c45ce18fd75ffbc505ab99d9e3375ada75c2f125be",
+   "sha256": "e490fc5e32c0c882c629ba9ea9c1835470397a96a87f3219c83addc170bd7583",
    "hors_fixture_pilote": true,
    "note": "Migration 84 : isolation PIN patron dans caisse_secrets, bcrypt, verrouillage 15 min après 5 échecs et RPC de statut."
+  },
+  {
+   "file": "85-fefo-determinisme-ports.sql",
+   "sha256": "2bf071e2770f7e112c552046a65b603e5b9c0c6c3409b00f1fe695971ad9cddd",
+   "hors_fixture_pilote": true,
+   "note": "Migration 85 : determinisme FEFO — tiebreak l.created_at sur toutes les fonctions public (port de l'audit 83, F-012)."
   }
  ],
  "exclus": [

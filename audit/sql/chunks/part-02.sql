@@ -1,9 +1,3 @@
-            loop
-              if not (v_hit = any(v_visited)) then v_next := array_append(v_next, v_hit); end if;
-            end loop;
-          end if;
-        end if;
-      end loop;
     end loop;
     v_frontier := v_next;
     v_depth := v_depth + 1;
@@ -2488,3 +2482,15 @@ insert into public.sous_domaines_reserves (nom, raison) values
   ('assets', 'assets'),
   ('status', 'page de statut'),
   ('support', 'support'),
+  ('aide', 'support'),
+  ('blog', 'contenu'),
+  ('demo', 'démonstration'),
+  ('test', 'test'),
+  ('staging', 'recette'),
+  ('dev', 'développement'),
+  ('patisgest', 'marque')
+on conflict (nom) do nothing;
+
+-- Lecture publique nécessaire ? Non : cette table ne contient aucune
+-- donnée personnelle, mais elle est lue par la fonction de réservation
+-- (SECURITY DEFINER) et non par le client. RLS activée sans policy =

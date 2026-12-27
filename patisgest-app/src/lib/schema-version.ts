@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 84;
-/** La migration 84 isole le PIN patron et active bcrypt avec verrouillage anti-bruteforce. */
-export const VERSION_SCHEMA_MINIMALE = 84;
+export const VERSION_SCHEMA_REQUISE = 85;
+/** La migration 85 verrouille le déterminisme FEFO (`l.created_at` tiebreak). */
+export const VERSION_SCHEMA_MINIMALE = 85;
 
 export type VerificationSchema =
   | { ok: true; version: number }
