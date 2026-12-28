@@ -300,3 +300,93 @@ clôture, shift_label conservé) → 91 (colonnes horaire ×2, RPC horaires,
 verrous `:bon:`, garde horaire) — vérifiées par SELECT.
 Reste au backlog (inchangé) : P2-15 résidus (quota anti-spam, partition
 journal) et lot P3.
+
+---
+
+## 6. Train 6 — « termine tout le rest » : P2-15 résidus + lot P3 complet
+
+Date : 2026-12-27 · Commit `b36e472` · Branch `arena/ba201e8f-patsygest`
+
+### P2-15 — Anti-spam notifications patron : EXÉCUTÉ
+Le scénario d'audit (« boutique fermée chaque soir → 8 alertes identiques »)
+est fermé par le déclencheur `a_notifications_patron_antispam` (92) :
+déduplication 12 h sur (client, type, cible_type, cible_id, **nom_produit**)
+en attente, puis plafond dur 20/(client, type)/jour (heure d'Algérie).
+Le drill a mordu deux fois : la première clé (sans `nom_produit`) collidait
+les alertes `nouveau_produit` (cible_id vide) légitimes de deux employés
+différents — corrigé après échec de `roadmap-vague4-db`.
+**Test qui mord** `tests/p15-journal-notifications.test.mjs` : doublon → 1
+ligne ; 25 tentatives → 20 gardées.
+
+### S19-F004 (compteur d'audit perdu) : DÉJÀ COUVERT PAR LA 87 — honnêteté
+La 87 implémentait déjà le compteur (`journal_incidents`, agrégat journalier
+best-effort). Un premier projet de compteur redondant dans la 92
+(`patisgest_audit_echecs` + vue) a ÉCRASÉ le corps de 87 — le drill
+(`migration-87-anonymisation`) l'a attrapé immédiatement. Retiré : la 92 ne
+touche plus `patisgest_journaliser`. Le test du train 6 vérifie le mécanisme
+de la 87 (sonde `check` → perte comptée, chemin sain → aucun faux incident).
+
+### S15-F004 — Journal d'audit partitionné par année : EXÉCUTÉ (migration 92)
+`journal_audit` devient une table PARTITIONNÉE par année (range sur
+`cree_le`, partitions 2025→2031 + défaut, PK `(id, cree_le)`, FK, 3 index,
+immuabilité, RLS et commentaires recréés à l'identique de 40, 340 lignes de
+prod reprises). Les purges légales futures (RI-06) se feront par
+DETACH/DROP de partition, jamais par DELETE. **Durcissement réel attrapé par
+le drill** : chaque partition est une table distincte qui n'applique PAS la
+RLS du parent — les droits par défaut (Supabase) rendaient chaque partition
+lisible par anon en contournant le politique du parent. La 92 révoque tout et
+active la RLS sur les 8 partitions (`serie-main-vitrine-db` repasse vert).
+
+### Lot P3 — tout traité
+- **S12-F007 (bidi CSV)** : U+202A–E / U+2066–9 SUPPRIMÉS de toute cellule
+  texte à l'export (falsification interne du comptable impossible) —
+  `csv.test` + `vague3-contrats` mis à jour (les RLO ne survivent plus à
+  l'export).
+- **S16-F002** : `patisgest-auth-ui.ts` → **`patisgest-brand-motion.ts`**
+  (+ test renommé, import mis à jour) — le moteur visuel n'augure plus de
+  l'authentification.
+- **S01-F001** : `cleServiceTestAutorisee` → **`admissionServiceRolePilote`**
+  + INVARIANT de déploiement documenté au point d'usage : la production ne
+  doit JAMAIS pointer vers le projet pilote `gmmjrzyhvihxvaqvuoxy` (en prod
+  la fonction est un no-op, la sécurité repose entièrement sur Supabase).
+- **S14-F001** : mémoïsation PAR CALCUL du moteur de coût — un losange de
+  sous-recettes partagées est calculé une fois ; les résultats incomplets ou
+  cycliques (dépendants du chemin) ne sont JAMAIS mémoïsés. Test qui mord :
+  si quelqu'un retire la mémo, `memo.has("S")` échoue.
+- **S14-F008** : budget de taille de build en CI (job `quality`, plafond
+  150 Mo hors cache `.next`) — une régression de bundle devient rouge en CI
+  au lieu d'invisible jusqu'aux caisses mobiles 4G DZ.
+- **S20-F001** : badge en fin de `npm test`
+  (`tests/zz-badge-ci.test.mjs`) : « 8 tests DB ignorés localement — couverts
+  en CI » (s'adapte si `CI=true`).
+
+### Réfutations documentées (preuve à l'ancre, rien codé)
+- **S12-F005 (signatures de bons)** : les signatures sont des NOMS texte
+  bornés (1–100 car., 62 l.296 + 91), pas de data URL ni de rendu `<img>` —
+  pas de surface taille/mime. Rien à borner.
+- **S11-F007 (visibilité de la file)** : la pill réseau affiche déjà le
+  compte d'éléments en attente (tickets + opérations), le bouton « Envoyer »
+  et le lien vers `/hors-ligne` (`network-status-pill.tsx` l.43-82). Le
+  critère « /hors-ligne OU pill » est satisfait par la pill.
+- **S17-F001 (garde secret démo au point d'usage)** : déjà en place depuis le
+  train 2 (`actions-auth.ts` l.31 : refus si `length < 32`).
+
+### Pins 91→92 (drill complet) et preuve globale
+`schema-version.ts` 92/92 · 24 fichiers de tests · 3 workflows
+(`CERT_EXPECTED_SCHEMA_VERSION: '92'`) · `certification-production.mjs` ·
+`observabilite-sondes.mjs` · `migrations/repetition.json` (+92, sha 91 revus)
+· chaîne : files=90, dernier=92, sha256=6259a74fc18742b0…be349be7c3a ·
+lint-sql : dette=0, violations=0.
+`npm test` : **1557 tests / 1549 pass / 0 fail / 8 skipped** (~472 s).
+
+### Production
+`migration_92_p15_antispam_journal_partitionne` appliquée
+(`evepzygucfxarpdnflzv`) → `version_schema`=**92** vérifié par SELECT :
+partitionnement `r`, 8 partitions, immuabilité sur le parent, **anon ne lit
+PAS `journal_audit_2026`**, déclencheur anti-spam actif, 340 lignes du
+journal préservées.
+
+**Le plan P2 et le lot P3 sont intégralement soldés.** Restent explicitement
+au backlog, hors périmètre des demandes : les renommages cosmétiques P3
+non listés au plan (aucun), rien d'autre — tout le « rest » de l'audit est
+exécuté ou réfuté avec preuve.
