@@ -7,6 +7,7 @@ import { lireVentesPeriode } from "@/lib/workspace-read";
 import { parseSyntheseJourCaisse, type DailyCashSynthese } from "@/lib/daily-cash-truth";
 import { computeConnectedRecipeUnitCosts, type ConnectedCostVersion } from "@/lib/connected-recipe-costs";
 import { computeCanonicalUnitCostMap, computeEffectiveOverheadPctFromDb } from "@/lib/recipe-cost-engine";
+import { computeSigOverheadPct } from "@/lib/module-loaders";
 import { lireLotsPourArticles, type ClientLots } from "@/lib/lots-batch";
 import { loadFreeRecipesCloud } from "@/lib/actions-free-recipes";
 import type { QuickPriceAlert } from "@/components/ingredient-impact-panel";

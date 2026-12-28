@@ -486,6 +486,11 @@ export function construireSyntheseG50Centimes(input: {
   }
   for (const a of input.avoirs) ajouter(a.tva, a.totalHT, a.totalTTC, -1, a.numero);
 
+  const montantParTaux = (taux: number): number =>
+    [...acc.entries()]
+      .filter(([tauxCourant]) => tauxCourant === taux)
+      .reduce((total, [, row]) => total + row.tva, 0);
+
   return {
     complete: nonVentilees.length === 0,
     lignes: [...acc.entries()]
@@ -497,6 +502,9 @@ export function construireSyntheseG50Centimes(input: {
         ttcCentimes: row.ttc,
         pieces: row.pieces.size,
       })),
+    tva_0_da: centsToDa(montantParTaux(0)),
+    tva_9_da: centsToDa(montantParTaux(9)),
+    tva_19_da: centsToDa(montantParTaux(19)),
     piecesNonVentilees: [...new Set(nonVentilees)].sort(),
   };
 }

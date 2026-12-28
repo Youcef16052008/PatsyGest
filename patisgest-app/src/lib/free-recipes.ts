@@ -1,8 +1,6 @@
 import { jourLocal } from "./workspace-data.ts";
 import { convertQuantity } from "./units-dz.ts";
 
-import { convertQuantity } from "./units-dz.ts";
-
 export type FreeUnit = "g" | "kg" | "ml" | "cl" | "L" | "pcs";
 export type FreePriceBasis = "total" | "par_kg" | "par_L" | "par_unite";
 
