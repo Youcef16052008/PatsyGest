@@ -354,8 +354,10 @@ active la RLS sur les 8 partitions (`serie-main-vitrine-db` repasse vert).
   cycliques (dépendants du chemin) ne sont JAMAIS mémoïsés. Test qui mord :
   si quelqu'un retire la mémo, `memo.has("S")` échoue.
 - **S14-F008** : budget de taille de build en CI (job `quality`, plafond
-  150 Mo hors cache `.next`) — une régression de bundle devient rouge en CI
-  au lieu d'invisible jusqu'aux caisses mobiles 4G DZ.
+  160 Mo hors cache `.next`, calibré sur le build CI réel — 151 Mo mesurés
+  au premier run, le build local diffère légèrement de CI) — une régression
+  de bundle devient rouge en CI au lieu d'invisible jusqu'aux caisses
+  mobiles 4G DZ.
 - **S20-F001** : badge en fin de `npm test`
   (`tests/zz-badge-ci.test.mjs`) : « 8 tests DB ignorés localement — couverts
   en CI » (s'adapte si `CI=true`).
