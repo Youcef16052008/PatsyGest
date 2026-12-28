@@ -55,7 +55,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run prepare:tessdata && npm run check:tessdata
-      - name: Vérifier l'intégrité de la chaîne SQL (01..85)
+      - name: Vérifier l'intégrité de la chaîne SQL (01..92)
         run: npm run build:chain -- --check
       - run: npm audit --omit=dev
       - run: npm run typecheck
