@@ -30,17 +30,17 @@ test('VAGUE 6 : la chaîne SQL et ses 12 fragments sont déterministes et sûrs'
     encoding: 'utf8',
   });
   assert.match(sortie, /CHECK OK/u);
-  assert.equal(meta.fichiers, 89);
-  assert.equal(meta.marqueurs, 89);
+  assert.equal(meta.fichiers, 90);
+  assert.equal(meta.marqueurs, 90);
   assert.equal(meta.parts, 12);
   assert.equal(meta.bytes, chaine.length);
   assert.equal(meta.sha256, sha256(chaine));
   // Couverture explicite (S18-F001) : le méta désigne la dernière migration.
-  assert.equal(meta.dernier_fichier, '91-p11-bons-horaires-vitrine.sql');
+  assert.equal(meta.dernier_fichier, '92-p15-antispam-journal-partitionne.sql');
   const texteChaine = chaine.toString('utf8');
-  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 89);
+  assert.equal((texteChaine.match(/^-- ===== /gmu) ?? []).length, 90);
   assert.match(texteChaine, /values \(1, 70\)/u);
-  assert.match(texteChaine, /values ?\(1, ?90, ?now\(\)\)/u);
+  assert.match(texteChaine, /values ?\(1, ?92, ?now\(\)\)/u);
   assert.match(texteChaine, /values\s*\(1,\s*78\)/u);
   assert.equal(meta.replay_patches, 1, 'correctifs de rejouabilité absents du manifeste'); // 4 correctifs creer_of retirés : les sources 07/17 sont corrigées à la racine (ACL 5-args, revoke conditionnel)
   assert.match(texteChaine, /ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1/u);

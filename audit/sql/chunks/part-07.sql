@@ -1,94 +1,3 @@
-
-  begin
-    insert into public.ventes
-      (client_id, site_id, numero, ticket, date_vente, source, mode_paiement, lignes, manquants, total_ht, total_ttc)
-    values
-      (v_client, p_site_id, v_numero, v_ticket, (now() at time zone 'Africa/Algiers')::date, 'caisse', v_mode, '[]'::jsonb, '[]'::jsonb, 0, 0)
-    returning id into v_sale_id;
-  exception when unique_violation then
-    select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source, v.lignes
-      into v_existing
-      from public.ventes v
-     where v.client_id = v_client and v.ticket = v_ticket
-     limit 1;
-    if v_existing.id is null then
-      raise;
-    end if;
-    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
-                     order by (x->>'articleId')::uuid)
-      into v_stocke
-      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x
-     where x->>'articleId' is not null;
-    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    return jsonb_build_object(
-      'sale_id', v_existing.id,
-      'numero', v_existing.numero,
-      'duplicate', true,
-      'missing', 0,
-      'totalHT', coalesce(v_existing.total_ht, 0),
-      'totalTTC', coalesce(v_existing.total_ttc, 0),
-      'modePaiement', v_existing.mode_paiement,
-      'lots', '[]'::jsonb
-    );
-  end;
-
-  for v_item in
-    select
-      (coalesce(x->>'articleId', x->>'article_id'))::uuid as article_id,
-      round(sum((x->>'qte')::numeric), 4) as qte
-    from jsonb_array_elements(p_lignes) x
-    group by (coalesce(x->>'articleId', x->>'article_id'))::uuid
-    order by (coalesce(x->>'articleId', x->>'article_id'))::uuid asc
-  loop
-    if v_item.article_id is null or v_item.qte is null or v_item.qte <= 0 or v_item.qte > 100000000 then
-      raise exception 'Ligne de panier invalide (produit ou quantite).';
-    end if;
-
-    select a.id, a.client_id, a.niveau, a.nom, a.code, a.pv_ht, a.tva
-      into v_art
-      from public.articles a where a.id = v_item.article_id;
-    if v_art.client_id is null then raise exception 'Article introuvable.'; end if;
-    if v_art.client_id <> v_client then raise exception 'Article hors perimetre.'; end if;
-    if v_art.niveau <> 'produit' then raise exception 'Seuls les produits finis peuvent etre vendus en caisse.'; end if;
-    if v_art.pv_ht is null or v_art.pv_ht <= 0 or v_art.tva is null or v_art.tva < 0 or v_art.tva > 100 then
-      raise exception 'Prix ou TVA article invalide.';
-    end if;
-
-    v_remaining := v_item.qte;
-    v_line_missing := 0;
-    v_consumed := '[]'::jsonb;
-
-    for r in
-      select l.id, l.qte_rest, l.numero
-        from public.lots l
-       where l.client_id = v_client
-         and l.article_id = v_art.id
-         and l.site_id = p_site_id
-         and not l.bloque
-         and l.qte_rest > 0
-         and (l.dlc is null or l.dlc >= (now() at time zone 'Africa/Algiers')::date)
-       order by l.congele asc, l.dlc asc nulls last, l.date_reception asc, l.id asc
-         for update
-    loop
-      exit when v_remaining <= 0;
-      v_take := least(r.qte_rest, v_remaining);
-      update public.lots l set qte_rest = l.qte_rest - v_take where l.id = r.id;
-      v_remaining := round(v_remaining - v_take, 4);
-      v_consumed := v_consumed || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take);
-      v_all_lots := v_all_lots || jsonb_build_object('lotId', r.id, 'numero', r.numero, 'qty', v_take, 'articleId', v_art.id);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
-      values (v_client, v_art.id, r.id, p_site_id, 'vente', -v_take, v_art.pv_ht, v_ticket, 'Vente');
-    end loop;
-
-    if v_remaining > 0 then
-      v_line_missing := v_remaining;
-      v_missing_total := round(v_missing_total + v_remaining, 4);
-      insert into public.mouvements (client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif)
       values (v_client, v_art.id, null, p_site_id, 'vente', -v_remaining, v_art.pv_ht, v_ticket, 'Vente sans stock');
       v_manquants := v_manquants || jsonb_build_object('articleId', v_art.id, 'qty', v_remaining);
     end if;
@@ -2925,3 +2834,104 @@ do $patch$
 declare
   v_src text;
   v_guard text := 'if public.patisgest_en_restauration(coalesce(new.client_id, old.client_id)) then return coalesce(new, old); end if;';
+begin
+  select pg_get_functiondef('public.lier_recette_catalogue()'::regprocedure) into v_src;
+  if position(v_guard in v_src) = 0 then
+    v_src := regexp_replace(v_src, E'\\mBEGIN\\M', E'BEGIN\n  ' || v_guard, 'i');
+    execute v_src;
+  end if;
+end
+$patch$;
+
+-- Vérification cross-tenant du dump, message historique conservé mot pour mot
+-- (une régression automatisée l'assert) + garde explicite
+-- `sorties_tiroir.site_id` (colonne texte sans clé étrangère SQL).
+create or replace function public.patisgest_verifier_references_tenant_dump(
+  p_dump jsonb,
+  p_client uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_fk record;
+  v_foreign boolean;
+  v_tables text[] := array[
+    'sites','fournisseurs','articles','conversions','parametres_couts',
+    'recette_familles','recette_versions','lots','mouvements','historique_prix',
+    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
+    'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
+    'non_conformites','taches_planning',
+    'avoirs','credits_clients','recettes_libres','notifications_patron',
+    'demandes_donnees','connectivite_alertes','acces_equipe',
+    'sig_configurations','sig_snapshots','pointages_avances','dettes_fournisseurs',
+    'alertes_vitrine','bons_transfert_signes','crm_clients','crm_ventes',
+    'charges_factures',
+    'sorties_tiroir','cake_dz_metadata','pricing_hub_configs','pointages_express','dettes_grossistes'
+  ];
+begin
+  if exists (
+    select 1
+      from jsonb_array_elements(p_dump->'tables') as t(item)
+      cross join lateral jsonb_array_elements(
+        case when jsonb_typeof(t.item->'lignes') = 'array' then t.item->'lignes' else '[]'::jsonb end
+      ) as r(item)
+     where t.item->>'table' = 'sorties_tiroir'
+       and nullif(btrim(coalesce(r.item->>'site_id', '')), '') is not null
+       and not exists (
+         select 1 from public.sites s
+          where s.id::text = r.item->>'site_id' and s.client_id = p_client
+       )
+       and not exists (
+         select 1
+           from jsonb_array_elements(p_dump->'tables') as st(item)
+           cross join lateral jsonb_array_elements(
+             case when jsonb_typeof(st.item->'lignes') = 'array' then st.item->'lignes' else '[]'::jsonb end
+           ) as sr(item)
+          where st.item->>'table' = 'sites'
+            and sr.item->>'id' = r.item->>'site_id'
+            and sr.item->>'client_id' = p_client::text
+       )
+  ) then
+    raise exception 'sorties_tiroir.site_id hors perimetre : restauration refusee.';
+  end if;
+
+  for v_fk in
+    select child.relname as child_table,
+           child_col.attname as child_column,
+           parent.relname as parent_table
+      from pg_catalog.pg_constraint fk
+      join pg_catalog.pg_class child on child.oid = fk.conrelid
+      join pg_catalog.pg_namespace child_ns on child_ns.oid = child.relnamespace
+      join pg_catalog.pg_class parent on parent.oid = fk.confrelid
+      join pg_catalog.pg_namespace parent_ns on parent_ns.oid = parent.relnamespace
+      join pg_catalog.pg_attribute child_col on child_col.attrelid = child.oid and child_col.attnum = fk.conkey[1]
+      join pg_catalog.pg_attribute parent_col on parent_col.attrelid = parent.oid and parent_col.attnum = fk.confkey[1]
+     where fk.contype = 'f'
+       and child_ns.nspname = 'public' and parent_ns.nspname = 'public'
+       and array_length(fk.conkey, 1) = 1 and array_length(fk.confkey, 1) = 1
+       and parent_col.attname = 'id'
+       and child.relname = any (v_tables) and parent.relname = any (v_tables)
+       and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = child.oid and a.attname = 'client_id' and not a.attisdropped)
+       and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = parent.oid and a.attname = 'client_id' and not a.attisdropped)
+  loop
+    execute pg_catalog.format($sql$
+      select exists (
+        select 1
+          from jsonb_array_elements($1->'tables') as t(item)
+          cross join lateral jsonb_array_elements(
+            case when jsonb_typeof(t.item->'lignes') = 'array' then t.item->'lignes' else '[]'::jsonb end
+          ) as child_row(item)
+         where t.item->>'table' = %L
+           and child_row.item->>%L is not null
+           and (
+             exists (select 1 from public.%I parent_row where parent_row.id::text = child_row.item->>%L and parent_row.client_id is distinct from $2)
+             or (
+               not exists (select 1 from public.%I parent_row where parent_row.id::text = child_row.item->>%L and parent_row.client_id = $2)
+               and not exists (
+                 select 1
+                   from jsonb_array_elements($1->'tables') as target_table(item)
+                   cross join lateral jsonb_array_elements(
+                     case when jsonb_typeof(target_table.item->'lignes') = 'array' then target_table.item->'lignes' else '[]'::jsonb end

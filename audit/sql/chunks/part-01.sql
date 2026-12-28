@@ -2996,3 +2996,18 @@ begin
       raise exception 'Trop d''options (50 max).';
     end if;
     for o in select value from jsonb_array_elements(p_options) loop
+      v_nom := trim(coalesce(o->>'name', ''));
+      v_cout := (o->>'cout')::numeric;
+      v_min := (o->>'minutes')::integer;
+      if v_nom = '' or length(v_nom) > 100 then raise exception 'Option : nom requis (100 max).'; end if;
+      if v_cout is null or v_cout < 0 or v_cout > 1000000000 then
+        raise exception 'Option : cout invalide.';
+      end if;
+      if v_min is null or v_min < 0 or v_min > 100000 then
+        raise exception 'Option : duree invalide.';
+      end if;
+      v_opts := v_opts || jsonb_build_object('name', v_nom, 'cout', v_cout, 'minutes', v_min);
+    end loop;
+  end if;
+
+  select k.* into c from public.cakes k where k.id = p_id for update;

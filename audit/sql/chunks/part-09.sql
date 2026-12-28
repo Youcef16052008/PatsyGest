@@ -1,156 +1,3 @@
-
-revoke all on public.labo_ordres_fabrication from public, anon;
-grant select on public.labo_ordres_fabrication to authenticated, service_role;
-
-create or replace view public.labo_cakes with (security_barrier = true) as
-  select id, client_id, numero, client_nom, telephone, date_event, nb_parts, statut,
-         cgv, version_id, site_id, qte_fabrication, of_id, created_at, kitchen_stage
-    from public.cakes
-   where client_id = public.patisgest_mon_client()
-     and public.patisgest_mon_role() in ('labo', 'proprietaire')
-     and public.patisgest_site_autorise(site_id)
-     and (public.patisgest_module_autorise('cake-design') or public.patisgest_module_autorise('planning'));
-
-revoke all on public.labo_cakes from public, anon;
-grant select on public.labo_cakes to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 2. Helper interne : dernier prix d'achat unitaire connu > 0 (ML-07 & ML-08)
--- ---------------------------------------------------------------------------
-create or replace function public.patisgest_dernier_pu_connu(
-  p_client uuid,
-  p_article_id uuid,
-  p_fournisseur_id uuid default null
-)
-returns numeric
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_pu numeric := null;
-begin
-  if p_client is null or p_article_id is null then
-    return 0;
-  end if;
-
-  if p_fournisseur_id is not null then
-    select h.pu into v_pu
-      from public.historique_prix h
-     where h.client_id = p_client
-       and h.article_id = p_article_id
-       and h.fournisseur_id = p_fournisseur_id
-       and h.pu > 0
-     order by h.date_prix desc, h.created_at desc
-     limit 1;
-    if v_pu is not null and v_pu > 0 then
-      return v_pu;
-    end if;
-  end if;
-
-  select h.pu into v_pu
-    from public.historique_prix h
-   where h.client_id = p_client
-     and h.article_id = p_article_id
-     and h.pu > 0
-   order by h.date_prix desc, h.created_at desc
-   limit 1;
-  if v_pu is not null and v_pu > 0 then
-    return v_pu;
-  end if;
-
-  select l.pu into v_pu
-    from public.lots l
-   where l.client_id = p_client
-     and l.article_id = p_article_id
-     and l.pu > 0
-   order by l.date_reception desc, l.created_at desc
-   limit 1;
-  if v_pu is not null and v_pu > 0 then
-    return v_pu;
-  end if;
-
-  select a.dernier_pu_achat into v_pu
-    from public.articles a
-   where a.client_id = p_client
-     and a.id = p_article_id
-     and a.dernier_pu_achat > 0
-   limit 1;
-
-  return coalesce(v_pu, 0);
-end
-$fn$;
-revoke all on function public.patisgest_dernier_pu_connu(uuid, uuid, uuid) from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- 3. LOT A — Persistance étape labo en DB (Track 2.4)
--- ---------------------------------------------------------------------------
-create or replace function public.enregistrer_etape_cuisine(
-  p_target_type text,
-  p_target_id uuid,
-  p_stage text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_stage text := lower(btrim(coalesce(p_stage, '')));
-  v_type text := lower(btrim(coalesce(p_target_type, '')));
-  v_site_id uuid;
-begin
-  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null or v_role not in ('proprietaire', 'labo') then
-    raise exception 'Avancement labo reserve au proprietaire et au labo.' using errcode = '42501';
-  end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  if p_target_id is null then raise exception 'Cible obligatoire.'; end if;
-  if v_stage not in ('todo', 'prep', 'baking', 'decor', 'ready') then
-    raise exception 'Etape cuisine invalide.';
-  end if;
-
-  if v_type = 'cake' then
-    select k.site_id into v_site_id
-      from public.cakes k
-     where k.id = p_target_id and k.client_id = v_client
-     for update;
-    if not found then raise exception 'Commande gateau introuvable.'; end if;
-    if v_site_id is not null and not public.patisgest_site_autorise(v_site_id) then
-      raise exception 'Site non autorise.' using errcode = '42501';
-    end if;
-    update public.cakes set kitchen_stage = v_stage where id = p_target_id;
-  elsif v_type = 'of' then
-    select o.site_id into v_site_id
-      from public.ordres_fabrication o
-     where o.id = p_target_id and o.client_id = v_client
-     for update;
-    if not found then raise exception 'OF introuvable.'; end if;
-    if v_site_id is not null and not public.patisgest_site_autorise(v_site_id) then
-      raise exception 'Site non autorise.' using errcode = '42501';
-    end if;
-    update public.ordres_fabrication set kitchen_stage = v_stage where id = p_target_id;
-  else
-    raise exception 'Type cible invalide (cake ou of).';
-  end if;
-
-  return jsonb_build_object('ok', true, 'target_type', v_type, 'target_id', p_target_id, 'stage', v_stage);
-end
-$fn$;
-revoke all on function public.enregistrer_etape_cuisine(text, uuid, text) from public, anon, authenticated;
-grant execute on function public.enregistrer_etape_cuisine(text, uuid, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 4. LOT A — Frais de livraison & caution présentoir persistés en DB sur cakes
--- ---------------------------------------------------------------------------
 create or replace function public.maj_cake_frais_caution(
   p_id uuid,
   p_frais_livraison_da numeric default null,
@@ -3026,3 +2873,140 @@ declare
   v_total integer := 0;
   v_imported integer := 0;
   v_produits integer := 0;
+  v_matieres integer := 0;
+  v_site_id uuid;
+  v_lots_init integer := 0;
+  v_stock_init boolean := false;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+begin
+  if v_auth is null then
+    raise exception 'Non authentifie.';
+  end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u
+   where u.auth_user_id = v_auth
+   limit 1;
+  if v_client is null then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_role <> 'proprietaire' then
+    raise exception 'Reserve au proprietaire.';
+  end if;
+  if v_activite not in ('mixte', 'boulangerie', 'viennoiserie', 'patisserie', 'cake_shop') then
+    raise exception 'Activite invalide.';
+  end if;
+  if v_tva not in ('ifu_0', 'reel_dz') then
+    raise exception 'Regime TVA invalide.';
+  end if;
+
+  v_regime_fiscal := case when v_tva = 'ifu_0' then 'IFU' else 'REEL' end;
+
+  update public.clients c
+     set regime_fiscal = v_regime_fiscal
+   where c.id = v_client;
+
+  with pack(code, nom, niveau, unite, seuil, prix_da, tva_reel, secteur) as (
+    values
+    -- 19 produits finis DZ (6 boulangerie, 4 viennoiserie, 6 pâtisserie, 3 cake_shop)
+    ('PF-BGO', 'Baguette ordinaire (subventionnée)', 'produit', 'pcs', 100, 10, 0, 'boulangerie'),
+    ('PF-BAG', 'Baguette améliorée / traditionnelle', 'produit', 'pcs', 60, 15, 0, 'boulangerie'),
+    ('PF-PCM', 'Pain complet / céréales', 'produit', 'pcs', 20, 50, 9, 'boulangerie'),
+    ('PF-KHD', 'Khobz Dar / Pain maison', 'produit', 'pcs', 20, 70, 9, 'boulangerie'),
+    ('PF-MAT', 'Matlouh traditionnel', 'produit', 'pcs', 20, 60, 9, 'boulangerie'),
+    ('PF-SND', 'Pain sandwich / Burger', 'produit', 'pcs', 30, 40, 9, 'boulangerie'),
+    ('PF-BRI', 'Brioche artisanale', 'produit', 'pcs', 12, 160, 19, 'viennoiserie'),
+    ('PF-CRO', 'Croissant au beurre', 'produit', 'pcs', 24, 60, 19, 'viennoiserie'),
+    ('PF-PAC', 'Pain au chocolat', 'produit', 'pcs', 24, 70, 19, 'viennoiserie'),
+    ('PF-CHP', 'Chausson aux pommes', 'produit', 'pcs', 12, 90, 19, 'viennoiserie'),
+    ('PF-MIL', 'Mille-feuille vanille', 'produit', 'pcs', 12, 180, 19, 'patisserie'),
+    ('PF-ECL', 'Éclair au chocolat', 'produit', 'pcs', 12, 200, 19, 'patisserie'),
+    ('PF-TAR', 'Tartelette fruits', 'produit', 'pcs', 10, 240, 19, 'patisserie'),
+    ('PF-BAK', 'Baklawa amandes', 'produit', 'kg', 3, 3200, 19, 'patisserie'),
+    ('PF-MAK', 'Makrout el louz / miel', 'produit', 'kg', 4, 1800, 19, 'patisserie'),
+    ('PF-KAL', 'Kalb El Louz', 'produit', 'pcs', 20, 120, 19, 'patisserie'),
+    ('PF-ANN', 'Gâteau anniversaire (10 parts)', 'produit', 'pcs', 2, 3800, 19, 'cake_shop'),
+    ('PF-BEN', 'Bento Cake personnalisé', 'produit', 'pcs', 4, 1600, 19, 'cake_shop'),
+    ('PF-CUP', 'Boîte 6 Cupcakes décorés', 'produit', 'boîte', 4, 1200, 19, 'cake_shop'),
+    -- 16 matières premières DZ
+    ('MP-FSB', 'Farine subventionnée (sac 50 kg)', 'matiere', 'kg', 100, 20, 0, 'boulangerie'),
+    ('MP-FAR', 'Farine libre T45 / T55 pâtissière', 'matiere', 'kg', 25, 95, 9, 'commun'),
+    ('MP-SEM', 'Semoule fine / moyenne / grosse', 'matiere', 'kg', 25, 115, 9, 'commun'),
+    ('MP-LEV', 'Levure boulangère fraîche', 'matiere', 'kg', 3, 420, 9, 'boulangerie'),
+    ('MP-AME', 'Améliorant pain boulanger', 'matiere', 'kg', 2, 1400, 19, 'boulangerie'),
+    ('MP-BEU', 'Beurre de tourage / pâtissier', 'matiere', 'kg', 10, 950, 19, 'commun'),
+    ('MP-SME', 'Smen / Beurre clarifié', 'matiere', 'kg', 5, 1200, 19, 'patisserie'),
+    ('MP-SUC', 'Sucre cristallisé', 'matiere', 'kg', 15, 110, 9, 'commun'),
+    ('MP-LAI', 'Lait entier', 'matiere', 'L', 12, 90, 9, 'commun'),
+    ('MP-OEU', 'Œufs frais (plateau 30)', 'matiere', 'pcs', 60, 22, 9, 'commun'),
+    ('MP-AMA', 'Amandes blanchies / mondées', 'matiere', 'kg', 5, 2050, 19, 'patisserie'),
+    ('MP-PIS', 'Pistaches décortiquées', 'matiere', 'kg', 2, 3600, 19, 'patisserie'),
+    ('MP-MIE', 'Miel pur', 'matiere', 'kg', 4, 750, 9, 'patisserie'),
+    ('MP-MAZ', 'Eau de fleur d''oranger (Mazhar)', 'matiere', 'L', 4, 320, 19, 'patisserie'),
+    ('MP-CHO', 'Chocolat noir pâtissier', 'matiere', 'kg', 4, 1800, 19, 'commun'),
+    ('MP-CRE', 'Crème fraîche 35 %', 'matiere', 'L', 6, 780, 19, 'commun')
+  ),
+  selection as (
+    select
+      code,
+      nom,
+      niveau,
+      unite,
+      seuil::numeric(12,3) as seuil,
+      case
+        when v_tva = 'ifu_0' then prix_da::numeric
+        else round((prix_da::numeric / (1 + tva_reel::numeric / 100))::numeric, 2)
+      end as pv_ht,
+      case when v_tva = 'ifu_0' then 0 else tva_reel end::numeric(5,2) as tva
+    from pack
+    where v_activite = 'mixte' or secteur = 'commun' or secteur = v_activite
+  ),
+  insere as (
+    insert into public.articles (
+      client_id, code, nom, niveau, unite, seuil, pv_ht, tva, allergenes, traces
+    )
+    select v_client, code, nom, niveau, unite, seuil, pv_ht, tva,
+           '{}'::text[], '{}'::text[]
+      from selection
+    on conflict (client_id, code) do nothing
+    returning 1
+  )
+  select
+    (select count(*)::int from selection),
+    (select count(*)::int from insere),
+    (select count(*)::int from selection where niveau = 'produit'),
+    (select count(*)::int from selection where niveau = 'matiere')
+    into v_total, v_imported, v_produits, v_matieres;
+
+  if coalesce(p_stock_depart, false) then
+    select s.id into v_site_id
+      from public.sites s
+     where s.client_id = v_client
+     order by (s.type = 'boutique') desc, s.created_at asc
+     limit 1;
+
+    if v_site_id is not null then
+      with init_lots as (
+        insert into public.lots (
+          client_id, article_id, site_id, numero, qte_init, qte_rest, pu, date_reception, ref
+        )
+        select
+          v_client,
+          a.id,
+          v_site_id,
+          'INIT-' || a.code,
+          greatest(coalesce(a.seuil, 1), 1),
+          greatest(coalesce(a.seuil, 1), 1),
+          coalesce(a.pv_ht, 0),
+          v_today,
+          'stock-depart-pack-dz'
+        from public.articles a
+        where a.client_id = v_client
+          and a.code like any (array['PF-%', 'MP-%'])
+          and not exists (
+            select 1 from public.lots l
+             where l.client_id = v_client and l.article_id = a.id
+          )
+        on conflict do nothing
+        returning 1
+      )
+      select count(*)::int into v_lots_init from init_lots;

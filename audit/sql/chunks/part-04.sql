@@ -1,56 +1,3 @@
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.'; end if;
-  if v_role <> 'proprietaire' then raise exception 'Reserve au proprietaire.'; end if;
-  if p_decision not in ('approuve', 'corrige', 'bloque') then
-    raise exception 'Decision invalide.';
-  end if;
-
-  select * into v_row
-    from public.notifications_patron
-   where id = p_alerte_id and client_id = v_client
-   for update;
-
-  if not found then raise exception 'Notification introuvable.'; end if;
-
-  if p_decision = 'corrige' then
-    if p_nouveau_prix is null or p_nouveau_prix <= 0 then
-      raise exception 'Nouveau prix positif requis.';
-    end if;
-    v_prix_final := round(p_nouveau_prix::numeric, 2);
-  elsif p_decision = 'approuve' then
-    v_prix_final := v_row.prix_saisi_da;
-  else
-    v_prix_final := null;
-  end if;
-
-  update public.notifications_patron
-     set traite_statut = p_decision,
-         prix_final_da = v_prix_final,
-         traite_par = v_auth,
-         traite_at = now()
-   where id = v_row.id;
-
-  if v_row.cible_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-    v_uuid := v_row.cible_id::uuid;
-    if v_row.cible_type = 'recette_libre' and to_regclass('public.recettes_libres') is not null then
-      update public.recettes_libres
-         set prix_vente_da = coalesce(v_prix_final, prix_vente_da),
-             statut_prix = case when p_decision = 'bloque' then 'bloque' else 'valide' end,
-             updated_at = now()
-       where id = v_uuid and client_id = v_client;
-    elsif v_row.cible_type = 'article' then
-      update public.articles
-         set pv_ht = coalesce(v_prix_final, pv_ht)
-       where id = v_uuid and client_id = v_client;
-    end if;
-  end if;
-
-  return jsonb_build_object('id', v_row.id, 'statut', p_decision, 'prix_final_da', v_prix_final);
-end;
-$$;
-
-revoke execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) from public, anon;
-grant execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) to authenticated, service_role;
 
 -- ===== 49-wave3-wave4.sql =====
 -- Migration 48 — Wave 3 & 4 : Photos produits (B.1) & justificatifs factures (B.4)
@@ -3022,4 +2969,60 @@ begin if public.patisgest_mon_role() = 'labo' then raise exception 'Reserve au c
     -- 53 : un ticket n'est réutilisable que sur le même site, pour une vente
     -- de caisse, avec le même règlement et exactement le même panier.
     if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
+    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    return jsonb_build_object(
+      'sale_id', v_existing.id,
+      'numero', v_existing.numero,
+      'duplicate', true,
+      'missing', 0,
+      'totalHT', v_existing.total_ht,
+      'totalTTC', v_existing.total_ttc,
+      'modePaiement', v_existing.mode_paiement,
+      'lots', '[]'::jsonb
+    );
+  end if;
+
+  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
+  if v_site_client is null then raise exception 'Site introuvable.'; end if;
+  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
+  -- Migration 59 : un caissier ne vend que sur un site qui lui est affecte.
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
+  end if;
+
+  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
+
+  begin
+    insert into public.ventes
+      (client_id, site_id, numero, ticket, date_vente, source, mode_paiement, lignes, manquants, total_ht, total_ttc)
+    values
+      (v_client, p_site_id, v_numero, v_ticket, (now() at time zone 'Africa/Algiers')::date, 'caisse', v_mode, '[]'::jsonb, '[]'::jsonb, 0, 0)
+    returning id into v_sale_id;
+  exception when unique_violation then
+    -- Course entre deux transactions sur le même ticket : on refait la même
+    -- vérification que ci-dessus, jamais un « duplicate » aveugle.
+    select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source, v.lignes
+      into v_existing
+      from public.ventes v
+     where v.client_id = v_client and v.ticket = v_ticket
+     limit 1;
+    if v_existing.id is null then
+      raise;
+    end if;
+    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
+      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
+    end if;
+    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
+                     order by (x->>'articleId')::uuid)
+      into v_stocke
+      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
+    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
       raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';

@@ -95,12 +95,12 @@ test('exception de test : branche et projet exacts uniquement, promotion interdi
 });
 
 test('une clé privilégiée de production ou opaque est refusée en aperçu test', async () => {
-  const { cleServiceTestAutorisee } = await import('../src/lib/preview-service-key.ts');
+  const { admissionServiceRolePilote } = await import('../src/lib/preview-service-key.ts');
   const fakeJwt = (ref, role) => `x.${Buffer.from(JSON.stringify({ref, role})).toString('base64url')}.x`;
-  assert.equal(cleServiceTestAutorisee('preview', '1', fakeJwt('gmmjrzyhvihxvaqvuoxy', 'service_role')), true);
+  assert.equal(admissionServiceRolePilote('preview', '1', fakeJwt('gmmjrzyhvihxvaqvuoxy', 'service_role')), true);
   for (const key of [fakeJwt('evepzygucfxarpdnflzv', 'service_role'), fakeJwt('gmmjrzyhvihxvaqvuoxy', 'anon'), 'sb_secret_opaque', '']) {
-    assert.equal(cleServiceTestAutorisee('preview', '1', key), false);
+    assert.equal(admissionServiceRolePilote('preview', '1', key), false);
   }
-  assert.equal(cleServiceTestAutorisee('preview', '0', fakeJwt('gmmjrzyhvihxvaqvuoxy', 'service_role')), false);
-  assert.equal(cleServiceTestAutorisee('production', undefined, 'sb_secret_opaque'), true);
+  assert.equal(admissionServiceRolePilote('preview', '0', fakeJwt('gmmjrzyhvihxvaqvuoxy', 'service_role')), false);
+  assert.equal(admissionServiceRolePilote('production', undefined, 'sb_secret_opaque'), true);
 });

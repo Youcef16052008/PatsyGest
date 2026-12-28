@@ -1,38 +1,3 @@
-  for all to authenticated
-  using (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  )
-  with check (
-    client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'labo')
-  );
-
--- Lecture interne : tout le personnel (le vendeur doit voir la photo en
--- caisse). La lecture PUBLIQUE passe par la vue, jamais par cette table.
-drop policy if exists vitrine_photos_lecture on public.vitrine_photos;
-create policy vitrine_photos_lecture on public.vitrine_photos
-  for select to authenticated
-  using (client_id = public.patisgest_mon_client());
-
--- ------------------------------------------- 4. demandes de visiteurs
--- Une demande n'est PAS un devis : elle n'a ni prix ni acompte, et le
--- vendeur n'a pas le droit de la modifier — seulement de l'accepter
--- (elle devient un devis à chiffrer) ou de la refuser.
-alter table public.cakes
-  add column if not exists origine text not null default 'interne',
-  add column if not exists cle_vitrine text,
-  add column if not exists statut_note text;
-
-do $$
-begin
-  if not exists (select 1 from pg_constraint where conname = 'cakes_origine_valeurs') then
-    alter table public.cakes add constraint cakes_origine_valeurs
-      check (origine in ('interne', 'vitrine'));
-  end if;
-end $$;
-
--- Le statut « demande » n'existait pas. On remplace la contrainte en
 -- conservant l'ordre logique du cycle de vie ; « demande » est en tête.
 do $$
 begin
@@ -2918,3 +2883,56 @@ declare
 begin
   if v_auth is null then raise exception 'Non authentifie.'; end if;
   select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.'; end if;
+  if v_role <> 'proprietaire' then raise exception 'Reserve au proprietaire.'; end if;
+  if p_decision not in ('approuve', 'corrige', 'bloque') then
+    raise exception 'Decision invalide.';
+  end if;
+
+  select * into v_row
+    from public.notifications_patron
+   where id = p_alerte_id and client_id = v_client
+   for update;
+
+  if not found then raise exception 'Notification introuvable.'; end if;
+
+  if p_decision = 'corrige' then
+    if p_nouveau_prix is null or p_nouveau_prix <= 0 then
+      raise exception 'Nouveau prix positif requis.';
+    end if;
+    v_prix_final := round(p_nouveau_prix::numeric, 2);
+  elsif p_decision = 'approuve' then
+    v_prix_final := v_row.prix_saisi_da;
+  else
+    v_prix_final := null;
+  end if;
+
+  update public.notifications_patron
+     set traite_statut = p_decision,
+         prix_final_da = v_prix_final,
+         traite_par = v_auth,
+         traite_at = now()
+   where id = v_row.id;
+
+  if v_row.cible_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    v_uuid := v_row.cible_id::uuid;
+    if v_row.cible_type = 'recette_libre' and to_regclass('public.recettes_libres') is not null then
+      update public.recettes_libres
+         set prix_vente_da = coalesce(v_prix_final, prix_vente_da),
+             statut_prix = case when p_decision = 'bloque' then 'bloque' else 'valide' end,
+             updated_at = now()
+       where id = v_uuid and client_id = v_client;
+    elsif v_row.cible_type = 'article' then
+      update public.articles
+         set pv_ht = coalesce(v_prix_final, pv_ht)
+       where id = v_uuid and client_id = v_client;
+    end if;
+  end if;
+
+  return jsonb_build_object('id', v_row.id, 'statut', p_decision, 'prix_final_da', v_prix_final);
+end;
+$$;
+
+revoke execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) from public, anon;
+grant execute on function public.traiter_alerte_prix_patron(uuid, text, numeric) to authenticated, service_role;

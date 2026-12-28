@@ -60,8 +60,8 @@ test('H18-01/H20-02 : le manifeste 01→78 a un test actif, sans todo 01→43', 
   const chaine = chaineDeploiement();
   assert.doesNotMatch(source, /^\s*test\.todo\(/m);
   assert.match(source, /appliquerChaineActive/);
-  // La chaîne active compte 89 fichiers, sans le seed, jusqu'à la migration 90.
-  assert.equal(chaine.length, 89);
+  // La chaîne active compte 90 fichiers, sans le seed, jusqu'à la migration 92.
+  assert.equal(chaine.length, 90);
   assert.equal(chaine[0], '01-socle.sql');
-  assert.equal(chaine.at(-1), '91-p11-bons-horaires-vitrine.sql');
+  assert.equal(chaine.at(-1), '92-p15-antispam-journal-partitionne.sql');
 });

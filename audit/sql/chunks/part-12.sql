@@ -1,209 +1,3 @@
-           updated_at = now()
-     where id = v_credit.id and client_id = v_client;
-  end if;
-
-  return jsonb_build_object(
-    'credit_id', v_credit.id,
-    'avoir_total_da', v_total_avoir,
-    'nouveau_total_da', v_new_total,
-    'montant_regle_da', v_credit.montant_regle_da,
-    'reste_da', round(greatest(0, v_new_total - v_credit.montant_regle_da), 2),
-    'statut', v_new_statut,
-    'avoirs', v_avoirs
-  );
-end
-$fn$;
-revoke all on function public.enregistrer_retour_invendus_b2b(uuid, jsonb, text) from public, anon, authenticated;
-grant execute on function public.enregistrer_retour_invendus_b2b(uuid, jsonb, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 4. M10 — `encaisser_reglement_fifo_client` : lettrage strict FIFO
--- ---------------------------------------------------------------------------
-create or replace function public.encaisser_reglement_fifo_client(
-  p_client_nom text,
-  p_montant_da numeric,
-  p_site_id uuid,
-  p_mode_reglement text,
-  p_note text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_auth uuid := auth.uid();
-  v_client uuid;
-  v_role text;
-  v_nom_key text := lower(btrim(coalesce(p_client_nom, '')));
-  v_montant numeric := round(coalesce(p_montant_da, 0), 2);
-  v_mode text := lower(btrim(coalesce(p_mode_reglement, 'especes')));
-  v_note text := left(btrim(coalesce(p_note, 'Reglement FIFO')), 200);
-  v_total_reste numeric := 0;
-  v_remaining numeric;
-  v_row public.credits_clients%rowtype;
-  v_row_reste numeric;
-  v_take numeric;
-  v_new_regle numeric;
-  v_new_statut text;
-  v_entry jsonb;
-  v_allocs jsonb := '[]'::jsonb;
-  v_now timestamptz := now();
-begin
-  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
-  if v_client is null then raise exception 'Compte introuvable.' using errcode = '42501'; end if;
-  if v_role not in ('proprietaire', 'vendeur') then
-    raise exception 'Encaissement credit reserve au proprietaire ou au vendeur.' using errcode = '42501';
-  end if;
-  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
-    raise exception 'Acces equipe suspendu.' using errcode = '42501';
-  end if;
-  perform public.patisgest_exiger_modules(array['caisse']);
-
-  if v_nom_key = '' then raise exception 'Nom du client obligatoire.'; end if;
-  if v_montant <= 0 or v_montant > 100000000 then raise exception 'Montant invalide.'; end if;
-  if v_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') then
-    raise exception 'Mode de reglement invalide.';
-  end if;
-  if p_site_id is null or not exists (
-    select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client
-  ) then
-    raise exception 'Boutique obligatoire ou hors perimetre.' using errcode = '22023';
-  end if;
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Boutique non autorisee pour ce compte.' using errcode = '42501';
-  end if;
-
-  -- Verrouiller toutes les lignes ouvertes du client dans l'ordre FIFO.
-  perform 1
-     from public.credits_clients cc
-    where cc.client_id = v_client
-      and cc.statut = 'ouvert'
-      and lower(btrim(cc.nom_debiteur)) = v_nom_key
-      for update;
-
-  select coalesce(sum(greatest(0, cc.montant_total_da - cc.montant_regle_da)), 0)
-    into v_total_reste
-    from public.credits_clients cc
-   where cc.client_id = v_client
-     and cc.statut = 'ouvert'
-     and lower(btrim(cc.nom_debiteur)) = v_nom_key;
-
-  if v_total_reste <= 0 then
-    raise exception 'Aucune creance ouverte pour ce client.' using errcode = 'P0001';
-  end if;
-  if v_montant > round(v_total_reste, 2) then
-    raise exception 'Le montant (% DA) depasse le total du (% DA).', v_montant, round(v_total_reste, 2)
-      using errcode = 'P0001';
-  end if;
-
-  v_remaining := v_montant;
-  for v_row in
-    select *
-      from public.credits_clients cc
-     where cc.client_id = v_client
-       and cc.statut = 'ouvert'
-       and lower(btrim(cc.nom_debiteur)) = v_nom_key
-       and cc.montant_regle_da < cc.montant_total_da
-     order by cc.created_at asc, cc.id asc
-  loop
-    exit when v_remaining <= 0;
-    v_row_reste := round(greatest(0, v_row.montant_total_da - v_row.montant_regle_da), 2);
-    v_take := round(least(v_remaining, v_row_reste), 2);
-    if v_take <= 0 then continue; end if;
-
-    v_new_regle := round(v_row.montant_regle_da + v_take, 2);
-    v_new_statut := case when v_new_regle >= v_row.montant_total_da then 'solde' else 'ouvert' end;
-    v_entry := jsonb_build_object(
-      'montant_da', v_take,
-      'mode', v_mode,
-      'site_id', p_site_id::text,
-      'note', v_note,
-      'at', v_now,
-      'par', v_auth
-    );
-
-    update public.credits_clients
-       set montant_regle_da = v_new_regle,
-           statut = v_new_statut,
-           reglements = coalesce(reglements, '[]'::jsonb) || jsonb_build_array(v_entry),
-           updated_at = v_now
-     where id = v_row.id and client_id = v_client;
-
-    v_allocs := v_allocs || jsonb_build_array(jsonb_build_object(
-      'credit_id', v_row.id,
-      'montant_da', v_take,
-      'reste_da', round(greatest(0, v_row.montant_total_da - v_new_regle), 2),
-      'statut', v_new_statut
-    ));
-    v_remaining := round(v_remaining - v_take, 2);
-  end loop;
-
-  return jsonb_build_object(
-    'client_nom', btrim(p_client_nom),
-    'montant_encaisse_da', v_montant,
-    'mode', v_mode,
-    'site_id', p_site_id,
-    'reste_global_da', round(greatest(0, v_total_reste - v_montant), 2),
-    'allocations', v_allocs
-  );
-end
-$fn$;
-revoke all on function public.encaisser_reglement_fifo_client(text, numeric, uuid, text, text) from public, anon, authenticated;
-grant execute on function public.encaisser_reglement_fifo_client(text, numeric, uuid, text, text) to authenticated, service_role;
-
--- ---------------------------------------------------------------------------
--- 5. M10 — `enregistrer_paiement_dette_grossiste` : option tiroir atomique
--- ---------------------------------------------------------------------------
-drop function if exists public.enregistrer_paiement_dette_grossiste(text, numeric, text, text);
-
-create or replace function public.enregistrer_paiement_dette_grossiste(
-  p_dette_id text,
-  p_montant_da numeric,
-  p_mode text,
-  p_note text,
-  p_depuis_tiroir boolean,
-  p_site_id uuid
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_client uuid := public.patisgest_mon_client();
-  v_role text := public.patisgest_mon_role();
-  v_auth uuid := auth.uid();
-  v_row public.dettes_grossistes%rowtype;
-  v_montant numeric := round(coalesce(p_montant_da, 0), 2);
-  v_mode text := case when p_mode in ('especes', 'cheque', 'virement', 'baridimob', 'cheque_virement', 'mobile') then p_mode else 'especes' end;
-  v_applied numeric;
-  v_new_paid numeric;
-  v_new_statut text;
-  v_reglements jsonb;
-  v_sortie_id text := null;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-begin
-  if v_auth is null or v_client is null then
-    raise exception 'Non authentifie.' using errcode = '42501';
-  end if;
-  if v_role is distinct from 'proprietaire' then
-    raise exception 'Reserve au proprietaire.' using errcode = '42501';
-  end if;
-  if v_montant <= 0 or v_montant > 100000000 then
-    raise exception 'Montant de versement invalide.' using errcode = 'P0001';
-  end if;
-
-  select * into v_row
-    from public.dettes_grossistes
-   where client_id = v_client
-     and id = p_dette_id
-     for update;
-
-  if not found or v_row.statut <> 'ouvert' then
-    raise exception 'Dette grossiste introuvable ou deja soldee.' using errcode = 'P0001';
   end if;
 
   v_applied := round(least(greatest(0, v_row.montant_total_da - v_row.montant_regle_da), v_montant), 2);
@@ -2730,4 +2524,174 @@ revoke all on function public.patisgest_demander_commande(text, text, text, text
 grant execute on function public.patisgest_demander_commande(text, text, text, text, date, integer, text, text) to service_role;
 
 insert into public.app_schema_version(id,version,applique_le) values(1,91,now())
+on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
+
+-- ===== 92-p15-antispam-journal-partitionne.sql =====
+-- =====================================================================
+-- Migration 92 — P2-15 (résidus) : anti-spam des notifications patron,
+-- compteur des événements d'audit perdus (S19-F004), partitionnement
+-- annuel du journal d'audit (S15-F004).
+--
+--   * Anti-spam notifications_patron : le scénario d'audit (« boutique
+--     fermée chaque soir → 8 SMS ») est fermé par un déclencheur BEFORE
+--     INSERT : déduplication 12 h par (client, type, cible) non traitée,
+--     puis plafond dur de 20 par (client, type) et par jour (heure
+--     d'Algérie) — au-delà, c'est une boucle, on écrête.
+--   * S19-F004 : DÉJÀ couvert par la 87 (`journal_incidents`, compteur
+--     journalier best-effort). La 92 ne duplique pas le mécanisme — un
+--     premier projet de compteur redondant a été retiré après que le drill
+--     (test 87) a montré l'écrasement du corps de 87.
+--   * S15-F004 : la non-purge du journal est imposée (RI-06, 10 ans) ; le
+--     résidu était le confort opérationnel. `journal_audit` devient une
+--     table PARTITIONNÉE par année (range sur `cree_le`, partitions
+--     2025→2031 + défaut) : les futures purges légales se feront par
+--     DETACH/DROP de partition, jamais par DELETE. Immuabilité, RLS, FK,
+--     index et commentaires recréés à l'identique de 40.
+-- Rejouable (garde : ne s'exécute que si `journal_audit` n'est pas déjà
+-- partitionnée).
+-- =====================================================================
+
+-- ---------------------------------------------------------------- anti-spam
+create or replace function public.patisgest_antispam_notifications_patron()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $anti$
+begin
+  -- 1) Déduplication : une alerte non traitée pour la même cible < 12 h
+  --    existe déjà — on ne rajoute pas un doublon que le patron devra
+  --    traiter deux fois.
+  if exists (
+    select 1 from public.notifications_patron n
+     where n.client_id = new.client_id
+       and n.type = new.type
+       and n.cible_type = new.cible_type
+       and coalesce(n.cible_id, '') = coalesce(new.cible_id, '')
+       and n.nom_produit = new.nom_produit
+       and n.traite_statut = 'en_attente'
+       and n.created_at > now() - interval '12 hours'
+  ) then
+    return null;
+  end if;
+
+  -- 2) Plafond dur : 20 notifications du même type par jour (heure
+  --    d'Algérie). Au-delà c'est une boucle applicative, pas de l'info.
+  if (select count(*) from public.notifications_patron n
+       where n.client_id = new.client_id
+         and n.type = new.type
+         and (n.created_at at time zone 'Africa/Algiers')::date
+             = (now() at time zone 'Africa/Algiers')::date) >= 20 then
+    return null;
+  end if;
+
+  return new;
+end;
+$anti$;
+
+revoke all on function public.patisgest_antispam_notifications_patron() from public, anon, authenticated;
+
+drop trigger if exists a_notifications_patron_antispam on public.notifications_patron;
+create trigger a_notifications_patron_antispam
+  before insert on public.notifications_patron
+  for each row execute function public.patisgest_antispam_notifications_patron();
+
+-- ------------------------------------------------- compteur d'audit perdu
+-- S19-F004 est DÉJÀ porté par la migration 87 (`journal_incidents`,
+-- agrégat journalier + `patisgest_journaliser` v2). La 92 ne duplique PAS
+-- le mécanisme : toute réémission ici écraserait le corps de 87.
+
+-- ------------------------------------------ partitionnement annuel du journal
+do $part$
+declare
+  v_partitionnee boolean;
+  v_part record;
+begin
+  select exists (
+    select 1
+      from pg_partitioned_table pt
+      join pg_class c on c.oid = pt.partrelid
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relname = 'journal_audit'
+  ) into v_partitionnee;
+
+  if v_partitionnee then
+    return; -- déjà partitionnée (rejeu) : rien à faire
+  end if;
+
+  -- 1) libérer les noms (table + index)
+  alter table public.journal_audit rename to journal_audit_v1;
+  alter index public.journal_audit_client_date_idx rename to journal_audit_v1_client_date_idx;
+  alter index public.journal_audit_cible_idx rename to journal_audit_v1_cible_idx;
+  alter index public.journal_audit_acteur_idx rename to journal_audit_v1_acteur_idx;
+
+  -- 2) la table partitionnée (LIKE apporte defaults + NOT NULL, PAS la FK ni la PK)
+  create table public.journal_audit (
+    like public.journal_audit_v1 including defaults including constraints
+  ) partition by range (cree_le);
+
+  alter table public.journal_audit
+    add constraint journal_audit_pk primary key (id, cree_le);
+  alter table public.journal_audit
+    add constraint journal_audit_client_fk foreign key (client_id) references public.clients (id);
+
+  create index journal_audit_client_date_idx on public.journal_audit (client_id, cree_le desc);
+  create index journal_audit_cible_idx on public.journal_audit (client_id, table_cible, ligne_id, cree_le desc);
+  create index journal_audit_acteur_idx on public.journal_audit (client_id, acteur_id, cree_le desc);
+
+  -- 3) partitions annuelles + défaut (les années hors bornes y atterrissent)
+  create table journal_audit_2025 partition of public.journal_audit for values from ('2025-01-01') to ('2026-01-01');
+  create table journal_audit_2026 partition of public.journal_audit for values from ('2026-01-01') to ('2027-01-01');
+  create table journal_audit_2027 partition of public.journal_audit for values from ('2027-01-01') to ('2028-01-01');
+  create table journal_audit_2028 partition of public.journal_audit for values from ('2028-01-01') to ('2029-01-01');
+  create table journal_audit_2029 partition of public.journal_audit for values from ('2029-01-01') to ('2030-01-01');
+  create table journal_audit_2030 partition of public.journal_audit for values from ('2030-01-01') to ('2031-01-01');
+  create table journal_audit_2031 partition of public.journal_audit for values from ('2031-01-01') to ('2032-01-01');
+  create table journal_audit_defaut partition of public.journal_audit default;
+
+  -- Chaque partition est une table à part entière : interrogée DIRECTEMENT,
+  -- elle n'applique PAS la RLS du parent. Sans ce durcissement, les droits par
+  -- défaut (Supabase accorde tout à anon/authenticated sur les nouvelles
+  -- tables) rendraient chaque partition lisible par anon en contournant la
+  -- politique du parent.
+  for v_part in
+    select enfant.relname
+      from pg_inherits i
+      join pg_class enfant on enfant.oid = i.inhrelid
+      join pg_class parent on parent.oid = i.inhparent
+      join pg_namespace n on n.oid = parent.relnamespace
+     where n.nspname = 'public' and parent.relname = 'journal_audit'
+  loop
+    execute format('revoke all on public.%I from public, anon, authenticated', v_part.relname);
+    execute format('alter table public.%I enable row level security', v_part.relname);
+  end loop;
+
+  -- 4) reprise des données historiques, puis retrait de l'ancienne table
+  insert into public.journal_audit select * from public.journal_audit_v1;
+  drop table public.journal_audit_v1;
+
+  -- 5) immuabilité, RLS et droits recréés à l'identique de 40
+  drop trigger if exists journal_audit_immuable on public.journal_audit;
+  create trigger journal_audit_immuable
+    before update or delete on public.journal_audit
+    for each row execute function public.patisgest_journal_audit_immuable();
+
+  alter table public.journal_audit enable row level security;
+  revoke all on public.journal_audit from public, anon, authenticated;
+  grant select on public.journal_audit to authenticated;
+
+  drop policy if exists journal_audit_lecture_proprietaire on public.journal_audit;
+  create policy journal_audit_lecture_proprietaire on public.journal_audit
+    for select to authenticated
+    using (
+      client_id = public.patisgest_mon_client()
+      and public.patisgest_mon_role() = 'proprietaire'
+    );
+
+  comment on table public.journal_audit is
+    'Journal d''audit NF-10 : qui, quoi, quand. Immuable, isolation par tenant, conservation 10 ans (RI-06). Partitionné par année (92) : les purges légales futures se font par DETACH/DROP de partition.';
+end
+$part$;
+
+insert into public.app_schema_version(id,version,applique_le) values(1,92,now())
 on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();

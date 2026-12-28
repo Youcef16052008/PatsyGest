@@ -61,7 +61,7 @@ async function asService(db, fn) {
 before(async () => {
   // ---- Base A : travail + vente réelle
   baseA = await creerChaineActive();
-  assert.equal(baseA.version, 91);
+  assert.equal(baseA.version, 92);
   await baseA.db.exec(DDL_TENANT);
   await baseA.db.exec(`
     insert into public.articles (id, client_id, code, nom, niveau, unite, seuil, pv_ht, tva) values
@@ -86,7 +86,7 @@ before(async () => {
   dump = {
     format: 'patisgest-sauvegarde-v1',
     version: 1, // 76/RT-04 : l'admin RPC n'accepte que la version 1 du conteneur
-    schema_version: 91,
+    schema_version: 92,
     client_id: CLIENT,
     cree_le: new Date().toISOString(),
     tables,
@@ -96,7 +96,7 @@ before(async () => {
 test('S18-F006 : la sauvegarde de A restaure intégralement la base B reconstruite', async () => {
   // ---- Base B : après sinistre (chaîne neuve + fiche client + propriétaire uniquement)
   baseB = await creerChaineActive();
-  assert.equal(baseB.version, 91);
+  assert.equal(baseB.version, 92);
   await baseB.db.exec(DDL_TENANT);
 
   const avant = await baseB.db.query(`

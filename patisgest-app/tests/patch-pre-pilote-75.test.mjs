@@ -204,7 +204,7 @@ before(async () => {
   // des fonctions redéfinies par 84 (configurer_securite_caisse écrit le PIN dans
   // caisse_secrets depuis la 84, et 84 porte un garde d'ordre « schema 83/84
   // requis ») : les migrations se rejouent dans l'ordre, jamais hors ordre
-  // (chaîne actuelle : 89 fichiers, version 91).
+  // (chaîne actuelle : 90 fichiers, version 92).
 
   await db.exec(`
     insert into auth.users (id, email) values
@@ -274,7 +274,7 @@ after(async () => {
 // =============================================================================
 test('LOT 1 — RT-01 / ML-01 : prixTtcFige vendeur bloqué en TS et en SQL sans PIN patron, autorisé avec PIN + alerte notifications_patron', async () => {
   const { db, version } = etat;
-  assert.equal(version, 91, 'app_schema_version doit atteindre 91');
+  assert.equal(version, 92, 'app_schema_version doit atteindre 92');
 
   // 1) Garde TS : vendeur en ligne avec prixTtcFige sans PIN patron => refusé
   const blockedTs = guardVendorFrozenPrices(

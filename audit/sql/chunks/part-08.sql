@@ -1,104 +1,3 @@
-begin
-  select pg_get_functiondef('public.lier_recette_catalogue()'::regprocedure) into v_src;
-  if position(v_guard in v_src) = 0 then
-    v_src := regexp_replace(v_src, E'\\mBEGIN\\M', E'BEGIN\n  ' || v_guard, 'i');
-    execute v_src;
-  end if;
-end
-$patch$;
-
--- Vérification cross-tenant du dump, message historique conservé mot pour mot
--- (une régression automatisée l'assert) + garde explicite
--- `sorties_tiroir.site_id` (colonne texte sans clé étrangère SQL).
-create or replace function public.patisgest_verifier_references_tenant_dump(
-  p_dump jsonb,
-  p_client uuid
-)
-returns void
-language plpgsql
-security definer
-set search_path = ''
-as $fn$
-declare
-  v_fk record;
-  v_foreign boolean;
-  v_tables text[] := array[
-    'sites','fournisseurs','articles','conversions','parametres_couts',
-    'recette_familles','recette_versions','lots','mouvements','historique_prix',
-    'bons_commande','ordres_fabrication','ventes','z_imports','clotures',
-    'transferts','demandes_reassort','cakes','releve_temperatures','nettoyages',
-    'non_conformites','taches_planning',
-    'avoirs','credits_clients','recettes_libres','notifications_patron',
-    'demandes_donnees','connectivite_alertes','acces_equipe',
-    'sig_configurations','sig_snapshots','pointages_avances','dettes_fournisseurs',
-    'alertes_vitrine','bons_transfert_signes','crm_clients','crm_ventes',
-    'charges_factures',
-    'sorties_tiroir','cake_dz_metadata','pricing_hub_configs','pointages_express','dettes_grossistes'
-  ];
-begin
-  if exists (
-    select 1
-      from jsonb_array_elements(p_dump->'tables') as t(item)
-      cross join lateral jsonb_array_elements(
-        case when jsonb_typeof(t.item->'lignes') = 'array' then t.item->'lignes' else '[]'::jsonb end
-      ) as r(item)
-     where t.item->>'table' = 'sorties_tiroir'
-       and nullif(btrim(coalesce(r.item->>'site_id', '')), '') is not null
-       and not exists (
-         select 1 from public.sites s
-          where s.id::text = r.item->>'site_id' and s.client_id = p_client
-       )
-       and not exists (
-         select 1
-           from jsonb_array_elements(p_dump->'tables') as st(item)
-           cross join lateral jsonb_array_elements(
-             case when jsonb_typeof(st.item->'lignes') = 'array' then st.item->'lignes' else '[]'::jsonb end
-           ) as sr(item)
-          where st.item->>'table' = 'sites'
-            and sr.item->>'id' = r.item->>'site_id'
-            and sr.item->>'client_id' = p_client::text
-       )
-  ) then
-    raise exception 'sorties_tiroir.site_id hors perimetre : restauration refusee.';
-  end if;
-
-  for v_fk in
-    select child.relname as child_table,
-           child_col.attname as child_column,
-           parent.relname as parent_table
-      from pg_catalog.pg_constraint fk
-      join pg_catalog.pg_class child on child.oid = fk.conrelid
-      join pg_catalog.pg_namespace child_ns on child_ns.oid = child.relnamespace
-      join pg_catalog.pg_class parent on parent.oid = fk.confrelid
-      join pg_catalog.pg_namespace parent_ns on parent_ns.oid = parent.relnamespace
-      join pg_catalog.pg_attribute child_col on child_col.attrelid = child.oid and child_col.attnum = fk.conkey[1]
-      join pg_catalog.pg_attribute parent_col on parent_col.attrelid = parent.oid and parent_col.attnum = fk.confkey[1]
-     where fk.contype = 'f'
-       and child_ns.nspname = 'public' and parent_ns.nspname = 'public'
-       and array_length(fk.conkey, 1) = 1 and array_length(fk.confkey, 1) = 1
-       and parent_col.attname = 'id'
-       and child.relname = any (v_tables) and parent.relname = any (v_tables)
-       and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = child.oid and a.attname = 'client_id' and not a.attisdropped)
-       and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = parent.oid and a.attname = 'client_id' and not a.attisdropped)
-  loop
-    execute pg_catalog.format($sql$
-      select exists (
-        select 1
-          from jsonb_array_elements($1->'tables') as t(item)
-          cross join lateral jsonb_array_elements(
-            case when jsonb_typeof(t.item->'lignes') = 'array' then t.item->'lignes' else '[]'::jsonb end
-          ) as child_row(item)
-         where t.item->>'table' = %L
-           and child_row.item->>%L is not null
-           and (
-             exists (select 1 from public.%I parent_row where parent_row.id::text = child_row.item->>%L and parent_row.client_id is distinct from $2)
-             or (
-               not exists (select 1 from public.%I parent_row where parent_row.id::text = child_row.item->>%L and parent_row.client_id = $2)
-               and not exists (
-                 select 1
-                   from jsonb_array_elements($1->'tables') as target_table(item)
-                   cross join lateral jsonb_array_elements(
-                     case when jsonb_typeof(target_table.item->'lignes') = 'array' then target_table.item->'lignes' else '[]'::jsonb end
                    ) as target_row(item)
                   where target_table.item->>'table' = %L
                     and target_row.item->>'id' = child_row.item->>%L
@@ -2478,3 +2377,156 @@ create or replace view public.labo_ordres_fabrication with (security_barrier = t
      and public.patisgest_mon_role() in ('labo', 'proprietaire')
      and public.patisgest_site_autorise(site_id)
      and (public.patisgest_module_autorise('production') or public.patisgest_module_autorise('planning'));
+
+revoke all on public.labo_ordres_fabrication from public, anon;
+grant select on public.labo_ordres_fabrication to authenticated, service_role;
+
+create or replace view public.labo_cakes with (security_barrier = true) as
+  select id, client_id, numero, client_nom, telephone, date_event, nb_parts, statut,
+         cgv, version_id, site_id, qte_fabrication, of_id, created_at, kitchen_stage
+    from public.cakes
+   where client_id = public.patisgest_mon_client()
+     and public.patisgest_mon_role() in ('labo', 'proprietaire')
+     and public.patisgest_site_autorise(site_id)
+     and (public.patisgest_module_autorise('cake-design') or public.patisgest_module_autorise('planning'));
+
+revoke all on public.labo_cakes from public, anon;
+grant select on public.labo_cakes to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 2. Helper interne : dernier prix d'achat unitaire connu > 0 (ML-07 & ML-08)
+-- ---------------------------------------------------------------------------
+create or replace function public.patisgest_dernier_pu_connu(
+  p_client uuid,
+  p_article_id uuid,
+  p_fournisseur_id uuid default null
+)
+returns numeric
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_pu numeric := null;
+begin
+  if p_client is null or p_article_id is null then
+    return 0;
+  end if;
+
+  if p_fournisseur_id is not null then
+    select h.pu into v_pu
+      from public.historique_prix h
+     where h.client_id = p_client
+       and h.article_id = p_article_id
+       and h.fournisseur_id = p_fournisseur_id
+       and h.pu > 0
+     order by h.date_prix desc, h.created_at desc
+     limit 1;
+    if v_pu is not null and v_pu > 0 then
+      return v_pu;
+    end if;
+  end if;
+
+  select h.pu into v_pu
+    from public.historique_prix h
+   where h.client_id = p_client
+     and h.article_id = p_article_id
+     and h.pu > 0
+   order by h.date_prix desc, h.created_at desc
+   limit 1;
+  if v_pu is not null and v_pu > 0 then
+    return v_pu;
+  end if;
+
+  select l.pu into v_pu
+    from public.lots l
+   where l.client_id = p_client
+     and l.article_id = p_article_id
+     and l.pu > 0
+   order by l.date_reception desc, l.created_at desc
+   limit 1;
+  if v_pu is not null and v_pu > 0 then
+    return v_pu;
+  end if;
+
+  select a.dernier_pu_achat into v_pu
+    from public.articles a
+   where a.client_id = p_client
+     and a.id = p_article_id
+     and a.dernier_pu_achat > 0
+   limit 1;
+
+  return coalesce(v_pu, 0);
+end
+$fn$;
+revoke all on function public.patisgest_dernier_pu_connu(uuid, uuid, uuid) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 3. LOT A — Persistance étape labo en DB (Track 2.4)
+-- ---------------------------------------------------------------------------
+create or replace function public.enregistrer_etape_cuisine(
+  p_target_type text,
+  p_target_id uuid,
+  p_stage text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_stage text := lower(btrim(coalesce(p_stage, '')));
+  v_type text := lower(btrim(coalesce(p_target_type, '')));
+  v_site_id uuid;
+begin
+  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null or v_role not in ('proprietaire', 'labo') then
+    raise exception 'Avancement labo reserve au proprietaire et au labo.' using errcode = '42501';
+  end if;
+  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
+    raise exception 'Acces equipe suspendu.' using errcode = '42501';
+  end if;
+  if p_target_id is null then raise exception 'Cible obligatoire.'; end if;
+  if v_stage not in ('todo', 'prep', 'baking', 'decor', 'ready') then
+    raise exception 'Etape cuisine invalide.';
+  end if;
+
+  if v_type = 'cake' then
+    select k.site_id into v_site_id
+      from public.cakes k
+     where k.id = p_target_id and k.client_id = v_client
+     for update;
+    if not found then raise exception 'Commande gateau introuvable.'; end if;
+    if v_site_id is not null and not public.patisgest_site_autorise(v_site_id) then
+      raise exception 'Site non autorise.' using errcode = '42501';
+    end if;
+    update public.cakes set kitchen_stage = v_stage where id = p_target_id;
+  elsif v_type = 'of' then
+    select o.site_id into v_site_id
+      from public.ordres_fabrication o
+     where o.id = p_target_id and o.client_id = v_client
+     for update;
+    if not found then raise exception 'OF introuvable.'; end if;
+    if v_site_id is not null and not public.patisgest_site_autorise(v_site_id) then
+      raise exception 'Site non autorise.' using errcode = '42501';
+    end if;
+    update public.ordres_fabrication set kitchen_stage = v_stage where id = p_target_id;
+  else
+    raise exception 'Type cible invalide (cake ou of).';
+  end if;
+
+  return jsonb_build_object('ok', true, 'target_type', v_type, 'target_id', p_target_id, 'stage', v_stage);
+end
+$fn$;
+revoke all on function public.enregistrer_etape_cuisine(text, uuid, text) from public, anon, authenticated;
+grant execute on function public.enregistrer_etape_cuisine(text, uuid, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 4. LOT A — Frais de livraison & caution présentoir persistés en DB sur cakes
+-- ---------------------------------------------------------------------------

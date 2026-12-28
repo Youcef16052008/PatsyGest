@@ -651,6 +651,12 @@
       "sha256": "d6773ea3d848494fe1da3a57cfeb7b26aee532a0768b4c4cfecc76df2b4be6d9",
       "hors_fixture_pilote": true,
       "note": "Migration 91 : P2-11 — verrous double signature des bons de transfert + horaires vitrine vérifiés en RPC (configurables par le propriétaire)."
+    },
+    {
+      "file": "92-p15-antispam-journal-partitionne.sql",
+      "sha256": "935e3f22e10c5981ab9759eec17af40ea11d04fcc6a1e50d23000ed70bded6fe",
+      "hors_fixture_pilote": true,
+      "note": "Migration 92 : P2-15 résidus — anti-spam notifications patron, compteur d'audit perdu (S19-F004), partitionnement annuel du journal (S15-F004)."
     }
   ],
   "exclus": [

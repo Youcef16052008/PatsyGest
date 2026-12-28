@@ -84,6 +84,15 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:65531
           NEXT_PUBLIC_SUPABASE_ANON_KEY: test
+      - name: Budget de taille du build (S14-F008)
+        run: |
+          TAILLE=$(du -sm --exclude=.next/cache .next | cut -f1)
+          echo "Taille du build (.next hors cache) : ${TAILLE} Mo"
+          PLAFOND=150
+          if [ "$TAILLE" -gt "$PLAFOND" ]; then
+            echo "::error::Budget de build dépassé : ${TAILLE} Mo > ${PLAFOND} Mo — une régression de bundle est invisible jusqu'aux caisses mobiles 4G DZ. Réduisez le poids ajouté."
+            exit 1
+          fi
       - name: Tests du design studio
         working-directory: .
         run: node --test design-studio/tests/*.test.mjs
@@ -439,5 +448,5 @@ jobs:
         env:
           APP_URL: https://patsy-gest.vercel.app
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CERT_EXPECTED_SCHEMA_VERSION: '91'
+          CERT_EXPECTED_SCHEMA_VERSION: '92'
         run: node scripts/observabilite-sondes.mjs

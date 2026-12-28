@@ -221,3 +221,47 @@ describe('Familles 2 & 3 (M5/M6) — CUMP canonique, sous-recettes récursives &
   });
 
 });
+
+// ---- S14-F001 : mémoïzation par calcul du moteur de coût (losange)
+
+test("S14-F001 : un losange de sous-recettes partagées est mémorisé (une seule entrée par nœud complet)", () => {
+  const noeud = (id, nom, lines, rendement = 10) => ({
+    id, name: nom, rendementBrut: rendement, rendementUnite: "pcs", lines,
+  });
+  // racine → A et B ; A → S ; B → S (losange). S est complet (matière simple).
+  const S = noeud("S", "Sous", [{ label: "farine", qty: 1, unit: "pcs", articleId: "a1" }]);
+  const A = noeud("A", "Via A", [{ label: "sous", qty: 2, unit: "pcs", subRecipeId: "S" }]);
+  const B = noeud("B", "Via B", [{ label: "sous", qty: 3, unit: "pcs", subRecipeId: "S" }]);
+  const R = noeud("R", "Racine", [
+    { label: "a", qty: 1, unit: "pcs", subRecipeId: "A" },
+    { label: "b", qty: 1, unit: "pcs", subRecipeId: "B" },
+  ]);
+  const recipesById = new Map([["R", R], ["A", A], ["B", B], ["S", S]]);
+  const options = {
+    articleUnitsById: new Map([["a1", "pcs"]]),
+    unitCostsByArticle: new Map([["a1", { unitCostDa: 100, unit: "pcs", costsComplete: true }]]),
+  };
+
+  const sansMemo = computeRecursiveRecipeCost("R", recipesById, options);
+  const memo = new Map();
+  const avecMemo = computeRecursiveRecipeCost("R", recipesById, options, new Set(), 0, memo);
+
+  assert.equal(avecMemo.coutTotalDa, sansMemo.coutTotalDa, "résultat identique avec memo");
+  assert.equal(avecMemo.costsComplete, true);
+  // Le nœud partagé S (calculé en profondeur) est dans le memo ; la racine
+  // (depth 0) n'y est jamais. Si quelqu'un retire la mémoïzation, ce test mord.
+  assert.ok(memo.has("S"), "S est mémoïsé");
+  assert.ok(!memo.has("R"), "la racine n'est pas mémoïsée");
+  assert.ok(memo.size >= 1);
+
+  // Un résultat incomplet/cyclique ne doit JAMAIS être mémoïsé (dépend du chemin).
+  const S2 = noeud("S2", "Sous incomplète", [{ label: "vide", qty: 0, unit: "pcs" }]);
+  const A2 = noeud("A2", "Via A2", [{ label: "sous", qty: 1, unit: "pcs", subRecipeId: "S2" }]);
+  const R2 = noeud("R2", "Racine2", [{ label: "a", qty: 1, unit: "pcs", subRecipeId: "A2" }]);
+  const recipesById2 = new Map([["R2", R2], ["A2", A2], ["S2", S2]]);
+  const memo3 = new Map();
+  const r2 = computeRecursiveRecipeCost("R2", recipesById2, options, new Set(), 0, memo3);
+  assert.equal(r2.costsComplete, false, "sous-recette sans coût → incomplet");
+  assert.ok(!memo3.has("S2"), "un résultat incomplet n'est pas mémoïsé");
+  assert.ok(!memo3.has("A2"), "l'ascendant d'un incomplet n'est pas mémoïsé");
+});

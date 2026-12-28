@@ -37,7 +37,7 @@ async function asRole(db, role, uid, fn) {
 before(async () => {
   etat = await creerChaineActive();
   const { db } = etat;
-  assert.equal(etat.version, 91, 'la chaîne active atteint la version 91');
+  assert.equal(etat.version, 92, 'la chaîne active atteint la version 92');
   await db.exec(`
     insert into auth.users (id, email) values ('${A_OWNER}', 'patron-85@test.dz');
     insert into public.clients (id, nom) values ('${CLIENT}', 'Pâtisserie Anonymisation 85');

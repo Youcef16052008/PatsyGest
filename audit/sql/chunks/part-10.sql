@@ -1,140 +1,3 @@
-  v_matieres integer := 0;
-  v_site_id uuid;
-  v_lots_init integer := 0;
-  v_stock_init boolean := false;
-  v_today date := (now() at time zone 'Africa/Algiers')::date;
-begin
-  if v_auth is null then
-    raise exception 'Non authentifie.';
-  end if;
-  select u.client_id, u.role::text into v_client, v_role
-    from public.utilisateurs u
-   where u.auth_user_id = v_auth
-   limit 1;
-  if v_client is null then
-    raise exception 'Compte introuvable.';
-  end if;
-  if v_role <> 'proprietaire' then
-    raise exception 'Reserve au proprietaire.';
-  end if;
-  if v_activite not in ('mixte', 'boulangerie', 'viennoiserie', 'patisserie', 'cake_shop') then
-    raise exception 'Activite invalide.';
-  end if;
-  if v_tva not in ('ifu_0', 'reel_dz') then
-    raise exception 'Regime TVA invalide.';
-  end if;
-
-  v_regime_fiscal := case when v_tva = 'ifu_0' then 'IFU' else 'REEL' end;
-
-  update public.clients c
-     set regime_fiscal = v_regime_fiscal
-   where c.id = v_client;
-
-  with pack(code, nom, niveau, unite, seuil, prix_da, tva_reel, secteur) as (
-    values
-    -- 19 produits finis DZ (6 boulangerie, 4 viennoiserie, 6 pâtisserie, 3 cake_shop)
-    ('PF-BGO', 'Baguette ordinaire (subventionnée)', 'produit', 'pcs', 100, 10, 0, 'boulangerie'),
-    ('PF-BAG', 'Baguette améliorée / traditionnelle', 'produit', 'pcs', 60, 15, 0, 'boulangerie'),
-    ('PF-PCM', 'Pain complet / céréales', 'produit', 'pcs', 20, 50, 9, 'boulangerie'),
-    ('PF-KHD', 'Khobz Dar / Pain maison', 'produit', 'pcs', 20, 70, 9, 'boulangerie'),
-    ('PF-MAT', 'Matlouh traditionnel', 'produit', 'pcs', 20, 60, 9, 'boulangerie'),
-    ('PF-SND', 'Pain sandwich / Burger', 'produit', 'pcs', 30, 40, 9, 'boulangerie'),
-    ('PF-BRI', 'Brioche artisanale', 'produit', 'pcs', 12, 160, 19, 'viennoiserie'),
-    ('PF-CRO', 'Croissant au beurre', 'produit', 'pcs', 24, 60, 19, 'viennoiserie'),
-    ('PF-PAC', 'Pain au chocolat', 'produit', 'pcs', 24, 70, 19, 'viennoiserie'),
-    ('PF-CHP', 'Chausson aux pommes', 'produit', 'pcs', 12, 90, 19, 'viennoiserie'),
-    ('PF-MIL', 'Mille-feuille vanille', 'produit', 'pcs', 12, 180, 19, 'patisserie'),
-    ('PF-ECL', 'Éclair au chocolat', 'produit', 'pcs', 12, 200, 19, 'patisserie'),
-    ('PF-TAR', 'Tartelette fruits', 'produit', 'pcs', 10, 240, 19, 'patisserie'),
-    ('PF-BAK', 'Baklawa amandes', 'produit', 'kg', 3, 3200, 19, 'patisserie'),
-    ('PF-MAK', 'Makrout el louz / miel', 'produit', 'kg', 4, 1800, 19, 'patisserie'),
-    ('PF-KAL', 'Kalb El Louz', 'produit', 'pcs', 20, 120, 19, 'patisserie'),
-    ('PF-ANN', 'Gâteau anniversaire (10 parts)', 'produit', 'pcs', 2, 3800, 19, 'cake_shop'),
-    ('PF-BEN', 'Bento Cake personnalisé', 'produit', 'pcs', 4, 1600, 19, 'cake_shop'),
-    ('PF-CUP', 'Boîte 6 Cupcakes décorés', 'produit', 'boîte', 4, 1200, 19, 'cake_shop'),
-    -- 16 matières premières DZ
-    ('MP-FSB', 'Farine subventionnée (sac 50 kg)', 'matiere', 'kg', 100, 20, 0, 'boulangerie'),
-    ('MP-FAR', 'Farine libre T45 / T55 pâtissière', 'matiere', 'kg', 25, 95, 9, 'commun'),
-    ('MP-SEM', 'Semoule fine / moyenne / grosse', 'matiere', 'kg', 25, 115, 9, 'commun'),
-    ('MP-LEV', 'Levure boulangère fraîche', 'matiere', 'kg', 3, 420, 9, 'boulangerie'),
-    ('MP-AME', 'Améliorant pain boulanger', 'matiere', 'kg', 2, 1400, 19, 'boulangerie'),
-    ('MP-BEU', 'Beurre de tourage / pâtissier', 'matiere', 'kg', 10, 950, 19, 'commun'),
-    ('MP-SME', 'Smen / Beurre clarifié', 'matiere', 'kg', 5, 1200, 19, 'patisserie'),
-    ('MP-SUC', 'Sucre cristallisé', 'matiere', 'kg', 15, 110, 9, 'commun'),
-    ('MP-LAI', 'Lait entier', 'matiere', 'L', 12, 90, 9, 'commun'),
-    ('MP-OEU', 'Œufs frais (plateau 30)', 'matiere', 'pcs', 60, 22, 9, 'commun'),
-    ('MP-AMA', 'Amandes blanchies / mondées', 'matiere', 'kg', 5, 2050, 19, 'patisserie'),
-    ('MP-PIS', 'Pistaches décortiquées', 'matiere', 'kg', 2, 3600, 19, 'patisserie'),
-    ('MP-MIE', 'Miel pur', 'matiere', 'kg', 4, 750, 9, 'patisserie'),
-    ('MP-MAZ', 'Eau de fleur d''oranger (Mazhar)', 'matiere', 'L', 4, 320, 19, 'patisserie'),
-    ('MP-CHO', 'Chocolat noir pâtissier', 'matiere', 'kg', 4, 1800, 19, 'commun'),
-    ('MP-CRE', 'Crème fraîche 35 %', 'matiere', 'L', 6, 780, 19, 'commun')
-  ),
-  selection as (
-    select
-      code,
-      nom,
-      niveau,
-      unite,
-      seuil::numeric(12,3) as seuil,
-      case
-        when v_tva = 'ifu_0' then prix_da::numeric
-        else round((prix_da::numeric / (1 + tva_reel::numeric / 100))::numeric, 2)
-      end as pv_ht,
-      case when v_tva = 'ifu_0' then 0 else tva_reel end::numeric(5,2) as tva
-    from pack
-    where v_activite = 'mixte' or secteur = 'commun' or secteur = v_activite
-  ),
-  insere as (
-    insert into public.articles (
-      client_id, code, nom, niveau, unite, seuil, pv_ht, tva, allergenes, traces
-    )
-    select v_client, code, nom, niveau, unite, seuil, pv_ht, tva,
-           '{}'::text[], '{}'::text[]
-      from selection
-    on conflict (client_id, code) do nothing
-    returning 1
-  )
-  select
-    (select count(*)::int from selection),
-    (select count(*)::int from insere),
-    (select count(*)::int from selection where niveau = 'produit'),
-    (select count(*)::int from selection where niveau = 'matiere')
-    into v_total, v_imported, v_produits, v_matieres;
-
-  if coalesce(p_stock_depart, false) then
-    select s.id into v_site_id
-      from public.sites s
-     where s.client_id = v_client
-     order by (s.type = 'boutique') desc, s.created_at asc
-     limit 1;
-
-    if v_site_id is not null then
-      with init_lots as (
-        insert into public.lots (
-          client_id, article_id, site_id, numero, qte_init, qte_rest, pu, date_reception, ref
-        )
-        select
-          v_client,
-          a.id,
-          v_site_id,
-          'INIT-' || a.code,
-          greatest(coalesce(a.seuil, 1), 1),
-          greatest(coalesce(a.seuil, 1), 1),
-          coalesce(a.pv_ht, 0),
-          v_today,
-          'stock-depart-pack-dz'
-        from public.articles a
-        where a.client_id = v_client
-          and a.code like any (array['PF-%', 'MP-%'])
-          and not exists (
-            select 1 from public.lots l
-             where l.client_id = v_client and l.article_id = a.id
-          )
-        on conflict do nothing
-        returning 1
-      )
-      select count(*)::int into v_lots_init from init_lots;
 
       update public.clients c
          set stock_initialise = true
@@ -2723,3 +2586,57 @@ begin
       insert into public.articles(client_id,code,nom,niveau,unite,seuil,pv_ht,tva,allergenes,traces,dernier_pu_achat,prix_indicatif_dz,famille_catalogue,packs_catalogue)
       values(v_client,v_code,v_name,'sous_recette',coalesce(nullif(v_item->>'yieldUnit',''),'kg'),1,0,0,'{}','{}',coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),true,'base_recette',array(select jsonb_array_elements_text(coalesce(v_item->'packs','[]'::jsonb)))) returning id into v_art;
       v_bases:=v_bases+1;
+    else v_skipped:=v_skipped+1; end if;
+    v_articles:=v_articles||jsonb_build_object(v_code,v_art::text);
+    select f.id into v_fam from public.recette_familles f where f.client_id=v_client and (upper(btrim(f.code))=v_code or f.produit_id=v_art) limit 1;
+    if v_fam is null then
+      insert into public.recette_familles(client_id,code,nom,produit_id,famille_catalogue,packs_catalogue,prix_indicatif_dz,cout_estime_da) values(v_client,v_code,v_name,v_art,'base_recette',array(select jsonb_array_elements_text(coalesce(v_item->'packs','[]'::jsonb))),true,coalesce((v_item->>'estimatedUnitCostDa')::numeric,0)) returning id into v_fam;
+      v_ingredients:='[]'::jsonb;
+      for v_ing in select value from jsonb_array_elements(coalesce(v_item->'ingredients','[]'::jsonb)) loop
+        v_ing_code:=upper(coalesce(v_ing->>'code','')); v_ing_id:=nullif(v_articles->>v_ing_code,'')::uuid; v_ing_ver:=nullif(v_versions->>v_ing_code,'')::uuid;
+        if v_ing_ver is not null then v_ingredients:=v_ingredients||jsonb_build_array(jsonb_build_object('subVersionId',v_ing_ver,'code',v_ing_code,'q',coalesce((v_ing->>'qty')::numeric,0),'u',coalesce(v_ing->>'unit','kg')));
+        elsif v_ing_id is not null then v_ingredients:=v_ingredients||jsonb_build_array(jsonb_build_object('articleId',v_ing_id,'code',v_ing_code,'q',coalesce((v_ing->>'qty')::numeric,0),'u',coalesce(v_ing->>'unit','kg'),'parage',0)); end if;
+      end loop;
+      insert into public.recette_versions(client_id,famille_id,version,rendement_qte,rendement_unite,ingredients,notes,active) values(v_client,v_fam,1,greatest(coalesce((v_item->>'yieldQty')::numeric,1),0.001),coalesce(v_item->>'yieldUnit','kg'),v_ingredients,'Catalogue Maître DZ 2026 — base modifiable',true) returning id into v_ver;
+      v_versions:=v_versions||jsonb_build_object(v_code,v_ver::text); v_recipes:=v_recipes+1;
+    else select rv.id into v_ver from public.recette_versions rv where rv.client_id=v_client and rv.famille_id=v_fam order by rv.active desc,rv.version desc limit 1; v_versions:=v_versions||jsonb_build_object(v_code,v_ver::text); end if;
+    if coalesce(p_init_stock,false) and v_labo is not null and not exists(select 1 from public.lots where client_id=v_client and article_id=v_art) then
+      v_qty:=greatest(coalesce((v_item->>'yieldQty')::numeric,1),1); insert into public.lots(client_id,article_id,site_id,numero,qte_init,qte_rest,pu,date_reception,ref) values(v_client,v_art,v_labo,'INIT-'||v_code,v_qty,v_qty,round(coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),2),v_today,'stock-depart-catalogue-dz'); v_lots:=v_lots+1;
+    end if;
+  end loop;
+
+  for v_item in select value from jsonb_array_elements(case when jsonb_typeof(p_payload->'products')='array' then p_payload->'products' else '[]'::jsonb end) loop
+    v_code:=upper(left(btrim(coalesce(v_item->>'code','')),40)); v_name:=left(btrim(coalesce(v_item->>'nom','')),120);
+    if v_code='' or v_name='' then continue; end if;
+    select a.id into v_art from public.articles a where a.client_id=v_client and (upper(btrim(a.code))=v_code or lower(regexp_replace(btrim(a.nom),'[[:space:]]+',' ','g'))=lower(regexp_replace(v_name,'[[:space:]]+',' ','g'))) order by (upper(btrim(a.code))=v_code) desc limit 1;
+    if v_art is null then
+      insert into public.articles(client_id,code,nom,niveau,unite,seuil,pv_ht,tva,allergenes,traces,origine,dernier_pu_achat,prix_indicatif_dz,famille_catalogue,packs_catalogue) values(v_client,v_code,v_name,'produit',coalesce(v_item->>'sellUnit','u'),greatest(0,coalesce((v_item->>'seuil')::numeric,4)),greatest(0,coalesce((v_item->>'pvHt')::numeric,0)),greatest(0,least(100,coalesce((v_item->>'tva')::numeric,0))),'{}','{}','recette',coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),true,nullif(v_item->>'family',''),array[coalesce(v_item->>'pack','PM')]) returning id into v_art; v_products:=v_products+1;
+    else v_skipped:=v_skipped+1; end if;
+    v_articles:=v_articles||jsonb_build_object(v_code,v_art::text);
+    select f.id into v_fam from public.recette_familles f where f.client_id=v_client and (upper(btrim(f.code))=v_code or f.produit_id=v_art) limit 1;
+    if v_fam is null then
+      insert into public.recette_familles(client_id,code,nom,produit_id,famille_catalogue,packs_catalogue,prix_indicatif_dz,cout_estime_da) values(v_client,v_code,v_name,v_art,nullif(v_item->>'family',''),array[coalesce(v_item->>'pack','PM')],true,coalesce((v_item->>'estimatedUnitCostDa')::numeric,0)) returning id into v_fam;
+      v_ingredients:='[]'::jsonb;
+      for v_ing in select value from jsonb_array_elements(coalesce(v_item->'ingredients','[]'::jsonb)) loop
+        v_ing_code:=upper(coalesce(v_ing->>'code','')); v_ing_id:=nullif(v_articles->>v_ing_code,'')::uuid; v_ing_ver:=nullif(v_versions->>v_ing_code,'')::uuid;
+        if v_ing_ver is not null then v_ingredients:=v_ingredients||jsonb_build_array(jsonb_build_object('subVersionId',v_ing_ver,'code',v_ing_code,'q',coalesce((v_ing->>'qty')::numeric,0),'u',coalesce(v_ing->>'unit','kg')));
+        elsif v_ing_id is not null then v_ingredients:=v_ingredients||jsonb_build_array(jsonb_build_object('articleId',v_ing_id,'code',v_ing_code,'q',coalesce((v_ing->>'qty')::numeric,0),'u',coalesce(v_ing->>'unit','kg'),'parage',0)); end if;
+      end loop;
+      insert into public.recette_versions(client_id,famille_id,version,rendement_qte,rendement_unite,ingredients,notes,active) values(v_client,v_fam,1,greatest(coalesce((v_item->>'yieldQty')::numeric,1),0.001),coalesce(v_item->>'sellUnit','u'),v_ingredients,'Catalogue Maître DZ 2026 — fiche modifiable',true) returning id into v_ver; v_recipes:=v_recipes+1;
+    end if;
+    if coalesce(p_init_stock,false) and v_boutique is not null and not exists(select 1 from public.lots where client_id=v_client and article_id=v_art) then
+      v_qty:=greatest(coalesce((v_item->>'seuil')::numeric,4),1); insert into public.lots(client_id,article_id,site_id,numero,qte_init,qte_rest,pu,date_reception,ref) values(v_client,v_art,v_boutique,'INIT-'||v_code,v_qty,v_qty,round(coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),2),v_today,'stock-depart-catalogue-dz'); v_lots:=v_lots+1;
+    end if;
+  end loop;
+  if coalesce(p_init_stock,false) then update public.clients set stock_initialise=true where id=v_client; end if;
+  return jsonb_build_object('ok',true,'tva',v_tva,'insertedMaterials',v_materials,'insertedBases',v_bases,'insertedProducts',v_products,'insertedRecipes',v_recipes,'skippedExisting',v_skipped,'lotsCreated',v_lots);
+end $fn$;
+revoke all on function public.importer_catalogue_maitre_dz(jsonb,boolean) from public,anon,authenticated;
+grant execute on function public.importer_catalogue_maitre_dz(jsonb,boolean) to authenticated,service_role;
+
+insert into public.app_schema_version(id,version) values(1,77)
+on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
+
+-- ===== 78-onboarding-oauth-et-profil-shop.sql =====
+-- =====================================================================
+-- Migration 78 — Connexion sociale & assistant d'onboarding /bienvenue

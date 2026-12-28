@@ -1,18 +1,3 @@
-      v_nom := trim(coalesce(o->>'name', ''));
-      v_cout := (o->>'cout')::numeric;
-      v_min := (o->>'minutes')::integer;
-      if v_nom = '' or length(v_nom) > 100 then raise exception 'Option : nom requis (100 max).'; end if;
-      if v_cout is null or v_cout < 0 or v_cout > 1000000000 then
-        raise exception 'Option : cout invalide.';
-      end if;
-      if v_min is null or v_min < 0 or v_min > 100000 then
-        raise exception 'Option : duree invalide.';
-      end if;
-      v_opts := v_opts || jsonb_build_object('name', v_nom, 'cout', v_cout, 'minutes', v_min);
-    end loop;
-  end if;
-
-  select k.* into c from public.cakes k where k.id = p_id for update;
   if not found then raise exception 'Devis introuvable.'; end if;
   if c.client_id <> v_client then raise exception 'Devis hors perimetre.'; end if;
   if c.statut <> 'devis' then
@@ -2604,3 +2589,38 @@ alter table public.vitrine_photos enable row level security;
 -- Écriture des photos : propriétaire ET laboratoire (règle métier).
 drop policy if exists vitrine_photos_ecriture on public.vitrine_photos;
 create policy vitrine_photos_ecriture on public.vitrine_photos
+  for all to authenticated
+  using (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  )
+  with check (
+    client_id = public.patisgest_mon_client()
+    and public.patisgest_mon_role() in ('proprietaire', 'labo')
+  );
+
+-- Lecture interne : tout le personnel (le vendeur doit voir la photo en
+-- caisse). La lecture PUBLIQUE passe par la vue, jamais par cette table.
+drop policy if exists vitrine_photos_lecture on public.vitrine_photos;
+create policy vitrine_photos_lecture on public.vitrine_photos
+  for select to authenticated
+  using (client_id = public.patisgest_mon_client());
+
+-- ------------------------------------------- 4. demandes de visiteurs
+-- Une demande n'est PAS un devis : elle n'a ni prix ni acompte, et le
+-- vendeur n'a pas le droit de la modifier — seulement de l'accepter
+-- (elle devient un devis à chiffrer) ou de la refuser.
+alter table public.cakes
+  add column if not exists origine text not null default 'interne',
+  add column if not exists cle_vitrine text,
+  add column if not exists statut_note text;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'cakes_origine_valeurs') then
+    alter table public.cakes add constraint cakes_origine_valeurs
+      check (origine in ('interne', 'vitrine'));
+  end if;
+end $$;
+
+-- Le statut « demande » n'existait pas. On remplace la contrainte en

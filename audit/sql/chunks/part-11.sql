@@ -1,57 +1,3 @@
-    else v_skipped:=v_skipped+1; end if;
-    v_articles:=v_articles||jsonb_build_object(v_code,v_art::text);
-    select f.id into v_fam from public.recette_familles f where f.client_id=v_client and (upper(btrim(f.code))=v_code or f.produit_id=v_art) limit 1;
-    if v_fam is null then
-      insert into public.recette_familles(client_id,code,nom,produit_id,famille_catalogue,packs_catalogue,prix_indicatif_dz,cout_estime_da) values(v_client,v_code,v_name,v_art,'base_recette',array(select jsonb_array_elements_text(coalesce(v_item->'packs','[]'::jsonb))),true,coalesce((v_item->>'estimatedUnitCostDa')::numeric,0)) returning id into v_fam;
-      v_ingredients:='[]'::jsonb;
-      for v_ing in select value from jsonb_array_elements(coalesce(v_item->'ingredients','[]'::jsonb)) loop
-        v_ing_code:=upper(coalesce(v_ing->>'code','')); v_ing_id:=nullif(v_articles->>v_ing_code,'')::uuid; v_ing_ver:=nullif(v_versions->>v_ing_code,'')::uuid;
-        if v_ing_ver is not null then v_ingredients:=v_ingredients||jsonb_build_array(jsonb_build_object('subVersionId',v_ing_ver,'code',v_ing_code,'q',coalesce((v_ing->>'qty')::numeric,0),'u',coalesce(v_ing->>'unit','kg')));
-        elsif v_ing_id is not null then v_ingredients:=v_ingredients||jsonb_build_array(jsonb_build_object('articleId',v_ing_id,'code',v_ing_code,'q',coalesce((v_ing->>'qty')::numeric,0),'u',coalesce(v_ing->>'unit','kg'),'parage',0)); end if;
-      end loop;
-      insert into public.recette_versions(client_id,famille_id,version,rendement_qte,rendement_unite,ingredients,notes,active) values(v_client,v_fam,1,greatest(coalesce((v_item->>'yieldQty')::numeric,1),0.001),coalesce(v_item->>'yieldUnit','kg'),v_ingredients,'Catalogue Maître DZ 2026 — base modifiable',true) returning id into v_ver;
-      v_versions:=v_versions||jsonb_build_object(v_code,v_ver::text); v_recipes:=v_recipes+1;
-    else select rv.id into v_ver from public.recette_versions rv where rv.client_id=v_client and rv.famille_id=v_fam order by rv.active desc,rv.version desc limit 1; v_versions:=v_versions||jsonb_build_object(v_code,v_ver::text); end if;
-    if coalesce(p_init_stock,false) and v_labo is not null and not exists(select 1 from public.lots where client_id=v_client and article_id=v_art) then
-      v_qty:=greatest(coalesce((v_item->>'yieldQty')::numeric,1),1); insert into public.lots(client_id,article_id,site_id,numero,qte_init,qte_rest,pu,date_reception,ref) values(v_client,v_art,v_labo,'INIT-'||v_code,v_qty,v_qty,round(coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),2),v_today,'stock-depart-catalogue-dz'); v_lots:=v_lots+1;
-    end if;
-  end loop;
-
-  for v_item in select value from jsonb_array_elements(case when jsonb_typeof(p_payload->'products')='array' then p_payload->'products' else '[]'::jsonb end) loop
-    v_code:=upper(left(btrim(coalesce(v_item->>'code','')),40)); v_name:=left(btrim(coalesce(v_item->>'nom','')),120);
-    if v_code='' or v_name='' then continue; end if;
-    select a.id into v_art from public.articles a where a.client_id=v_client and (upper(btrim(a.code))=v_code or lower(regexp_replace(btrim(a.nom),'[[:space:]]+',' ','g'))=lower(regexp_replace(v_name,'[[:space:]]+',' ','g'))) order by (upper(btrim(a.code))=v_code) desc limit 1;
-    if v_art is null then
-      insert into public.articles(client_id,code,nom,niveau,unite,seuil,pv_ht,tva,allergenes,traces,origine,dernier_pu_achat,prix_indicatif_dz,famille_catalogue,packs_catalogue) values(v_client,v_code,v_name,'produit',coalesce(v_item->>'sellUnit','u'),greatest(0,coalesce((v_item->>'seuil')::numeric,4)),greatest(0,coalesce((v_item->>'pvHt')::numeric,0)),greatest(0,least(100,coalesce((v_item->>'tva')::numeric,0))),'{}','{}','recette',coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),true,nullif(v_item->>'family',''),array[coalesce(v_item->>'pack','PM')]) returning id into v_art; v_products:=v_products+1;
-    else v_skipped:=v_skipped+1; end if;
-    v_articles:=v_articles||jsonb_build_object(v_code,v_art::text);
-    select f.id into v_fam from public.recette_familles f where f.client_id=v_client and (upper(btrim(f.code))=v_code or f.produit_id=v_art) limit 1;
-    if v_fam is null then
-      insert into public.recette_familles(client_id,code,nom,produit_id,famille_catalogue,packs_catalogue,prix_indicatif_dz,cout_estime_da) values(v_client,v_code,v_name,v_art,nullif(v_item->>'family',''),array[coalesce(v_item->>'pack','PM')],true,coalesce((v_item->>'estimatedUnitCostDa')::numeric,0)) returning id into v_fam;
-      v_ingredients:='[]'::jsonb;
-      for v_ing in select value from jsonb_array_elements(coalesce(v_item->'ingredients','[]'::jsonb)) loop
-        v_ing_code:=upper(coalesce(v_ing->>'code','')); v_ing_id:=nullif(v_articles->>v_ing_code,'')::uuid; v_ing_ver:=nullif(v_versions->>v_ing_code,'')::uuid;
-        if v_ing_ver is not null then v_ingredients:=v_ingredients||jsonb_build_array(jsonb_build_object('subVersionId',v_ing_ver,'code',v_ing_code,'q',coalesce((v_ing->>'qty')::numeric,0),'u',coalesce(v_ing->>'unit','kg')));
-        elsif v_ing_id is not null then v_ingredients:=v_ingredients||jsonb_build_array(jsonb_build_object('articleId',v_ing_id,'code',v_ing_code,'q',coalesce((v_ing->>'qty')::numeric,0),'u',coalesce(v_ing->>'unit','kg'),'parage',0)); end if;
-      end loop;
-      insert into public.recette_versions(client_id,famille_id,version,rendement_qte,rendement_unite,ingredients,notes,active) values(v_client,v_fam,1,greatest(coalesce((v_item->>'yieldQty')::numeric,1),0.001),coalesce(v_item->>'sellUnit','u'),v_ingredients,'Catalogue Maître DZ 2026 — fiche modifiable',true) returning id into v_ver; v_recipes:=v_recipes+1;
-    end if;
-    if coalesce(p_init_stock,false) and v_boutique is not null and not exists(select 1 from public.lots where client_id=v_client and article_id=v_art) then
-      v_qty:=greatest(coalesce((v_item->>'seuil')::numeric,4),1); insert into public.lots(client_id,article_id,site_id,numero,qte_init,qte_rest,pu,date_reception,ref) values(v_client,v_art,v_boutique,'INIT-'||v_code,v_qty,v_qty,round(coalesce((v_item->>'estimatedUnitCostDa')::numeric,0),2),v_today,'stock-depart-catalogue-dz'); v_lots:=v_lots+1;
-    end if;
-  end loop;
-  if coalesce(p_init_stock,false) then update public.clients set stock_initialise=true where id=v_client; end if;
-  return jsonb_build_object('ok',true,'tva',v_tva,'insertedMaterials',v_materials,'insertedBases',v_bases,'insertedProducts',v_products,'insertedRecipes',v_recipes,'skippedExisting',v_skipped,'lotsCreated',v_lots);
-end $fn$;
-revoke all on function public.importer_catalogue_maitre_dz(jsonb,boolean) from public,anon,authenticated;
-grant execute on function public.importer_catalogue_maitre_dz(jsonb,boolean) to authenticated,service_role;
-
-insert into public.app_schema_version(id,version) values(1,77)
-on conflict(id) do update set version=greatest(public.app_schema_version.version,excluded.version),applique_le=now();
-
--- ===== 78-onboarding-oauth-et-profil-shop.sql =====
--- =====================================================================
--- Migration 78 — Connexion sociale & assistant d'onboarding /bienvenue
 --
 -- Socle requis : 01..77 (la migration 77 est déjà le Catalogue Maître DZ).
 -- 1. Profil boutique et statut d'onboarding sur public.clients. Les boutiques
@@ -3035,3 +2981,209 @@ begin
        set montant_total_da = v_new_total,
            statut = v_new_statut,
            note = v_new_note,
+           updated_at = now()
+     where id = v_credit.id and client_id = v_client;
+  end if;
+
+  return jsonb_build_object(
+    'credit_id', v_credit.id,
+    'avoir_total_da', v_total_avoir,
+    'nouveau_total_da', v_new_total,
+    'montant_regle_da', v_credit.montant_regle_da,
+    'reste_da', round(greatest(0, v_new_total - v_credit.montant_regle_da), 2),
+    'statut', v_new_statut,
+    'avoirs', v_avoirs
+  );
+end
+$fn$;
+revoke all on function public.enregistrer_retour_invendus_b2b(uuid, jsonb, text) from public, anon, authenticated;
+grant execute on function public.enregistrer_retour_invendus_b2b(uuid, jsonb, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 4. M10 — `encaisser_reglement_fifo_client` : lettrage strict FIFO
+-- ---------------------------------------------------------------------------
+create or replace function public.encaisser_reglement_fifo_client(
+  p_client_nom text,
+  p_montant_da numeric,
+  p_site_id uuid,
+  p_mode_reglement text,
+  p_note text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_auth uuid := auth.uid();
+  v_client uuid;
+  v_role text;
+  v_nom_key text := lower(btrim(coalesce(p_client_nom, '')));
+  v_montant numeric := round(coalesce(p_montant_da, 0), 2);
+  v_mode text := lower(btrim(coalesce(p_mode_reglement, 'especes')));
+  v_note text := left(btrim(coalesce(p_note, 'Reglement FIFO')), 200);
+  v_total_reste numeric := 0;
+  v_remaining numeric;
+  v_row public.credits_clients%rowtype;
+  v_row_reste numeric;
+  v_take numeric;
+  v_new_regle numeric;
+  v_new_statut text;
+  v_entry jsonb;
+  v_allocs jsonb := '[]'::jsonb;
+  v_now timestamptz := now();
+begin
+  if v_auth is null then raise exception 'Non authentifie.' using errcode = '42501'; end if;
+  select u.client_id, u.role::text into v_client, v_role
+    from public.utilisateurs u where u.auth_user_id = v_auth limit 1;
+  if v_client is null then raise exception 'Compte introuvable.' using errcode = '42501'; end if;
+  if v_role not in ('proprietaire', 'vendeur') then
+    raise exception 'Encaissement credit reserve au proprietaire ou au vendeur.' using errcode = '42501';
+  end if;
+  if not coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false) then
+    raise exception 'Acces equipe suspendu.' using errcode = '42501';
+  end if;
+  perform public.patisgest_exiger_modules(array['caisse']);
+
+  if v_nom_key = '' then raise exception 'Nom du client obligatoire.'; end if;
+  if v_montant <= 0 or v_montant > 100000000 then raise exception 'Montant invalide.'; end if;
+  if v_mode not in ('especes', 'carte', 'mobile', 'cheque_virement') then
+    raise exception 'Mode de reglement invalide.';
+  end if;
+  if p_site_id is null or not exists (
+    select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client
+  ) then
+    raise exception 'Boutique obligatoire ou hors perimetre.' using errcode = '22023';
+  end if;
+  if not public.patisgest_site_autorise(p_site_id) then
+    raise exception 'Boutique non autorisee pour ce compte.' using errcode = '42501';
+  end if;
+
+  -- Verrouiller toutes les lignes ouvertes du client dans l'ordre FIFO.
+  perform 1
+     from public.credits_clients cc
+    where cc.client_id = v_client
+      and cc.statut = 'ouvert'
+      and lower(btrim(cc.nom_debiteur)) = v_nom_key
+      for update;
+
+  select coalesce(sum(greatest(0, cc.montant_total_da - cc.montant_regle_da)), 0)
+    into v_total_reste
+    from public.credits_clients cc
+   where cc.client_id = v_client
+     and cc.statut = 'ouvert'
+     and lower(btrim(cc.nom_debiteur)) = v_nom_key;
+
+  if v_total_reste <= 0 then
+    raise exception 'Aucune creance ouverte pour ce client.' using errcode = 'P0001';
+  end if;
+  if v_montant > round(v_total_reste, 2) then
+    raise exception 'Le montant (% DA) depasse le total du (% DA).', v_montant, round(v_total_reste, 2)
+      using errcode = 'P0001';
+  end if;
+
+  v_remaining := v_montant;
+  for v_row in
+    select *
+      from public.credits_clients cc
+     where cc.client_id = v_client
+       and cc.statut = 'ouvert'
+       and lower(btrim(cc.nom_debiteur)) = v_nom_key
+       and cc.montant_regle_da < cc.montant_total_da
+     order by cc.created_at asc, cc.id asc
+  loop
+    exit when v_remaining <= 0;
+    v_row_reste := round(greatest(0, v_row.montant_total_da - v_row.montant_regle_da), 2);
+    v_take := round(least(v_remaining, v_row_reste), 2);
+    if v_take <= 0 then continue; end if;
+
+    v_new_regle := round(v_row.montant_regle_da + v_take, 2);
+    v_new_statut := case when v_new_regle >= v_row.montant_total_da then 'solde' else 'ouvert' end;
+    v_entry := jsonb_build_object(
+      'montant_da', v_take,
+      'mode', v_mode,
+      'site_id', p_site_id::text,
+      'note', v_note,
+      'at', v_now,
+      'par', v_auth
+    );
+
+    update public.credits_clients
+       set montant_regle_da = v_new_regle,
+           statut = v_new_statut,
+           reglements = coalesce(reglements, '[]'::jsonb) || jsonb_build_array(v_entry),
+           updated_at = v_now
+     where id = v_row.id and client_id = v_client;
+
+    v_allocs := v_allocs || jsonb_build_array(jsonb_build_object(
+      'credit_id', v_row.id,
+      'montant_da', v_take,
+      'reste_da', round(greatest(0, v_row.montant_total_da - v_new_regle), 2),
+      'statut', v_new_statut
+    ));
+    v_remaining := round(v_remaining - v_take, 2);
+  end loop;
+
+  return jsonb_build_object(
+    'client_nom', btrim(p_client_nom),
+    'montant_encaisse_da', v_montant,
+    'mode', v_mode,
+    'site_id', p_site_id,
+    'reste_global_da', round(greatest(0, v_total_reste - v_montant), 2),
+    'allocations', v_allocs
+  );
+end
+$fn$;
+revoke all on function public.encaisser_reglement_fifo_client(text, numeric, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.encaisser_reglement_fifo_client(text, numeric, uuid, text, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 5. M10 — `enregistrer_paiement_dette_grossiste` : option tiroir atomique
+-- ---------------------------------------------------------------------------
+drop function if exists public.enregistrer_paiement_dette_grossiste(text, numeric, text, text);
+
+create or replace function public.enregistrer_paiement_dette_grossiste(
+  p_dette_id text,
+  p_montant_da numeric,
+  p_mode text,
+  p_note text,
+  p_depuis_tiroir boolean,
+  p_site_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_client uuid := public.patisgest_mon_client();
+  v_role text := public.patisgest_mon_role();
+  v_auth uuid := auth.uid();
+  v_row public.dettes_grossistes%rowtype;
+  v_montant numeric := round(coalesce(p_montant_da, 0), 2);
+  v_mode text := case when p_mode in ('especes', 'cheque', 'virement', 'baridimob', 'cheque_virement', 'mobile') then p_mode else 'especes' end;
+  v_applied numeric;
+  v_new_paid numeric;
+  v_new_statut text;
+  v_reglements jsonb;
+  v_sortie_id text := null;
+  v_today date := (now() at time zone 'Africa/Algiers')::date;
+begin
+  if v_auth is null or v_client is null then
+    raise exception 'Non authentifie.' using errcode = '42501';
+  end if;
+  if v_role is distinct from 'proprietaire' then
+    raise exception 'Reserve au proprietaire.' using errcode = '42501';
+  end if;
+  if v_montant <= 0 or v_montant > 100000000 then
+    raise exception 'Montant de versement invalide.' using errcode = 'P0001';
+  end if;
+
+  select * into v_row
+    from public.dettes_grossistes
+   where client_id = v_client
+     and id = p_dette_id
+     for update;
+
+  if not found or v_row.statut <> 'ouvert' then
+    raise exception 'Dette grossiste introuvable ou deja soldee.' using errcode = 'P0001';

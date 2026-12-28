@@ -1,60 +1,4 @@
     end if;
-    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
-                     order by (x->>'articleId')::uuid)
-      into v_stocke
-      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
-    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    return jsonb_build_object(
-      'sale_id', v_existing.id,
-      'numero', v_existing.numero,
-      'duplicate', true,
-      'missing', 0,
-      'totalHT', v_existing.total_ht,
-      'totalTTC', v_existing.total_ttc,
-      'modePaiement', v_existing.mode_paiement,
-      'lots', '[]'::jsonb
-    );
-  end if;
-
-  select s.client_id into v_site_client from public.sites s where s.id = p_site_id;
-  if v_site_client is null then raise exception 'Site introuvable.'; end if;
-  if v_site_client <> v_client then raise exception 'Site hors perimetre.'; end if;
-  -- Migration 59 : un caissier ne vend que sur un site qui lui est affecte.
-  if not public.patisgest_site_autorise(p_site_id) then
-    raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
-  end if;
-
-  v_numero := 'V-' || to_char(current_timestamp, 'YYMMDDHH24MISS') || '-' || substr(md5(v_auth::text || clock_timestamp()::text), 1, 6);
-
-  begin
-    insert into public.ventes
-      (client_id, site_id, numero, ticket, date_vente, source, mode_paiement, lignes, manquants, total_ht, total_ttc)
-    values
-      (v_client, p_site_id, v_numero, v_ticket, (now() at time zone 'Africa/Algiers')::date, 'caisse', v_mode, '[]'::jsonb, '[]'::jsonb, 0, 0)
-    returning id into v_sale_id;
-  exception when unique_violation then
-    -- Course entre deux transactions sur le même ticket : on refait la même
-    -- vérification que ci-dessus, jamais un « duplicate » aveugle.
-    select v.id, v.numero, v.total_ht, v.total_ttc, v.mode_paiement, v.site_id, v.source, v.lignes
-      into v_existing
-      from public.ventes v
-     where v.client_id = v_client and v.ticket = v_ticket
-     limit 1;
-    if v_existing.id is null then
-      raise;
-    end if;
-    if v_existing.site_id is distinct from p_site_id or v_existing.source is distinct from 'caisse' then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
-    select jsonb_agg(jsonb_build_array((x->>'articleId')::uuid, (x->>'qty')::numeric)
-                     order by (x->>'articleId')::uuid)
-      into v_stocke
-      from jsonb_array_elements(coalesce(v_existing.lignes, '[]'::jsonb)) x;
-    if v_existing.mode_paiement is distinct from v_mode or v_stocke is distinct from v_demande then
-      raise exception 'Ticket deja utilise pour une autre vente.' using errcode = '23505';
-    end if;
     return jsonb_build_object(
       'sale_id', v_existing.id,
       'numero', v_existing.numero,
@@ -2184,3 +2128,103 @@ begin
 
   if p_site_id is not null then
     if not exists (select 1 from public.sites s where s.id = p_site_id and s.client_id = v_client) then
+      raise exception 'Site introuvable ou hors perimetre.' using errcode = 'P0001';
+    end if;
+    if not public.patisgest_site_autorise(p_site_id) then
+      raise exception 'Site non autorise pour ce compte.' using errcode = '42501';
+    end if;
+  end if;
+
+  for v_lot in
+    select l.id, l.site_id, l.numero, l.qte_rest, l.pu
+      from public.lots l
+     where l.client_id = v_client
+       and l.article_id = p_article_id
+       and l.qte_rest > 0
+       and (p_site_id is null or l.site_id = p_site_id)
+       and public.patisgest_site_autorise(l.site_id)
+     order by l.id
+       for update
+  loop
+    update public.lots
+       set qte_rest = 0,
+           bloque = true,
+           bloque_motif = v_motif
+     where id = v_lot.id;
+
+    insert into public.mouvements (
+      client_id, article_id, lot_id, site_id, type, qte, pu, ref, motif, date_mvt
+    ) values (
+      v_client, p_article_id, v_lot.id, v_lot.site_id, 'perte',
+      -v_lot.qte_rest, coalesce(v_lot.pu, 0),
+      'RETRAIT-' || left(v_lot.numero, 40), v_motif, v_today
+    );
+
+    v_lots_count := v_lots_count + 1;
+    v_total_qte := v_total_qte + v_lot.qte_rest;
+    v_total_val := v_total_val + round(v_lot.qte_rest * coalesce(v_lot.pu, 0), 2);
+  end loop;
+
+  if v_lots_count > 0 and to_regclass('public.journal_audit') is not null then
+    insert into public.journal_audit (
+      client_id, acteur_id, acteur_email, action, table_cible, ligne_id, details
+    ) values (
+      v_client, v_auth, v_email, 'retrait_comptoir_perte', 'lots', p_article_id,
+      jsonb_build_object(
+        'article_nom', v_article_nom,
+        'site_id', p_site_id,
+        'lots', v_lots_count,
+        'quantite_retiree', v_total_qte,
+        'motif', v_motif
+      )
+    );
+  end if;
+
+  return jsonb_build_object(
+    'lots', v_lots_count,
+    'quantite_retiree', v_total_qte,
+    'valeur_perte_da', case when v_role = 'proprietaire' then v_total_val else null end
+  );
+end
+$fn$;
+
+revoke all on function public.retirer_stock_boutique_perte(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.retirer_stock_boutique_perte(uuid, uuid, text) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 3. Accès équipe : lecture multi-appareils & téléphone contact patron en base
+-- ---------------------------------------------------------------------------
+alter table public.clients
+  add column if not exists telephone_contact_equipe text;
+
+create or replace function public.patisgest_definir_telephone_equipe(p_telephone text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $fn$
+declare
+  v_client uuid := public.patisgest_mon_client();
+  v_tel text := left(btrim(coalesce(p_telephone, '')), 30);
+begin
+  if public.patisgest_mon_role() is distinct from 'proprietaire' then
+    raise exception 'Reserve au proprietaire.' using errcode = '42501';
+  end if;
+  if v_client is null then
+    raise exception 'Client introuvable.' using errcode = '42501';
+  end if;
+  if v_tel <> '' and v_tel !~ '^[0-9+\s().-]{6,30}$' then
+    raise exception 'Numero de telephone invalide.' using errcode = 'P0001';
+  end if;
+
+  update public.clients
+     set telephone_contact_equipe = nullif(v_tel, '')
+   where id = v_client;
+
+  return jsonb_build_object('owner_phone', coalesce(nullif(v_tel, ''), ''));
+end
+$fn$;
+
+revoke all on function public.patisgest_definir_telephone_equipe(text) from public, anon, authenticated;
+grant execute on function public.patisgest_definir_telephone_equipe(text) to authenticated, service_role;
