@@ -27,7 +27,13 @@ export function sourceVisiteur(
   secret: string | undefined,
 ): string | null {
   if (!secretAntiAbusValide(secret)) return null;
-  const premiere = enTetes.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const brut = premiere || enTetes.get("x-real-ip")?.trim() || "inconnu";
+  // S04-F001 : la DERNIÈRE entrée de `x-forwarded-for` est la seule ajoutée par
+  // le proxy de la plateforme (Vercel/CDN) — les précédentes sont contrôlées par
+  // le client. Prendre la première permettait de forger un bucket de plafond
+  // neuf à chaque requête (`X-Forwarded-For: <aléatoire>, <vraie-ip>`). Aligné
+  // sur `extractClientIpFromHeaders` (rate-limit.ts), le standard du dépôt.
+  const forwarded = enTetes.get("x-forwarded-for");
+  const derniere = forwarded ? forwarded.split(",").at(-1)?.trim() : undefined;
+  const brut = derniere || enTetes.get("x-real-ip")?.trim() || "inconnu";
   return createHmac("sha256", secret).update(brut).digest("hex");
 }

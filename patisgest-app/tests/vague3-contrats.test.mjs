@@ -106,12 +106,22 @@ test('H09-07/H09-08/H09-10/H09-11 : gardes serveur et SQL déjà en place', () =
 });
 
 test('H12-01/H12-12 : invisibles before formula, ISO dates et décimale FR', () => {
-  for (const invisible of ['\u200B', '\u202E', '\u2066', '\u2069', '\uFEFF', '\t', '\r']) {
+  // S12-F007 : les contrôles BIDI (U+202E, U+2066, U+2069) sont SUPPRIMÉS de
+  // toute cellule (falsification interne du comptable) ; les autres
+  // invisibles conservent l'apostrophe neutralisante avant l'invisible.
+  for (const invisible of ['\u200B', '\uFEFF', '\t']) {
     const sortie = cellule(`${invisible}=1+1`);
-    // CR déclenche en plus l'échappement RFC : la cellule est entre guillemets,
-    // mais l'apostrophe neutralisante reste immédiatement avant l'invisible.
     assert.ok(sortie.includes(`'${invisible}=1+1`), JSON.stringify({ invisible, sortie }));
   }
+  for (const bidi of ['\u202E', '\u2066', '\u2069']) {
+    const sortie = cellule(`${bidi}=1+1`);
+    assert.ok(!sortie.includes(bidi), JSON.stringify({ bidi, sortie }));
+    assert.ok(sortie.startsWith(`'=1+1`), JSON.stringify({ bidi, sortie }));
+  }
+  // CR déclenche en plus l'échappement RFC : la cellule est entre guillemets,
+  // mais l'apostrophe neutralisante reste immédiatement avant l'invisible.
+  const sortieCR = cellule('\r=1+1');
+  assert.ok(sortieCR.includes(`'\r=1+1`), JSON.stringify(sortieCR));
   assert.equal(cellule(new Date('2026-11-17T00:00:00.000Z')), '2026-11-17T00:00:00.000Z');
   assert.equal(cellule(1234.5), '1234,5');
 });

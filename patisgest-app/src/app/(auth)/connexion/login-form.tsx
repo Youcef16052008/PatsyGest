@@ -20,7 +20,7 @@ import {
   evaluatePasswordStrength,
   isValidEmailFormat,
   type PasswordStrengthResult,
-} from "@/lib/patisgest-auth-ui";
+} from "@/lib/patisgest-brand-motion";
 
 type AuthMode = "signin" | "signup";
 type SocialProvider = "google" | "facebook" | "instagram";

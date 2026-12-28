@@ -149,3 +149,6 @@ begin
     'besoins', v_besoins, 'duplicate', false);
 end;
 $$;
+
+revoke execute on function public.creer_of(uuid, uuid, numeric, date, text) from public, anon;
+grant execute on function public.creer_of(uuid, uuid, numeric, date, text) to authenticated, service_role;

@@ -76,11 +76,22 @@ export function demoEnabled(): boolean {
 }
 
 /**
- * `getSessionContext` renvoie `null` pour DEUX raisons très différentes :
- * pas de session, ou essai verrouillé. Les appelants qui doivent distinguer
- * les deux (page d'accueil, routage de la racine) utilisent celui-ci.
+ * `getSessionContext` renvoie `null` pour PLUSIEURS raisons très différentes :
+ * pas de session, essai verrouillé, ou service d'auth momentanément
+ * injoignable. Les appelants qui doivent distinguer (page d'accueil, routage
+ * de la racine, `requireSession`) utilisent `getSessionContextDetaille`.
+ *
+ * S01-F002 : sans la raison `auth-indisponible`, une latence Supabase (> 14 s)
+ * était indistinguable d'une absence de session — chaque utilisateur connecté
+ * était renvoyé vers `/connexion` (déconnexion de facto en cascade).
  */
-export type RaisonSansSession = "aucune-session" | "essai-verrouille";
+export type RaisonSansSession = "aucune-session" | "essai-verrouille" | "auth-indisponible";
+
+/** Lecture interne étiquetée de la session réelle (jamais exportée). */
+type LectureSession =
+  | { genre: "ok"; ctx: SessionContext }
+  | { genre: "aucune-session" }
+  | { genre: "auth-indisponible" };
 
 export type ResultatSession =
   | { ctx: SessionContext; raison: null }
@@ -116,8 +127,9 @@ export async function getSessionContext(options: OptionsSession = {}): Promise<S
 export async function getSessionContextDetaille(
   options: OptionsSession = {},
 ): Promise<ResultatSession> {
-  const ctx = await lireContexteBrut();
-  if (!ctx) return { ctx: null, raison: "aucune-session" };
+  const lecture = await readRealSessionContextCached();
+  if (lecture.genre !== "ok") return { ctx: null, raison: lecture.genre };
+  const ctx = lecture.ctx;
   if (options.allowLocked || ctx.mode !== "supabase") return { ctx, raison: null };
 
   /*
@@ -175,14 +187,17 @@ export function resolveTrialSessionAccess(
   return { allowed: true, raison: null };
 }
 
-const readRealSessionContextCached = cache(async (): Promise<SessionContext | null> => {
+const readRealSessionContextCached = cache(async (): Promise<LectureSession> => {
   const cookieStore = await cookies();
   const pilotCookie = cookieStore.get(PILOT_COOKIE_NAME)?.value;
 
-  if (demoEnabled() && pilotCookie) {
+  const secretDemo = process.env.PATISGEST_DEMO_SECRET ?? "";
+  // S17-F001 : un secret trop court ne doit JAMAIS signer/vérifier un cookie :
+  // la voie pilote est simplement désactivée (fail-closed).
+  if (demoEnabled() && pilotCookie && secretDemo.length >= 32) {
     const [payload, signature] = pilotCookie.split(".");
     if (payload && signature) {
-      const expected = createHmac("sha256", process.env.PATISGEST_DEMO_SECRET!).update(payload).digest("hex");
+      const expected = createHmac("sha256", secretDemo).update(payload).digest("hex");
       const a = Buffer.from(signature); const b = Buffer.from(expected);
       if (a.length === b.length && timingSafeEqual(a, b)) {
         try {
@@ -190,19 +205,22 @@ const readRealSessionContextCached = cache(async (): Promise<SessionContext | nu
           const valid = typeof email === "string" && typeof expires === "number" && expires > Date.now();
           if (valid) {
             const account = comptePilotePropre(PILOT_ACCOUNTS, email);
-            if (account) return { ...account, mode: "pilote-local" };
+            if (account) return { genre: "ok", ctx: { ...account, mode: "pilote-local" } };
             // Compte employé créé depuis /parametres en mode démo locale.
             const staff = findDemoStaffByEmail(email);
             if (staff) {
               return {
-                authUserId: staff.authUserId,
-                email: staff.email,
-                nom: staff.nom,
-                utilisateurId: staff.id,
-                clientId: "11111111-1111-4111-8111-111111111111",
-                clientNom: "Maison Amande",
-                role: staff.role,
-                mode: "pilote-local",
+                genre: "ok",
+                ctx: {
+                  authUserId: staff.authUserId,
+                  email: staff.email,
+                  nom: staff.nom,
+                  utilisateurId: staff.id,
+                  clientId: "11111111-1111-4111-8111-111111111111",
+                  clientNom: "Maison Amande",
+                  role: staff.role,
+                  mode: "pilote-local",
+                },
               };
             }
           }
@@ -231,7 +249,17 @@ const readRealSessionContextCached = cache(async (): Promise<SessionContext | nu
       userRes = await fetchUserWithTimeout(6000);
     }
 
-    if (!userRes || !userRes.data?.user?.email) return null;
+    // S01-F002 : DEUX timeouts successifs (8 s + 6 s = 14 s) signifient que le
+    // service d'auth est injoignable — ce n'est PAS une absence de session.
+    // Les cookies restent valides : on ne déconnecte personne, on reporte la
+    // décision au composant via la raison `auth-indisponible`. (Une erreur
+    // rapide de l'API auth — session absente, cookie illisible — reste traitée
+    // comme `aucune-session` : c'est le chemin nominal sans cookie.)
+    if (!userRes) {
+      logIgnoredError("auth:indisponible", new Error("supabase.auth.getUser() injoignable (2 timeouts)"));
+      return { genre: "auth-indisponible" };
+    }
+    if (!userRes.data?.user?.email) return { genre: "aucune-session" };
     const user = userRes.data.user;
 
     const { data } = await supabase
@@ -240,29 +268,36 @@ const readRealSessionContextCached = cache(async (): Promise<SessionContext | nu
       .eq("auth_user_id", user.id)
       .single();
 
-    if (!data) return null;
+    if (!data) return { genre: "aucune-session" };
     // La jointure peut être un objet, un tableau (forme PostgREST classique)
     // ou vide : `nomClientDepuisJointure` gère les trois sans cast opaque.
     const nomClient = nomClientDepuisJointure(data.clients);
 
     return {
-      authUserId: user.id,
-      email: user.email!,
-      nom: (data.nom as string) ?? user.email!,
-      utilisateurId: data.id as string,
-      clientId: data.client_id as string,
-      clientNom: nomClient ?? "Votre établissement",
-      role: data.role as Role,
-      mode: "supabase",
+      genre: "ok",
+      ctx: {
+        authUserId: user.id,
+        email: user.email!,
+        nom: (data.nom as string) ?? user.email!,
+        utilisateurId: data.id as string,
+        clientId: data.client_id as string,
+        clientNom: nomClient ?? "Votre établissement",
+        role: data.role as Role,
+        mode: "supabase",
+      },
     };
-  } catch {
-    return null;
+  } catch (ignoredErr) {
+    // Panne de construction du client / réseau brutalement rompu : service
+    // indisponible — jamais une déconnexion.
+    logIgnoredError("auth:indisponible", ignoredErr);
+    return { genre: "auth-indisponible" };
   }
 });
 
 /** Session réelle sous-jacente (sans bascule de compte propriétaire), mémoïsée par requête RSC. */
 export async function getRealSessionContext(): Promise<SessionContext | null> {
-  return readRealSessionContextCached();
+  const lecture = await readRealSessionContextCached();
+  return lecture.genre === "ok" ? lecture.ctx : null;
 }
 
 export interface OnboardingSessionState {
@@ -317,8 +352,9 @@ function readMetadataString(meta: Record<string, unknown>, keys: string[]): stri
 
 const readOnboardingStateCached = cache(async (): Promise<OnboardingSessionState> => {
   const empty = emptyOnboardingState();
-  const pilot = await readRealSessionContextCached();
-  if (pilot?.mode === "pilote-local") {
+  const lecture = await readRealSessionContextCached();
+  if (lecture.genre === "ok" && lecture.ctx.mode === "pilote-local") {
+    const pilot = lecture.ctx;
     return {
       authenticated: true,
       authUserId: pilot.authUserId,
@@ -429,16 +465,17 @@ export async function getAuthenticatedOnboardingState(): Promise<OnboardingSessi
   return readOnboardingStateCached();
 }
 
-/** Lecture brute de la session (RT-05 : aucune usurpation par cookie actingAsOwner). */
-async function lireContexteBrut(): Promise<SessionContext | null> {
-  return getRealSessionContext();
-}
-
-/** Exige une session (sinon → page de connexion). */
+/**
+ * Exige une session. Distinction S01-F002 :
+ *  - `auth-indisponible` → page de reprise `/service-indisponible` (la session
+ *    n'est PAS détruite ; l'utilisateur réessaie, sans re-login) ;
+ *  - absence de session / essai verrouillé → `/connexion` (comportement historique).
+ */
 export async function requireSession(options: OptionsSession = {}): Promise<SessionContext> {
-  const ctx = await getSessionContext(options);
-  if (!ctx) redirect("/connexion");
-  return ctx;
+  const resultat = await getSessionContextDetaille(options);
+  if (resultat.ctx) return resultat.ctx;
+  if (resultat.raison === "auth-indisponible") redirect("/service-indisponible");
+  redirect("/connexion");
 }
 
 /** Exige un rôle parmi la liste (sinon → dashboard). */

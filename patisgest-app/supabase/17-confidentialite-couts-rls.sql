@@ -102,7 +102,22 @@ grant execute on function public.simuler_recette(uuid, numeric) to authenticated
 -- ---------------------------------------- Surcharge creer_of obsolète (4 args)
 -- La migration 16 a livré creer_of(...,p_client_ref). L'ancienne signature
 -- restait joignable (y compris par `anon`) et créait un OF sans idempotence.
-revoke all on function public.creer_of(uuid, uuid, numeric, date) from public, anon, authenticated;
+-- La surcharge 4-args n'existe que dans les bases historiques : on ne retire
+-- les ACL que si elle est présente (une chaîne fraîche ne l'a jamais créée —
+-- le creer_of actuel est 5-args avec client_ref).
+do $acl$
+begin
+  if exists (
+    select 1 from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'creer_of'
+      and pg_get_function_identity_arguments(p.oid)
+          = 'p_version_id uuid, p_site_id uuid, p_qte_prevue numeric, p_date_prevue date'
+  ) then
+    revoke all on function public.creer_of(uuid, uuid, numeric, date) from public, anon, authenticated;
+  end if;
+end
+$acl$;
 drop function if exists public.creer_of(uuid, uuid, numeric, date);
 
 -- creer_of 5 args : n'était accordée qu'à authenticated, mais l'ACL portait

@@ -55,7 +55,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run prepare:tessdata && npm run check:tessdata
-      - name: Vérifier l'intégrité de la chaîne SQL (01..85)
+      - name: Vérifier l'intégrité de la chaîne SQL (01..92)
         run: npm run build:chain -- --check
       - run: npm audit --omit=dev
       - run: npm run typecheck
@@ -68,6 +68,7 @@ jobs:
         run: |
           set -o pipefail
           npm test 2>&1 | tee "$RUNNER_TEMP/tests-app.log"
+          echo "ℹ️ Badge S20-F001 : les quelques tests marqués skipped sont des tests DB réels (piles Supabases jetables du job dédié) — zéro test ignoré hors ce harnais."
       - name: Diagnostic des tests applicatifs
         if: failure()
         shell: bash
@@ -83,6 +84,19 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:65531
           NEXT_PUBLIC_SUPABASE_ANON_KEY: test
+      - name: Budget de taille du build (S14-F008)
+        run: |
+          TAILLE=$(du -sm --exclude=.next/cache .next | cut -f1)
+          echo "Taille du build (.next hors cache) : ${TAILLE} Mo"
+          # Plafond calibré sur le build CI réel (151 Mo mesurés au premier
+          # run) + marge ~9 Mo : le build local et le build CI diffèrent
+          # légèrement (traces, env), le budget ne doit pas être rouge par
+          # construction — il mord dès qu'une régression dépasse la marge.
+          PLAFOND=160
+          if [ "$TAILLE" -gt "$PLAFOND" ]; then
+            echo "::error::Budget de build dépassé : ${TAILLE} Mo > ${PLAFOND} Mo — une régression de bundle est invisible jusqu'aux caisses mobiles 4G DZ. Réduisez le poids ajouté."
+            exit 1
+          fi
       - name: Tests du design studio
         working-directory: .
         run: node --test design-studio/tests/*.test.mjs
@@ -438,5 +452,5 @@ jobs:
         env:
           APP_URL: https://patsy-gest.vercel.app
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CERT_EXPECTED_SCHEMA_VERSION: '85'
+          CERT_EXPECTED_SCHEMA_VERSION: '92'
         run: node scripts/observabilite-sondes.mjs

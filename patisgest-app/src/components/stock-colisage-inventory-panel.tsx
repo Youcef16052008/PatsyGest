@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { jourLocal } from "@/lib/dz-date";
 import { logIgnoredError } from "@/lib/safe-error";
 import {
   BULK_COLISAGE_PRESETS,
@@ -106,7 +107,7 @@ export default function StockColisageInventoryPanel({
     const pu = preview.unitCostDa;
     const numero =
       lotNumero.trim() ||
-      `VRAC-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${articleId.slice(0, 4).toUpperCase()}`;
+      `VRAC-${jourLocal().replace(/-/g, "")}-${articleId.slice(0, 4).toUpperCase()}`;
     if (!onReceive) {
       setColisageFeedback({ kind: "err", text: "Réception indisponible sur cet écran." });
       return;
@@ -563,7 +564,7 @@ export default function StockColisageInventoryPanel({
               )}
               <div className="pg-a4-sheet mt-2">
                 <h3 className="text-sm font-extrabold">
-                  PâtisGest · Procès-verbal d&apos;inventaire — {today ?? new Date().toISOString().slice(0, 10)}
+                  PâtisGest · Procès-verbal d&apos;inventaire — {today ?? jourLocal()}
                 </h3>
                 <table className="mt-2 text-xs">
                   <thead>

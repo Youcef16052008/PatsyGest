@@ -210,7 +210,16 @@ export function computeRecursiveRecipeCost(
   },
   visiting: ReadonlySet<string> = new Set(),
   depth = 0,
+  // S14-F001 — mémoïzation par calcul (par requête) : le même nœud de
+  // sous-recette partagé par plusieurs chemins (losange) est calculé UNE fois
+  // au lieu d'être recalculé par chemin. Les résultats INCOMPLETS ou CYCLIQUES
+  // ne sont jamais mémorisés : ils dépendent du chemin (visiting) et doivent
+  // rester propres à chaque parcours.
+  memo: Map<string, RecipeCostBreakdown> = depth === 0 ? new Map() : (undefined as unknown as Map<string, RecipeCostBreakdown>),
 ): RecipeCostBreakdown {
+  const calcule = memo ?? new Map<string, RecipeCostBreakdown>();
+  const enMemo = depth > 0 ? calcule.get(recipeId) : undefined;
+  if (enMemo) return enMemo;
   const recipe = recipesById.get(recipeId);
   if (!recipe || visiting.has(recipeId) || depth > MAX_SUB_RECIPE_DEPTH) {
     return {
@@ -283,11 +292,14 @@ export function computeRecursiveRecipeCost(
         { ...options, effectiveOverheadPct: 0 },
         nextVisiting,
         depth + 1,
+        calcule,
       );
       hasCycle ||= subBreakdown.hasCycle;
       costsComplete &&= subBreakdown.costsComplete;
       missingCostLabels.push(...subBreakdown.missingCostLabels);
       missingUnitLabels.push(...subBreakdown.missingUnitLabels);
+      // Résultat complet et sans cycle : indépendant du chemin, mémorisable.
+      if (subBreakdown.costsComplete && !subBreakdown.hasCycle) calcule.set(sub.id, subBreakdown);
 
       const ratio = convertedQty / Math.max(0.0001, subBreakdown.rendementNet);
       const subCostDa = subBreakdown.coutTotalDa * ratio;

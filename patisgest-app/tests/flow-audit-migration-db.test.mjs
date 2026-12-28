@@ -5,8 +5,8 @@ import { creerChaineActive } from "./support/chaine-active.mjs";
 test("Qodra Flow migration 71 installs owner-scoped audit and strategy tables", async () => {
   const { db, version, fichiers } = await creerChaineActive();
   try {
-    assert.equal(version, 85);
-    assert.equal(fichiers.at(-1), "85-fefo-determinisme-ports.sql");
+    assert.equal(version, 92);
+    assert.equal(fichiers.at(-1), "92-p15-antispam-journal-partitionne.sql");
 
     const tables = await db.query(
       `select tablename, rowsecurity from pg_tables

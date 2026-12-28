@@ -11,9 +11,9 @@
  * arrêtée à la 37 passait pour à jour et que les correctifs de sécurité des
  * migrations 38 à 59 n'étaient jamais exigés.
  */
-export const VERSION_SCHEMA_REQUISE = 85;
-/** La migration 85 verrouille le déterminisme FEFO (`l.created_at` tiebreak). */
-export const VERSION_SCHEMA_MINIMALE = 85;
+export const VERSION_SCHEMA_REQUISE = 92;
+/** La chaîne 85→90 : FEFO (85), anonymisation 18-07 (87), hygiène (88), garde kind (89), idempotence OF/clôture (90), bons+horaires vitrine (91), journal partitionné (92). */
+export const VERSION_SCHEMA_MINIMALE = 92;
 
 export type VerificationSchema =
   | { ok: true; version: number }

@@ -17,7 +17,6 @@ test('caisse : collision étrangère, rejeu et ticket associé à un autre site'
    alter default privileges in schema public grant execute on functions to authenticated,service_role;
    grant execute on function auth.uid() to authenticated,anon,service_role;`);
   for (const file of migrationsRepetition()) {
-   if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
    if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');
    const sql=(await readFile(new URL(`../supabase/${cheminMigration(file)}`,import.meta.url),'utf8')).replace('create extension if not exists pgcrypto;','');
    try { await db.exec(sql); } catch(e) { throw new Error(`${file}: ${e.message}`,{cause:e}); }

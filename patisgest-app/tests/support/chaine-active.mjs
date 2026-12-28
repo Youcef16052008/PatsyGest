@@ -38,9 +38,6 @@ export async function creerChaineActive(options = {}) {
   try {
     await db.exec(PREAMBULE);
     for (const file of fichiers) {
-      if (file.startsWith('07-')) {
-        await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
-      }
       if (file.startsWith('09-')) {
         await db.exec('alter table public.clotures add column if not exists revision integer default 1');
       }

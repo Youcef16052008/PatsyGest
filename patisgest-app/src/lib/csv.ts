@@ -36,8 +36,17 @@ const FORMULE = new RegExp(`^[${INVISIBLES}]*[=+\\-@\\t\\r]`);
 
 export type ValeurCsv = string | number | boolean | null | undefined | Date | readonly ValeurCsv[] | { readonly [cle: string]: ValeurCsv };
 
+/**
+ * S12-F007 — contrôles bidirectionnels Unicode (U+202A–U+202E, U+2066–U+2069).
+ * Un U+202E (RTL override) glissé dans un nom d'article masque visuellement ce
+ * qui suit dans Excel — falsification interne du comptable. Ils sont
+ * SUPPRIMÉS de toute cellule texte à l'export (le texte arabe légitime n'en a
+ * pas besoin : Excel gère le RTL par le contenu).
+ */
+const BIDI = /[\u202A-\u202E\u2066-\u2069]/g;
+
 function echapper(valeur: string): string {
-  let s = valeur;
+  let s = valeur.replace(BIDI, "");
   if (FORMULE.test(s)) {
     // OWASP : l'apostrophe empêche Excel d'exécuter la formule. On double
     // l'apostrophe d'une valeur qui en possédait déjà une : sinon `=1+1` et

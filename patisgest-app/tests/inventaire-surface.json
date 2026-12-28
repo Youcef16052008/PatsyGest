@@ -24,7 +24,8 @@
     "src/app/estimation/page.tsx",
     "src/app/hors-ligne/page.tsx",
     "src/app/master/page.tsx",
-    "src/app/page.tsx"
+    "src/app/page.tsx",
+    "src/app/service-indisponible/page.tsx"
   ],
   "actions": {
     "src/app/(vitrine)/vitrine/[slug]/commander/actions.ts": [

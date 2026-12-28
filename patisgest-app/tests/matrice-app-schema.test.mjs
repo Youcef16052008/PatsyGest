@@ -85,7 +85,6 @@ async function schemaDeploye() {
     let sql = await readFile(new URL(`../supabase/${cheminMigration(file)}`, import.meta.url), 'utf8');
     sql = sql.replace('create extension if not exists pgcrypto;', '');
     // La 07 actuelle a été rééditée après la 16 ; la 09 suppose la révision.
-    if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
     if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1;');
     await db.exec(sql);
   }

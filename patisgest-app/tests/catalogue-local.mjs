@@ -13,7 +13,6 @@ try {
   alter default privileges in schema public grant execute on functions to authenticated,service_role;`);
  const files=(await readdir(new URL('../supabase/',import.meta.url))).filter(f=>/^\d\d-.*\.sql$/.test(f)&&!f.startsWith('02-')&&Number(f.slice(0,2))<=23).sort();
  for(const f of files) {
-  if(f.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
   if(f.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');
   await db.exec((await readFile(new URL(`../supabase/${f}`,import.meta.url),'utf8')).replace('create extension if not exists pgcrypto;',''));
  }

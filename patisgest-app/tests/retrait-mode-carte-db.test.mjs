@@ -23,8 +23,7 @@ test('retrait carte : ventes existantes en NULL, contrainte et vendre_panier ref
     // appartient à l'époque actuelle, pas à celle de la 44.
     const sansQuarante = chaineDeploiement().filter((f) => Number(f.split('-')[0]) <= 65 && !f.startsWith('44-'));
     for (const file of sansQuarante) {
-      if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
-      if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');
+        if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');
       const sql = (await readFile(new URL(`../supabase/${cheminMigration(file)}`, import.meta.url), 'utf8')).replace('create extension if not exists pgcrypto;', '');
       try { await db.exec(sql); } catch (e) { throw new Error(`${file}: ${e.message}`, { cause: e }); }
     }

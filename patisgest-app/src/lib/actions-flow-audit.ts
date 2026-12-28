@@ -1,6 +1,7 @@
 "use server";
 import { getSessionContext } from "./auth";
 import { createClient } from "./supabase/server";
+import { jourLocal } from "./dz-date";
 import { daToCents } from "./money-dz.ts";
 import {
   sanitizeFlowAuditLog,
@@ -86,7 +87,7 @@ export async function upsertFlowDecisionCloud(entry: FlowDecisionAuditEntry) {
             realized_impact_cents: clean.realizedDa == null ? null : daToCents(Math.min(1e8, clean.realizedDa)),
             decision_date: /^\d{4}-\d{2}-\d{2}$/.test(clean.date)
               ? clean.date
-              : new Date().toISOString().slice(0, 10),
+              : jourLocal(),
             source: clean.source,
             title: clean.title.slice(0, 180),
             impact_da: Math.min(1e8, clean.impactDa),

@@ -113,6 +113,12 @@ test('CSV : les caractères invisibles avant une formule sont neutralisés (W2-D
   for (const prefixe of [ZWSP, RLO, ZWJ, BOM, ZWSP + ZWSP]) {
     for (const formule of ['=1+1', '-2+3', '+33', '@SUM(A1)']) {
       const sortie = cellule(prefixe + formule);
+      if (prefixe === RLO) {
+        // S12-F007 : le contrôle bidi est SUPPRIMÉ (plus fort que l'apostrophe) —
+        // la cellule devient une formule échappée sans caractère invisible.
+        assert.equal(sortie, `'${formule}`, `le RLO doit être retiré : ${JSON.stringify(sortie)}`);
+        continue;
+      }
       assert.equal(
         sortie.startsWith(`'${prefixe}`),
         true,
@@ -135,4 +141,14 @@ test('H12-02 : apostrophe initiale et formule ne peuvent pas produire la même c
   assert.equal(cellule("'=1+1"), "''=1+1");
   assert.notEqual(cellule('=A1"B1'), cellule("'=A1\"B1"));
   assert.equal(cellule('=A1"B1'), '"\'=A1""B1"');
+});
+
+// S12-F007 : les contrôles bidi/RTL sont neutralisés dans TOUTE cellule texte
+test("S12-F007 : U+202E/U+202C dans un nom d'article sont retirés à l'export", () => {
+  assert.equal(cellule("\u202E123\u202C"), "123");
+  assert.equal(cellule("frais\u202E5+1\u202C"), "frais5+1");
+  assert.equal(cellule("\u2067caché\u2069"), "caché");
+  const csv = versCsv(["article"], [["\u202E\u202C=cmd|' dir\u202E"]]);
+  assert.ok(!csv.includes("\u202E"), "aucun RTL override ne survit à l'export");
+  assert.ok(!csv.includes("\u2066"), "aucun isolat bidi ne survit à l'export");
 });
