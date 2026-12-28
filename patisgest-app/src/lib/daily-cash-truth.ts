@@ -4,6 +4,8 @@
  * Les contrôles SQL de rôle et la clôture serveur restent autoritaires.
  */
 
+import { jourLocal } from "./dz-date";
+
 export interface PaymentDetailItem {
   mode: string;
   montant: number;
@@ -327,8 +329,8 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
         (typeof p.dateDz === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.dateDz)
           ? p.dateDz
           : typeof p.at === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(p.at) && Number.isFinite(Date.parse(p.at))
-            // Journée algérienne UTC+1, pas la date UTC du timestamp.
-            ? new Date(Date.parse(p.at) + 3_600_000).toISOString().slice(0, 10)
+            // Journée métier Africa/Algiers (miroir exact du `at time zone` SQL, pas un hack +1h).
+            ? jourLocal(p.at)
             : null);
       if (payDay !== input.targetDateDz) continue;
     }
@@ -363,7 +365,7 @@ export function computeDailyCashTruth(input: ComputeDailyCashTruthInput): DailyC
   let cautionsRestitueesEspecesDa = 0;
   for (const c of input.cautionMovements ?? []) {
     if (input.targetDateDz) {
-      const day = typeof c.dateDz === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.dateDz) ? c.dateDz : typeof c.at === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(c.at) && Number.isFinite(Date.parse(c.at)) ? new Date(Date.parse(c.at) + 3_600_000).toISOString().slice(0, 10) : null;
+      const day = typeof c.dateDz === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.dateDz) ? c.dateDz : typeof c.at === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(c.at) && Number.isFinite(Date.parse(c.at)) ? jourLocal(c.at) : null;
       if (day !== input.targetDateDz) continue;
     }
     if (normalizePaymentMode(c.modePaiement ?? "especes") !== "especes") continue;

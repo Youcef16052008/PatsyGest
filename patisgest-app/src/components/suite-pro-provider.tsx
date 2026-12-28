@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { applySuiteProOperation, loadSuiteProCloud, type SuiteProCloudData } from "@/lib/actions-suite-pro";
-import { EMPTY_OFFLINE_OPS_SNAPSHOT, enqueueOfflineOp, projectableOfflineOps, scopedOfflineOps, snapshotOfflineOpsNavigateur, subscribeOfflineOps, syncOfflineOps, type OfflineOpKind, type OfflineQueuedOp, type OpsIdentity } from "@/lib/offline-ops-queue";
+import { EMPTY_OFFLINE_OPS_SNAPSHOT, enqueueOfflineOp, projectableOfflineOps, scopedOfflineOps, snapshotOfflineOpsNavigateur, subscribeOfflineOps, syncOfflineOps, type OfflineOpKind, type OfflineQueuedOp, type OpsIdentity } from "@/lib/offline-outbox";
 import { projectSuiteProOperation, validSuiteLocalValue } from "@/lib/suite-pro-cache";
 import {
   ATTENDANCE_EVENT, ATTENDANCE_KEY_PREFIX, BANK_BALANCE_EVENT, BANK_BALANCE_KEY_PREFIX, CRM_EVENT, CRM_KEY_PREFIX,

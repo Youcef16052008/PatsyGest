@@ -6,6 +6,7 @@ import { echecHttpReessayable, messageUtilisateur } from "./erreurs-db";
 import { guardVendorFrozenPrices, parseCartSaleInput, PAYMENT_MODE_LABELS, type PaymentMode } from "./pos-cart";
 import { createClient } from "./supabase/server";
 import { parseSaleInput } from "./stock-input";
+import { parseMontantFormulaire } from "./money-dz";
 import { parseZCsv } from "./z-input";
 import { sameSaleReplay, sameSaleSession } from "./sale-session";
 import { estProprietaireSeul } from "./permissions";
@@ -582,9 +583,11 @@ export async function configurerSecuriteCaisseAction(
   }
 
   const parseNonNeg = (key: string, label: string, max: number): number | string => {
-    const raw = String(formData.get(key) ?? "").trim().replace(",", ".");
-    const value = Number(raw);
-    if (!raw || !Number.isFinite(value) || value < 0 || value > max) {
+    // P2-6 : parsage mutualisé dans money-dz (parseMontantFormulaire) —
+    // sémantique inchangée (virgule décimale DZ, milliers rejetés explicitement).
+    const raw = String(formData.get(key) ?? "");
+    const value = parseMontantFormulaire(raw);
+    if (!raw.trim() || !Number.isFinite(value) || value < 0 || value > max) {
       return `${label} invalide (0 à ${max}).`;
     }
     return Math.round(value * 100) / 100;

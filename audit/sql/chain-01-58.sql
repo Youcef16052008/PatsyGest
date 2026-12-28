@@ -1168,8 +1168,8 @@ end;
 $$;
 
 -- Frontiere d'autorisation : execution uniquement roles applicatifs.
--- rejeu: surcharge 4 args absente
--- rejeu: droits portes par la signature 5 args
+revoke execute on function public.creer_of(uuid, uuid, numeric, date, text) from public, anon;
+grant execute on function public.creer_of(uuid, uuid, numeric, date, text) to authenticated, service_role;
 revoke execute on function public.demarrer_of(uuid) from public, anon;
 grant execute on function public.demarrer_of(uuid) to authenticated, service_role;
 revoke execute on function public.terminer_of(uuid, numeric, text, date) from public, anon;
@@ -3253,6 +3253,9 @@ begin
 end;
 $$;
 
+revoke execute on function public.creer_of(uuid, uuid, numeric, date, text) from public, anon;
+grant execute on function public.creer_of(uuid, uuid, numeric, date, text) to authenticated, service_role;
+
 -- ===== 17-confidentialite-couts-rls.sql =====
 -- =====================================================================
 -- Migration 17 — Confidentialité des coûts (revue indépendante 2026-11-17).
@@ -3356,8 +3359,23 @@ grant execute on function public.simuler_recette(uuid, numeric) to authenticated
 -- ---------------------------------------- Surcharge creer_of obsolète (4 args)
 -- La migration 16 a livré creer_of(...,p_client_ref). L'ancienne signature
 -- restait joignable (y compris par `anon`) et créait un OF sans idempotence.
--- rejeu: surcharge 4 args absente
--- rejeu: surcharge 4 args absente
+-- La surcharge 4-args n'existe que dans les bases historiques : on ne retire
+-- les ACL que si elle est présente (une chaîne fraîche ne l'a jamais créée —
+-- le creer_of actuel est 5-args avec client_ref).
+do $acl$
+begin
+  if exists (
+    select 1 from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'creer_of'
+      and pg_get_function_identity_arguments(p.oid)
+          = 'p_version_id uuid, p_site_id uuid, p_qte_prevue numeric, p_date_prevue date'
+  ) then
+    revoke all on function public.creer_of(uuid, uuid, numeric, date) from public, anon, authenticated;
+  end if;
+end
+$acl$;
+drop function if exists public.creer_of(uuid, uuid, numeric, date);
 
 -- creer_of 5 args : n'était accordée qu'à authenticated, mais l'ACL portait
 -- aussi le droit par défaut `=X` (PUBLIC), que `anon` héritait -> révoqué.
@@ -16232,17 +16250,20 @@ create policy sorties_tiroir_delete_owner_only on public.sorties_tiroir
   );
 
 drop policy if exists sorties_tiroir_update_shop on public.sorties_tiroir;
-create policy sorties_tiroir_update_shop on public.sorties_tiroir
+drop policy if exists sorties_tiroir_update_owner_only on public.sorties_tiroir;
+-- B9 : aucune mise à jour (UPDATE) sur `sorties_tiroir` n'est autorisée au
+-- vendeur — seul le propriétaire peut modifier une sortie de tiroir.
+create policy sorties_tiroir_update_owner_only on public.sorties_tiroir
   for update
   using (
     client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
+    and public.patisgest_mon_role() = 'proprietaire'
     and coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false)
     and public.patisgest_site_text_autorise(site_id)
   )
   with check (
     client_id = public.patisgest_mon_client()
-    and public.patisgest_mon_role() in ('proprietaire', 'vendeur')
+    and public.patisgest_mon_role() = 'proprietaire'
     and coalesce((public.patisgest_verifier_acces_equipe()->>'autorise')::boolean, false)
     and public.patisgest_site_text_autorise(site_id)
   );
@@ -20808,7 +20829,6 @@ create or replace function public.patisgest_part_mode_vente(
 returns numeric
 language sql
 immutable
-set search_path = ''
 as $$
   select case
     when p_cible = 'credit' then
@@ -32262,7 +32282,7 @@ do $schema_guard$
 declare v integer;
 begin
   select version into v from public.app_schema_version where id = 1;
-  if v is null or v not in (83, 84) then
+  if v is null or v not in (83, 84, 85) then
     raise exception 'Migration 84 refusee : schema 83 requis, schema courant %', coalesce(v, -1);
   end if;
 end
@@ -32289,6 +32309,9 @@ begin
 end
 $policies$;
 revoke all on table public.caisse_secrets from public, anon, authenticated;
+-- Révocation explicite colonne par colonne : le hash PIN du patron ne doit
+-- jamais être selectable, même si un grant table futur était ajouté.
+revoke select (pin_patron_hash) on table public.caisse_secrets from public, anon, authenticated;
 grant select, insert, update, delete on table public.caisse_secrets to service_role;
 
 -- Déplacer les hashes avant de retirer les droits de lecture historiques.

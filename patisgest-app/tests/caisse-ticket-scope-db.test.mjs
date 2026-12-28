@@ -33,7 +33,6 @@ async function base({ avec52 = true } = {}) {
    grant execute on function auth.uid() to authenticated,anon,service_role;`);
   const plan = chaineDeploiement().filter((f) => avec52 || !f.startsWith('53-'));
   for (const file of plan) {
-    if (file.startsWith('07-')) await db.exec("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
     if (file.startsWith('09-')) await db.exec('alter table public.clotures add column if not exists revision integer default 1');
     const sql = (await readFile(new URL(`../supabase/${cheminMigration(file)}`, import.meta.url), 'utf8'))
       .replace('create extension if not exists pgcrypto;', '');

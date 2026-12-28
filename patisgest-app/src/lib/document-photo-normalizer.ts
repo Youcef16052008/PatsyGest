@@ -48,6 +48,7 @@ type UnitSpec = {
   toBase: number;
 };
 
+/** Résolution canonique + unité de stockage via le noyau partagé `units-dz`. */
 function parseUnitSpec(raw: string | undefined): UnitSpec {
   const canonical = normalizeUnit(raw);
   if (!canonical) return { canonical: "pcs", storage: "pcs", family: "count", toBase: 1 };
@@ -55,7 +56,7 @@ function parseUnitSpec(raw: string | undefined): UnitSpec {
 }
 
 export function normalizeStockUnit(raw: string | undefined): StockUnit {
-  return parseUnitSpec(raw).storage;
+  return toStorageUnit(raw);
 }
 
 function roundQty6(value: number): number {

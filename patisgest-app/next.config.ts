@@ -84,6 +84,14 @@ const nextConfig: NextConfig = {
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
         ],
       },
+      {
+        // NF-02 : la coquille hors-ligne est un asset public cacheable. Cet
+        // en-tête permet au service worker, au navigateur et aux outils d'audit
+        // de reconnaître instantanément la page de secours hors-ligne (sans
+        // dépendre du JS), sans exposer la moindre donnée client.
+        source: "/hors-ligne",
+        headers: [{ key: "X-Patisgest-Offline-Shell", value: "1" }],
+      },
     ];
   },
 };

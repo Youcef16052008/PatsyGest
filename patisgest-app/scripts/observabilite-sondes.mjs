@@ -64,7 +64,7 @@ export async function verifierSondes({
   fetchImpl = globalThis.fetch,
 } = {}) {
   const racine = String(baseUrl || "https://patsy-gest.vercel.app").replace(/\/+$/, "");
-  const schemaAttendu = Number.isFinite(Number(expectedSchema)) ? Number(expectedSchema) : 84;
+  const schemaAttendu = Number.isFinite(Number(expectedSchema)) ? Number(expectedSchema) : 92;
   const seuilWarn = Number.isFinite(Number(warnMs)) ? Number(warnMs) : 3000;
   const probes = [];
   const failures = [];

@@ -128,3 +128,14 @@ describe('M1 — Noyau monétaire exact (money-dz.ts)', () => {
     assert.equal(bad.deltaCents, -1_000);
   });
 });
+
+// ---- P2-6 : parsage tiroir (parseMontantFormulaire) — modes de sortie sûrs
+import { parseMontantFormulaire } from "../src/lib/money-dz.ts";
+
+test("P2-6 : virgule décimale DZ acceptée, milliers rejetés (jamais de valeur fausse)", () => {
+  assert.equal(parseMontantFormulaire("1250,50"), 1250.5);
+  assert.equal(parseMontantFormulaire("1250.50"), 1250.5);
+  assert.equal(parseMontantFormulaire(" 2500 "), 2500);
+  assert.ok(Number.isNaN(parseMontantFormulaire("1.500,50")), "séparateur de milliers → NaN → rejet explicite côté action");
+  assert.ok(Number.isNaN(parseMontantFormulaire("abc")));
+});

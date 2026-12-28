@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { contrastRatio } from "./design-tokens";
-import { MAISON_PISTACHE_PALETTE, PISTACHE_AURORA_LAYERS, computePistacheAuroraY, computeSegmentedThumb, createPistacheMotes, evaluatePasswordStrength, isValidEmailFormat, stepPistacheMote } from "./patisgest-auth-ui";
+import { MAISON_PISTACHE_PALETTE, PISTACHE_AURORA_LAYERS, computePistacheAuroraY, computeSegmentedThumb, createPistacheMotes, evaluatePasswordStrength, isValidEmailFormat, stepPistacheMote } from "./patisgest-brand-motion";
 
 test("Connexion PâtisGest : thèmes clair et sombre typography/action pairs meet WCAG AA", () => {
   const { showcase, light, dark } = MAISON_PISTACHE_PALETTE;

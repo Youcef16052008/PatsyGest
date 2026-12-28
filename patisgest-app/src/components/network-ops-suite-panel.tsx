@@ -22,7 +22,7 @@ import {
   scopedOfflineOps,
   snapshotOfflineOpsNavigateur,
   subscribeOfflineOps,
-} from "@/lib/offline-ops-queue";
+} from "@/lib/offline-outbox";
 import {
   MONTHLY_FINANCE_BRIDGE_EVENT,
   MONTHLY_FINANCE_BRIDGE_PREFIX,

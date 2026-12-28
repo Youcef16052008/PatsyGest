@@ -12,6 +12,8 @@
 
 import type { CatalogProduct, SiteStock } from "./workspace-data.ts";
 
+import { computeLineAmountsCents } from "./money-dz.ts";
+
 export const MAX_CART_QTE = 100_000_000;
 export const MAX_CART_LINES = 50;
 

@@ -1,6 +1,6 @@
 /** Projection locale déterministe de la file durable. Le cache n'est jamais un accusé serveur. */
 import type { SuiteProCloudData } from "./actions-suite-pro";
-import type { OfflineOpKind } from "./offline-ops-queue";
+import type { OfflineOpKind } from "./offline-outbox";
 import { rollingSigHistory, type CustomerCrmRecord, type SigMonthlySnapshot, type SignedTransferSlip, type StaffAttendanceAdvanceEntry, type SupplierDebtEntry, type VitrineRestockAlert } from "./suite-pro-dz";
 
 const upsert = <T extends { id: string }>(rows: readonly T[], item: T): T[] => rows.some(r => r.id === item.id) ? rows.map(r => r.id === item.id ? item : r) : [item, ...rows];

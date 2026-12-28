@@ -486,7 +486,7 @@ export function RecipeEditorPanel({
                           </button>
                         )}
                         <p className="pg-help">
-                          La fournée déduit les ingrédients du stock Labo (FEFO : péremption la plus proche d’abord) et crée le lot produit en stock Boutique.
+                          La fournée déduit les ingrédients du stock Labo (premier à expirer en premier) et crée le lot produit en stock Boutique.
                         </p>
                       </div>
                     )}

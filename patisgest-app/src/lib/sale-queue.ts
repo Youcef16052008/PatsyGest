@@ -8,6 +8,7 @@
  */
 
 import { logIgnoredError } from "./safe-error";
+import { jourLocal } from "./dz-date";
 import { isPaymentMode, isValidCartQty, MAX_CART_LINES, type PaymentMode } from "./pos-cart.ts";
 
 export type QueuedSaleLine = {
@@ -79,7 +80,7 @@ export function dateAlgiersIso(date: Date = new Date()): string {
     // Repli UTC+1 (Algérie sans changement d'heure)
     logIgnoredError("sale-queue", ignoredErr);
   }
-  return new Date(date.getTime() + 60 * 60 * 1000).toISOString().slice(0, 10);
+  return jourLocal(date);
 }
 
 /**

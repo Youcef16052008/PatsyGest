@@ -119,7 +119,7 @@ export function CakeOperations(props:Props) {
             </form>
           )}
           {c.notes && <p className="pg-help">{c.notes}</p>}
-          {c.ofId && <p className="pg-help">OF : {data.productions.find(o=>o.id===c.ofId)?.numero ?? 'introuvable'}</p>}
+          {c.ofId && <p className="pg-help">Ordre de fabrication : {data.productions.find(o=>o.id===c.ofId)?.numero ?? 'introuvable'}</p>}
           {!isLabo && c.options.length>0 && <ul className="pg-help">{c.options.map((o,i)=><li key={i}>• {o.name} · {money(o.costCents)} · {o.minutes} min</li>)}</ul>}
           <details>
             <summary className="pg-help"><Tr fr="Préparation et historique" ar="التحضير والسجل"/></summary>

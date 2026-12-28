@@ -6,7 +6,7 @@ import { createClient } from "./supabase/server";
 import { messageUtilisateur } from "./erreurs-db";
 import { lireModulesDesactives } from "./modules-access";
 import { verifierAccesEquipe } from "./staff-access-server";
-import { OFFLINE_OP_KINDS, type OfflineQueuedOp, type OfflineOpAck } from "./offline-ops-queue";
+import { OFFLINE_OP_KINDS, type OfflineQueuedOp, type OfflineOpAck } from "./offline-outbox";
 import type { MonthlyFinanceConfig } from "./monthly-finance";
 import type { CustomerCrmRecord, SigMonthlySnapshot, SignedTransferSlip, StaffAttendanceAdvanceEntry, SupplierDebtEntry, VitrineRestockAlert } from "./suite-pro-dz";
 import { jourLocal, plusJours } from "./workspace-data";

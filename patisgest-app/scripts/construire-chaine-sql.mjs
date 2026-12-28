@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 /**
- * Reconstruit de façon déterministe la chaîne SQL 01→58 appliquée au pilote et
- * ses 12 fragments. Aucun seed 02, aucun BEGIN/COMMIT : les fichiers sont
- * exécutés par un EXECUTE PL/pgSQL unique côté Supabase.
+ * Reconstruit de façon déterministe la chaîne SQL COMPLÈTE du dépôt — toutes
+ * les migrations `NN-*.sql` de `supabase/` (hors seed 02) — et ses 12
+ * fragments. Le nom d'artefact `chain-01-58` est HISTORIQUE : l'enveloppe
+ * d'intégrité couvre en réalité 01 → dernière migration (vérifié : S18-F001
+ * était un DRIFT de nommage, pas un trou — meta `fichiers`/`dernier_fichier`
+ * rendent désormais la couverture explicite). Aucun seed 02, aucun
+ * BEGIN/COMMIT dans la chaîne : les fichiers sont exécutés par un EXECUTE
+ * PL/pgSQL unique côté Supabase.
  *
  *   node scripts/construire-chaine-sql.mjs           # écrit les artefacts
  *   node scripts/construire-chaine-sql.mjs --check   # vérifie sans écrire
@@ -46,22 +51,6 @@ let chaine = `${morceaux.join("\n")}\n`;
  */
 const CORRECTIONS_REJOUABILITE = [
   [
-    "revoke execute on function public.creer_of(uuid, uuid, numeric, date) from public, anon;",
-    "-- rejeu: surcharge 4 args absente",
-  ],
-  [
-    "grant execute on function public.creer_of(uuid, uuid, numeric, date) to authenticated, service_role;",
-    "-- rejeu: droits portes par la signature 5 args",
-  ],
-  [
-    "revoke all on function public.creer_of(uuid, uuid, numeric, date) from public, anon, authenticated;",
-    "-- rejeu: surcharge 4 args absente",
-  ],
-  [
-    "drop function if exists public.creer_of(uuid, uuid, numeric, date);",
-    "-- rejeu: surcharge 4 args absente",
-  ],
-  [
     "ALTER TABLE public.clotures ALTER COLUMN revision SET DEFAULT 1;",
     "ALTER TABLE public.clotures ADD COLUMN IF NOT EXISTS revision integer DEFAULT 1; ALTER TABLE public.clotures ADD COLUMN IF NOT EXISTS agent_id uuid; ALTER TABLE public.clotures ALTER COLUMN revision SET DEFAULT 1;",
   ],
@@ -102,9 +91,18 @@ function md5(buffer) {
   return createHash("md5").update(buffer).digest("hex");
 }
 
+// Garde anti-régression (S18-F001) : chaque fichier doit produire exactement
+// un marqueur, et la couverture (dernier fichier) doit être explicite.
+const marqueurs = (chaine.match(/^-- ===== /gmu) ?? []).length;
+if (marqueurs !== fichiers.length) {
+  throw new Error(`chaîne incohérente : ${marqueurs} marqueurs pour ${fichiers.length} fichiers`);
+}
+const dernierFichier = fichiers.at(-1);
+
 const meta = {
   fichiers: fichiers.length,
-  marqueurs: (chaine.match(/^-- ===== /gmu) ?? []).length,
+  dernier_fichier: dernierFichier,
+  marqueurs,
   bytes: total,
   parts: 12,
   replay_patches: CORRECTIONS_REJOUABILITE.length,
@@ -130,7 +128,7 @@ if (VERIFICATION) {
       throw new Error(`audit/sql/chunks/${nom} divergent`);
     }
   }
-  console.log(`[chaine-sql] CHECK OK files=${meta.fichiers} bytes=${total} sha256=${meta.sha256} md5=${meta.md5}`);
+  console.log(`[chaine-sql] CHECK OK files=${meta.fichiers} dernier=${meta.dernier_fichier} bytes=${total} sha256=${meta.sha256} md5=${meta.md5}`);
 } else {
   mkdirSync(CHUNKS, { recursive: true });
   writeFileSync(CHAINE, octets);
@@ -139,5 +137,5 @@ if (VERIFICATION) {
     const nom = `part-${String(i + 1).padStart(2, "0")}.sql`;
     writeFileSync(new URL(nom, CHUNKS), fragments[i]);
   }
-  console.log(`[chaine-sql] WRITE OK files=${meta.fichiers} bytes=${total} sha256=${meta.sha256} md5=${meta.md5}`);
+  console.log(`[chaine-sql] WRITE OK files=${meta.fichiers} dernier=${meta.dernier_fichier} bytes=${total} sha256=${meta.sha256} md5=${meta.md5}`);
 }

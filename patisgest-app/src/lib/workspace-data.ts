@@ -11,8 +11,17 @@ export type StockSignal = { label: string; tone: BadgeTone };
 const decimal = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 4 });
 const monnaie = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const monnaieCompacte = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
-export const quantite = (n: number, unit?: string) => `${decimal.format(n)}${unit ? ` ${unit}` : ""}`;
-export const dinars = (n: number, exact = true) => `${(exact ? monnaie : monnaieCompacte).format(n)} DA`;
+// Garde-fou anti-NaN/Infinity : un calcul non fini ne doit jamais afficher
+// « NaN DA » ou « ∞ » dans l'UI. Les valeurs finies (y compris 0) sont
+// formatterées inchangées.
+export const quantite = (n: number, unit?: string) => {
+  if (!Number.isFinite(n)) return "—";
+  return `${decimal.format(n)}${unit ? ` ${unit}` : ""}`;
+};
+export const dinars = (n: number, exact = true) => {
+  if (!Number.isFinite(n)) return "— DA";
+  return `${(exact ? monnaie : monnaieCompacte).format(n)} DA`;
+};
 /**
  * Jour métier (AAAA-MM-JJ) à Oran : Africa/Algiers (UTC+1, sans heure d'été).
  * Ne pas utiliser toISOString() : entre 00:00 et 01:00 locales, il donne la veille (F-04).

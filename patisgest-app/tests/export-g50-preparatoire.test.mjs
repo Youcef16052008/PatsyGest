@@ -18,6 +18,11 @@ test('G50 préparatoire : agrège par taux en centimes entiers et passe les avoi
     { tauxTvaPct: 9, baseHtCentimes: 90001, tvaCentimes: 8100, ttcCentimes: 98101, pieces: 2 },
     { tauxTvaPct: 19, baseHtCentimes: 100000, tvaCentimes: 19000, ttcCentimes: 119000, pieces: 1 },
   ]);
+  // Ventilation TVA par taux en DA (G50) : 9 % net = 90 - 9 (avoir) = 81 DA ;
+  // 19 % = 190 DA ; 0 % = 0 DA. Dérivée des centimes via money-dz.
+  assert.equal(report.tva_9_da, 81);
+  assert.equal(report.tva_19_da, 190);
+  assert.equal(report.tva_0_da, 0);
 });
 
 test('G50 préparatoire : ventile les taux mixtes par ligne plutôt que par taux effectif du ticket', () => {

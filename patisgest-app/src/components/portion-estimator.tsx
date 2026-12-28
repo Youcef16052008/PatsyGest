@@ -982,7 +982,7 @@ export default function PortionEstimator({ sessionMode = null, canReadCosts = fa
               )}
 
               <p className="pg-help" style={{ marginTop: 10 }}>
-                Estimation indicative d’aide au chiffrage : pour un coût réel basé sur vos lots FEFO, vos sous-recettes et vos réceptions fournisseurs, utilisez l’atelier PâtisGest. Les devis déjà acceptés ne sont jamais modifiés.
+                Estimation indicative d’aide au chiffrage : pour un coût réel basé sur vos lots (premier à expirer en premier), vos sous-recettes et vos réceptions fournisseurs, utilisez l’atelier PâtisGest. Les devis déjà acceptés ne sont jamais modifiés.
               </p>
             </>
           )}

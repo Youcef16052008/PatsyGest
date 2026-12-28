@@ -49,11 +49,11 @@ test('RC-07 perte et RC-08 manque à gagner', () => {
 test('RC-10 garde-fous : ×10, ÷10, prix >2× — non bloquants', () => {
   assert.equal(rc10GardeFous(100, 100).length, 0);
   assert.equal(rc10GardeFous(900, 100).length, 0);           // ×9 < ×10 → rien
-  assert.equal(rc10GardeFous(1000, 100)[0]?.code, 'RC-10-x10');
-  assert.equal(rc10GardeFous(10, 100)[0]?.code, 'RC-10-div10');
-  assert.equal(rc10GardeFous(5, 100)[0]?.code, 'RC-10-div10'); // ×0,05 ≤ ÷10
+  assert.equal(rc10GardeFous(1000, 100)[0]?.code, 'alert-x10');
+  assert.equal(rc10GardeFous(10, 100)[0]?.code, 'alert-div10');
+  assert.equal(rc10GardeFous(5, 100)[0]?.code, 'alert-div10'); // ×0,05 ≤ ÷10
   assert.equal(rc10GardeFous(100, null).length, 0);          // pas de référence
-  assert.equal(rc10GardeFous(100, 100, 300, 100)[0]?.code, 'RC-10-prix2x');
+  assert.equal(rc10GardeFous(100, 100, 300, 100)[0]?.code, 'alert-prix2x');
   assert.equal(rc10GardeFous(100, 100, 199, 100).length, 0); //199 <200
 });
 
@@ -114,11 +114,11 @@ test('RC : bornes hostiles refusées, jamais un coût faux (W2-D2)', () => {
   assert.deepEqual(rc10GardeFous(1000, null), []);
   assert.deepEqual(rc10GardeFous(1000, 0), []);
   // 8. RC-10 : bornes exactes ×10 et ÷10 déclenchent, 9,9× non.
-  assert.equal(rc10GardeFous(1000, 100).some((g) => g.code === 'RC-10-x10'), true);
-  assert.equal(rc10GardeFous(990, 100).some((g) => g.code === 'RC-10-x10'), false);
-  assert.equal(rc10GardeFous(10, 100).some((g) => g.code === 'RC-10-div10'), true);
-  assert.equal(rc10GardeFous(11, 100).some((g) => g.code === 'RC-10-div10'), false);
+  assert.equal(rc10GardeFous(1000, 100).some((g) => g.code === 'alert-x10'), true);
+  assert.equal(rc10GardeFous(990, 100).some((g) => g.code === 'alert-x10'), false);
+  assert.equal(rc10GardeFous(10, 100).some((g) => g.code === 'alert-div10'), true);
+  assert.equal(rc10GardeFous(11, 100).some((g) => g.code === 'alert-div10'), false);
   // 9. prix exactement 2× ne déclenche pas (strictement supérieur).
   assert.deepEqual(rc10GardeFous(100, 100, 200, 100), []);
-  assert.equal(rc10GardeFous(100, 100, 200.01, 100).some((g) => g.code === 'RC-10-prix2x'), true);
+  assert.equal(rc10GardeFous(100, 100, 200.01, 100).some((g) => g.code === 'alert-prix2x'), true);
 });

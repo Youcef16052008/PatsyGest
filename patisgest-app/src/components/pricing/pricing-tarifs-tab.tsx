@@ -225,10 +225,10 @@ export function PricingTarifsTab({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-semibold text-[var(--pg-text)]">
-                Fiche de coût FEFO &amp; simulateur de marge détaillé
+                Fiche de coût par lots &amp; simulateur de marge détaillé
               </h3>
               <p className="text-xs text-[var(--pg-text-muted)]">
-                Valorisation par lots réels FEFO, pertes de cuisson et simulation de prix HT/TTC.
+                Valorisation par lots réels (premier à expirer en premier), pertes de cuisson et simulation de prix HT/TTC.
               </p>
             </div>
             <button

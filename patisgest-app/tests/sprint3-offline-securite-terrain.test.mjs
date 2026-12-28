@@ -13,7 +13,7 @@ import {
   enqueueOfflineOp,
   retryOfflineOp,
   syncOfflineOps,
-} from '../src/lib/offline-ops-queue.ts';
+} from '../src/lib/offline-outbox.ts';
 import {
   construireSauvegarde,
   empreinte,
@@ -42,7 +42,7 @@ import { buildRawBtPrintHref } from '../src/lib/escpos-bluetooth.ts';
  *       puFige/prixTtcFige après hausse catalogue + trace VENTE_HORS_LIGNE_ECART_PRIX,
  *       préservation remise_da / emballage_da / paiements_detail
  *     - countPendingSalesForClient multi-caissiers sur même tablette
- *     - offline-ops-queue : dead-letter sans blocage Head-of-Line + retry + dismiss
+ *     - offline-outbox : dead-letter sans blocage Head-of-Line + retry + dismiss
  *   LOT B (RT-08 + Licence + acces_modules) :
  *     - Signature HMAC-SHA256 sauvegardes : valide, falsifiée, absente, clonage cross-tenant
  *     - Politique timeout essai/licence : zéro fail-open pour compte verrouillé/expiré, grâce 15 min
@@ -354,7 +354,7 @@ test('LOT A : sale-queue conserve puFige/dateVenteOriginale et countPendingSales
   assert.deepEqual(countsForOther, { total: 1, own: 1, otherCashiers: 0, unreadableQueues: 0 });
 });
 
-test('LOT A : offline-ops-queue isole les refus métier en dead-letter (zéro Head-of-Line) + retry/dismiss', async () => {
+test('LOT A : offline-outbox isole les refus métier en dead-letter (zéro Head-of-Line) + retry/dismiss', async () => {
   const storage = makeMemoryStorage();
   const identity = { clientId: CLIENT_A, authUserId: A_OWNER_A };
 

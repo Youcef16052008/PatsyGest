@@ -1,4 +1,5 @@
 import { jourLocal } from "./workspace-data.ts";
+import { convertQuantity } from "./units-dz.ts";
 
 import { convertQuantity } from "./units-dz.ts";
 
@@ -106,7 +107,7 @@ export type FreeRecipeSummary = {
 };
 type CostRecipe = Pick<FreeRecipe, "portions" | "emballageDa" | "cuissonMoDa" | "prixVenteDa" | "ingredients"> & { id?: string };
 
-/** Conversion symétrique, sans confondre masse, volume et pièces. */
+/** Conversion symétrique, sans confondre masse, volume et pièces (noyau `units-dz`). */
 export function subRecipeQuantity(qty: number, from: string, to: string): number | null {
   // ML-05 : unités centralisées dans units-dz (masse/volume/pièces, micro-doses).
   return convertQuantity(qty, from, to);

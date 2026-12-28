@@ -164,7 +164,7 @@ export async function loadSimulationModuleData(supabase: Awaited<ReturnType<type
         pvHt: Number(a.pv_ht ?? 0),
         tva: Number(a.tva ?? 0),
         directCostDa: directCost,
-        costSource: directCost > 0 ? famProds.has(a.id) ? "Recette FEFO" : "Lot actif" : undefined,
+        costSource: directCost > 0 ? famProds.has(a.id) ? "Recette" : "Lot actif" : undefined,
       };
     });
   const hubMaterials: PricingMaterialItem[] = allArts
@@ -261,8 +261,7 @@ export async function loadRecettesModuleData(supabase: Awaited<ReturnType<typeof
   });
   const puByArt = new Map([...puByArtMap.entries()].map(([id, entry]) => [id, entry.unitCostDa]));
   const rawSig = (sigRes?.data as { config_json?: Record<string, unknown> | null } | null)?.config_json ?? null;
-  const rawOverhead = Number(rawSig?.overheadRatePct ?? rawSig?.overhead_rate_pct ?? 0);
-  const initialSigOverheadPct = Number.isFinite(rawOverhead) && rawOverhead > 0 ? Math.round(rawOverhead * 100) / 100 : null;
+  const initialSigOverheadPct = computeSigOverheadPct(rawSig);
   const stockSuggestions = artRows
     .filter((a) => a.niveau === "matiere" || a.niveau === "sous_recette")
     .map((a) => ({

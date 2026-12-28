@@ -12,8 +12,8 @@
  *      `articles.dernier_pu_achat`). JAMAIS `articles.pv_ht`.
  *   2. Sous-recettes récursives avec détection anti-cycle (profondeur max 10)
  *      incluant matières + main-d'œuvre directe + énergie/emballage.
- *   3. Perte cuisson (RC-02) : rendement net = rendement brut × (1 − cuisson % / 100).
- *   4. Main-d'œuvre chargée (RC-04) : (moMin / 60) × hourlyRate × (1 + chargesPct / 100).
+ *   3. Perte cuisson (cuisson) : rendement net = rendement brut × (1 − cuisson % / 100).
+ *   4. Main-d'œuvre chargée (MO chargée) : (moMin / 60) × hourlyRate × (1 + chargesPct / 100).
  *   5. Quote-part de frais généraux calculée côté serveur depuis la base
  *      (`charges_factures` + `sig_configurations` / `pricing_hub_configs`), jamais
  *      dépendante d'un pont `localStorage` en mode Supabase.
@@ -194,7 +194,7 @@ const MAX_SUB_RECIPE_DEPTH = 10;
 
 /**
  * Calcule récursivement le coût complet d'une recette (matières + sous-recettes
- * incluant leur MO et énergie + perte cuisson RC-02 + MO chargée RC-04 + frais généraux).
+ * incluant leur MO et énergie + perte cuisson cuisson + MO chargée MO chargée + frais généraux).
  * Anti-cycle garanti par pile d'ancêtres.
  */
 export function computeRecursiveRecipeCost(
@@ -210,7 +210,16 @@ export function computeRecursiveRecipeCost(
   },
   visiting: ReadonlySet<string> = new Set(),
   depth = 0,
+  // S14-F001 — mémoïzation par calcul (par requête) : le même nœud de
+  // sous-recette partagé par plusieurs chemins (losange) est calculé UNE fois
+  // au lieu d'être recalculé par chemin. Les résultats INCOMPLETS ou CYCLIQUES
+  // ne sont jamais mémorisés : ils dépendent du chemin (visiting) et doivent
+  // rester propres à chaque parcours.
+  memo: Map<string, RecipeCostBreakdown> = depth === 0 ? new Map() : (undefined as unknown as Map<string, RecipeCostBreakdown>),
 ): RecipeCostBreakdown {
+  const calcule = memo ?? new Map<string, RecipeCostBreakdown>();
+  const enMemo = depth > 0 ? calcule.get(recipeId) : undefined;
+  if (enMemo) return enMemo;
   const recipe = recipesById.get(recipeId);
   if (!recipe || visiting.has(recipeId) || depth > MAX_SUB_RECIPE_DEPTH) {
     return {
@@ -283,11 +292,14 @@ export function computeRecursiveRecipeCost(
         { ...options, effectiveOverheadPct: 0 },
         nextVisiting,
         depth + 1,
+        calcule,
       );
       hasCycle ||= subBreakdown.hasCycle;
       costsComplete &&= subBreakdown.costsComplete;
       missingCostLabels.push(...subBreakdown.missingCostLabels);
       missingUnitLabels.push(...subBreakdown.missingUnitLabels);
+      // Résultat complet et sans cycle : indépendant du chemin, mémorisable.
+      if (subBreakdown.costsComplete && !subBreakdown.hasCycle) calcule.set(sub.id, subBreakdown);
 
       const ratio = convertedQty / Math.max(0.0001, subBreakdown.rendementNet);
       const subCostDa = subBreakdown.coutTotalDa * ratio;

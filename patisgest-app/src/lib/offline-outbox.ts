@@ -1,6 +1,14 @@
 /** File PWA durable et cloisonnée par tenant/compte. Aucun retrait avant accusé serveur. */
 export const OFFLINE_OPS_STORAGE_KEY = "patisgest.offline_ops.v1";
 export const OFFLINE_OPS_EVENT = "patisgest-offline-ops-updated";
+/**
+ * S06-F004/S11-F003 : plafond d'essais d'une opération non confirmée. Au-delà,
+ * l'opération passe en dead-letter `failed` (visible, inspectable, rejouable
+ * manuellement) au lieu de rester `pending` indéfiniment — la file ne grossit
+ * plus à l'infini quand le serveur ne renvoie jamais d'accusé complet.
+ */
+export const MAX_TENTATIVES_SYNC = 10;
+export const MESSAGE_NON_CONFIRMEE_FINALE = "Synchronisation non confirmée après plusieurs tentatives : vérifiez côté serveur (paramètres) avant de rejouer, sinon risque de doublon.";
 export const OFFLINE_OP_KINDS = ["cloture", "transfert", "reception", "alerte_vitrine", "sig_config", "sig_snapshot", "pointage", "dette", "crm"] as const;
 export type OfflineOpKind = typeof OFFLINE_OP_KINDS[number];
 export type OpsIdentity = { clientId: string; authUserId: string };
@@ -97,8 +105,39 @@ function readStrict(storage: Store) {
 }
 
 function write(storage: Store, rows: OfflineQueuedOp[]) {
-  storage.setItem(OFFLINE_OPS_STORAGE_KEY, JSON.stringify(rows));
+  try {
+    storage.setItem(OFFLINE_OPS_STORAGE_KEY, JSON.stringify(rows));
+  } catch (erreur: unknown) {
+    // S11-F001 : un refus de quota qui reste brut (DOMException QuotaExceededError)
+    // arrive jusqu'au composant sans contexte et est avalé en silence. On le
+    // traduit en erreur explicite, visible par l'opérateur : l'opération
+    // courante n'est PAS enregistrée.
+    const nom = (erreur as { name?: string } | null)?.name ?? "";
+    const code = (erreur as { code?: number } | null)?.code;
+    if (nom === "QuotaExceededError" || nom === "NS_ERROR_DOM_QUOTA_REACHED" || code === 22) {
+      throw new Error("Stockage local de l'appareil plein : synchronisez les opérations en attente ou libérez de l'espace navigateur. La dernière opération n'est PAS enregistrée.");
+    }
+    throw erreur;
+  }
   if (typeof window !== "undefined" && storage === window.localStorage) window.dispatchEvent(new Event(OFFLINE_OPS_EVENT));
+}
+
+/**
+ * S11-F001 : demande de persistance durable du stockage (une fois par session
+ * navigateur). Sans elle, Safari ITP peut purger le localStorage après 7 jours
+ * d'inactivité du site. Best-effort : le refus n'est pas bloquant, l'écriture
+ * explicite du refus de quota (ci-dessus) reste le filet de sécurité.
+ */
+export function demanderPersistanceStockage(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const stockage = (navigator as Navigator & { storage?: { persist?: () => Promise<boolean> } }).storage;
+  if (typeof stockage?.persist !== "function") return false;
+  try {
+    void stockage.persist().catch(() => false);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function locked<T>(store: Store | undefined, work: (s: Store) => Promise<T>): Promise<T> {
@@ -121,6 +160,7 @@ function contentSignature(payload: Record<string, unknown>) {
 }
 
 export async function enqueueOfflineOp(op: Omit<OfflineQueuedOp, "id" | "createdAt" | "attempts"> & { id?: string }, storage?: Store): Promise<OfflineQueuedOp> {
+  demanderPersistanceStockage();
   const entry: OfflineQueuedOp = { ...op, id: op.id ?? crypto.randomUUID(), createdAt: new Date().toISOString(), attempts: 0, status: "pending" };
   return locked(storage, async s => {
     const rows = readStrict(s), previous = rows.find(r => r.id === entry.id);
@@ -315,10 +355,16 @@ export async function syncOfflineOps(
         write(s, nextRows);
         break;
       } else if (isTransientFailure(ack)) {
-        write(s, rows.map(r => r.id === op.id ? { ...r, status: "pending", attempts: r.attempts + 1, lastError: ack.erreur ?? "Accusé serveur non confirmé.", retryOfConfirmedFailure: undefined } : r));
+        const essais = op.attempts + 1;
+        const terminale = essais >= MAX_TENTATIVES_SYNC;
+        if (terminale) failed++;
+        write(s, rows.map(r => r.id === op.id ? { ...r, status: terminale ? "failed" as const : "pending", attempts: essais, lastError: terminale ? MESSAGE_NON_CONFIRMEE_FINALE : (ack.erreur ?? "Accusé serveur non confirmé."), retryOfConfirmedFailure: undefined } : r));
         break;
       } else if (ack.permanent !== true && (ack.permanent === false || !/doublon\s+métier|refus\s+métier|opération\s+déjà\s+enregistrée/i.test(ack.erreur ?? ""))) {
-        write(s, rows.map(r => r.id === op.id ? { ...r, status: "pending", attempts: r.attempts + 1, lastError: ack.erreur ?? "Résultat non confirmé.", retryOfConfirmedFailure: undefined } : r));
+        const essais = op.attempts + 1;
+        const terminale = essais >= MAX_TENTATIVES_SYNC;
+        if (terminale) failed++;
+        write(s, rows.map(r => r.id === op.id ? { ...r, status: terminale ? "failed" as const : "pending", attempts: essais, lastError: terminale ? MESSAGE_NON_CONFIRMEE_FINALE : (ack.erreur ?? "Résultat non confirmé."), retryOfConfirmedFailure: undefined } : r));
         break;
       } else {
         // Dead-letter : isole l'opération rejetée définitivement sans bloquer la suite de la file.

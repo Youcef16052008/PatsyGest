@@ -26,7 +26,7 @@ source .env
 curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "https://${APP_DOMAIN}/api/health/stack" | jq .
 ```
 
-> Note : `audit/sql/chain-01-58.sql` contient désormais la chaîne complète **01→70** (le nom de fichier historique est conservé).
+> Note : `audit/sql/chain-01-58.sql` contient la chaîne complète du dépôt — 01 → dernière migration (85 à date) ; le nom de fichier est historique, la couverture est vérifiée par `meta.dernier_fichier`.
 
 ## 3. Restauration d'une sauvegarde chiffrée (test recommandé chaque mois)
 ```bash

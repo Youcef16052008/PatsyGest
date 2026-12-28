@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyLoyaltyPurchase, buildEscPosKitchenTicket, buildEscPosSaleReceipt, buildOwnerEveningDigest, buildProductionForecast, computeAdvancesDeductionForSiteDay, computeEan13CheckDigit, computeNetTreasuryPosition, computePurchasesVsTheoreticalVariance, computeShiftPerformance, computeStaffAttendanceSummary, computeTransferDiscrepancies, detectShiftFromIso, findUpcomingAnniversaryReminders, normalizeDzPhone, parseScaleBarcode, rollingSigHistory, starterDemoAttendanceEntries, starterDemoCrmClients, starterDemoSigHistory } from "./suite-pro-dz.ts";
 import { computeFreeRecipeSummary, countSubRecipeUsages, starterFreeRecipes, subRecipeQuantity, wouldCreateSubRecipeCycle, type FreeRecipe } from "./free-recipes.ts";
-import { enqueueOfflineOp, parseOfflineOps, scopedOfflineOps, syncOfflineOps } from "./offline-ops-queue.ts";
+import { enqueueOfflineOp, parseOfflineOps, scopedOfflineOps, syncOfflineOps } from "./offline-outbox.ts";
 import { buildMultiBoutiqueAnalytics, type MultiShopSale } from "./multi-boutique-analytics.ts";
 const today = "2026-12-01";
 const ean = (first12: string) => first12 + computeEan13CheckDigit(first12);

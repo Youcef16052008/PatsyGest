@@ -408,6 +408,10 @@ export type SyntheseG50Centimes = {
   /** false si une pièce n'a pas de ventilation TVA suffisamment fiable. */
   complete: boolean;
   lignes: LigneSyntheseG50Centimes[];
+  /** Ventilation TVA par taux en DA (G50 : 0 %, 9 %, 19 %), dérivée des centimes. */
+  tva_0_da: number;
+  tva_9_da: number;
+  tva_19_da: number;
   piecesNonVentilees: string[];
 };
 

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { canManagePrices, canWrite, getSessionContext } from "./auth";
+import { requireAuthorizedContext } from "./server-guard";
 import { messageUtilisateur } from "./erreurs-db";
 import { evaluateEmployeePriceSubmission } from "./owner-price-guard";
 import { createClient } from "./supabase/server";

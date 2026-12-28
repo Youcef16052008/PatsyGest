@@ -3,13 +3,13 @@
  * y compris via leurs sous-recettes / préparations communes (type Gramme).
  *
  * Principes :
- *  - Expansion récursive bornée à 3 générations (anti-cycle), avec parage RC-01
+ *  - Expansion récursive bornée à 3 générations (anti-cycle), avec parage parage
  *    et conversions d'unités directes/inverses (parité `patisgest_besoins_de_version`).
  *  - Présente côte à côte :
  *      1. Le coût aux lots utilisables (FEFO éligible, hors bloqués et hors périmés)
  *         — un ancien lot couvrant la fournée n'a pas subi la hausse.
  *      2. L'estimation au prochain achat (ancien → nouveau prix unitaire validé)
- *         — écart par série et effet par part/unité vendable (après perte RC-02).
+ *         — écart par série et effet par part/unité vendable (après perte cuisson).
  *  - Source explicite de chaque prix (réception fournisseur, lot FEFO, saisie).
  *  - Jamais de modification rétroactive des devis acceptés ni des prix catalogue ;
  *    si un coût est partiel (lot manquant / prix inconnu), aucun prix conseillé n'est émis.
@@ -184,7 +184,7 @@ export function convertUnitQty(
 }
 
 /**
- * Développe les besoins matières d'une version de recette (parage RC-01,
+ * Développe les besoins matières d'une version de recette (parage parage,
  * conversions d'unités et sous-recettes jusqu'à 3 générations, anti-cycle).
  */
 export function expandRecipeNeeds(params: {

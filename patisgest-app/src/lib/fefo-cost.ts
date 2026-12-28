@@ -3,7 +3,7 @@
  * DLC croissante, réception en secours) pour couvrir une quantité demandée.
  * Même ordre que les RPC SQL ; lorsque `asOf` (AAAA-MM-JJ) est fourni,
  * les lots bloqués ou dont la DLC est strictement antérieure à `asOf`
- * sont explicitement exclus (RC-09).
+ * sont explicitement exclus (FEFO).
  */
 
 export type FefoLot = {

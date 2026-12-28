@@ -66,7 +66,6 @@ test('Onboarding réel : chaîne 01→85, Auth, PostgREST, catalogue et licence'
     assert.equal(files.at(-1), '85-ticket2-antivol-fefo-security.sql');
     assert.ok(files.includes('78-onboarding-oauth-et-profil-shop.sql'));
     for (const file of files) {
-      if (file.startsWith('07-')) await sql.unsafe("create function public.creer_of(uuid,uuid,numeric,date) returns jsonb language sql as $$select '{}'::jsonb$$");
       if (file.startsWith('09-')) await sql.unsafe('alter table public.clotures add column if not exists revision integer default 1');
       try {
         await sql.unsafe(await readFile(new URL(`../../supabase/${cheminMigration(file)}`, import.meta.url), 'utf8'));

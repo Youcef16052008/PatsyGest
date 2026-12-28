@@ -82,3 +82,16 @@ test('service worker : ne conserve que des assets conformes et invalide le cache
  assert.equal(await run('https://shop.test/icons/icon.png','image/png'),1);
  assert.equal(await run('https://shop.test/icons/icon.png',''),0);
 });
+
+test("D5 : le SW ne met en cache la coquille /hors-ligne que si l'en-tête X-Patisgest-Offline-Shell est présent", async () => {
+  // Durcissement anti-empoisonnement : une réponse réseau pour /hors-ligne ne
+  // doit être stockée dans le cache de la coquille que si le serveur l'estampe
+  // avec X-Patisgest-Offline-Shell: 1 (déclaré dans next.config.ts). Sinon une
+  // page personnalisée (données d'un compte) pourrait s'installer dans le cache.
+  const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.match(
+    sw,
+    /response\.headers\.get\(\s*["']X-Patisgest-Offline-Shell["']\s*\)\s*===\s*["']1["']/,
+    "Le SW doit vérifier l'en-tête X-Patisgest-Offline-Shell avant de cacher la coquille.",
+  );
+});

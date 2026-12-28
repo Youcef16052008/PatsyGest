@@ -107,6 +107,14 @@ test('Migration 68 — Solidification Backend & Bases PostgreSQL (PGlite réel)'
       await asAuth(db, AUTH_OWNER1, () =>
         db.query(`update public.sorties_tiroir set libelle = 'Fraises bio C1' where client_id = $1 and id = $2`, [C1, sharedId]),
       );
+      // B9 : le vendeur ne peut pas modifier une sortie de tiroir (UPDATE réservé au propriétaire).
+      await asAuth(db, AUTH_SELLER1, () =>
+        db.query(`update public.sorties_tiroir set libelle = 'Piratage vendeur' where client_id = $1 and id = $2`, [C1, sharedId]),
+      );
+      const sortieApresVendeur = (
+        await db.query(`select libelle from public.sorties_tiroir where client_id = $1 and id = $2`, [C1, sharedId])
+      ).rows[0];
+      assert.equal(sortieApresVendeur.libelle, 'Fraises bio C1', 'le vendeur ne doit pas pouvoir modifier une sortie de tiroir');
       await asAuth(db, AUTH_OWNER2, () =>
         db.query(`delete from public.sorties_tiroir where client_id = $1 and id = $2`, [C2, sharedId]),
       );

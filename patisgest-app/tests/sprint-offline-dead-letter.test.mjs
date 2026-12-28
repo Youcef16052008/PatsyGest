@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { enqueueOfflineOp, syncOfflineOps, retryOfflineOp, dismissOfflineOp, projectableOfflineOps, parseOfflineOps, OFFLINE_OPS_STORAGE_KEY } from '../src/lib/offline-ops-queue.ts';
+import { enqueueOfflineOp, syncOfflineOps, retryOfflineOp, dismissOfflineOp, projectableOfflineOps, parseOfflineOps, OFFLINE_OPS_STORAGE_KEY } from '../src/lib/offline-outbox.ts';
 const id = {clientId:'tenant', authUserId:'alice'};
 function storage() { const m=new Map(); return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)}; }
 const entry=(kind,payload,authUserId='alice')=>({kind,payload,scopeKey:'tenant',authUserId,label:kind});

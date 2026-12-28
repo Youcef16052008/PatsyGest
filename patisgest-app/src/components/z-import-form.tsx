@@ -39,7 +39,7 @@ export default function ZImportForm({ sites }: { sites: Option[] }) {
       <h2 className="mb-1 font-bold">Import Z (caisse)</h2>
       <p className="mb-3 text-xs text-slate-500">
         Format strict <code>code;quantité;prix (DA)</code> (1 à 100 lignes, sans en-tête). Aperçu puis
-        validation : la base résout chaque code, consomme en FEFO et refuse tout code inconnu — aucun
+        validation : la base résout chaque code, consomme par date de péremption et refuse tout code inconnu — aucun
         achat ni vente d&apos;article hors périmètre. Un identifiant (date, caisse, n° Z) ne s&apos;importe
         qu&apos;une fois ; un total identique le même jour exige la confirmation « import distinct ».
       </p>

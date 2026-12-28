@@ -11,7 +11,15 @@ describe('Migration 79 — Unification SQL PGlite (idempotence, avoirs, multi-si
   const SITE_A = '78787878-7878-4878-8878-787878787821';
   const SITE_B = '78787878-7878-4878-8878-787878787822';
   const ART_ID = '78787878-7878-4878-8878-787878787831';
-  const TODAY = '2026-12-18';
+  // Date dynamique (UTC, hier) : la fonction vendre_panier_complet refuse une
+  // date de vente hors-ligne hors d'une fenetre de 7 jours par rapport à
+  // aujourd'hui. Une date codée en dur devient rapidement hors fenetre et
+  // casse le test — on reste donc constamment dans la fenetre valide.
+  const TODAY = (() => {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  })();
 
   before(async () => {
     const res = await creerChaineActive({ through: '79-zzz' });
@@ -113,6 +121,9 @@ describe('Migration 79 — Unification SQL PGlite (idempotence, avoirs, multi-si
   });
 
   test('patisgest_synthese_jour_caisse ne duplique plus les cakes/cautions sans site_id en multi-boutiques', async () => {
+    // Défensif : un échec du test précédent pourrait laisser le rôle en
+    // `authenticated` et faire violer la RLS sur l'insertion de cakes.
+    await db.exec('reset role');
     await db.query(`
       insert into public.cakes (client_id, numero, client_nom, telephone, date_event, nb_parts, prix_ht, acompte, statut, site_id, paiements, caution_mouvements)
       values (
